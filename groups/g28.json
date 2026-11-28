@@ -1,0 +1,22 @@
+{
+  "id": "g28",
+  "branch": "int/g28",
+  "state": "open",
+  "members": [
+    "184",
+    "185",
+    "186",
+    "187",
+    "188",
+    "189"
+  ],
+  "fix_round": 0,
+  "job": null,
+  "created": "2026-11-28T19:03:06Z",
+  "history": [
+    {
+      "at": "2026-11-28T19:03:06Z",
+      "event": "opened by the opener for #184, #185, #186, #187, #188, #189"
+    }
+  ]
+}
