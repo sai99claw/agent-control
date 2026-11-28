@@ -1,0 +1,7 @@
+{
+  "layer": "project",
+  "name": "project",
+  "text": "A new file at the pool root needs its own branch in Tx._refresh: today it splits the path on '/' and raises ValueError for a top-level name (measured 2026-11-28), so a verifier fixture must not write such a file raw before asserting the command that creates it exists.",
+  "source": "request (opener)",
+  "at": "2026-11-28T19:26:17Z"
+}

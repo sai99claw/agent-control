@@ -1,0 +1,7 @@
+{
+  "layer": "role",
+  "name": "creator",
+  "text": "When a request says 'the newest' of several records that devloop orders by landing, order them by git ancestry of their shas, not by event stamps: two landings of one controller run were measured one second apart, so second-resolution stamps can tie.",
+  "source": "request (opener)",
+  "at": "2026-11-28T19:26:17Z"
+}
