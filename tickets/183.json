@@ -1,0 +1,58 @@
+{
+  "title": "The board's cost table and Token tab show each run's subagent tokens in a 子代理 column",
+  "objective": "The cost table of a ticket's or group's detail and the Token tab's 近 30 天, 每天, 依角色 and 依模型 tables show how many tokens subagents spent (子代理), 未知 when the row does not report it.",
+  "outline": "devloop/board.py: one helper (row -> subagent input + output + cache read, or None) used by both places; COST_COLUMNS gains a 子代理 entry before 美元, cost_value renders it, render_cost_table's 合計 cell for it is the sum of the rows' values (agents.total has no such key); the Token tab's tables take their columns from TOKEN_MEASURES plus a 子代理 measure before usd (in _measure_heads / _measure_cells, measure_sum reading the helper for that measure) while token_chart keeps iterating TOKEN_MEASURES only. devloop/README.md: one sentence in the Dashboard section's first paragraph. The two old cases of item 4.",
+  "test_plan": "Verifier: item 1 in one class T<id>Acceptance (LoopCase) in tests_devloop/test_board_tickets.py between the existing classes T41Acceptance and BoardDetailHelpers, reading the cost table the way T41Acceptance does (its section / cost_table / cells helpers: subclass it or copy them; its COLUMNS check with the 13-column header of item 1); items 2 and 5 in one class T<id>Acceptance (LoopCase) in tests_devloop/test_board_stats.py between the existing classes TokenTabUnit and T45Acceptance, with T43Acceptance's TZ handling and its page / parse / find_table / head_body / col helpers (subclass or copy) and the fixture of item 2 written as TokenTabUnit.fixture does. The verifier does not edit existing classes. Implementer: item 4's two in-place edits, item 3 (holds today; the old cases keep it), and unit tests of the per-row helper (bools, partial rows, missing keys) between the classes T43Acceptance and TokenTabUnit of tests_devloop/test_board_stats.py. Expected values come from this ticket, never from board.py.",
+  "notes": "Source: GitHub issue sai99claw/agent-control#18 part 2; decision D-105. Depends on new-2: it defines the four subagent_* fields of a cost row (null when unknown) and that they are part of the row's tokens, never added. The board reads the pool only (VISION 看板與統計: no extra cost); this ticket adds no field.\nWhy input + output + cache read: it is the board's own token measure (ticket_tokens; 快取寫 is a column of its own), so 子代理 compares with the row's input, output and 快取讀 directly.\nGroup new-g1 (with new-1 and new-2). No g26 ticket edits devloop/board.py or the two board test modules (checked their outlines and test plans).\nhard_block: no added line anywhere (code, tests, comments, README, docstrings) may contain `os.kill`, `killpg`, `pkill` or `kill -` (the word kill, a space, a dash - also not in prose). Do not touch docs/DECISIONS.md or docs/VISION.md.\ntests/test_no_project_names.py forbids the earlier project's name, its product name and this machine's user name in every non-.md file and an absolute home path in every file: name fixtures generically (bin/claude, agent.sh, sess-1); README (.md) may name a porting project's wrapper scripts (claude-api/claude) but no absolute home path.\nRed check: on the old code every verifier case must fail by an assertion, never an error: assert a new name or key exists first (getattr(cfg, 'delegate_reading', None), hasattr(agents, 'subagent_usage'), row.get(...), assertIn of a column) and turn every timeout into self.fail. Test ids are module ids relative to the unittest roots (test_agents_quota.T<id>Acceptance), never tests_devloop.-qualified.\nOut of scope: a chart for 子代理, a percentage, per-model rows for subagent models, the 票 tab's ticket table and the 最貴的十張 / 每張落地票 tables.",
+  "acceptance": [
+    "1. Cost table (a ticket's and a group's detail): the header is exactly 角色, 模型, 強度, 輪, 秒, 結果, input, output, 快取讀, 快取寫, 子代理, 美元, 時間. A row's 子代理 cell is subagent_input_tokens + subagent_output_tokens + subagent_cache_read_tokens with thousands separators when all three are integers (not bools), else 未知 (keys missing, null, a bool, or only some known). The 合計 row's 子代理 cell is the sum of the row cells that are numbers, 未知 when none is. Example: ticket 1 with cost rows worker {subagent_input_tokens 5, subagent_output_tokens 60, subagent_cache_read_tokens 700, subagent_cache_write_tokens 80}, verifier without subagent keys, fixer {0, 0, 0, 0}, worker {5, None, 700, 80} -> cells '765', '未知', '0', '未知', 合計 '765'. Group g1 with one fixer row {1000, 200, 34000, 0} -> '35,200', 合計 '35,200'.",
+    "2. Token tab: the 近 30 天, 每天, 依角色 and 依模型 tables get a column headed 子代理 right after 快取寫 and before 美元; each cell applies the existing cell rule ('—' for no rows, 未知 when no row has a number, else the sum and '(k 筆未知)') to item 1's per-row value. Fixture, TZ=UTC, now 2026-11-06T12:00:00Z: ticket 1 rows worker / sonnet at 2026-11-06T10:00:00Z (input 10, output 1000, cache read 50000, cache write 2000, usd 0.50, subagent 5 / 60 / 700 / 80) and verifier / opus at 2026-11-05T09:00:00Z (20, 2000, 100000, 3000, usd 1.00, no subagent keys); group g1 row fixer / opus at 2026-11-06T08:00:00Z (1, 100, 1000, 10, usd 0.10, subagent 0 / 0 / 0 / 0). 子代理 cells: 近 30 天 '765(1 筆未知)'; 每天 2026-11-06 '765', 2026-11-05 '未知', 2026-11-04 '—'; 依角色 fixer '0', verifier '未知', worker '765'; 依模型 opus '0(1 筆未知)', sonnet '765'.",
+    "3. The Token tab still draws exactly five charts, data-measure input_tokens, output_tokens, cache_read_tokens, cache_write_tokens and usd (none for 子代理): 150 rect.bar over 30 days.",
+    "4. Old cases changed in place, nothing else: tests_devloop/test_board_tickets.py T41Acceptance.COLUMNS gets '子代理' between '快取寫' and '美元'; tests_devloop/test_board_stats.py T43Acceptance.test_daily_table's [\"未知\"] * 5 and [\"—\"] * 5 become * 6 (the new cell of 2026-11-03 is 未知, of 2026-11-02 '—'). Every other board case stays green unchanged (checked by the opener: T43Acceptance.test_last_30_days_table and test_by_role_and_by_model use assertIn, test_daily_bars compares the chart measures, TokenTabUnit.test_tab_renders_fixture counts 150 bars, T41Acceptance.test_item4 / test_item5 read cells by COLUMNS name).",
+    "5. devloop/README.md, the first paragraph of '## Dashboard' says the cost table of a ticket's or group's detail and the Token tab's 近 30 天, 每天, 依角色 and 依模型 tables have a 子代理 column: input + output + cache read its subagents spent, from the row's subagent_* fields, 未知 when the CLI did not report them, never 0."
+  ],
+  "needs_verifier": true,
+  "complexity": "simple",
+  "token_estimate": 5000000,
+  "token_basis": "Read: board.py's cost table and Token tab helpers (~150 lines) and the two test classes that pin them. Change: ~30 lines, two old-case lines, one README sentence. Verifier: two cases on rendered HTML. Calibration: landed simple board tickets cost 3-7M (#152 2.9M, #162 7.3M, #165 7.3M, #168 5.5M).",
+  "vision": "看板與統計「每個角色使用的 token 數與時間要被統計」; metric 每張落地票的 token 與時間 ↓: the 依角色 row shows how much of a role's tokens went to subagents, so the user can see whether new-1 moved reading off the expensive model; no direct reduction.",
+  "removes": "none: one display column; it adds no gate, rule or step (the request states 'removes: nothing').",
+  "id": "183",
+  "state": "ready",
+  "round": 0,
+  "created": "2026-11-28T18:31:36Z",
+  "request": "Source: GitHub issue sai99claw/agent-control#18 part 2 (from tabby_pool).\n\nGeneral rule for these tickets (decision D-105, user: \"A 是一個通用方案 要留給T porting 的地方 介面要乾淨\"): agent-control is a generic tool. Nothing project-specific (account names, paths under a home, model names, thresholds) is hard-coded in A: such values come from the project config (board/config.json devloop.*) with documented defaults. Each feature documents its config shape in devloop/README.md, and a section \"Porting from project wrappers\" says how a project that does this today in its own scripts (e.g. tabby_pool board/agents/rotate.sh, agy.sh, claude-api/claude) switches to the A feature. Interfaces are small and stable: one config key per concept, CLI commands with --reason/--by like the existing ones.\n\nCheap models for bulk reading. A devloop-level setting per role (e.g. `devloop.delegate_reading`: a list of roles)\nadds one guidance line to that role's prompt: hand broad reading, searching and file sweeps to a cheaper model (a\nsubagent) and keep only its conclusion; do the judging and the edits yourself. For the claude CLI devloop also makes\nthe Agent tool available to that run (where devloop builds claude's flags); for other CLIs only the prompt line is\nadded. The subagent model is configurable (documented default), not hard-coded. Token rows show the subagent share\nwhen the CLI's usage output reports it (claude transcript); when a CLI does not report it, the row says unknown, not 0.\n\nvision: agents spend expensive tokens on judging and edits, not on bulk reading.\nremoves: nothing.\n",
+  "feedback": [],
+  "cases": null,
+  "history": [
+    {
+      "at": "2026-11-28T18:31:36Z",
+      "event": "opened"
+    }
+  ],
+  "cost": [
+    {
+      "role": "creator",
+      "model": "opus",
+      "effort": "xhigh",
+      "command": "claude",
+      "round": null,
+      "seconds": 388.06666666666666,
+      "at": "2026-11-28T18:31:34Z",
+      "outcome": "tickets",
+      "run_dir": "/home/user/agent-control-devloop/runs/creator/2026-11-28T181210Z-a1",
+      "input_tokens": 48,
+      "output_tokens": 37242,
+      "cache_read_tokens": 3834539,
+      "cache_write_tokens": 81605,
+      "usd": 2.1647986000000006,
+      "session_id": "de50c673-662b-4a8f-8ab1-502870f00d77",
+      "split_over": [
+        "181",
+        "182",
+        "183"
+      ]
+    }
+  ],
+  "group": "g27"
+}
