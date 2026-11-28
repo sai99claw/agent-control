@@ -198,7 +198,7 @@ def start(cfg, role, prompt, cwd, run_dir, timeout, extra_env=None, effort=None,
     extra = extra_env or {}
     p = Pending(role, chain, prompt, cwd, env, run_dir, result_path, timeout, round_no, cfg,
                 on_quota=on_quota, chain_role=chain_role, ticket=extra.get("DEVLOOP_TICKET"),
-                group=extra.get("DEVLOOP_GROUP"), first=first, before_spawn=before_spawn)
+                group=extra.get("DEVLOOP_GROUP"), first=first, before_spawn=before_spawn, effort=effort)
     p.launch()
     return p
 
@@ -215,13 +215,15 @@ class Interrupted(Exception):
 
 class Pending:
     def __init__(self, role, chain, prompt, cwd, env, run_dir, result_path, timeout, round_no, cfg=None,
-                 on_quota=None, chain_role=None, ticket=None, group=None, first=0, before_spawn=None):
+                 on_quota=None, chain_role=None, ticket=None, group=None, first=0, before_spawn=None,
+                 effort=None):
         self.role, self.chain, self.prompt, self.cwd, self.env = role, chain, prompt, cwd, env
         self.run_dir, self.result_path, self.timeout, self.round_no = run_dir, result_path, timeout, round_no
         self.cfg = cfg
         self.on_quota = on_quota
         self.before_spawn = before_spawn
         self.full_chain = list(chain)
+        self.effort = effort     # applied to the chain read again after a wait (_current_chain)
         # index, in the role's whole chain, of the command running now (its hand-in is the one
         # finish() collects); the chain given here starts at index `first`
         self.first = first
@@ -468,7 +470,8 @@ class Pending:
     def _wait_parked(self, row, argvs):
         """Every command of `argvs` is parked: hand `row` (or None) to the caller and wait with no
         slot held, re-reading the file every devloop.poll_seconds, until one of them is no longer
-        parked or the horizon passes; then start the whole chain again."""
+        parked, the horizon passes or board/config.json gives the role another chain; then start the
+        whole chain again."""
         self._release()
         self.proc = None
         now = time.time()
@@ -492,6 +495,8 @@ class Pending:
         while True:
             now = time.time()
             if now >= until or self._all_parked(argvs, now) is None:
+                break
+            if self._current_chain(say=False) != self.full_chain:   # board/config.json changed the chain
                 break
             time.sleep(min(poll, until - now))
         self.waited += time.time() - began
@@ -574,8 +579,10 @@ class Pending:
         self._restart()
 
     def _restart(self):
-        """After a wait: hook "over", then the whole chain again with a fresh clock."""
+        """After a wait: hook "over", then the whole chain (as board/config.json gives it now)
+        again with a fresh clock."""
         self.on_quota("over")
+        self.full_chain = self._current_chain()
         self.chain = list(self.full_chain)
         self.popped = 0
         self.tried = []
@@ -583,6 +590,24 @@ class Pending:
         self.waited_before = self.waited
         self.launch()
         self.sleeping = False
+
+    def _current_chain(self, say=True):
+        """The role's chain as board/config.json gives it now, with this run's effort, from index
+        self.first (the last command when the chain is now shorter); self.full_chain when there is
+        no cfg or the config cannot be read (then one line on stderr when `say`)."""
+        root = getattr(self.cfg, "root", None)
+        if root is None:
+            return list(self.full_chain)
+        from .config import Config
+        role = self.chain_role or self.role
+        try:
+            chain = [with_effort(argv, self.effort) for argv in Config(root).agent_chain(role)]
+        except osx.OSFailure as exc:
+            if say:
+                print("agents: cannot re-read the %s chain, keeping the one this run has (%s)" % (role, exc),
+                      file=sys.stderr)
+            return list(self.full_chain)
+        return chain[min(self.first, len(chain) - 1):]
 
     def _seconds(self):
         """Wall time since start; a run stopped within a tenth of a second keeps more digits

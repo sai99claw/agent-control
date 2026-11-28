@@ -472,7 +472,9 @@ Defaults come from `DEFAULT_AGENTS` in `devloop/core/config.py` (override per pr
   codex's "try again at Nov 11th, 2026 2:23 AM" (year optional), "try again at 2:23 AM" and
   "try again in 2 days 3 hours 5 minutes"; "... limit reached|<epoch>"; the last one in the message wins; a minute is added) or, when none
   is readable, `devloop.quota_retry_seconds` (default 1800), then runs the chain again from its
-  first command. The wait costs no round, no feedback entry and no issuer time
+  first command. The chain started again after a wait is the chain as board/config.json gives it
+  at that moment (read again, with the run's effort, from the run's first index), and a parked wait
+  ends as soon as that chain changes. The wait costs no round, no feedback entry and no issuer time
   (`issuer_timeout_seconds` moves by it) and holds no machine slot; the ticket stays running with
   a `waiting` mark and the board shows 額度用完. auto_fixer and memory_keeper wait the same way:
   auto_fixer's fixer keeps the group `fixing` in the same fix round (cost row `quota` and a
@@ -594,6 +596,9 @@ change in the wrapper.
   configured, so two wrappers with one basename are parked apart (quota cooldowns stay keyed by
   basename and `--model`). In the wrapper, let the CLI's credit error ("Credit balance is too
   low") through and exit non-zero; once the account is fixed, run `actl tickets login-ok <command>`.
+- Changing a chain: edit board/config.json devloop.agents; every waiting run (issuer, fixer,
+  memory keeper) picks the new chain up at its next restart or poll, with no controller restart
+  and no stopping issuers by hand.
 
 ## Memory
 

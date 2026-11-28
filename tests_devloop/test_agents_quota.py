@@ -3500,6 +3500,103 @@ class LoginUnits(LoopCase):
         self.assertEqual(proc.wait(timeout=10), 3)
 
 
+class ChainRereadUnits(LoopCase):
+    """Pending._current_chain: the chain read again after a wait (implementer's tests of #176)."""
+
+    def setUp(self):
+        super().setUp()
+        patch = mock.patch.dict(os.environ)
+        patch.start()
+        self.addCleanup(patch.stop)
+        os.environ.pop("DEVLOOP_SLOT", None)
+        os.environ["AC_ROOT"] = self.proj
+        self.env.pop("DEVLOOP_TICKET", None)
+        self.env.pop("DEVLOOP_GROUP", None)
+
+    cfg = QuotaWaitUnits.cfg
+    counted = QuotaWaitUnits.counted
+
+    def args_to(self, name):
+        """A command that writes its arguments to tmp/<name> and hands in."""
+        return ["sh", "-c", 'cat >/dev/null; echo "$@" > %s; echo \'{"kind": "done"}\' > "$DEVLOOP_RESULT"'
+                % os.path.join(self.tmp, name), name, "--effort", "low"]
+
+    def set_worker(self, worker):
+        with open(os.path.join(self.proj, "board", "config.json")) as fh:
+            agents_cfg = json.load(fh)["devloop"]["agents"]
+        self.config(agents=dict(agents_cfg, worker=worker), quota_retry_seconds=1)
+
+    def read(self, name):
+        with open(os.path.join(self.tmp, name)) as fh:
+            return fh.read().split()
+
+    def test_the_restart_reads_the_chain_with_effort_from_first_clipped(self):
+        from core import agents
+        b = self.args_to("b")
+
+        def hook(phase, **kw):
+            if phase == "wait":
+                self.set_worker([b])
+        p = agents.start(self.cfg([self.args_to("c0"), self.counted(1)], quota_retry_seconds=1), "worker",
+                         "go", self.proj, os.path.join(self.tmp, "run"), 30, effort="high", first=1,
+                         on_quota=hook)
+        hand = p.finish()
+        self.assertEqual(hand.cost["outcome"], "done")
+        self.assertEqual(p.full_chain, [agents.with_effort(b, "high")])
+        self.assertEqual(self.read("b"), ["--effort", "high"])
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "c0")))
+
+    def test_a_longer_new_chain_starts_at_the_first_index(self):
+        from core import agents
+        c0, c1 = self.args_to("c0"), self.args_to("c1")
+
+        def hook(phase, **kw):
+            if phase == "wait":
+                self.set_worker([c0, c1])
+        p = agents.start(self.cfg([self.args_to("x"), self.counted(1)], quota_retry_seconds=1), "worker",
+                         "go", self.proj, os.path.join(self.tmp, "run"), 30, first=1, on_quota=hook)
+        p.finish()
+        self.assertEqual(p.full_chain, [c1])
+        self.assertTrue(os.path.exists(os.path.join(self.tmp, "c1")))
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "c0")))
+
+    def keeps_the_chain(self, breaks):
+        """`breaks()` makes the config unreadable inside the wait: the run keeps its chain and
+        prints one line."""
+        from core import agents
+        a = self.counted(1)
+        cfg = self.cfg(a, quota_retry_seconds=1)
+
+        def hook(phase, **kw):
+            if phase == "wait":
+                breaks()
+        err = io.StringIO()
+        with mock.patch.object(sys, "stderr", err):
+            p = agents.start(cfg, "worker", "go", self.proj, os.path.join(self.tmp, "run"), 30, on_quota=hook)
+            hand = p.finish()
+        self.assertEqual(hand.cost["outcome"], "done")
+        self.assertEqual(p.full_chain, [a])
+        lines = [ln for ln in err.getvalue().splitlines() if ln.startswith("agents: cannot re-read the ")]
+        self.assertEqual(len(lines), 1, err.getvalue())
+
+    def test_invalid_json_keeps_the_chain_with_one_line(self):
+        def breaks():
+            with open(os.path.join(self.proj, "board", "config.json"), "w") as fh:
+                fh.write("{")
+        self.keeps_the_chain(breaks)
+
+    def test_a_chain_that_is_not_a_command_keeps_the_chain_with_one_line(self):
+        self.keeps_the_chain(lambda: self.set_worker("not a command"))
+
+    def test_without_a_cfg_the_chain_is_kept(self):
+        from core import agents
+        p = agents.Pending("worker", [["sh", "-c", "true"]], "go", self.proj, dict(os.environ),
+                           os.path.join(self.tmp, "run"), os.path.join(self.tmp, "run", "result.json"), 30, None)
+        self.set_worker([["other"]])
+        self.assertEqual(p._current_chain(), [["sh", "-c", "true"]])
+        self.assertIsNone(p.effort)
+
+
 class ChainStartUnits(LoopCase):
     """agents.start(first=N) and Pending.index (implementer's tests of #115)."""
 
