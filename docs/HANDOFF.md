@@ -674,3 +674,12 @@ Source: `sai99claw/tabby_pool` default branch, commit 7a5c0cfb (read 2026-10-21 
   stuck 頁只有 revise/cancel/retry,沒有「核准」的路。已向使用者說明三個選項(先開票加「綁 sha 的核准」再核准 #147 /
   主線這次手動合 / 取消),**等使用者決定**。頁 20261128T005836Z-decision-147 未 ack。
 - 第 4 組(誠實驗收、flock、start_fixer 寫一次)與第 6 組(快照成本、status.py 死碼)還沒開票。
+
+## 2026-11-28 第一階段六組全部落地(main 8f2cd2c)
+- 落地:g12、g14–g17(第 1、2、3、5 組)、g18(#162,issue #17:dispatch 照群組鏈順序給名額)、g19(#163–#165,hard_block 核准)、
+  g20(#166–#168,第 4 組)、g21(#169、#170,第 6 組)、g22(#171,regression 自動開的修正票)、g24(#147)。
+- #147 依 D-103 走新的核准:使用者原話「Ok 允許停自己相關的」,`actl tickets approve 147` 綁指紋 1a4db375…;舊頁(核准功能之前)沒有命中清單,
+  照 README 先 `ready` 一次讓它重停出新頁再核准。核准後沒有群組要 `actl dag move 147 --to new`。
+- 發版:上面 11 組在雲端都是 tag push 403(rc 86),頁已 ack。依 D-103 第 2 點,由使用者在本機補發:
+  `actl tickets release gN`,N = 12 14 15 16 17 18 19 20 21 22 24(本機 A 要先更新到 main 8f2cd2c)。
+- issue #17 可以關(修在 g18)。第二階段(7.1–7.7)還沒開票，等使用者說開始。
