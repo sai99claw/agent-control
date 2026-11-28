@@ -19,7 +19,7 @@
   "vision": "目的與成功指標: metric 每張票需要我介入幾次 ↓ - a chain change reaches every waiting run without the main session hunting issuers by log mtimes and asking the owner to stop them (#19: three tickets, one intervention each).",
   "removes": "the manual step of finding and stopping waiting issuers after a chain change so the controller re-dispatches them (issue #19)",
   "id": "176",
-  "state": "running",
+  "state": "merged",
   "round": 1,
   "created": "2026-11-28T17:59:54Z",
   "request": "Source: GitHub issues sai99claw/agent-control#19 and the quota/login part of #21 (from tabby_pool).\n\nGeneral rule for these tickets (decision D-105, user: \"A 是一個通用方案 要留給T porting 的地方 介面要乾淨\"): agent-control is a generic tool. Nothing project-specific (account names, paths under a home, model names, thresholds) is hard-coded in A: such values come from the project config (board/config.json devloop.*) with documented defaults. Each feature documents its config shape in devloop/README.md, and a section \"Porting from project wrappers\" says how a project that does this today in its own scripts (e.g. tabby_pool board/agents/rotate.sh, agy.sh, claude-api/claude) switches to the A feature. Interfaces are small and stable: one config key per concept, CLI commands with --reason/--by like the existing ones.\n\n1. Signs that never reset need a human (confirmed in code: devloop/core/agents.py QUOTA_SIGNS has \"credit balance\",\n   so \"Credit balance is too low\" waits as a quota that never resets; agy's \"RESOURCE_EXHAUSTED ... Resets in 2h14m\" is\n   not recognized and its reset time is not parsed). Classify: a resettable quota (with a parsed reset time when the\n   text has one, including the agy \"Resets in XhYm\" form) vs a needs-human state (credit balance too low; login expired\n   already has needs_login). Credit-type states park the command machine-wide like needs_login, with one env page,\n   cleared by the existing `actl tickets login-ok <command>` (or one clearly named sibling if login-ok is the wrong\n   word; keep it to one command).\n2. Handoff command: `actl tickets handoff N [--reason R] [--by NAME]`: stop ticket N's issuer and agent cleanly (only\n   processes devloop started for N), keep the work: commit what is uncommitted in its worktree onto the ticket branch as\n   a WIP commit, write a handoff note into the round (which command ran, how far it got, last log lines), put N back to\n   ready without counting a round, and the next dispatch starts it on the current config's chain. The next agent's\n   prompt includes the handoff note. Main session CLI; the board may show it only under its existing trusted-user rules.\n3. Automatic handoff instead of long waits: when every command of the role's chain is parked (quota or needs-human) and\n   the earliest reset is more than `devloop.handoff_wait_minutes` away (default 30) or never resets, the issuer does the\n   handoff above itself instead of waiting, and pages the main session for the needs-human cases.\n4. Adopted issuers use the current config: after a controller restart, an issuer that is only waiting (no agent\n   running) re-reads the role chain from the current config before its next start.\n\nvision: a ticket never sits for hours on a dead account: it is handed to the next usable agent with its work kept.\nremoves: \"credit balance\" from the resettable quota signs.\n",
@@ -53,6 +53,11 @@
     {
       "at": "2026-11-28T20:29:51Z",
       "event": "cases ready"
+    },
+    {
+      "at": "2026-11-28T20:30:52Z",
+      "event": "merged",
+      "target": "int/g26"
     }
   ],
   "cost": [
@@ -80,16 +85,62 @@
         "178",
         "179"
       ]
+    },
+    {
+      "role": "worker",
+      "model": "opus",
+      "effort": "medium",
+      "command": "claude",
+      "round": 1,
+      "seconds": 2698.3,
+      "at": "2026-11-28T20:28:39Z",
+      "outcome": "done",
+      "run_dir": "/home/user/agent-control-devloop/runs/176/r1-worker",
+      "input_tokens": 20,
+      "output_tokens": 3999,
+      "cache_read_tokens": 786983,
+      "cache_write_tokens": 5268,
+      "usd": 1.2050420000000004,
+      "session_id": "2f37a9ba-ffe6-4923-8c6b-48c2a5c6f74a"
+    },
+    {
+      "role": "verifier",
+      "model": "opus",
+      "effort": "medium",
+      "command": "claude",
+      "round": 1,
+      "seconds": 2700.1,
+      "at": "2026-11-28T20:28:41Z",
+      "outcome": "cases",
+      "run_dir": "/home/user/agent-control-devloop/runs/176/r1-verifier",
+      "input_tokens": 30,
+      "output_tokens": 13064,
+      "cache_read_tokens": 1086129,
+      "cache_write_tokens": 63407,
+      "usd": 0.9858818,
+      "session_id": "fe7f5044-d3af-4c04-9feb-ca81df0ecd5b"
+    },
+    {
+      "role": "reviewer",
+      "model": "opus",
+      "effort": "medium",
+      "command": "claude",
+      "round": 1,
+      "seconds": 52.0,
+      "at": "2026-11-28T20:30:46Z",
+      "outcome": "review",
+      "run_dir": "/home/user/agent-control-devloop/runs/176/r1-reviewer",
+      "input_tokens": 20,
+      "output_tokens": 3768,
+      "cache_read_tokens": 558203,
+      "cache_write_tokens": 36950,
+      "usd": 0.48268060000000007,
+      "session_id": "679bb703-4f45-439e-9491-e68e053b9604"
     }
   ],
   "group": "g26",
   "target": "int/g26",
-  "run": {
-    "pid": 2648,
-    "host": "vm",
-    "boot": "882b9794-1dbe-403f-9e22-1d536cd85665",
-    "started": "2026-11-28T19:43:34Z"
-  },
+  "run": null,
   "claimed_at": "2026-11-28T19:43:32Z",
   "branch_base": {
     "t/176-cases": "ab0bcacd7791a4846e59704978b08482bb139155",
