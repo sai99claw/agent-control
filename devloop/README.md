@@ -676,6 +676,7 @@ devloop.min_free_memory_gib <setting>: no new agent or regression is started unt
 first-pass share, user interventions per ticket, what waits for the user: the unread pages other than
 `created` ones, plus stuck tickets), every ticket, every
 integration branch, unread pages, memory files. Unknown numbers show as 「未知」, never 0.
+The cost table of a ticket's or group's detail and the Token tab's 近 30 天, 每天, 依角色 and 依模型 tables have a 子代理 column: input + output + cache read its subagents spent, from the row's `subagent_*` fields, 未知 when the CLI did not report them, never 0.
 The page has six tabs, chosen by `?tab=`: 要你判 (`?tab=decide`), 進行中 (`?tab=live`), 票
 (`?tab=tickets`; everything above but the four numbers, which every tab shows), DAG (`?tab=dag`),
 Token (`?tab=tokens`) and 主機 (`?tab=host`); `board.py html --query tab=dag` writes one tab. A page

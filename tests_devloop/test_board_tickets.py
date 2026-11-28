@@ -980,7 +980,7 @@ class T41Acceptance(LoopCase):
     """#41: ?ticket=N and ?group=gN open a detail view (timeline + cost table) inside the 票 tab.
     Expected values come from the ticket and this fixture, never from board.py."""
 
-    COLUMNS = ["角色", "模型", "強度", "輪", "秒", "結果", "input", "output", "快取讀", "快取寫", "美元", "時間"]
+    COLUMNS = ["角色", "模型", "強度", "輪", "秒", "結果", "input", "output", "快取讀", "快取寫", "子代理", "美元", "時間"]
 
     def setUp(self):
         super().setUp()

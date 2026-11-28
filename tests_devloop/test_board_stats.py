@@ -243,9 +243,9 @@ class T43Acceptance(LoopCase):
 
         def measures(day):
             return [c for i, c in enumerate(by_day[day]) if i not in (date, count)]
-        self.assertEqual(measures("2026-11-03"), ["未知"] * 5)
+        self.assertEqual(measures("2026-11-03"), ["未知"] * 6)
         self.assertEqual(by_day["2026-11-03"][count], "1")
-        self.assertEqual(measures("2026-11-02"), ["—"] * 5)
+        self.assertEqual(measures("2026-11-02"), ["—"] * 6)
         self.assertEqual(by_day["2026-11-06"][count], "2")
         for want in ("11", "1,100", "51,000", "2,010", "$0.60"):
             self.assertIn(want, measures("2026-11-06"))
@@ -333,6 +333,18 @@ class T43Acceptance(LoopCase):
         lines = [item for k, item in stream if k == "text"]
         self.assertTrue(any("開題者" in t and ("修" in t or "改" in t or "revis" in t) for t in lines),
                         "no line about the opener's and reviser's runs: %r" % lines)
+
+
+class SubagentTokensUnit(LoopCase):
+    def test_helper(self):
+        import board
+        k = ("subagent_input_tokens", "subagent_output_tokens", "subagent_cache_read_tokens")
+        self.assertEqual(board.subagent_tokens(dict(zip(k, (1, 2, 3)))), 6)
+        self.assertEqual(board.subagent_tokens(dict(zip(k, (0, 0, 0)))), 0)
+        self.assertIsNone(board.subagent_tokens({}))
+        self.assertIsNone(board.subagent_tokens(dict(zip(k, (1, None, 3)))))
+        self.assertIsNone(board.subagent_tokens(dict(zip(k, (1, True, 3)))))
+        self.assertIsNone(board.subagent_tokens(dict(zip(k, (1, 2)))))
 
 
 class TokenTabUnit(LoopCase):

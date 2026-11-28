@@ -1051,7 +1051,7 @@ DETAIL_STYLE = ("<style>section.detail dl{display:grid;grid-template-columns:max
 EVENT_FIELDS = ("round", "reason", "target", "group", "note", "source")
 COST_COLUMNS = (("role", "角色"), ("model", "模型"), ("effort", "強度"), ("round", "輪"), ("seconds", "秒"),
                 ("outcome", "結果"), ("input_tokens", "input"), ("output_tokens", "output"),
-                ("cache_read_tokens", "快取讀"), ("cache_write_tokens", "快取寫"), ("usd", "美元"), ("at", "時間"))
+                ("cache_read_tokens", "快取讀"), ("cache_write_tokens", "快取寫"), ("subagent", "子代理"), ("usd", "美元"), ("at", "時間"))
 TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 
 
@@ -1124,8 +1124,19 @@ def render_timeline(history, rows, t=None):
     return "".join(out)
 
 
+def subagent_tokens(row):
+    """A cost row's subagent input + output + cache read, or None unless all three are integers."""
+    vals = [row.get(k) for k in ("subagent_input_tokens", "subagent_output_tokens", "subagent_cache_read_tokens")]
+    if all(isinstance(v, int) and not isinstance(v, bool) for v in vals):
+        return sum(vals)
+    return None
+
+
 def cost_value(row, key):
     """One cell of the cost table; 未知 for a value nobody recorded, never 0."""
+    if key == "subagent":
+        v = subagent_tokens(row)
+        return UNKNOWN if v is None else format(v, ",")
     v = row.get(key)
     if v is None or v == "":
         return UNKNOWN
@@ -1146,10 +1157,15 @@ def render_cost_table(rows):
     for row in rows:
         out.append("<tr>%s</tr>" % "".join('<td class="n">%s</td>' % e(cost_value(row, k)) for k, _ in COST_COLUMNS))
     sums = agents.total(rows)
+    known = [v for v in (subagent_tokens(r) for r in rows) if v is not None]
+    if known:
+        sums["subagent"] = sum(known)
     cells = []
     for k, _ in COST_COLUMNS:
         if k == "role":
             cells.append("<td>合計</td>")
+        elif k == "subagent":
+            cells.append('<td class="n">%s</td>' % e(format(sums[k], ",") if k in sums else UNKNOWN))
         elif k in sums:
             cells.append('<td class="n">%s</td>' % e(cost_value(sums, k)))
         elif k == "outcome":
@@ -1836,7 +1852,7 @@ def measure_sum(rows, measure):
     """(sum, rows without a number); the sum is None when no row has one."""
     total, missing = None, 0
     for row in rows:
-        v = _number(row.get(measure), measure)
+        v = subagent_tokens(row) if measure == "subagent" else _number(row.get(measure), measure)
         if v is None:
             missing += 1
         else:
@@ -1884,12 +1900,15 @@ def median_text(values, fmt):
     return "%s(%d 張)" % (fmt(statistics.median(values)), len(values))
 
 
+TABLE_MEASURES = TOKEN_MEASURES[:-1] + (("subagent", "子代理"),) + TOKEN_MEASURES[-1:]
+
+
 def _measure_cells(rows):
-    return "".join('<td class="n">%s</td>' % e(cell(rows, m)) for m, _ in TOKEN_MEASURES)
+    return "".join('<td class="n">%s</td>' % e(cell(rows, m)) for m, _ in TABLE_MEASURES)
 
 
 def _measure_heads():
-    return "".join("<th>%s</th>" % e(label) for _, label in TOKEN_MEASURES)
+    return "".join("<th>%s</th>" % e(label) for _, label in TABLE_MEASURES)
 
 
 def token_chart(measure, label, days, by_day):
