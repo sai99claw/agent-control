@@ -3412,6 +3412,7 @@ class BlockedCheckUnits(unittest.TestCase):
         iss.next_worker, iss.pending = 1, []
         iss.cfg.max_rounds, iss.cfg.agent_timeout_seconds = 1, 60
         iss.cfg.base_test_ids, iss.cfg.index_path = [], None
+        iss.cfg.handoff_wait_minutes = None
         iss.cfg.agent.return_value = ["a"]
         iss.check_time = lambda: None
         firsts = []

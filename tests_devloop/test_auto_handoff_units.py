@@ -68,10 +68,12 @@ class LongWaitUnits(LoopCase):
     def write(self, commands):
         osx.write_json(self.cool, {"version": 1, "commands": commands})
 
-    def start(self, handoff_after, calls):
+    def start(self, handoff_after, calls, commands=None):
         with open(os.path.join(self.proj, "board", "config.json")) as fh:
             ag = json.load(fh)["devloop"]["agents"]
         self.config(agents=dict(ag, worker=[[self.agy]]), poll_seconds=1)
+        if commands is not None:
+            self.write(commands)
         return agents.start(Config(self.proj), "worker", "p", self.proj, os.path.join(self.tmp, "run"), 60,
                             on_quota=lambda phase, **kw: calls.append(phase), handoff_after=handoff_after)
 
@@ -97,11 +99,10 @@ class LongWaitUnits(LoopCase):
         self.assertEqual(ctx.exception.parked[0]["until"], until)
 
     def test_near_quota_and_no_threshold_wait(self):
-        for after, until in ((60, time.time() + 3), (None, time.time() + 3)):
-            self.write({"agy.sh": {"state": "quota", "until": stamp(until), "since": stamp(time.time()),
-                                   "text": "q"}})
+        for after in (60, None):
             calls = []
-            p = self.start(after, calls)
+            p = self.start(after, calls, {"agy.sh": {"state": "quota", "until": stamp(time.time() + 8),
+                                                     "since": stamp(time.time()), "text": "q"}})
             hand = p.finish()
             self.assertEqual(calls[:1], ["wait"])
             self.assertEqual(hand.kind, "done")
