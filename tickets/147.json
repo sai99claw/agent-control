@@ -112,6 +112,12 @@
       "reason": "使用者原話:「Ok 允許停自己相關的」— killpg only targets the process group testiface.py started itself",
       "page": "20261128T115323Z-decision-147",
       "fingerprint": "1a4db375a8bf80669be5ba9aa6f9cf7550d6fdaa70c90a5a4e4cd1e03d4bb951"
+    },
+    {
+      "at": "2026-11-28T12:11:21Z",
+      "event": "dag: moved from no group to g24",
+      "by": "main-session",
+      "why": "approved by user (D-103); place for merge"
     }
   ],
   "cost": [
@@ -141,7 +147,7 @@
       ]
     }
   ],
-  "group": null,
+  "group": "g24",
   "target": null,
   "run": null,
   "claimed_at": "2026-11-28T11:52:08Z",
