@@ -1,0 +1,7 @@
+{
+  "layer": "role",
+  "name": "creator",
+  "text": "When a test fixture parks or breaks a command chain, check the role of every ticket the case expects to make progress against that chain. A ticket that must land needs a role whose chain avoids the parked command.",
+  "source": "#178 revise (opener)",
+  "at": "2026-11-28T19:33:39Z"
+}
