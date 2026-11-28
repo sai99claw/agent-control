@@ -512,6 +512,20 @@ Defaults come from `DEFAULT_AGENTS` in `devloop/core/config.py` (override per pr
   `worker_simple` (tickets with `complexity: simple`) sonnet medium, creator opus xhigh,
   consolidator fable then opus. To try `agy` for workers, put it first in the worker chain, e.g.
   `"worker": [["agy", "...", "high"], ["claude", "-p", "--model", "opus", "--effort", "medium", ...]]`.
+  A chain entry may also be a tier `{"rotate": [command, ...]}` (#180), e.g. `"worker": [{"rotate":
+  [["acct1.sh"], ["acct2.sh"]]}, ["claude", ...]]`: its members take turns per chain start. A counter
+  per chain role and entry (`<chain role>/<entry index>`, worker_simple counting apart from worker)
+  in `<worktrees>/rotation.json` (under a flock on `rotation.json.lock`, shared by every devloop
+  process of the project) makes each chain start (and each start of the chain again after a wait)
+  begin the tier at the member after the one the previous start began it with, then try the rest
+  of the tier in configured order, wrapping around. A member out of quota or parked (needing a
+  login or a human, or cooling in the cooldown file, where it is skipped without being started), or
+  not installed, passes the same prompt to the next member; a tier that is fully out moves to the next entry, and the entries keep the
+  chain's order (only members of one tier take turns). The cost row and live record name the
+  member that ran. Members must differ in program name or `--model`: two members with one cooldown
+  key (program basename plus `--model`) are refused, since one quota record would skip both. A
+  restart from a later index (`first` > 0, e.g. the issuer's next command after a block) tries the
+  configured order and does not turn the counter.
 - Quota cooldown (machine-wide): a run out of quota whose CLI message has a readable reset writes
   its command into `~/.agent-control/cooldown.json` (or `$AC_COOLDOWN_FILE`; devloop passes the
   resolved path to every agent and test run; a flock on the `.lock` file beside it guards each
@@ -640,6 +654,12 @@ change in the wrapper.
   reset is far" logic: drop it from the wrapper and put the project's threshold (in minutes) in that
   key; an issuer whose chain is parked longer than that hands its ticket off and the controller
   starts it again once a command is free.
+- Rotating accounts: a wrapper that picks the account itself (e.g. board/agents/rotate.sh) is
+  replaced by one command per account, each with its own program name (e.g. acct1.sh and acct2.sh
+  that exec the CLI with that account's login or key, carrying the CLI's own --model and --effort
+  flags), listed as one tier `{"rotate": [["acct1.sh"], ["acct2.sh"]]}` in devloop.agents.<role>.
+  Accounts of one priority form a tier, and tiers and plain commands in priority order form the
+  chain; cost rows then name each account's command.
 
 ## Memory
 

@@ -5,6 +5,7 @@ default except `release` (D-080: a project must ship a release script; the contr
 it). `hard_block` is the project's existing top-level list.
 """
 
+import json
 import os
 
 from . import cooldown, osx
@@ -22,7 +23,8 @@ def claude(model, effort, edit=True):
             "--allowedTools"] + tools + ["--output-format", "json"]
 
 
-# Each role: a chain of commands, tried in order (D-049 ②; the user's defaults in D-084:
+# Each role: a chain of commands, tried in order (D-049 ②; a chain entry may also be a tier
+# {"rotate": [command, ...]} whose members take turns per chain start, #180; the user's defaults in D-084:
 # worker opus medium, simple tickets sonnet medium, opener opus extra-high). The consolidator
 # is the higher model (D-013) with opus as its fallback.
 DEFAULT_AGENTS = {
@@ -198,19 +200,52 @@ class Config:
     def runs_dir(self, *parts):
         return osx.makedirs(os.path.join(self.worktree_root, "runs", *parts))
 
-    def agent_chain(self, role):
-        """The commands for a role, in the order to try them. A role may be configured as one
-        command (a list of strings) or a chain (a list of such lists)."""
+    def agent_entries(self, role):
+        """A role's chain as a list of entries, each a list of commands: a command entry is a
+        one-command list, a tier {"rotate": [command, ...]} is its members in configured order."""
+        name = role
         value = self.values["agents"].get(role)
         if role == "worker_simple" and not value:
-            value = self.values["agents"].get("worker")
-        if isinstance(value, list) and value and all(isinstance(x, str) for x in value):
-            value = [value]
-        if not (isinstance(value, list) and value and
-                all(isinstance(c, list) and c and all(isinstance(x, str) for x in c) for c in value)):
-            raise osx.OSFailure("board/config.json devloop.agents.%s must be a command (a list of "
-                                "strings) or a chain of commands" % role)
-        return [list(c) for c in value]
+            name, value = "worker", self.values["agents"].get("worker")
+        where = "board/config.json devloop.agents.%s" % name
+
+        def command(c):
+            return isinstance(c, list) and bool(c) and all(isinstance(x, str) for x in c)
+
+        if not (isinstance(value, list) and value):
+            raise osx.OSFailure("%s must be a command (a list of strings) or a chain (a list of commands "
+                                "and {\"rotate\": [command, ...]} tiers), not %s" % (where, json.dumps(value)))
+        if command(value):
+            return [[list(value)]]
+        for i, entry in enumerate(value):
+            if not (command(entry) or (isinstance(entry, dict) and list(entry) == ["rotate"])):
+                raise osx.OSFailure("%s[%d] must be a command (a list of strings) or a tier {\"rotate\": "
+                                    "[command, ...]}, not %s" % (where, i, json.dumps(entry)))
+        tiers = [(i, e["rotate"]) for i, e in enumerate(value) if isinstance(e, dict)]
+        for i, members in tiers:
+            if not (isinstance(members, list) and members):
+                raise osx.OSFailure("%s[%d].rotate must be a non-empty list of commands, not %s"
+                                    % (where, i, json.dumps(members)))
+        for i, members in tiers:
+            for j, m in enumerate(members):
+                if not command(m):
+                    raise osx.OSFailure("%s[%d].rotate[%d] must be a command (a list of strings), not %s"
+                                        % (where, i, j, json.dumps(m)))
+        for i, members in tiers:
+            keys = [cooldown.key(m) for m in members]
+            for k in range(len(keys)):
+                for j in range(k):
+                    if keys[j] == keys[k]:
+                        raise osx.OSFailure("%s[%d].rotate[%d] and rotate[%d] share the cooldown key %s "
+                                            "(one quota record skips both); give each member its own "
+                                            "program name or --model" % (where, i, j, k, json.dumps(keys[k])))
+        return [[list(m) for m in e["rotate"]] if isinstance(e, dict) else [list(e)] for e in value]
+
+    def agent_chain(self, role):
+        """Every command of a role's chain (agent_entries flattened), in configured order. A role
+        may be configured as one command (a list of strings) or a chain of commands and
+        {"rotate": [command, ...]} tiers."""
+        return [c for entry in self.agent_entries(role) for c in entry]
 
     def agent(self, role):
         """The first command of a role (its model names the role's model memory)."""

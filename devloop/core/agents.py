@@ -11,6 +11,13 @@ names (quota_reset) or devloop.quota_retry_seconds, then starts the chain again 
 command (D-091). A ticket may ask for a reasoning effort (D-047); it replaces the
 command's own `--effort`.
 
+A chain entry may be a tier {"rotate": [command, ...]} (#180): each chain start (agents.start with
+first 0, and every start of the chain again after a wait) takes one step on every tier of two or
+more members (core/rotation.py) and tries that tier's members from the stepped one on, wrapping
+around; the fall-through rules above apply to that order. Pending.index stays the position in the
+configured chain (Config.agent_chain); a start with first > 0 tries the configured order and takes
+no step.
+
 A quota message with a readable reset cools the command machine-wide (core/cooldown.py): every
 chain start skips a cooling command (fell_back_from outcome "cooling"). When every command left
 is cooling, a caller with `on_quota` waits for the earliest reset (hook "wait" with row None when
@@ -55,7 +62,7 @@ import subprocess
 import sys
 import time
 
-from . import cooldown, inflight, osx, slots
+from . import cooldown, inflight, osx, rotation, slots
 
 PROMPTS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "prompts")
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
@@ -178,6 +185,20 @@ _model = model_of   # older name, still imported in places
 
 # ---------------------------------------------------------------- running
 
+def chain_order(cfg, role, effort, first=0):
+    """One chain start's commands: [(index in cfg.agent_chain(role), argv with `effort`)] in the order
+    to try them. With first 0 every tier of two or more members takes one step (core/rotation.py) and
+    its members come from the stepped one on, wrapping around; with first > 0 the configured
+    commands from that index, no step."""
+    out, base = [], 0
+    for e, members in enumerate(cfg.agent_entries(role)):
+        n = len(members)
+        s = rotation.step(cfg, "%s/%d" % (role, e), n) if first == 0 and n >= 2 else 0
+        out.extend((base + j, with_effort(members[j], effort)) for j in list(range(s, n)) + list(range(s)))
+        base += n
+    return out[first:]
+
+
 def start(cfg, role, prompt, cwd, run_dir, timeout, extra_env=None, effort=None, round_no=None,
           chain_role=None, on_quota=None, first=0, before_spawn=None, wait_check=None, handoff_after=None):
     """Start an agent without waiting. Returns a Pending. `chain_role` picks the commands when
@@ -207,12 +228,12 @@ def start(cfg, role, prompt, cwd, run_dir, timeout, extra_env=None, effort=None,
     osx.atomic_write(os.path.join(run_dir, "prompt.md"), prompt)
     env = cfg.env(DEVLOOP_ROLE=role, DEVLOOP_RUN_DIR=run_dir, DEVLOOP_RESULT=result_path,
                   **(extra_env or {}))
-    chain = [with_effort(argv, effort) for argv in cfg.agent_chain(chain_role or role)][first:]
+    order = chain_order(cfg, chain_role or role, effort, first)
     extra = extra_env or {}
-    p = Pending(role, chain, prompt, cwd, env, run_dir, result_path, timeout, round_no, cfg,
+    p = Pending(role, [argv for _, argv in order], prompt, cwd, env, run_dir, result_path, timeout, round_no, cfg,
                 on_quota=on_quota, chain_role=chain_role, ticket=extra.get("DEVLOOP_TICKET"),
                 group=extra.get("DEVLOOP_GROUP"), first=first, before_spawn=before_spawn, effort=effort,
-                wait_check=wait_check, handoff_after=handoff_after)
+                wait_check=wait_check, handoff_after=handoff_after, indexes=[i for i, _ in order])
     p.launch()
     return p
 
@@ -241,7 +262,7 @@ class LongWait(Exception):
 class Pending:
     def __init__(self, role, chain, prompt, cwd, env, run_dir, result_path, timeout, round_no, cfg=None,
                  on_quota=None, chain_role=None, ticket=None, group=None, first=0, before_spawn=None,
-                 effort=None, wait_check=None, handoff_after=None):
+                 effort=None, wait_check=None, handoff_after=None, indexes=None):
         self.role, self.chain, self.prompt, self.cwd, self.env = role, chain, prompt, cwd, env
         self.run_dir, self.result_path, self.timeout, self.round_no = run_dir, result_path, timeout, round_no
         self.cfg = cfg
@@ -255,6 +276,12 @@ class Pending:
         # index, in the role's whole chain, of the command running now (its hand-in is the one
         # finish() collects); the chain given here starts at index `first`
         self.first = first
+        # `indexes`: each chain command's index in the configured chain (a rotated tier, #180);
+        # None = the chain is the configured one from `first` on
+        self.indexes = indexes
+        # the configured commands (configured order, from first) the run last started from
+        self.configured = list(chain) if indexes is None else \
+            [argv for _, argv in sorted(zip(indexes, chain), key=lambda c: c[0])]
         self.index = None
         self.popped = 0
         self.started = time.time()
@@ -364,7 +391,7 @@ class Pending:
                 last = exc
                 continue
             self.argv = argv
-            self.index = self.first + self.popped - 1
+            self.index = self.first + self.popped - 1 if self.indexes is None else self.indexes[self.popped - 1]
             return
         if parked:
             self.parked = [argv for argv, _ in parked]
@@ -526,7 +553,7 @@ class Pending:
             now = time.time()
             if now >= until or self._all_parked(argvs, now) is None:
                 break
-            if self._current_chain(say=False) != self.full_chain:   # board/config.json changed the chain
+            if self._current_chain(say=False) != self.configured:   # board/config.json changed the chain
                 break
             if self.wait_check is not None:
                 self.wait_check()
@@ -638,7 +665,11 @@ class Pending:
         """After a wait: hook "over", then the whole chain (as board/config.json gives it now)
         again with a fresh clock."""
         self.on_quota("over")
-        self.full_chain = self._current_chain()
+        order = self._current_order()
+        if order is not None:
+            self.indexes = [i for i, _ in order]
+            self.full_chain = [argv for _, argv in order]
+            self.configured = [argv for _, argv in sorted(order, key=lambda c: c[0])]
         self.chain = list(self.full_chain)
         self.popped = 0
         self.tried = []
@@ -648,22 +679,33 @@ class Pending:
         self.sleeping = False
 
     def _current_chain(self, say=True):
-        """The role's chain as board/config.json gives it now, with this run's effort, from index
-        self.first (the last command when the chain is now shorter); self.full_chain when there is
-        no cfg or the config cannot be read (then one line on stderr when `say`)."""
+        """The role's configured commands as board/config.json gives them now, with this run's effort,
+        from index self.first (the last command when the chain is now shorter); self.configured when
+        there is no cfg or the config cannot be read (then one line on stderr when `say`)."""
+        order = self._current_order(say, step=False)
+        return list(self.configured) if order is None else [argv for _, argv in order]
+
+    def _current_order(self, say=True, step=True):
+        """chain_order of the role as board/config.json gives it now (this run's effort, from
+        self.first clipped to the last command; `step` False = configured order, no step); None
+        when there is no cfg or the config cannot be read (then one line on stderr when `say`)."""
         root = getattr(self.cfg, "root", None)
         if root is None:
-            return list(self.full_chain)
+            return None
         from .config import Config
         role = self.chain_role or self.role
         try:
-            chain = [with_effort(argv, self.effort) for argv in Config(root).agent_chain(role)]
+            cfg = Config(root)
+            first = min(self.first, len(cfg.agent_chain(role)) - 1)
+            if not step:
+                chain = [with_effort(argv, self.effort) for argv in cfg.agent_chain(role)]
+                return list(enumerate(chain))[first:]
+            return chain_order(cfg, role, self.effort, first)
         except osx.OSFailure as exc:
             if say:
                 print("agents: cannot re-read the %s chain, keeping the one this run has (%s)" % (role, exc),
                       file=sys.stderr)
-            return list(self.full_chain)
-        return chain[min(self.first, len(chain) - 1):]
+            return None
 
     def _seconds(self):
         """Wall time since start; a run stopped within a tenth of a second keeps more digits

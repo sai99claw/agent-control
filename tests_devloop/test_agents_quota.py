@@ -2146,6 +2146,197 @@ class AgentEnv(LoopCase):
         self.assertEqual(env["DEVLOOP_ROLE"], "worker")
 
 
+class RotationUnits(LoopCase):
+    """#180 implementer's tests: core/rotation.py, Config.agent_entries on further shapes and
+    agents.chain_order."""
+
+    class Cfg:
+        def __init__(self, root):
+            self.worktree_root = root
+
+    def setUp(self):
+        super().setUp()
+        self.wt = os.path.join(self.tmp, "rot")
+        self.cfg = self.Cfg(self.wt)
+        self.file = os.path.join(self.wt, "rotation.json")
+
+    def write(self, data):
+        os.makedirs(self.wt, exist_ok=True)
+        with open(self.file, "w") as fh:
+            fh.write(data if isinstance(data, str) else json.dumps(data))
+
+    def tiers(self):
+        with open(self.file) as fh:
+            return json.load(fh)["tiers"]
+
+    def test_steps_from_a_missing_file_wrap_around(self):
+        from core import rotation
+        self.assertEqual([rotation.step(self.cfg, "worker/0", 3) for _ in range(4)], [0, 1, 2, 0])
+        self.assertEqual(self.tiers(), {"worker/0": {"last": 0}})
+        self.assertTrue(os.path.exists(self.file + ".lock"))
+
+    def test_a_broken_or_wrong_shape_file_counts_as_no_record(self):
+        from core import rotation
+        for data in ("not json", [], {"version": 2, "tiers": {"worker/0": {"last": 0}}},
+                     {"version": 1, "tiers": []}, {"version": 1, "tiers": {"worker/0": {"last": "1"}}},
+                     {"version": 1, "tiers": {"worker/0": 1}}, {"version": 1, "tiers": {"worker/0": {"last": True}}}):
+            with self.subTest(data=data):
+                self.write(data)
+                self.assertEqual(rotation.step(self.cfg, "worker/0", 3), 0)
+                self.assertEqual(self.tiers()["worker/0"], {"last": 0})
+
+    def test_size_change_and_other_keys_kept(self):
+        from core import rotation
+        self.write({"version": 1, "tiers": {"worker/0": {"last": 3}, "fixer/2": {"last": 1}}})
+        self.assertEqual(rotation.step(self.cfg, "worker/0", 2), 0)     # (3 + 1) % 2
+        self.assertEqual(self.tiers(), {"worker/0": {"last": 0}, "fixer/2": {"last": 1}})
+
+    def test_a_failed_write_prints_one_line_and_returns_the_step(self):
+        from core import rotation
+        self.write({"version": 1, "tiers": {"worker/0": {"last": 0}}})
+        err = io.StringIO()
+        with mock.patch.object(osx, "write_json", side_effect=osx.OSFailure("disk full")), \
+                mock.patch.object(sys, "stderr", err):
+            self.assertEqual(rotation.step(self.cfg, "worker/0", 3), 1)
+        lines = err.getvalue().splitlines()
+        self.assertEqual(len(lines), 1, lines)
+        self.assertTrue(lines[0].startswith("rotation: cannot record "), lines)
+        self.assertEqual(self.tiers(), {"worker/0": {"last": 0}})
+
+    def test_concurrent_processes_get_consecutive_members(self):
+        script = ("import sys; sys.path.insert(0, %r)\n"
+                  "from core import rotation\n"
+                  "class C: worktree_root = %r\n"
+                  "print(rotation.step(C, 'worker/0', 4))\n") % (LOOP, self.wt)
+        procs = [subprocess.Popen([sys.executable, "-c", script], stdout=subprocess.PIPE, text=True)
+                 for _ in range(8)]
+        got = sorted(int(p.communicate(timeout=60)[0]) for p in procs)
+        self.assertEqual(got, [0, 0, 1, 1, 2, 2, 3, 3])
+
+    def set_worker(self, worker, simple=None):
+        from core.config import Config
+        with open(os.path.join(self.proj, "board", "config.json")) as fh:
+            agents_cfg = json.load(fh)["devloop"]["agents"]
+        self.config(agents=dict(agents_cfg, worker=worker, worker_simple=simple))
+        return Config(self.proj)
+
+    def test_parser_further_shapes(self):
+        cfg = self.set_worker([{"rotate": [["m1.sh"]]}, ["b.sh"], {"rotate": [["m1.sh", "--model", "x"], ["m1.sh"]]}])
+        self.assertEqual(cfg.agent_entries("worker"),
+                         [[["m1.sh"]], [["b.sh"]], [["m1.sh", "--model", "x"], ["m1.sh"]]])
+        self.assertEqual(cfg.agent_entries("worker_simple"), cfg.agent_entries("worker"))
+        cfg = self.set_worker([5, {"rotate": []}])        # (b) before (c)
+        with self.assertRaises(osx.OSFailure) as ctx:
+            cfg.agent_entries("worker_simple")
+        self.assertIn("devloop.agents.worker[0] must be", str(ctx.exception))
+        cfg = self.set_worker([{"rotate": [["a.sh"], "x"]}, {"rotate": []}])   # (c) of any tier before (d)
+        with self.assertRaises(osx.OSFailure) as ctx:
+            cfg.agent_chain("worker")
+        self.assertIn("worker[1].rotate must be", str(ctx.exception))
+        cfg = self.set_worker([{"rotate": [["a.sh"]]}], simple=[{"rotate": [["a.sh"], ["b/a.sh"]]}])
+        with self.assertRaises(osx.OSFailure) as ctx:
+            cfg.agent_chain("worker_simple")
+        self.assertIn("devloop.agents.worker_simple[0].rotate[0] and rotate[1] share the cooldown key \"a.sh\"",
+                      str(ctx.exception))
+
+    def test_chain_order(self):
+        from core import agents
+        cfg = self.set_worker([["a.sh"], {"rotate": [["m1.sh"], ["m2.sh"], ["claude", "--effort", "x"]]},
+                               {"rotate": [["z.sh"]]}])
+        path = os.path.join(cfg.worktree_root, "rotation.json")
+        self.assertEqual(agents.chain_order(cfg, "worker", "low", 2),
+                         [(2, ["m2.sh"]), (3, ["claude", "--effort", "low"]), (4, ["z.sh"])])
+        self.assertFalse(os.path.exists(path))
+        agents.chain_order(cfg, "worker", None)
+        self.assertEqual([i for i, _ in agents.chain_order(cfg, "worker", None)], [0, 2, 3, 1, 4])
+        with open(path) as fh:
+            self.assertEqual(json.load(fh)["tiers"], {"worker/1": {"last": 1}})
+        agents.chain_order(cfg, "worker_simple", None)
+        with open(path) as fh:
+            self.assertEqual(json.load(fh)["tiers"], {"worker/1": {"last": 1}, "worker_simple/1": {"last": 0}})
+
+    def test_a_plain_chain_creates_no_file_and_index_counts_as_before(self):
+        from core import agents
+        cfg = self.set_worker([["sh", "-c", "cat >/dev/null; exit 1"],
+                               ["sh", "-c", "cat >/dev/null; echo '{\"kind\": \"done\"}' > \"$DEVLOOP_RESULT\""]])
+        env = dict(self.env)
+        with mock.patch.dict(os.environ, env, clear=False):
+            os.environ.pop("DEVLOOP_SLOT", None)
+            os.environ["AC_ROOT"] = self.proj
+            p = agents.start(cfg, "worker", "go", self.proj, os.path.join(self.tmp, "run"), 30)
+            p.finish()
+        self.assertEqual(p.index, 0)
+        self.assertEqual(p.indexes, [0, 1])
+        self.assertFalse(os.path.exists(os.path.join(cfg.worktree_root, "rotation.json")))
+        bare = agents.Pending("worker", [["a"], ["b"]], "go", self.proj, {}, self.tmp, "r", 30, None, first=2)
+        self.assertIsNone(bare.indexes)
+        self.assertEqual(bare.configured, [["a"], ["b"]])
+
+    def member(self, name, quota=False):
+        path = os.path.join(self.tmp, "bin", name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tail = 'echo "Error: usage limit reached"; exit 1\n' if quota else \
+            'printf \'{"kind": "done"}\' > "$DEVLOOP_RESULT"\n'
+        with open(path, "w") as fh:
+            fh.write("#!/bin/sh\ncat > %s.prompt\n%s" % (os.path.join(self.tmp, name), tail))
+        os.chmod(path, 0o755)
+        return [path]
+
+    def starts(self, cfg, firsts, **kw):
+        from core import agents
+        out = []
+        with mock.patch.dict(os.environ):
+            os.environ.pop("DEVLOOP_SLOT", None)
+            os.environ["AC_ROOT"] = self.proj
+            for n, first in enumerate(firsts):
+                p = agents.start(cfg, "worker", "go-%d" % n, self.proj, os.path.join(self.tmp, "run%d" % n), 30,
+                                 first=first, **kw)
+                hand = p.finish()
+                out.append((p.index, hand.cost["command"], p.configured))
+        return out
+
+    def test_starts_rotate_and_index_stays_configured(self):
+        a, d1, d2 = self.member("a.sh", quota=True), self.member("d1.sh"), self.member("d2.sh")
+        cfg = self.set_worker([a, {"rotate": [d1, d2]}])
+        got = self.starts(cfg, [0, 0, 1, 2])
+        self.assertEqual([g[:2] for g in got], [(1, "d1.sh"), (2, "d2.sh"), (1, "d1.sh"), (2, "d2.sh")])
+        self.assertEqual(got[1][2], [a, d1, d2])
+        with open(os.path.join(cfg.worktree_root, "rotation.json")) as fh:
+            self.assertEqual(json.load(fh)["tiers"], {"worker/1": {"last": 1}})
+
+    def test_a_parked_wait_restarts_with_one_more_step(self):
+        from core import agents, cooldown
+        import threading
+        p1, p2 = self.member("p1.sh"), self.member("p2.sh")
+        cfg = self.set_worker([{"rotate": [p1, p2]}])
+        self.config(quota_retry_seconds=600, poll_seconds=0.2)
+        from core.config import Config
+        cfg = Config(self.proj)
+        cdf = os.path.join(self.tmp, "cooldown.json")
+        rec = {"state": "needs_login", "since": "2026-01-01T00:00:00Z", "text": "x", "project": "p", "role": "worker"}
+        osx.write_json(cdf, {"version": 1, "commands": {"p1.sh": rec, "p2.sh": rec}})
+        self.addCleanup(osx.write_json, cdf, {"version": 1, "commands": {}})
+        phases = []
+        with mock.patch.dict(os.environ, {cooldown.ENV: cdf, "AC_ROOT": self.proj}):
+            os.environ.pop("DEVLOOP_SLOT", None)
+            p = agents.start(cfg, "worker", "go", self.proj, os.path.join(self.tmp, "run"), 30,
+                             on_quota=lambda phase, **kw: phases.append(phase))
+            out = []
+            th = threading.Thread(target=lambda: out.append(p.finish()), daemon=True)
+            th.start()
+            time.sleep(1)
+            with open(os.path.join(cfg.worktree_root, "rotation.json")) as fh:
+                self.assertEqual(json.load(fh)["tiers"], {"worker/0": {"last": 0}})
+            self.assertEqual(phases, ["wait"])
+            osx.write_json(cdf, {"version": 1, "commands": {}})
+            th.join(10)
+        self.assertFalse(th.is_alive())
+        self.assertEqual(out[0].cost["command"], "p2.sh")
+        self.assertEqual(p.index, 1)
+        self.assertEqual(phases, ["wait", "over"])
+        with open(os.path.join(cfg.worktree_root, "rotation.json")) as fh:
+            self.assertEqual(json.load(fh)["tiers"], {"worker/0": {"last": 1}})
+
 
 class CooldownUnits(LoopCase):
     """#149 implementer's tests: core/cooldown.py, the cooling skip and wait in agents.Pending, the
