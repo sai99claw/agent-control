@@ -5,7 +5,10 @@
   "members": [
     "181",
     "182",
-    "183"
+    "183",
+    "190",
+    "191",
+    "192"
   ],
   "fix_round": 0,
   "job": null,
@@ -14,6 +17,18 @@
     {
       "at": "2026-11-28T18:31:36Z",
       "event": "opened by the opener for #181, #182, #183"
+    },
+    {
+      "at": "2026-11-28T19:26:19Z",
+      "event": "member #190 added by the opener"
+    },
+    {
+      "at": "2026-11-28T19:26:19Z",
+      "event": "member #191 added by the opener"
+    },
+    {
+      "at": "2026-11-28T19:26:19Z",
+      "event": "member #192 added by the opener"
     }
   ]
 }
