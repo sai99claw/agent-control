@@ -513,8 +513,9 @@ Defaults come from `DEFAULT_AGENTS` in `devloop/core/config.py` (override per pr
 - Needs a human (machine-wide): a run that fails the same way (no hand-in, not timed out, non-zero
   exit) with one of `agents.HUMAN_SIGNS` ("credit balance is too low", "credit balance too low")
   in its CLI error text is a needs-human failure, checked after login and before quota (it writes
-  no quota record). The command is written into the cooldown file as `{"state": "needs_human",
-  "since", "text", "project", "role"}` (no `until`) under its key, the command as configured
+  no quota record). The command is parked as `needs_human`: written into the cooldown file as
+  `{"state": "needs_human", "since", "text", "project", "role"}` (no `until`) under its key, the
+  command as configured
   (argv[0] as the chain writes it: a path stays a path, not its basename), so two wrappers with
   one basename are parked apart. Every chain start of every role and project skips it (cost row
   and `fell_back_from` outcome `needs human`); the failure that parks it sends one env page

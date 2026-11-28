@@ -1019,7 +1019,7 @@ class T174Acceptance(LoopCase):
     AT = time.mktime((2026, 11, 7, 14, 0, 0, 0, 0, -1))
     AGY_TEXT = "RESOURCE_EXHAUSTED: You have exhausted your capacity on this model. Resets in 2h14m."
     AGY_PLAIN = "RESOURCE_EXHAUSTED: You have exhausted your capacity on this model."
-    OLD_SIGNS = ("usage limit", "rate limit", "quota", "credit balance", "limit reached",
+    OLD_SIGNS = ("usage limit", "rate limit", "quota", "limit reached",
                  "out of credits", "too many requests")
     FMT = "%Y-%m-%dT%H:%M:%SZ"
 
