@@ -653,8 +653,14 @@ class T178Acceptance(LoopCase):
         self.assert_held(res, "needs_login")
 
     def test_ii_a_held_ticket_takes_no_max_parallel_place(self):
-        self.config(max_parallel=1)
-        self.held_setup(self.login_record(), extra=(2,))
+        # ticket 2 is complex, so it runs on the free worker chain (AGENT) while ticket 1's
+        # worker_simple chain [[agy.sh]] stays parked
+        self.config(max_parallel=1,
+                    agents=dict(self.agents_cfg, worker=AGENT, worker_simple=[[self.agy]]))
+        self.write_cooldown({"agy.sh": self.login_record()})
+        self.add(1, needs_verifier=False, group="g1", parked=self.mark())
+        self.add(2, needs_verifier=False, complexity="complex", group="g1")
+        self.open_group(["1", "2"])
         res = self.run_controller("max_parallel 1")
         self.assertEqual(len(self.dispatched(2)), 1, "ticket 2 was not dispatched")
         self.assertIn(self.state(2), ("merged", "landed"), self.snap().ticket("2").get("stuck"))
