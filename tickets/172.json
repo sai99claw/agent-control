@@ -20,7 +20,7 @@
   "removes": "The landing's two shapes (the verified sha landed as is when the code map is unchanged or off, a code map commit otherwise): every landing is now one commit on top of the verified sha. With ticket new-2 it replaces the git tag as the release record.",
   "id": "172",
   "state": "running",
-  "round": 0,
+  "round": 1,
   "created": "2026-11-28T13:03:20Z",
   "request": "Releases of agent-control are recorded on the landing commit, not as git tags (decision D-104 in docs/DECISIONS.md;\nuser's words: \"我要純雲端處理 tag 不能用就不要打 改寫在commit上\").\n\nProblem (measured): in the cloud session every tag push to GitHub is refused with HTTP 403 while branch pushes to main\nwork, so `scripts/release.sh` exits 86 on every group and every landing raises a release-failed decision page\n(g12..g24 all did). The user wants releases done fully in the cloud: no tags.\n\nWanted:\n1. The commit main lands on carries the release record in its message, as git trailers, e.g.\n   `Release: a-<UTC date>-<group>` and `Tickets: <ids>` (the release name cannot contain the commit's own sha).\n   The controller writes it in the commit it already adds on top of the verified sha (`refresh_index`, the\n   \"devloop: code map for group gN\" commit). When the code map did not change and that commit is not made, the\n   controller adds one commit with no file change (same tree) carrying the record, so the landing commit always has\n   it. The regression result still holds (the tree is the verified one plus only the generated code map).\n   This applies to every project, not only agent-control: the release record trailer is devloop's own; a project's\n   `devloop.release` command still runs after landing as now.\n2. `scripts/release.sh` (agent-control's own release command) no longer creates or pushes a tag. It checks that the\n   commit it is given carries the `Release:` trailer and exits 0 printing the release name; it never exits 86 for a\n   tag. Its header comment and the exit codes it documents are updated.\n3. devloop/README.md describes where a release is recorded and how to list releases (`git log --grep '^Release:'`\n   or `git log --format='%(trailers:key=Release)'`); docs mentioning release tags for A are updated.\n\nAcceptance: a landed group's main tip has `Release:` and `Tickets:` trailers both when the code map changed and when\nit did not (then the tip's tree equals the verified sha's tree); release.sh exits 0 and creates no tag; no test or\ncode path in agent-control pushes a tag.\n\nvision: a release of agent-control finishes in the cloud: it is a line on the landing commit, readable with git log.\nremoves: the tag creation and tag push in scripts/release.sh and the exit 86 for a refused tag push.\n",
   "feedback": [],
@@ -39,6 +39,11 @@
       "at": "2026-11-28T13:03:46Z",
       "event": "issuer started",
       "target": "int/g25"
+    },
+    {
+      "at": "2026-11-28T13:03:49Z",
+      "event": "round start",
+      "round": 1
     }
   ],
   "cost": [
