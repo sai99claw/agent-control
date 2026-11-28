@@ -27,7 +27,9 @@
   "round": 1,
   "created": "2026-11-28T18:12:05Z",
   "request": "Source: GitHub issue sai99claw/agent-control#18 part 1 (from tabby_pool).\n\nGeneral rule for these tickets (decision D-105, user: \"A 是一個通用方案 要留給T porting 的地方 介面要乾淨\"): agent-control is a generic tool. Nothing project-specific (account names, paths under a home, model names, thresholds) is hard-coded in A: such values come from the project config (board/config.json devloop.*) with documented defaults. Each feature documents its config shape in devloop/README.md, and a section \"Porting from project wrappers\" says how a project that does this today in its own scripts (e.g. tabby_pool board/agents/rotate.sh, agy.sh, claude-api/claude) switches to the A feature. Interfaces are small and stable: one config key per concept, CLI commands with --reason/--by like the existing ones.\n\nChain tiers whose members take turns. Today devloop.agents.<role> is a command or a chain of commands tried strictly\nin order, so the first account is drained before the second is touched (devloop/core/config.py agent_chain).\nWanted: a chain entry may be a tier: {\"rotate\": [cmd, cmd, ...]}. Each run of that role starts with the member after\nthe one the previous run of that tier started with (counter kept by devloop per role and tier, machine-wide, under the\nworktrees dir); a member that reports quota (or a needs-human state) and wrote no hand-in passes the same prompt to the\nnext member of the tier; a tier fully out moves to the next chain entry. A member in machine-wide cooldown is skipped\nwithout being started. Cost rows and the run's record name the member that actually ran (not the slot's label).\nPlain commands and plain chains keep working unchanged. Validation errors name the role and the bad entry.\n\nvision: accounts of a tier share the load instead of one being drained first.\nremoves: nothing.\n",
-  "feedback": [],
+  "feedback": [
+    "round 1: verifier cases: 1 failing:\n- test_agents_quota.T180Acceptance.test_item2_validation_messages AssertionError "
+  ],
   "cases": {
     "branch": "t/180-cases",
     "run": [
@@ -73,6 +75,11 @@
     {
       "at": "2026-11-28T21:49:45Z",
       "event": "cases ready"
+    },
+    {
+      "at": "2026-11-28T21:50:54Z",
+      "event": "feedback",
+      "round": 1
     }
   ],
   "cost": [
@@ -95,6 +102,57 @@
       "split_over": [
         "180"
       ]
+    },
+    {
+      "role": "worker",
+      "model": "opus",
+      "effort": "medium",
+      "command": "claude",
+      "round": 1,
+      "seconds": 768.5,
+      "at": "2026-11-28T21:49:43Z",
+      "outcome": "done",
+      "run_dir": "/home/user/agent-control-devloop/runs/180/r1-worker",
+      "input_tokens": 14,
+      "output_tokens": 2804,
+      "cache_read_tokens": 716667,
+      "cache_write_tokens": 3406,
+      "usd": 1.9185585999999997,
+      "session_id": "75cdc5b0-750d-4784-8c71-de31e23d2aa2"
+    },
+    {
+      "role": "verifier",
+      "model": "opus",
+      "effort": "medium",
+      "command": "claude",
+      "round": 1,
+      "seconds": 768.5,
+      "at": "2026-11-28T21:49:43Z",
+      "outcome": "cases",
+      "run_dir": "/home/user/agent-control-devloop/runs/180/r1-verifier",
+      "input_tokens": 28,
+      "output_tokens": 18580,
+      "cache_read_tokens": 1015062,
+      "cache_write_tokens": 63232,
+      "usd": 1.0805803999999999,
+      "session_id": "a323882a-8ab9-4eee-b9f1-a51162c9d813"
+    },
+    {
+      "role": "reviewer",
+      "model": "opus",
+      "effort": "medium",
+      "command": "claude",
+      "round": 1,
+      "seconds": 58.5,
+      "at": "2026-11-28T21:50:46Z",
+      "outcome": "review",
+      "run_dir": "/home/user/agent-control-devloop/runs/180/r1-reviewer",
+      "input_tokens": 18,
+      "output_tokens": 4501,
+      "cache_read_tokens": 554438,
+      "cache_write_tokens": 46983,
+      "usd": 0.5768436000000001,
+      "session_id": "0afac48d-90c7-4705-86cd-eca4e1fbfbf2"
     }
   ],
   "target": "int/g26",
