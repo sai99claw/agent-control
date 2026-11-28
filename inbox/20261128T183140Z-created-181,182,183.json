@@ -1,0 +1,7 @@
+{
+  "kind": "created",
+  "ref": "181,182,183",
+  "text": "opened #181 A role listed in devloop.delegate_reading is told to hand bulk reading to a subagent on devloop.delegate_model; #182 A claude run's cost row counts its subagents' tokens and records their part in subagent_* fields; #183 The board's cost table and Token tab show each run's subagent tokens in a 子代理 column",
+  "at": "2026-11-28T18:31:40Z",
+  "acked": false
+}
