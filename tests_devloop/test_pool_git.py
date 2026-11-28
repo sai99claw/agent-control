@@ -469,14 +469,16 @@ class RemindUnits(LoopCase):
 
 
 class AgentControlRelease(GitIsolatedCase):
-    """scripts/release.sh, agent-control's own devloop.release: tags the landed commit."""
+    """scripts/release.sh, agent-control's own devloop.release: prints the landing commit's Release: trailer."""
+
+    MSG = "devloop: release record for group g1\n\nRelease: 20261128-g1\nTickets: 1,2"
 
     def setUp(self):
         super().setUp()
         self.tmp = tempfile.mkdtemp(prefix="ac-release-")
         self.addCleanup(shutil.rmtree, self.tmp, True)
         self.git("init", "-q", "-b", "main")
-        self.git("-c", "user.name=t", "-c", "user.email=t@x", "commit", "-q", "--allow-empty", "-m", "c")
+        self.git("-c", "user.name=t", "-c", "user.email=t@x", "commit", "-q", "--allow-empty", "-m", self.MSG)
         self.sha = self.git("rev-parse", "HEAD").strip()
 
     def git(self, *args):
@@ -490,24 +492,23 @@ class AgentControlRelease(GitIsolatedCase):
         return subprocess.run(["sh", os.path.join(HOME, "scripts", "release.sh")], cwd=self.tmp,
                               env=full, capture_output=True, text=True)
 
-    def test_tags_the_landed_commit_once(self):
-        res = self.release(DEVLOOP_RELEASE_SHA=self.sha, DEVLOOP_GROUP="g1", DEVLOOP_TICKETS="1,2")
-        self.assertEqual(res.returncode, 0, res.stderr)
-        tags = self.git("tag", "--points-at", self.sha).split()
-        self.assertEqual(len(tags), 1)
-        self.assertIn("g1", tags[0])
-        self.assertIn("tickets: 1,2", self.git("tag", "-l", "-n9", tags[0]))
-        again = self.release(DEVLOOP_RELEASE_SHA=self.sha, DEVLOOP_GROUP="g1")
-        self.assertNotEqual(again.returncode, 0)
-        self.assertIn("already exists", again.stderr)
+    def test_prints_the_trailer_name_and_makes_no_tag(self):
+        for _ in range(2):
+            res = self.release(DEVLOOP_RELEASE_SHA=self.sha, DEVLOOP_GROUP="g1", DEVLOOP_TICKETS="1,2")
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertEqual(res.stdout.splitlines()[-1], "released 20261128-g1")
+            self.assertEqual(self.git("tag", "-l"), "")
 
     def test_refuses_without_a_sha(self):
         self.assertNotEqual(self.release().returncode, 0)
 
-    def test_a_failed_push_fails_the_release(self):
-        res = self.release(DEVLOOP_RELEASE_SHA=self.sha, DEVLOOP_GROUP="g2", DEVLOOP_REMOTE="nowhere")
-        self.assertNotEqual(res.returncode, 0)
-        self.assertIn("not pushed", res.stderr)
+    def test_a_remote_is_not_used(self):
+        res = self.release(DEVLOOP_RELEASE_SHA=self.sha, DEVLOOP_GROUP="g1", DEVLOOP_TICKETS="1,2",
+                           DEVLOOP_REMOTE="nowhere")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(res.stdout.splitlines()[-1], "released 20261128-g1")
+        self.assertEqual(self.git("tag", "-l"), "")
+        self.assertNotIn("not pushed", res.stderr)
 
     def test_agent_control_config_names_it(self):
         with open(os.path.join(HOME, "board", "config.json")) as fh:
@@ -515,7 +516,9 @@ class AgentControlRelease(GitIsolatedCase):
 
 
 class T110Acceptance(GitIsolatedCase):
-    """release.sh exits 86 (the environment) when its tag exists or its push is refused."""
+    """release.sh exits 86 (the environment) when the commit carries no Release: trailer; no file makes tags."""
+
+    BANNED = ("refs/tags/", "git tag", "push --tags")
 
     def setUp(self):
         super().setUp()
@@ -536,17 +539,35 @@ class T110Acceptance(GitIsolatedCase):
         return subprocess.run(["sh", os.path.join(HOME, "scripts", "release.sh")], cwd=self.tmp,
                               env=full, capture_output=True, text=True)
 
-    def test_refused_push_exits_86(self):
-        res = self.release(DEVLOOP_RELEASE_SHA=self.sha, DEVLOOP_GROUP="g2", DEVLOOP_REMOTE="nowhere")
+    def test_no_trailer_exits_86(self):
+        res = self.release(DEVLOOP_RELEASE_SHA=self.sha, DEVLOOP_GROUP="g2")
         self.assertEqual(res.returncode, 86, res.stderr)
-        self.assertIn("not pushed", res.stderr)
+        self.assertIn("Release:", res.stderr)
+        self.assertNotIn("released", res.stdout)
 
-    def test_existing_tag_exits_86(self):
-        first = self.release(DEVLOOP_RELEASE_SHA=self.sha, DEVLOOP_GROUP="g2")
-        self.assertEqual(first.returncode, 0, first.stderr)
-        again = self.release(DEVLOOP_RELEASE_SHA=self.sha, DEVLOOP_GROUP="g2")
-        self.assertEqual(again.returncode, 86, again.stderr)
-        self.assertIn("already exists", again.stderr)
+    def test_script_text_and_header(self):
+        with open(os.path.join(HOME, "scripts", "release.sh")) as fh:
+            text = fh.read()
+        for bad in ("git tag", "refs/tags", "git push"):
+            self.assertNotIn(bad, text)
+        header = text.split("set -eu")[0]
+        for need in ("Release:", "86", "git log --grep '^Release:'"):
+            self.assertIn(need, header)
+
+    def test_no_code_file_makes_tags(self):
+        hits = []
+        for d in ("bin", "devloop", "scripts"):
+            for root, dirs, files in os.walk(os.path.join(HOME, d)):
+                dirs[:] = [x for x in dirs if x != "__pycache__"]
+                for name in files:
+                    if name.endswith(".md"):
+                        continue
+                    path = os.path.join(root, name)
+                    with open(path, errors="replace") as fh:
+                        for n, line in enumerate(fh, 1):
+                            if any(b in line for b in self.BANNED):
+                                hits.append("%s:%d" % (path, n))
+        self.assertEqual(hits, [])
 
 
 class DagRules(unittest.TestCase):
