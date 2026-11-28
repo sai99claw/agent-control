@@ -18,7 +18,7 @@
   "vision": "看板與統計「每個角色使用的 token 數與時間要被統計」; metric 每張落地票的 token 與時間 ↓: the 依角色 row shows how much of a role's tokens went to subagents, so the user can see whether new-1 moved reading off the expensive model; no direct reduction.",
   "removes": "none: one display column; it adds no gate, rule or step (the request states 'removes: nothing').",
   "id": "183",
-  "state": "ready",
+  "state": "running",
   "round": 0,
   "created": "2026-11-28T18:31:36Z",
   "request": "Source: GitHub issue sai99claw/agent-control#18 part 2 (from tabby_pool).\n\nGeneral rule for these tickets (decision D-105, user: \"A 是一個通用方案 要留給T porting 的地方 介面要乾淨\"): agent-control is a generic tool. Nothing project-specific (account names, paths under a home, model names, thresholds) is hard-coded in A: such values come from the project config (board/config.json devloop.*) with documented defaults. Each feature documents its config shape in devloop/README.md, and a section \"Porting from project wrappers\" says how a project that does this today in its own scripts (e.g. tabby_pool board/agents/rotate.sh, agy.sh, claude-api/claude) switches to the A feature. Interfaces are small and stable: one config key per concept, CLI commands with --reason/--by like the existing ones.\n\nCheap models for bulk reading. A devloop-level setting per role (e.g. `devloop.delegate_reading`: a list of roles)\nadds one guidance line to that role's prompt: hand broad reading, searching and file sweeps to a cheaper model (a\nsubagent) and keep only its conclusion; do the judging and the edits yourself. For the claude CLI devloop also makes\nthe Agent tool available to that run (where devloop builds claude's flags); for other CLIs only the prompt line is\nadded. The subagent model is configurable (documented default), not hard-coded. Token rows show the subagent share\nwhen the CLI's usage output reports it (claude transcript); when a CLI does not report it, the row says unknown, not 0.\n\nvision: agents spend expensive tokens on judging and edits, not on bulk reading.\nremoves: nothing.\n",
@@ -28,6 +28,11 @@
     {
       "at": "2026-11-28T18:31:36Z",
       "event": "opened"
+    },
+    {
+      "at": "2026-11-28T19:49:56Z",
+      "event": "dispatched",
+      "target": "int/g27"
     }
   ],
   "cost": [
@@ -54,5 +59,8 @@
       ]
     }
   ],
-  "group": "g27"
+  "group": "g27",
+  "target": "int/g27",
+  "run": null,
+  "claimed_at": "2026-11-28T19:49:56Z"
 }
