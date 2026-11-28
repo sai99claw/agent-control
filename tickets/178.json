@@ -53,6 +53,11 @@
       "at": "2026-11-28T19:30:19Z",
       "event": "dispatched",
       "target": "int/g26"
+    },
+    {
+      "at": "2026-11-28T19:30:22Z",
+      "event": "issuer started",
+      "target": "int/g26"
     }
   ],
   "cost": [
@@ -84,7 +89,12 @@
   ],
   "group": "g26",
   "target": "int/g26",
-  "run": null,
+  "run": {
+    "pid": 3598,
+    "host": "vm",
+    "boot": "882b9794-1dbe-403f-9e22-1d536cd85665",
+    "started": "2026-11-28T19:30:20Z"
+  },
   "claimed_at": "2026-11-28T19:30:19Z",
   "branch_base": {
     "t/178-cases": "93b50db628ff5acc320db5a3b7898f356f5054e3",
