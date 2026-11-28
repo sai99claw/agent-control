@@ -22,7 +22,7 @@
   "vision": "VISION 目的與成功指標: 每張票需要我介入幾次 ↓ and 每張落地票的 token 與時間 ↓. Holding releases goes from four manual steps (swap devloop.release, commit it, restart the controller, restore it later) to one command; and because nothing is committed to board/config.json, waiting groups are no longer sent through one more full regression each (~497 s per group, the re-verification the issue reports).",
   "removes": "none: the request adds one switch and names nothing to remove ('removes: nothing'). What it retires is a manual workaround in the porting project (replacing devloop.release with a command that exits 86, committing board/config.json, restarting the controller, restoring the command by hand), not a gate, rule or step of agent-control.",
   "id": "190",
-  "state": "running",
+  "state": "merged",
   "round": 1,
   "created": "2026-11-28T19:26:19Z",
   "request": "Source: GitHub issue sai99claw/agent-control#22 part 1 (from tabby_pool). Part 2 (a stopped release leaves the landing\nunrecorded) is already fixed by #142 (landed is written before the release).\n\nGeneral rule for these tickets (decision D-105, user: \"A 是一個通用方案 要留給T porting 的地方 介面要乾淨\"): agent-control is a generic tool. Nothing project-specific (account names, paths under a home, model names, thresholds) is hard-coded in A: such values come from the project config (board/config.json devloop.*) with documented defaults. Each feature documents its config shape in devloop/README.md, and a section \"Porting from project wrappers\" says how a project that does this today in its own scripts (e.g. tabby_pool board/agents/rotate.sh, agy.sh, claude-api/claude) switches to the A feature. Interfaces are small and stable: one config key per concept, CLI commands with --reason/--by like the existing ones.\n\nRelease pause switch: `actl release pause [--reason R] [--by NAME]` and `actl release resume [--by NAME]`. State is\nkept in the pool (one write with an event) and shown on the board. While paused, landings continue as now; the release\nstep records the group's release as \"held\" (not failed) and one page is written for the pause (not one per group).\n`resume` releases the newest landed sha once (older held groups are marked superseded, not released);\n`actl tickets release gN` still releases one group on purpose while paused. No config edit and no controller restart\nis needed to pause or resume.\n\nvision: the owner can say \"no release until I agree\" with one command, and landing does not stop.\nremoves: nothing.\n",
@@ -57,6 +57,11 @@
     {
       "at": "2026-11-28T20:02:56Z",
       "event": "cases ready"
+    },
+    {
+      "at": "2026-11-28T20:04:15Z",
+      "event": "merged",
+      "target": "int/g27"
     }
   ],
   "cost": [
@@ -81,15 +86,61 @@
         "191",
         "192"
       ]
+    },
+    {
+      "role": "worker",
+      "model": "opus",
+      "effort": "medium",
+      "command": "claude",
+      "round": 1,
+      "seconds": 658.2,
+      "at": "2026-11-28T20:02:51Z",
+      "outcome": "done",
+      "run_dir": "/home/user/agent-control-devloop/runs/190/r1-worker",
+      "input_tokens": 50,
+      "output_tokens": 17225,
+      "cache_read_tokens": 2176365,
+      "cache_write_tokens": 76648,
+      "usd": 1.393157,
+      "session_id": "5588c22f-b013-4091-a97d-c31ded6bc9f9"
+    },
+    {
+      "role": "verifier",
+      "model": "opus",
+      "effort": "medium",
+      "command": "claude",
+      "round": 1,
+      "seconds": 658.2,
+      "at": "2026-11-28T20:02:51Z",
+      "outcome": "cases",
+      "run_dir": "/home/user/agent-control-devloop/runs/190/r1-verifier",
+      "input_tokens": 20,
+      "output_tokens": 12521,
+      "cache_read_tokens": 658142,
+      "cache_write_tokens": 52802,
+      "usd": 0.8045444,
+      "session_id": "f26d7169-eca5-45f5-a47a-5022f27c806c"
+    },
+    {
+      "role": "reviewer",
+      "model": "opus",
+      "effort": "medium",
+      "command": "claude",
+      "round": 1,
+      "seconds": 60.2,
+      "at": "2026-11-28T20:03:59Z",
+      "outcome": "review",
+      "run_dir": "/home/user/agent-control-devloop/runs/190/r1-reviewer",
+      "input_tokens": 22,
+      "output_tokens": 4229,
+      "cache_read_tokens": 702315,
+      "cache_write_tokens": 47216,
+      "usd": 0.6028589999999999,
+      "session_id": "07223541-ec0f-41f9-9bae-e1a00eebcc1d"
     }
   ],
   "target": "int/g27",
-  "run": {
-    "pid": 32549,
-    "host": "vm",
-    "boot": "882b9794-1dbe-403f-9e22-1d536cd85665",
-    "started": "2026-11-28T19:51:45Z"
-  },
+  "run": null,
   "claimed_at": "2026-11-28T19:51:44Z",
   "branch_base": {
     "t/190-cases": "9ab0dab174c61f00311a81c22542e045af8f95de",
