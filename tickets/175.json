@@ -29,7 +29,12 @@
   "feedback": [
     "round 1: the ticket was revised during this round; the round was stopped and does not count, and the next round works on the revised ticket"
   ],
-  "cases": null,
+  "cases": {
+    "branch": "t/175-cases",
+    "run": [
+      "test_agents_quota.T175Acceptance"
+    ]
+  },
   "history": [
     {
       "at": "2026-11-28T17:59:54Z",
@@ -71,6 +76,10 @@
       "at": "2026-11-28T19:39:58Z",
       "event": "round start",
       "round": 2
+    },
+    {
+      "at": "2026-11-28T19:41:59Z",
+      "event": "cases ready"
     }
   ],
   "cost": [
