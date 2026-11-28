@@ -688,3 +688,7 @@ Source: `sai99claw/tabby_pool` default branch, commit 7a5c0cfb (read 2026-10-21 
 - 落地 commit 的訊息帶 `Release: <YYYYMMDD>-<gN>` 與 `Tickets: …` trailer;`scripts/release.sh` 只讀 trailer、不打 tag。查發版:`git log --grep '^Release:'`。
 - g25 自己的發版頁 rc 86「carries no Release: trailer」是一次性的：落地它的 controller 還是舊程式(#172 之前起的),
   發版腳本卻已是新的。頁已 ack;下一組起就會有 trailer。之前雲端建的 22 個 tag 不補推(D-104 3)。
+
+## 2026-11-28 第二階段先不開(使用者選 B)
+- 使用者選「先讓 T 用一兩天第一階段，再開始第二階段」(原話:「B」)。給 T 的更新已交給使用者轉交(第一階段內容、D-103 核准、issue #17、落地 commit 的 Release trailer)。
+- 下一步:等 T 回報(GitHub issue)。使用者說開始，才開第二階段 7.1–7.7 的票(D-102 的限制照舊)。
