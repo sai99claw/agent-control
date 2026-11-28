@@ -1,7 +1,7 @@
 {
   "id": "g24",
   "branch": "int/g24",
-  "state": "open",
+  "state": "pr",
   "members": [
     "147"
   ],
@@ -18,6 +18,10 @@
     {
       "at": "2026-11-28T12:11:25Z",
       "event": "branch int/g24 made from main 1ba5de2d53cf"
+    },
+    {
+      "at": "2026-11-28T12:13:27Z",
+      "event": "all tickets merged or stuck: PR ready"
     }
   ],
   "base": "1ba5de2d53cffcdc2f1d9677cd50295b80f90501"
