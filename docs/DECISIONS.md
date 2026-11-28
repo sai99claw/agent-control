@@ -371,5 +371,6 @@ A 讀不到原文,依使用者轉述)。
 起因:雲端 session 推 tag 一律 HTTP 403(實測：手動推 `a-20261128-g24-8f2cd2c` 也 403,推 main 正常;GitHub 上沒有任何 A 的發版 tag)。
 推論：雲端環境的 GitHub 權限只放行分支，不放行 tag。使用者原話:「我要純雲端處理 tag 不能用就不要打 改寫在commit上」。
 1. A 的發版(`scripts/release.sh`)不再建 tag、不再推 tag。
-2. 發版資訊(發版名稱、群組、票號)寫在落地進 main 的 commit 訊息上，用 `git log` 就查得到;不另外多一個 commit。
+2. 發版資訊(發版名稱、群組、票號)寫在落地進 main 的那個 commit 的訊息上，用 `git log` 就查得到。
+   主線的做法(推論，非使用者原話):寫進 controller 本來就會在驗證過的 sha 上加的 code map commit;code map 沒變、沒有這個 commit 時，加一個只有訊息、不改檔案的 commit。
 3. 推 main 本來就能在雲端做，所以純雲端就能完成發版;D-103 第 2 點「本機補發」作廢，雲端已建、沒推上的 tag 不補推。
