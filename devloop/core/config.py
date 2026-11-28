@@ -221,17 +221,16 @@ class Config:
             if not (command(entry) or (isinstance(entry, dict) and list(entry) == ["rotate"])):
                 raise osx.OSFailure("%s[%d] must be a command (a list of strings) or a tier {\"rotate\": "
                                     "[command, ...]}, not %s" % (where, i, json.dumps(entry)))
-        tiers = [(i, e["rotate"]) for i, e in enumerate(value) if isinstance(e, dict)]
-        for i, members in tiers:
+            if command(entry):
+                continue
+            members = entry["rotate"]
             if not (isinstance(members, list) and members):
                 raise osx.OSFailure("%s[%d].rotate must be a non-empty list of commands, not %s"
                                     % (where, i, json.dumps(members)))
-        for i, members in tiers:
             for j, m in enumerate(members):
                 if not command(m):
                     raise osx.OSFailure("%s[%d].rotate[%d] must be a command (a list of strings), not %s"
                                         % (where, i, j, json.dumps(m)))
-        for i, members in tiers:
             keys = [cooldown.key(m) for m in members]
             for k in range(len(keys)):
                 for j in range(k):

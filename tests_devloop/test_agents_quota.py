@@ -2229,10 +2229,10 @@ class RotationUnits(LoopCase):
         with self.assertRaises(osx.OSFailure) as ctx:
             cfg.agent_entries("worker_simple")
         self.assertIn("devloop.agents.worker[0] must be", str(ctx.exception))
-        cfg = self.set_worker([{"rotate": [["a.sh"], "x"]}, {"rotate": []}])   # (c) of any tier before (d)
+        cfg = self.set_worker([{"rotate": [["a.sh"], "x"]}, {"rotate": []}])   # the earliest entry's fault wins
         with self.assertRaises(osx.OSFailure) as ctx:
             cfg.agent_chain("worker")
-        self.assertIn("worker[1].rotate must be", str(ctx.exception))
+        self.assertIn("worker[0].rotate[1] must be", str(ctx.exception))
         cfg = self.set_worker([{"rotate": [["a.sh"]]}], simple=[{"rotate": [["a.sh"], ["b/a.sh"]]}])
         with self.assertRaises(osx.OSFailure) as ctx:
             cfg.agent_chain("worker_simple")
