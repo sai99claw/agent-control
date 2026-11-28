@@ -209,6 +209,37 @@ class WaitCheckUnits(LoopCase):
         self.assertIsNone(p.stop())          # the quota row went to on_quota: no second row
 
 
+class HandOffCollectedUnits(unittest.TestCase):
+    """hand_off() lists a run finish() already collected and does not say 'no agent ran'."""
+
+    def test_collected_run_is_listed(self):
+        import tempfile
+        import types
+        import ticket_issuer
+        log = tempfile.NamedTemporaryFile("w", suffix=".log", delete=False)
+        self.addCleanup(os.unlink, log.name)
+        log.write("worker handed in\n")
+        log.close()
+        argv = ["/usr/bin/python3", "fake.py", "--model", "w"]
+        hand = types.SimpleNamespace(argv=argv, log=log.name)
+        p = types.SimpleNamespace(round_no=2, hand=hand, sleeping=False, until=None, role="worker",
+                                  argv=argv, cooling_argv=None, log=log.name)
+        old = types.SimpleNamespace(round_no=1, hand=None, sleeping=False, until=None, role="worker",
+                                    argv=["old"], cooling_argv=None, log=None)
+        t = {"state": "running", "run": "x", "round": 2, "handoff": {"reason": "r"}}
+        me = types.SimpleNamespace(
+            id="1", ticket=lambda: t, started_agents=[old, p],
+            branch="t/1", wt="/nonexistent/t1", cases_branch="t/1-cases", cwt="/nonexistent/t1c",
+            save=lambda mutate, msg: mutate(t))
+        ticket_issuer.Issuer.hand_off(me, {"reason": "r"}, [])
+        note = t["feedback"][-1]
+        self.assertNotIn("no agent ran", note)
+        self.assertIn("worker: python3, model w, finished; last 20 lines of its log:", note)
+        self.assertIn("worker handed in", note)
+        self.assertNotIn("old", note)
+        self.assertEqual((t["state"], t["round"]), ("ready", 1))
+
+
 class IssuerHandoffUnits(LoopCase):
     """One issuer subprocess handed off while its worker runs: exit 4, WIP commit, note, one row."""
 

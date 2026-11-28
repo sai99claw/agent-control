@@ -118,8 +118,8 @@ def wip_commit(path, message):
 
 
 def handoff_note(reason, r, runs, trees):
-    """The handoff note: `runs` is [(role, argv, model, state, log)] (state 'running' or
-    'waiting (for quota until <stamp>)'), `trees` is [(branch, sha or None)]."""
+    """The handoff note: `runs` is [(role, argv, model, state, log)] for every agent run of the
+    round (state 'running', 'waiting (for quota until <stamp>)' or 'finished'), `trees` is [(branch, sha or None)]."""
     out = ["reason: %s" % (reason or "(none given)")]
     if not runs:
         out.append("no agent ran in round %d" % r)
@@ -1065,15 +1065,18 @@ class Issuer:
         r = int(self.ticket().get("round") or 0)
         runs = []
         for p in self.started_agents:
-            if p.round_no != r or p.hand is not None:
+            if p.round_no != r:
                 continue
-            if p.sleeping:
+            log = p.log
+            if p.hand is not None:
+                state, log = "finished", p.hand.log or p.log
+            elif p.sleeping:
                 state = "waiting (for quota until %s)" % (
                     time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(p.until)) if p.until else "?")
             else:
                 state = "running"
-            argv = p.argv or p.cooling_argv
-            runs.append((p.role, argv, agents.model_of(argv) if argv else None, state, p.log))
+            argv = (p.hand.argv if p.hand is not None else None) or p.argv or p.cooling_argv
+            runs.append((p.role, argv, agents.model_of(argv) if argv else None, state, log))
         wip, trees = {}, []
         for branch, path in ((self.branch, self.wt), (self.cases_branch, self.cwt)):
             if not worktrees._exists(path):
