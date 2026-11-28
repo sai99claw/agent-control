@@ -1,7 +1,7 @@
 {
   "id": "g26",
   "branch": "int/g26",
-  "state": "verified",
+  "state": "landed",
   "members": [
     "174",
     "175",
@@ -46,9 +46,16 @@
     {
       "at": "2026-11-28T22:02:18Z",
       "event": "code map refreshed, release record written"
+    },
+    {
+      "at": "2026-11-28T22:02:22Z",
+      "event": "landed"
     }
   ],
   "base": "93b50db628ff5acc320db5a3b7898f356f5054e3",
   "last_regression": "green",
-  "verified_sha": "64d8c8bbf932a3146f60d4774196960216153388"
+  "verified_sha": "64d8c8bbf932a3146f60d4774196960216153388",
+  "landed_sha": "64d8c8bbf932a3146f60d4774196960216153388",
+  "release": "pending",
+  "release_log": "/home/user/agent-control-devloop/runs/release/g26.log"
 }
