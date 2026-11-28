@@ -77,5 +77,8 @@
     "boot": "13d74c7b-c6a3-47c6-81b3-d3411b5cf13a",
     "started": "2026-11-28T13:12:11Z"
   },
-  "claimed_at": "2026-11-28T13:12:09Z"
+  "claimed_at": "2026-11-28T13:12:09Z",
+  "branch_base": {
+    "t/173": "f0e7ccb79a9cacebec63587c655f0268294adb7e"
+  }
 }
