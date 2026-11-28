@@ -703,6 +703,8 @@ every 30 s anyway when nobody types. When no record is running the tab says in o
 `decision` (only cards for the user are left), `controller` (no live `controller.lock`), `deps` (every
 ready ticket waits for an unfinished dependency), `dispatch` (the controller picks it up next round). While the controller holds new work back because available memory is below `devloop.min_free_memory_gib`, a live `hold-memory` record gives one row first in the table (`data-kind="hold"`, `data-state="memory"`, what `controller`) that states the available GiB and the setting, with its start and elapsed taken from the record's `since` (no pid, run dir or log); a dead one gives no row, and a live one also suppresses `p.why`.
 
+While releases are paused (`actl release pause`) every tab shows one line under the four numbers with the pause number, since when, by whom and why, and that `actl release resume` releases only the newest landing; a group's release shows 暫緩 when held and 被取代 when superseded, in the 票 tab's integration-branch table and the group detail.
+
 DAG draws one lane per group; the lane's title is the group id, its state, what runs for it, the
 last regression and the member count (`<n> 張`, `data-members`), and for a group in the chain
 (`core/chain.order()`: not landed or cancelled) its place in it, `鏈上第 <k> 個` (`data-place`), then,

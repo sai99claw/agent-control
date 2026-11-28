@@ -47,7 +47,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from core import chain as chainmod  # noqa: E402
 from core import dag as dagmod  # noqa: E402
-from core import logtail, memory, osx  # noqa: E402
+from core import logtail, memory, osx, release_pause  # noqa: E402
 from core import pages as pagemod  # noqa: E402
 from core.config import Config, pool_for  # noqa: E402
 from core.pool import shown_state  # noqa: E402
@@ -233,6 +233,21 @@ def render_nav(shown, waiting=0):
     return '<nav class="tabs">%s</nav>' % "".join(links)
 
 
+RELEASE_TEXT = {"ok": "成功", "failed": "失敗", "pending": "發版中", "held": "暫緩", "superseded": "被取代"}
+
+
+def render_release_pause(snap):
+    """One line under the four numbers while releases are paused; empty otherwise."""
+    mark = release_pause.paused(snap)
+    if mark is None:
+        return ""
+    return ('<p id="release-paused" class="why">發版暫停中(pause %s,%s 起,由 %s,原因:%s):'
+            '落地照常,發版記為暫緩;actl release resume 只發最新一次落地</p>'
+            % (e(mark.get("id")), e(mark.get("at")),
+               e("-" if mark.get("by") is None else mark["by"]),
+               e("-" if mark.get("reason") is None else mark["reason"])))
+
+
 def render_metrics(snap):
     m = metrics(snap)
     out = ['<section><h2>四個指標</h2><div class="cards">']
@@ -260,7 +275,7 @@ def render(cfg, snap, key=None, query=None, now=None):
     title = "devloop · " + cfg.name
     doc_title = ("(%d) " % waiting if waiting else "") + title
     return "\n".join([PAGE_HEAD % {"title": e(title), "doc_title": e(doc_title), "now": e(clock(now))},
-                      render_metrics(snap), render_nav(shown, waiting),
+                      render_metrics(snap), render_release_pause(snap), render_nav(shown, waiting),
                       '<div id="tab-%s" class="tab">' % e(shown), body, "</div>",
                       PAGE_SCRIPT + "</main></body></html>"])
 
@@ -1008,7 +1023,7 @@ def render_tickets_tab(cfg, snap, key, query, now):
             e(g["id"]), e(group_state_text(g)), e(CATEGORY_TEXT.get(group_category(snap, g), "")),
             '<a href="?group=%s">%s</a>' % (quote(str(g["id"])), e(g.get("branch") or g["id"])),
             e(" ".join("#" + i for i in g.get("members") or [])), e(g.get("fix_round", 0)),
-            e((g.get("last_regression") or "")[:160]), e({"ok": "成功", "failed": "失敗", "pending": "發版中"}.get(g.get("release"), ""))))
+            e((g.get("last_regression") or "")[:160]), e(RELEASE_TEXT.get(g.get("release"), ""))))
     out.append("</table></div></section>")
 
     pages = [(k, v) for k, v in sorted(snap.inbox.items(), reverse=True) if not v.get("acked")]
@@ -1214,7 +1229,7 @@ def render_group_detail(snap, gid):
              ("原因", e(CATEGORY_TEXT.get(group_category(snap, g), ""))),
              ("分支", e(g.get("branch"))), ("修補輪", e(g.get("fix_round", 0))),
              ("最後一次 regression", e(g.get("last_regression") or "")),
-             ("發版", e({"ok": "成功", "failed": "失敗", "pending": "發版中"}.get(g.get("release"), g.get("release") or ""))),
+             ("發版", e(RELEASE_TEXT.get(g.get("release"), g.get("release") or ""))),
              ("票", "<ul>%s</ul>" % "".join(members))]
     if notes:
         pairs.append(("備註", "<ul>%s</ul>" % notes))
