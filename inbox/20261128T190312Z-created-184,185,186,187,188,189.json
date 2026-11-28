@@ -1,0 +1,7 @@
+{
+  "kind": "created",
+  "ref": "184,185,186,187,188,189",
+  "text": "opened #184 One accounts registry outside every repository, filled with `actl accounts add` and shown by `actl accounts list` without a key; #185 `devloop/adapters/claude --account claude/<name> ...` runs the claude CLI on that account, and devloop still treats it as claude; #186 `devloop/adapters/codex --account codex/<name> ...` runs codex on that account's CODEX_HOME with the ticket's effort; #187 `devloop/adapters/agy --account agy/<name> ...` runs agy on that account's HOME and restates its usage and errors as codex events; #188 Quota, login and credit records of an adapter command belong to its account: they park only it and are paged and cleared under its id; #189 A role's chain entry {\"accounts\": [...]} runs the registry's matching accounts, lower priority first and one priority taking turns",
+  "at": "2026-11-28T19:03:12Z",
+  "acked": false
+}
