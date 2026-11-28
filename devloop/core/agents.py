@@ -50,7 +50,7 @@ from . import cooldown, inflight, osx, slots
 PROMPTS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "prompts")
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 QUOTA_SIGNS = ("usage limit", "rate limit", "quota", "credit balance", "limit reached",
-               "out of credits", "too many requests")
+               "out of credits", "too many requests", "resource exhausted")
 LOGIN_SIGNS = ("not logged in", "please run /login", "run /login", "claude auth login", "login expired",
                "oauth token has expired", "oauth token revoked", "oauth access token is invalid",
                "invalid api key", "invalid auth token", "failed to authenticate", "authentication required",
@@ -675,9 +675,9 @@ def _excerpt(text, limit=200):
 _UNITS = {"d": 86400, "day": 86400, "days": 86400, "h": 3600, "hr": 3600, "hrs": 3600, "hour": 3600, "hours": 3600,
           "m": 60, "min": 60, "mins": 60, "minute": 60, "minutes": 60}
 _CLOCK = re.compile(r"\breset(?:s)?\s+(?:at\s+)?(\d{1,2})(?::(\d{2}))?(?:\s*(am|pm)\b)?", re.I)
-_SPAN = re.compile(r"\breset(?:s)?\s+in\s+((?:\d+\s*(?:hours?|hrs?|h|minutes?|mins?|m)\b[\s,]*(?:and\s+)?)+)",
+_SPAN = re.compile(r"\breset(?:s)?\s+in\s+((?:\d+\s*(?:days?|d|hours?|hrs?|h|minutes?|mins?|m)(?![a-z])[\s,]*(?:and\s+)?)+)",
                    re.I)
-_SPAN_PART = re.compile(r"(\d+)\s*(days?|d|hours?|hrs?|h|minutes?|mins?|m)\b", re.I)
+_SPAN_PART = re.compile(r"(\d+)\s*(days?|d|hours?|hrs?|h|minutes?|mins?|m)(?![a-z])", re.I)
 _TRY_SPAN = re.compile(r"\btry again in\s+((?:\d+\s*(?:days?|d|hours?|hrs?|h|minutes?|mins?|m)\b[\s,]*(?:and\s+)?)+)",
                        re.I)
 _MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
@@ -702,7 +702,8 @@ def quota_reset(text, at):
 
     Read: a time of day ("resets 3pm", "resets 3:30pm", "resets at 15:00", "will reset at 5pm"),
     local time, the next one after `at` (one at most GRACE s before `at` is today's); a duration
-    ("resets in 2h 30m", "resets in 1 hour"); codex's "try again at Nov 11th, 2026 2:23 AM" (the
+    ("resets in 2h 30m", "resets in 1 hour", "Resets in 2h14m", "resets in 1d2h3m"; a trailing
+    seconds part is ignored); codex's "try again at Nov 11th, 2026 2:23 AM" (the
     year is optional: without it the next such moment, by the same GRACE rule), "try again at
     2:23 AM" (a time of day) and "try again in 2 days 3 hours 5 minutes"; or an epoch ("... limit reached|1762473600"). The
     last match in the text wins."""

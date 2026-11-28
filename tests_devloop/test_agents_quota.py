@@ -1012,6 +1012,114 @@ class QuotaResetCodexUnits(unittest.TestCase):
         self.assertEqual(agents.quota_reset("try again in 3d", self.AT), self.AT + 3 * 86400)
 
 
+class T174Acceptance(LoopCase):
+    """#174: agy's 'RESOURCE_EXHAUSTED: ... Resets in 2h14m.' is quota with its reset. Expected values
+    are the ticket's acceptance items 1-4 and the durations' arithmetic, not the code."""
+
+    AT = time.mktime((2026, 11, 7, 14, 0, 0, 0, 0, -1))
+    AGY_TEXT = "RESOURCE_EXHAUSTED: You have exhausted your capacity on this model. Resets in 2h14m."
+    AGY_PLAIN = "RESOURCE_EXHAUSTED: You have exhausted your capacity on this model."
+    OLD_SIGNS = ("usage limit", "rate limit", "quota", "credit balance", "limit reached",
+                 "out of credits", "too many requests")
+    FMT = "%Y-%m-%dT%H:%M:%SZ"
+
+    def setUp(self):
+        super().setUp()
+        patch = mock.patch.dict(os.environ)
+        patch.start()
+        self.addCleanup(patch.stop)
+        os.environ.pop("DEVLOOP_SLOT", None)
+        os.environ.pop("DEVLOOP_TICKET", None)
+        os.environ.pop("DEVLOOP_GROUP", None)
+        os.environ["AC_ROOT"] = self.proj
+        for k in ("DEVLOOP_TICKET", "DEVLOOP_GROUP", "DEVLOOP_SLOT"):
+            self.env.pop(k, None)
+        self.cool = os.environ["AC_COOLDOWN_FILE"]
+
+    def script(self, folder, lines):
+        d = os.path.join(self.tmp, folder)
+        os.makedirs(d, exist_ok=True)
+        path = os.path.join(d, "agy.sh")
+        with open(path, "w") as fh:
+            fh.write("#!/bin/sh\n" + "\n".join(lines) + "\n")
+        os.chmod(path, 0o755)
+        return path
+
+    def agents_cfg(self):
+        with open(os.path.join(self.proj, "board", "config.json")) as fh:
+            return json.load(fh)["devloop"]["agents"]
+
+    def test_item1_compact_durations_after_resets_in(self):
+        from core import agents
+        self.assertEqual(agents.quota_reset(self.AGY_TEXT, self.AT), self.AT + 2 * 3600 + 14 * 60)
+        self.assertEqual(agents.quota_reset("Resets in 1d2h3m", self.AT), self.AT + 86400 + 2 * 3600 + 3 * 60)
+        self.assertEqual(agents.quota_reset("resets in 2h14m30s", self.AT), self.AT + 2 * 3600 + 14 * 60)
+
+    def test_item2_resource_exhausted_is_a_quota_sign(self):
+        from core import agents
+        signs = tuple(agents.QUOTA_SIGNS)
+        self.assertEqual(signs[:len(self.OLD_SIGNS)], self.OLD_SIGNS, "the earlier entries changed")
+        self.assertTrue(signs[len(self.OLD_SIGNS):len(self.OLD_SIGNS) + 1] == ("resource exhausted",),
+                        "'resource exhausted' is not the entry added after the earlier ones")
+        path = os.path.join(self.tmp, "plain.log")
+        with open(path, "w") as fh:
+            fh.write("starting agy\nreading prompt\nsending request\n" + self.AGY_PLAIN + "\n")
+        self.assertTrue(agents._says_quota(path), "a RESOURCE_EXHAUSTED tail is not read as quota")
+
+    def test_item3_chain_falls_through_and_cools_agy_until_its_reset(self):
+        from core import agents
+        from core.config import Config
+        said = os.path.join(self.tmp, "agy-said.txt")
+        with open(said, "w") as fh:
+            fh.write(self.AGY_TEXT + "\n")
+        agy = self.script("bin", ["cat >/dev/null", "cat %s" % said, "exit 1"])
+        b = ["sh", "-c", "cat >/dev/null; echo '{\"kind\": \"done\"}' > \"$DEVLOOP_RESULT\""]
+        chain = [[agy], b]
+        self.config(agents=dict(self.agents_cfg(), worker=chain, worker_simple=chain))
+        run = os.path.join(self.tmp, "run")
+        hand = agents.start(Config(self.proj), "worker", "go", self.proj, run, 30).finish()
+        self.assertEqual(hand.kind, "done", "B's hand-in was not returned")
+        tried = (hand.cost or {}).get("fell_back_from") or [None]
+        self.assertTrue(tried[0] == {"command": agy, "model": "agy.sh", "outcome": "out of quota"},
+                        "fell_back_from[0] is not A as out of quota: %r" % (tried[0],))
+        self.assertTrue(os.path.isfile(self.cool), "no cooldown file was written at $AC_COOLDOWN_FILE")
+        with open(self.cool) as fh:
+            rec = (json.load(fh).get("commands") or {}).get("agy.sh")
+        self.assertIsNotNone(rec, "no cooldown record under 'agy.sh'")
+        self.assertEqual(rec.get("state"), "quota")
+        until = calendar.timegm(time.strptime(rec["until"], self.FMT))
+        expect = os.path.getmtime(os.path.join(run, "agent-1.log")) + 8040 + 60
+        self.assertLessEqual(abs(until - expect), 5, (rec["until"], expect))
+
+    def test_item4_readme_names_the_form_and_the_porting_section(self):
+        with open(os.path.join(LOOP, "README.md")) as fh:
+            parts = fh.read().split("\n## ")
+        heads = [p.split("\n", 1)[0].strip() for p in parts]
+        self.assertIn("Agents, models and tests (D-084)", heads)
+        i = heads.index("Agents, models and tests (D-084)")
+        agents_body = parts[i].split("\n", 1)[1]
+        bullets = re.split(r"\n(?=- )", "\n" + agents_body.strip())
+        bullets = [b.strip() for b in bullets if b.strip().startswith("- ")]
+        self.assertTrue(bullets[0].startswith("- `agents.<role>` is one command"), bullets[0][:80])
+        first = re.sub(r"\s+", " ", bullets[0])
+        self.assertIn("RESOURCE_EXHAUSTED", first)
+        self.assertIn("Resets in 2h14m", first)
+        self.assertTrue(heads[i + 1:i + 3] == ["Porting from project wrappers", "Memory"],
+                        "the sections after the agents section are %r" % heads[i + 1:i + 3])
+        body = parts[i + 1].split("\n", 1)[1].strip()
+        paras = body.split("\n\n")
+        intro = re.sub(r"\s+", " ", paras[0])
+        self.assertFalse(intro.startswith("- "), "the section does not open with a paragraph")
+        for word in ("board/agents/rotate.sh", "agy.sh", "claude-api/claude", "board/config.json", "devloop."):
+            self.assertIn(word, intro)
+        items = [b.strip() for b in re.split(r"\n(?=- )", "\n" + "\n\n".join(paras[1:])) if b.strip().startswith("- ")]
+        self.assertTrue(items and items[0].startswith("- Quota and reset texts:"),
+                        "the section's first bullet is not '- Quota and reset texts:'")
+        quota = re.sub(r"\s+", " ", items[0])
+        for word in ("non-zero", "hand-in", "`error`", "agents.cli_error"):
+            self.assertIn(word, quota)
+
+
 class CliErrorUnits(unittest.TestCase):
     """agents.cli_error per log format and _says_quota on top of it (implementer's tests of #148)."""
 
@@ -1119,6 +1227,25 @@ class CliErrorUnits(unittest.TestCase):
         for phrase in ("--output-format json", "`is_error` is true", "never when it is false",
                        "exec --json", "turn.failed", "any other log its\n  tail"):
             self.assertIn(phrase, section)
+
+
+class CompactSpanUnits(unittest.TestCase):
+    AT = time.mktime((2026, 11, 7, 14, 0, 0, 0, 0, -1))
+
+    def test_compact_spellings(self):
+        from core import agents
+        for text, secs in (("Resets in 2H14M.", 8040), ("resets in 1d2h3m", 93780),
+                           ("resets in 3 days 2h", 266400), ("resets in 2h14m30s", 8040),
+                           ("resets in 2hours", 7200)):
+            self.assertEqual(agents.quota_reset(text, self.AT), self.AT + secs, text)
+
+    def test_word_after_unit_reads_nothing(self):
+        from core import agents
+        self.assertIsNone(agents.quota_reset("resets in 5 months", self.AT))
+
+    def test_resource_exhausted_is_last_sign(self):
+        from core import agents
+        self.assertEqual(agents.QUOTA_SIGNS[-1], "resource exhausted")
 
 
 class UnderscoredQuotaUnits(LoopCase):

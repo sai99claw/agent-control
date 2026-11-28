@@ -467,7 +467,8 @@ Defaults come from `DEFAULT_AGENTS` in `devloop/core/config.py` (override per pr
   `exec --json` log its error and turn.failed events (and error items); for any other log its
   tail; `agents.cli_error`). When the last command of the chain says quota, the issuer
   waits for the reset read from the CLI's message ("resets 3pm", "resets 3:30pm", "resets at
-  15:00", "will reset at 5pm" as local time; "resets in 2h 30m" / "in 45m" / "in 1 hour";
+  15:00", "will reset at 5pm" as local time; "resets in 2h 30m" / "in 45m" / "in 1 hour" / "in 1d2h3m", also joined without spaces: "RESOURCE_EXHAUSTED: ... Resets in 2h14m."
+  (a trailing seconds part is ignored; the sign `resource exhausted` counts as out of quota);
   codex's "try again at Nov 11th, 2026 2:23 AM" (year optional), "try again at 2:23 AM" and
   "try again in 2 days 3 hours 5 minutes"; "... limit reached|<epoch>"; the last one in the message wins; a minute is added) or, when none
   is readable, `devloop.quota_retry_seconds` (default 1800), then runs the chain again from its
@@ -563,6 +564,19 @@ Defaults come from `DEFAULT_AGENTS` in `devloop/core/config.py` (override per pr
   the shares of one split run as one run.
 - `unlimited_tokens: true`: memory consolidation becomes a two-model discussion (draft, review by
   `consolidator_peer`, one more draft if asked), kept in the pool under `memory/discussions/` (not in the memory folder).
+
+## Porting from project wrappers
+
+A project that does any of this in its own agent wrappers today (e.g. board/agents/rotate.sh,
+agy.sh or claude-api/claude) drops that part and uses devloop's. Each bullet says what devloop
+does, which board/config.json devloop.* key holds the project's values, if any, and what to
+change in the wrapper.
+
+- Quota and reset texts: devloop reads them itself (no devloop.* key). In the wrapper, let the CLI's
+  own error through (print it, exit non-zero, write no hand-in) instead of judging quota in the
+  wrapper; devloop reads the texts the agents bullet lists ("RESOURCE_EXHAUSTED", "Resets in
+  2h14m", ...); a wrapper that rewrites its output as codex-style JSON events puts the CLI's error
+  into an `error` event (agents.cli_error reads only the error events of such a log).
 
 ## Memory
 
