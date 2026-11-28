@@ -1554,6 +1554,228 @@ class T124Acceptance(LoopCase):
         self.assertIn("exited with rc 1 without writing a result", text)
 
 
+class T147Acceptance(LoopCase):
+    """#147: stopping a regression (or scripts/testiface.py) by SIGTERM, SIGINT or SIGHUP also
+    stops the test command it started, within 5 s. Expected texts come from the ticket. Liveness
+    only through osx.alive; leftovers are stopped through osx.kill_tree in cleanups."""
+
+    SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
+
+    def setUp(self):
+        super().setUp()
+        for name in [k for k in self.env if k.startswith("DEVLOOP_") or k.startswith("AC_TEST_")]:
+            self.env.pop(name, None)
+        clean = {k: v for k, v in os.environ.items()
+                 if not k.startswith("DEVLOOP_") and not k.startswith("AC_TEST_")}
+        patch = mock.patch.dict(os.environ, clean, clear=True)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.env.pop("AC_CODE_ROOT", None)
+        self.wt = os.path.join(self.tmp, "wt")
+        self.recorder = os.path.join(self.tmp, "record_pids.py")
+        with open(self.recorder, "w") as fh:
+            fh.write("import os, sys, time\n"
+                     "with open(sys.argv[1] + '.tmp', 'w') as fh:\n"
+                     "    fh.write('%d %d' % (os.getpid(), os.getppid()))\n"
+                     "os.replace(sys.argv[1] + '.tmp', sys.argv[1])\n"
+                     "time.sleep(60)\n")
+
+    # ------------------------------------------------------------ helpers
+
+    @staticmethod
+    def stat(pid):
+        """(ppid, pgid) of a live pid from /proc/<pid>/stat, or None."""
+        try:
+            with open("/proc/%d/stat" % pid) as fh:
+                fields = fh.read().rsplit(")", 1)[1].split()
+            return int(fields[1]), int(fields[2])
+        except (OSError, IndexError, ValueError):
+            return None
+
+    @staticmethod
+    def cmdline(pid):
+        try:
+            with open("/proc/%d/cmdline" % pid, "rb") as fh:
+                return fh.read().replace(b"\0", b" ").decode("utf-8", "replace")
+        except OSError:
+            return ""
+
+    def slow_full(self, sig_name):
+        """tests.full records its pid and its parent's pid in P, then sleeps 60 s under a
+        `sh -c '...; true'` wrapper so the shell stays its parent; commits the config."""
+        pidfile = os.path.join(self.tmp, "pids-%s" % sig_name)
+        path = os.path.join(self.proj, "board", "config.json")
+        with open(path) as fh:
+            cfg = json.load(fh)
+        cfg["tests"]["full"] = "sh -c 'python3 %s %s; true'" % (self.recorder, pidfile)
+        with open(path, "w") as fh:
+            json.dump(cfg, fh)
+        git(self.proj, "add", "-A")
+        git(self.proj, "commit", "-q", "-m", "tests.full records pids and sleeps 60 s")
+        return pidfile
+
+    def wait_pids(self, pidfile, proc, timeout=60):
+        """(test pid, shell pid) once P holds two numbers; registers cleanups for their groups."""
+        end = time.time() + timeout
+        pids = None
+        while time.time() < end and proc.poll() is None:
+            try:
+                with open(pidfile) as fh:
+                    parts = fh.read().split()
+                if len(parts) == 2:
+                    pids = (int(parts[0]), int(parts[1]))
+                    break
+            except (OSError, ValueError):
+                pass
+            time.sleep(0.05)
+        if pids is None:
+            self.fail("test command never recorded its pids (rc %r)" % proc.poll())
+        for pid in pids:
+            st = self.stat(pid)
+            if st:
+                self.addCleanup(osx.kill_tree, st[1], 1.0)
+        return pids
+
+    def iface_ancestor(self, pid):
+        """The testiface.py process above the test command's shell (its parent, or the nearest
+        ancestor running scripts/testiface.py when sh keeps an extra level)."""
+        cur = pid
+        for _ in range(6):
+            st = self.stat(cur)
+            if not st:
+                break
+            cur = st[0]
+            if "testiface.py" in self.cmdline(cur):
+                self.addCleanup(osx.kill_tree, cur, 1.0)
+                return cur
+        self.fail("no testiface.py ancestor above pid %d" % pid)
+
+    def poll_dead(self, pids, start, limit=5.0):
+        """Wait until every pid is not alive or `limit` seconds after `start`; the live ones."""
+        while True:
+            left = [p for p in pids if osx.alive(p)]
+            if not left or time.time() >= start + limit:
+                return left
+            time.sleep(0.05)
+
+    # ------------------------------------------------------------ item 1: regression.py stopped
+
+    def stop_regression_during_full(self, sig):
+        pidfile = self.slow_full(sig.name)
+        git(self.proj, "branch", "-f", "int/g1", "main")
+        out = os.path.join(self.tmp, "F-%s.json" % sig.name)
+        live = os.path.join(self.wt, "runs", "live", "regression-int-g1.json")
+        proc = subprocess.Popen(["python3", os.path.join(LOOP, "regression.py"), "--branch", "int/g1",
+                                 "--out", out], cwd=self.proj, env=self.env,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                start_new_session=True)
+        self.addCleanup(osx.kill_tree, proc.pid, 1.0)
+        test_pid, shell_pid = self.wait_pids(pidfile, proc)
+        iface_pid = self.iface_ancestor(shell_pid)
+        with open(live) as fh:
+            self.assertEqual(json.load(fh).get("stage"), "full")
+        proc.send_signal(sig)
+        t0 = time.time()
+        left = self.poll_dead([test_pid, shell_pid, iface_pid], t0)
+        if left:
+            self.fail("5 s after %s to regression.py still alive: %s (test %d, shell %d, testiface %d)"
+                      % (sig.name, left, test_pid, shell_pid, iface_pid))
+        try:
+            rc = proc.wait(20)
+        except subprocess.TimeoutExpired:
+            self.fail("regression.py still running 20 s after %s" % sig.name)
+        report = {}
+        if os.path.exists(out):
+            with open(out) as fh:
+                report = json.load(fh)
+        self.assertEqual(rc, 2, report)
+        self.assertEqual(report.get("status"), "unmeasured", report)
+        self.assertEqual(report.get("signal"), sig.name, report)
+        summary = report.get("summary")
+        self.assertIsInstance(summary, str, report)
+        self.assertTrue(summary.startswith("stopped by %s during full" % sig.name), summary)
+        self.assertFalse(os.path.exists(live), "live record still there")
+        self.assertFalse(os.path.exists(os.path.join(self.wt, "regression-int-g1")), "regression tree still there")
+
+    def test_1_stopped_regression_stops_its_test_command(self):
+        for sig in self.SIGNALS:
+            with self.subTest(signal=sig.name):
+                self.stop_regression_during_full(sig)
+
+    # ------------------------------------------------------------ item 2: testiface.py stopped
+
+    def stop_testiface(self, sig):
+        pidfile = self.slow_full(sig.name)
+        test_out = os.path.join(self.tmp, "out-%s" % sig.name)
+        os.makedirs(test_out)
+        errpath = os.path.join(self.tmp, "stderr-%s.txt" % sig.name)
+        env = dict(self.env, AC_CODE_ROOT=self.proj, AC_ROOT=self.proj, AC_TEST_OUT=test_out)
+        with open(errpath, "w") as err:
+            proc = subprocess.Popen(["python3", os.path.join(HOME, "scripts", "testiface.py"), "full"],
+                                    cwd=self.proj, env=env, stdout=subprocess.DEVNULL, stderr=err,
+                                    start_new_session=True)
+        self.addCleanup(osx.kill_tree, proc.pid, 1.0)
+        test_pid, shell_pid = self.wait_pids(pidfile, proc)
+        proc.send_signal(sig)
+        t0 = time.time()
+        left = self.poll_dead([test_pid, shell_pid], t0)
+        rc = proc.poll()
+        while rc is None and time.time() < t0 + 5:
+            time.sleep(0.05)
+            rc = proc.poll()
+        if left:
+            self.fail("5 s after %s to testiface.py still alive: %s (test %d, shell %d; testiface rc %r)"
+                      % (sig.name, left, test_pid, shell_pid, rc))
+        self.assertEqual(rc, 2, "testiface.py exit code within 5 s of %s" % sig.name)
+        line = "testiface: stopped by %s; the test command's process group was stopped" % sig.name
+        with open(errpath) as fh:
+            self.assertIn(line, fh.read())
+        with open(os.path.join(test_out, "full.log")) as fh:
+            self.assertIn(line, fh.read())
+
+    def test_2_stopped_testiface_stops_the_command_group(self):
+        for sig in self.SIGNALS:
+            with self.subTest(signal=sig.name):
+                self.stop_testiface(sig)
+
+    # ------------------------------------------------------------ item 3: osx.run on an exception
+
+    def test_3_osx_run_stops_the_child_group_when_an_exception_escapes(self):
+        class Boom(RuntimeError):
+            pass
+
+        raised = []
+
+        def on_alarm(signum, frame):
+            exc = Boom("alarm")
+            raised.append(exc)
+            raise exc
+
+        old = signal.signal(signal.SIGALRM, on_alarm)
+        self.addCleanup(signal.signal, signal.SIGALRM, old)
+        self.addCleanup(signal.setitimer, signal.ITIMER_REAL, 0)
+        pidfile = os.path.join(self.tmp, "sleep.pid")
+        signal.setitimer(signal.ITIMER_REAL, 1.0)
+        with self.assertRaises(Boom) as ctx:
+            osx.run(["sh", "-c", "echo $$ > %s; exec sleep 30" % pidfile])
+        t0 = time.time()
+        self.assertIs(ctx.exception, raised[0], "the exception did not propagate unchanged")
+        with open(pidfile) as fh:
+            pid = int(fh.read().strip())
+        self.addCleanup(osx.kill_tree, pid, 1.0)
+        left = self.poll_dead([pid], t0)
+        self.assertEqual(left, [], "the child (pid %d) still runs 5 s after the exception" % pid)
+
+    # ------------------------------------------------------------ item 4: the docstring
+
+    def test_4_regression_docstring_no_longer_says_the_test_command_is_not_stopped(self):
+        import regression
+        doc = " ".join((regression.__doc__ or "").split())
+        self.assertTrue(doc, "regression.py has no docstring")
+        self.assertFalse("The test command it had started is not" in doc,
+                         "regression.py's docstring still has the old sentence on stop signals")
+
+
 class T28Acceptance(LoopCase):
     """#28: auto_fixer fixes by the tickets as they are, lists the cases it aligned, and hands a
     contradiction to the user as a decision page."""
