@@ -3,7 +3,7 @@
   "ref": "147",
   "text": "#147 is stuck (hard_block): the change touches hard_block: pattern 'os\\\\.kill', pattern 'killpg'\n  line scripts/testiface.py:         os.killpg(pgid, sig)  (pattern os\\.kill, killpg)\n  fingerprint 1a4db375a8bf80669be5ba9aa6f9cf7550d6fdaa70c90a5a4e4cd1e03d4bb951",
   "at": "2026-11-28T11:53:25Z",
-  "acked": false,
+  "acked": true,
   "question": "#147's change touches hard_block: approve this exact change, change the ticket, or cancel it?",
   "options": [
     {
@@ -41,5 +41,7 @@
       }
     ],
     "fingerprint": "1a4db375a8bf80669be5ba9aa6f9cf7550d6fdaa70c90a5a4e4cd1e03d4bb951"
-  }
+  },
+  "acked_at": "2026-11-28T12:11:11Z",
+  "acked_by": "user"
 }
