@@ -683,3 +683,8 @@ Source: `sai99claw/tabby_pool` default branch, commit 7a5c0cfb (read 2026-10-21 
 - 發版:上面 11 組在雲端都是 tag push 403(rc 86),頁已 ack。依 D-103 第 2 點,由使用者在本機補發:
   `actl tickets release gN`,N = 12 14 15 16 17 18 19 20 21 22 24(本機 A 要先更新到 main 8f2cd2c)。
 - issue #17 可以關(修在 g18)。第二階段(7.1–7.7)還沒開票，等使用者說開始。
+
+## 2026-11-28 D-104:發版改寫在落地 commit 上(g25,#172、#173,main 8d91fd0)
+- 落地 commit 的訊息帶 `Release: <YYYYMMDD>-<gN>` 與 `Tickets: …` trailer;`scripts/release.sh` 只讀 trailer、不打 tag。查發版:`git log --grep '^Release:'`。
+- g25 自己的發版頁 rc 86「carries no Release: trailer」是一次性的：落地它的 controller 還是舊程式(#172 之前起的),
+  發版腳本卻已是新的。頁已 ack;下一組起就會有 trailer。之前雲端建的 22 個 tag 不補推(D-104 3)。
