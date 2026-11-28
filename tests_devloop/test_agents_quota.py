@@ -3187,6 +3187,212 @@ class T151Acceptance(LoopCase):
         self.assertIn("login-ok", doc)
 
 
+class T176Acceptance(LoopCase):
+    """#176: a run waiting for a quota reset or a parked chain starts again on its role's chain as
+    board/config.json gives it at that moment, and a parked wait ends as soon as that chain changes.
+    Expected values come from the ticket's acceptance items 1, 2, 3 and 6, not from the code."""
+
+    FMT = "%Y-%m-%dT%H:%M:%SZ"
+
+    def setUp(self):
+        super().setUp()
+        patch = mock.patch.dict(os.environ)
+        patch.start()
+        self.addCleanup(patch.stop)
+        for k in ("DEVLOOP_TICKET", "DEVLOOP_GROUP", "DEVLOOP_SLOT"):
+            os.environ.pop(k, None)
+            self.env.pop(k, None)
+        os.environ["AC_ROOT"] = self.proj
+        self.cool = os.environ["AC_COOLDOWN_FILE"]
+
+    # ---------------------------------------------------------------- helpers
+
+    def script(self, folder, name, lines):
+        d = os.path.join(self.tmp, folder)
+        os.makedirs(d, exist_ok=True)
+        path = os.path.join(d, name)
+        with open(path, "w") as fh:
+            fh.write("#!/bin/sh\n" + "\n".join(lines) + "\n")
+        os.chmod(path, 0o755)
+        return path
+
+    def agents_cfg(self):
+        with open(os.path.join(self.proj, "board", "config.json")) as fh:
+            return json.load(fh)["devloop"]["agents"]
+
+    def stamp(self, epoch):
+        return time.strftime(self.FMT, time.gmtime(epoch))
+
+    def write_cool(self, commands):
+        osx.write_json(self.cool, {"version": 1, "commands": commands})
+
+    def finish_in_thread(self, p):
+        import threading
+        out = {}
+
+        def go():
+            try:
+                out["hand"] = p.finish()
+            except Exception as exc:   # surfaced by the assertions
+                out["error"] = repr(exc)
+        th = threading.Thread(target=go, daemon=True)
+        th.start()
+        return th, out
+
+    # ---------------------------------------------------------------- item 1
+
+    def test_item1_a_quota_sleep_restarts_on_the_chain_config_gives_then(self):
+        from core import agents
+        from core.config import Config
+        count = os.path.join(self.tmp, "a-count")
+        # A says quota on its first run; a second run (only the old code makes one) hands in
+        a = ["sh", "-c", 'cat >/dev/null; n=$(cat %s 2>/dev/null || echo 0); echo $((n+1)) > %s; '
+             'if [ "$n" -lt 1 ]; then echo "Error: usage limit reached"; exit 1; fi; '
+             'echo \'{"kind": "done", "by": "A"}\' > "$DEVLOOP_RESULT"' % (count, count)]
+        args = os.path.join(self.tmp, "b-args")
+        b_path = self.script("b", "b-agent.sh", ["cat >/dev/null", 'printf "%%s\\n" "$@" > %s' % args,
+                                                 'echo \'{"kind": "done", "by": "B"}\' > "$DEVLOOP_RESULT"'])
+        base = self.agents_cfg()
+        self.config(quota_retry_seconds=2, agents=dict(base, worker=[a]))
+        calls = []
+
+        def hook(phase, row=None, until=None, text=None):
+            calls.append(phase)
+            if phase == "wait" and calls.count("wait") == 1:
+                self.config(agents=dict(base, worker=[[b_path, "--effort", "low"]]))
+        p = agents.start(Config(self.proj), "worker", "go", self.proj, os.path.join(self.tmp, "run"), 30,
+                         effort="high", on_quota=hook)
+        self.addCleanup(p.stop)
+        th, out = self.finish_in_thread(p)
+        th.join(30)
+        self.assertFalse(th.is_alive(), "the run did not finish within 30 s (%s)" % calls)
+        self.assertNotIn("error", out)
+        hand = out["hand"]
+        self.assertEqual(calls[:2], ["wait", "over"])
+        self.assertEqual(hand.result, {"kind": "done", "by": "B"}, "finish() did not return B's hand-in")
+        self.assertEqual(hand.cost["command"], "b-agent.sh")
+        with open(count) as fh:
+            self.assertEqual(fh.read().strip(), "1", "A ran again after the wait")
+        self.assertTrue(os.path.exists(args), "B did not run")
+        with open(args) as fh:
+            self.assertEqual(fh.read().split(), ["--effort", "high"])
+
+    # ---------------------------------------------------------------- item 2
+
+    def test_item2_a_parked_wait_ends_when_the_chain_changes(self):
+        from core import agents
+        from core.config import Config
+        p_ran = os.path.join(self.tmp, "p-ran")
+        p_path = self.script("p", "agy.sh", ["cat >/dev/null", "touch %s" % p_ran,
+                                             'echo \'{"kind": "done", "by": "P"}\' > "$DEVLOOP_RESULT"'])
+        b_ran = os.path.join(self.tmp, "b-ran")
+        b_path = self.script("b", "b-agent.sh", ["cat >/dev/null", "touch %s" % b_ran,
+                                                 'echo \'{"kind": "done", "by": "B"}\' > "$DEVLOOP_RESULT"'])
+        self.write_cool({"agy.sh": {"state": "needs_login", "since": self.stamp(time.time()), "text": "x",
+                                    "project": "other", "role": "worker"}})
+        base = self.agents_cfg()
+        self.config(quota_retry_seconds=600, agents=dict(base, worker=[[p_path]]))
+        calls, seen = [], {}
+
+        def hook(phase, row=None, until=None, text=None):
+            calls.append(phase)
+            if phase == "wait" and "at" not in seen:
+                seen["at"] = time.time()
+                self.config(agents=dict(base, worker=[[b_path]]))
+        p = agents.start(Config(self.proj), "worker", "go", self.proj, os.path.join(self.tmp, "run"), 30,
+                         on_quota=hook)
+        self.addCleanup(p.stop)
+        # the old code keeps waiting on the park: free it so that run ends
+        self.addCleanup(self.write_cool, {})
+        th, out = self.finish_in_thread(p)
+        deadline = time.time() + 10
+        while time.time() < deadline and "at" not in seen and th.is_alive():
+            time.sleep(0.05)
+        self.assertIn("at", seen, ("the hook was not called with 'wait'", calls, out.get("error")))
+        th.join(max(0.0, seen["at"] + 5 - time.time()))
+        self.assertFalse(th.is_alive(), "the parked wait did not end within 5 s of the chain change")
+        self.assertNotIn("error", out)
+        self.assertEqual(calls, ["wait", "over"])
+        self.assertEqual(out["hand"].result, {"kind": "done", "by": "B"})
+        self.assertTrue(os.path.exists(b_ran))
+        self.assertFalse(os.path.exists(p_ran), "the parked command P ran")
+
+    # ---------------------------------------------------------------- item 3
+
+    def test_item3_an_adopted_issuer_lands_on_the_changed_chain(self):
+        agy = self.script("bin", "agy.sh", ['exec %s "$@"' % " ".join(AGENT)])
+        now = time.time()
+        self.write_cool({"agy.sh": {"state": "quota", "until": self.stamp(now + 1200), "since": self.stamp(now),
+                                    "text": "x", "project": "p", "role": "worker"}})
+        # the old code leaves the issuer waiting on the record: free it so the issuer ends
+        self.addCleanup(self.write_cool, {})
+        base = self.agents_cfg()
+        self.config(agents=dict(base, worker=[[agy]], worker_simple=[[agy]]))
+        self.add(1, needs_verifier=False)
+        proc = subprocess.Popen(["python3", os.path.join(LOOP, "ticket_controller.py")], cwd=self.proj,
+                                env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.addCleanup(lambda: proc.poll() is None and proc.send_signal(signal.SIGTERM))
+        t = {}
+        deadline = time.time() + 30
+        while time.time() < deadline:
+            t = self.snap().ticket("1")
+            if t.get("waiting") or proc.poll() is not None:
+                break
+            time.sleep(0.2)
+        self.assertTrue(t.get("waiting"), (t.get("state"), proc.poll()))
+        proc.send_signal(signal.SIGTERM)
+        try:
+            proc.communicate(timeout=60)
+        except subprocess.TimeoutExpired:
+            self.fail("the controller did not stop within 60 s of SIGTERM")
+        t = self.snap().ticket("1")
+        self.assertNotEqual(t.get("state"), "landed")
+        self.assertTrue(t.get("waiting"), "the issuer stopped waiting when its controller was stopped")
+        nxt = AGENT + ["--model", "next"]
+        self.config(agents=dict(self.agents_cfg(), worker=[nxt], worker_simple=[nxt]))
+        try:
+            res = self.controller(timeout=60)
+        except subprocess.TimeoutExpired:
+            self.fail("ticket 1 did not land within 60 s of the new controller's start")
+        self.assertEqual(res.returncode, 0, res.stderr[-2000:])
+        self.assertEqual(self.state(1), "landed")
+        done = [c for c in self.snap().ticket("1").get("cost") or []
+                if c.get("role") == "worker" and c.get("outcome") == "done"]
+        self.assertTrue(done, self.snap().ticket("1").get("cost"))
+        self.assertEqual(done[-1].get("model"), "next")
+
+    # ---------------------------------------------------------------- item 6
+
+    def test_item6_readme_says_the_chain_is_read_again(self):
+        with open(os.path.join(HOME, "devloop", "README.md")) as fh:
+            text = fh.read()
+
+        def section(title):
+            m = re.search(r"^## %s\n(.*?)(?=^## |\Z)" % re.escape(title), text, re.S | re.M)
+            self.assertIsNotNone(m, "no section %r" % title)
+            return m.group(1)
+
+        def bullets(body):
+            return [b.strip() for b in re.split(r"^- ", body, flags=re.M)[1:]]
+        agents_b = bullets(section("Agents, models and tests (D-084)"))
+        self.assertTrue(agents_b[0].startswith("`agents.<role>` is one command"), agents_b[0][:80])
+        self.assertTrue(agents_b[1].startswith("Quota cooldown"), agents_b[1][:80])
+        self.assertTrue(agents_b[2].startswith("Expired login"), agents_b[2][:80])
+        first = " ".join(agents_b[0].split())
+        self.assertTrue("at that moment" in first, "the first bullet does not say the chain is read at that moment")
+        self.assertTrue("board/config.json" in first, "the first bullet does not name board/config.json")
+        self.assertRegex(first, r"parked wait[^.]*\bends?\b[^.]*chang",
+                         "the first bullet does not say a parked wait ends when the chain changes")
+        porting = section("Porting from project wrappers")
+        change = [b for b in bullets(porting) if b.startswith("Changing a chain:")]
+        self.assertEqual(len(change), 1, "no single '- Changing a chain:' bullet in the porting section")
+        bullet = " ".join(change[0].split())
+        for word in ("board/config.json", "devloop.agents", "issuer", "fixer", "memory keeper",
+                     "restart", "poll"):
+            self.assertIn(word, bullet)
+        self.assertRegex(bullet, r"\bno controller restart|without (a )?(restarting the )?controller")
+
+
 class LoginUnits(LoopCase):
     """#150 implementer's tests: agents.LOGIN_SIGNS and _says_login, cooldown.record_login and the
     replace rules, the one env page, the parked wait and the opener's login page."""
