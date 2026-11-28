@@ -2017,6 +2017,244 @@ class T150Acceptance(LoopCase):
         self.assertEqual([o.get("action") for o in page.get("options") or []], ["ack"])
 
 
+class T182Acceptance(LoopCase):
+    """#182: a claude run's cost row counts its subagents' tokens and records their part in the four
+    subagent_* fields. Expected values come from the ticket's acceptance items 1-6 and 8, not from
+    the code."""
+
+    F1 = {"type": "result", "subtype": "success", "is_error": False, "result": "ok", "session_id": "sess-1",
+          "total_cost_usd": 0.25,
+          "usage": {"input_tokens": 1, "output_tokens": 2, "cache_read_input_tokens": 3,
+                    "cache_creation_input_tokens": 4},
+          "modelUsage": {"claude-opus-5-5": {"inputTokens": 10, "outputTokens": 200, "cacheReadInputTokens": 3000,
+                                             "cacheCreationInputTokens": 400, "costUSD": 0.2},
+                         "claude-haiku-5-5": {"inputTokens": 5, "outputTokens": 60, "cacheReadInputTokens": 700,
+                                              "cacheCreationInputTokens": 80, "costUSD": 0.05}}}
+    MAIN = {"type": "assistant", "message": {"id": "m1", "usage": {
+        "input_tokens": 10, "output_tokens": 200, "cache_read_input_tokens": 3000, "cache_creation_input_tokens": 400}}}
+    S1 = {"isSidechain": True, "message": {"id": "s1", "usage": {
+        "input_tokens": 2, "output_tokens": 30, "cache_read_input_tokens": 300, "cache_creation_input_tokens": 40}}}
+    S2 = {"isSidechain": True, "message": {"id": "s2", "usage": {
+        "input_tokens": 3, "output_tokens": 30, "cache_read_input_tokens": 400, "cache_creation_input_tokens": 40}}}
+    TOK = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens")
+    SUB = ("subagent_input_tokens", "subagent_output_tokens", "subagent_cache_read_tokens",
+           "subagent_cache_write_tokens")
+    CODEX_EVENTS = [{"type": "thread.started", "thread_id": "t-9"}, {"type": "turn.started"},
+                    {"type": "turn.completed", "usage": {"input_tokens": 100, "cached_input_tokens": 40,
+                                                         "output_tokens": 5}},
+                    {"type": "turn.completed", "usage": {"input_tokens": 10}}]
+
+    def setUp(self):
+        super().setUp()
+        patch = mock.patch.dict(os.environ)
+        patch.start()
+        self.addCleanup(patch.stop)
+        os.environ.pop("DEVLOOP_SLOT", None)
+        os.environ["AC_ROOT"] = self.proj
+        self.env.pop("DEVLOOP_TICKET", None)
+        self.env.pop("DEVLOOP_GROUP", None)
+        self.home = os.path.join(self.tmp, "home")
+        os.makedirs(self.home, exist_ok=True)
+        os.environ["HOME"] = self.home
+
+    # ---------------------------------------------------------------- helpers
+
+    def folder(self, cwd):
+        return os.path.join(self.home, ".claude", "projects", re.sub(r"[^A-Za-z0-9]", "-", os.path.abspath(cwd)))
+
+    def write_lines(self, path, rows):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as fh:
+            fh.write("".join((r if isinstance(r, str) else json.dumps(r)) + "\n" for r in rows))
+
+    def t1(self, cwd, main=True, subs=True):
+        p = self.folder(cwd)
+        os.makedirs(p, exist_ok=True)
+        if main:
+            self.write_lines(os.path.join(p, "sess-1.jsonl"), [self.MAIN])
+        if subs:
+            self.write_lines(os.path.join(p, "sess-1", "subagents", "agent-a1.jsonl"), [self.S1, self.S1, self.S2])
+            with open(os.path.join(p, "sess-1", "subagents", "agent-a1.meta.json"), "w") as fh:
+                fh.write("{}")
+        return p
+
+    def subs(self, d):
+        return tuple(d.get(k) for k in self.SUB)
+
+    def toks(self, d):
+        return tuple(d.get(k) for k in self.TOK)
+
+    def bin_script(self, name, lines):
+        d = os.path.join(self.tmp, "bin")
+        os.makedirs(d, exist_ok=True)
+        path = os.path.join(d, name)
+        with open(path, "w") as fh:
+            fh.write("#!/bin/sh\n" + "\n".join(lines) + "\n")
+        os.chmod(path, 0o755)
+        return path
+
+    def printing(self, name, rows):
+        data = os.path.join(self.tmp, name + ".out")
+        self.write_lines(data, rows)
+        return self.bin_script(name, ["cat >/dev/null", "cat '%s'" % data,
+                                      "echo '{\"kind\": \"done\"}' > \"$DEVLOOP_RESULT\""])
+
+    def start_cost(self, cmd, run, timeout=30):
+        from core import agents
+        from core.config import Config
+        with open(os.path.join(self.proj, "board", "config.json")) as fh:
+            ag = json.load(fh)["devloop"]["agents"]
+        self.config(agents=dict(ag, worker=[[cmd]]))
+        hand = agents.start(Config(self.proj), "worker", "go", self.proj, os.path.join(self.tmp, run),
+                            timeout).finish()
+        self.assertIsInstance(hand.cost, dict, "the run has no cost row")
+        return hand.cost
+
+    # ---------------------------------------------------------------- item 1
+
+    def test_item1_claude_log_sums_model_usage(self):
+        from core import agents
+        log = os.path.join(self.tmp, "f1.log")
+        self.write_lines(log, ["some text", self.F1])
+        got = agents.usage_from_log(log)
+        self.assertEqual(self.toks(got), (15, 260, 3700, 480), "token counts are not the modelUsage sums")
+        self.assertEqual(got.get("usd"), 0.25)
+        self.assertEqual(got.get("session_id"), "sess-1")
+
+    def test_item1_a_bool_or_empty_model_usage_keeps_usage(self):
+        from core import agents
+        bad = dict(self.F1, modelUsage={"m": {"inputTokens": True, "outputTokens": 1, "cacheReadInputTokens": 1,
+                                              "cacheCreationInputTokens": 1}})
+        empty = dict(self.F1, modelUsage={})
+        bad7 = dict(bad, usage=dict(self.F1["usage"], input_tokens=7))
+        log = os.path.join(self.tmp, "x.log")
+        # positive control on the same path: the full F1 gives the sums
+        self.write_lines(log, [self.F1])
+        self.assertEqual(self.toks(agents.usage_from_log(log)), (15, 260, 3700, 480))
+        for rows in ([bad], [empty]):
+            self.write_lines(log, rows)
+            self.assertEqual(self.toks(agents.usage_from_log(log)), (1, 2, 3, 4))
+        # the last line with a dict usage decides
+        self.write_lines(log, [self.F1, bad7])
+        self.assertEqual(self.toks(agents.usage_from_log(log)), (7, 2, 3, 4))
+
+    # ---------------------------------------------------------------- item 2
+
+    def test_item2_subagent_usage_reads_the_subagents_folder(self):
+        from core import agents
+        self.assertTrue(hasattr(agents, "subagent_usage"), "agents.subagent_usage does not exist")
+        cwd = self.proj
+        p = self.t1(cwd)
+        got = agents.subagent_usage(cwd, "sess-1")
+        self.assertEqual(set(got), set(self.SUB))
+        self.assertEqual(self.subs(got), (5, 60, 700, 80))
+        # a nested file, a duplicate id across files, a non-object line, a missing count
+        self.write_lines(os.path.join(p, "sess-1", "subagents", "deep", "agent-b.jsonl"),
+                         ["not json", "[1, 2]", self.S2,
+                          {"message": {"id": "s3", "usage": {"input_tokens": 1}}}])
+        self.assertEqual(self.subs(agents.subagent_usage(cwd, "sess-1")), (6, 60, 700, 80))
+        self.assertEqual(self.subs(agents.subagent_usage(cwd, None)), (None,) * 4)
+        self.assertEqual(self.subs(agents.subagent_usage(cwd, "")), (None,) * 4)
+        self.assertEqual(set(agents.subagent_usage(cwd, None)), set(self.SUB))
+
+    def test_item2_no_subagent_files_is_zero_no_session_file_is_none(self):
+        from core import agents
+        self.assertTrue(hasattr(agents, "subagent_usage"), "agents.subagent_usage does not exist")
+        cwd = os.path.join(self.tmp, "a b.c")
+        os.makedirs(cwd)
+        self.t1(cwd, main=True, subs=False)
+        self.assertEqual(self.subs(agents.subagent_usage(cwd, "sess-1")), (0, 0, 0, 0))
+        cwd2 = os.path.join(self.tmp, "w2")
+        os.makedirs(cwd2)
+        self.t1(cwd2, main=False, subs=True)
+        got = agents.subagent_usage(cwd2, "sess-1")
+        self.assertEqual(set(got), set(self.SUB))
+        self.assertEqual(self.subs(got), (None,) * 4)
+
+    # ---------------------------------------------------------------- item 3
+
+    def test_item3_a_claude_row_has_the_subagent_part(self):
+        self.t1(self.proj)
+        cost = self.start_cost(self.printing("claude", [self.F1]), "run-claude")
+        for k in self.SUB:
+            self.assertIn(k, cost)
+        self.assertEqual(self.toks(cost), (15, 260, 3700, 480))
+        self.assertEqual((cost.get("usd"), cost.get("session_id")), (0.25, "sess-1"))
+        self.assertEqual(self.subs(cost), (5, 60, 700, 80))
+
+    def test_item3_other_programs_have_none(self):
+        self.t1(self.proj)
+        cost = self.start_cost(self.printing("agent.sh", [self.F1]), "run-sh")
+        for k in self.SUB:
+            self.assertIn(k, cost)
+        self.assertEqual(self.toks(cost), (15, 260, 3700, 480))
+        self.assertEqual(self.subs(cost), (None,) * 4)
+        cost = self.start_cost(self.printing("codex", self.CODEX_EVENTS), "run-codex")
+        for k in self.SUB:
+            self.assertIn(k, cost)
+        self.assertEqual(self.subs(cost), (None,) * 4)
+
+    # ---------------------------------------------------------------- item 4
+
+    def test_item4_a_stopped_claude_run_adds_the_subagent_files(self):
+        cmd = self.bin_script("claude", ["cat >/dev/null", "sleep 30"])
+        self.t1(self.proj)
+        t0 = time.time()
+        cost = self.start_cost(cmd, "run-stop", timeout=2)
+        if time.time() - t0 > 20:
+            self.fail("the run was not stopped at its timeout")
+        self.assertEqual(cost.get("outcome"), "timeout")
+        self.assertIs(cost.get("from_transcript"), True)
+        self.assertEqual(cost.get("session_id"), "sess-1")
+        self.assertEqual(self.toks(cost), (15, 260, 3700, 480), "totals do not include the subagent files")
+        self.assertEqual(self.subs(cost), (5, 60, 700, 80))
+
+    # ---------------------------------------------------------------- item 5
+
+    def test_item5_split_shares_the_subagent_fields(self):
+        import ticket_creator
+        row = {"role": "creator", "model": "m", "input_tokens": 1001, "output_tokens": 300,
+               "cache_read_tokens": 5000, "cache_write_tokens": None, "usd": 0.9, "seconds": 3,
+               "subagent_input_tokens": 1001, "subagent_output_tokens": 300,
+               "subagent_cache_read_tokens": 5000, "subagent_cache_write_tokens": None}
+        shares = ticket_creator.split(row, ["10", "9", "11"])
+        self.assertEqual(len(shares), 3)
+        ordered = shares   # split gives the shares in ascending id order: 9, 10, 11
+        self.assertEqual([s.get("subagent_input_tokens") for s in ordered], [335, 333, 333])
+        self.assertEqual([s.get("subagent_output_tokens") for s in ordered], [100, 100, 100])
+        self.assertEqual([s.get("subagent_cache_read_tokens") for s in ordered], [1668, 1666, 1666])
+        self.assertEqual([s.get("subagent_cache_write_tokens") for s in ordered], [None, None, None])
+
+    # ---------------------------------------------------------------- item 6
+
+    def test_item6_total_sums_the_subagent_fields(self):
+        from core import agents
+        rows = [dict(zip(self.SUB, (5, 60, 700, 80))), dict(zip(self.SUB, (None,) * 4)),
+                dict(zip(self.SUB, (0, 0, 0, 0)))]
+        got = agents.total(rows)
+        for k in self.SUB:
+            self.assertIn(k, got)
+        self.assertEqual(self.subs(got), (5, 60, 700, 80))
+        got = agents.total([{"input_tokens": 3}, {}])
+        for k in self.SUB:
+            self.assertIn(k, got)
+        self.assertEqual(self.subs(got), (None,) * 4)
+
+    # ---------------------------------------------------------------- item 8
+
+    def test_item8_readme_cost_rows_bullet(self):
+        with open(os.path.join(LOOP, "README.md")) as fh:
+            text = fh.read()
+        secs = [s for s in text.split("\n## ") if s.startswith("Agents, models and tests (D-084)")]
+        self.assertEqual(len(secs), 1, "no '## Agents, models and tests (D-084)' section")
+        bullets = [b for b in secs[0].split("\n- ") if b.startswith("Cost rows:")]
+        self.assertEqual(len(bullets), 1, "no '- Cost rows:' bullet")
+        b = " ".join(bullets[0].split())
+        for word in ("modelUsage",) + self.SUB + ("~/.claude/projects/<cwd>/<session>/subagents/",
+                                                 "null", "never added"):
+            self.assertIn(word, b)
+
+
 class CodexUsageUnits(LoopCase):
     EVENTS = [{"type": "thread.started", "thread_id": "t-9"}, {"type": "turn.started"},
               {"type": "turn.completed", "usage": {"input_tokens": 100, "cached_input_tokens": 40,
