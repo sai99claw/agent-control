@@ -1,0 +1,18 @@
+{
+  "id": "g25",
+  "branch": "int/g25",
+  "state": "open",
+  "members": [
+    "172",
+    "173"
+  ],
+  "fix_round": 0,
+  "job": null,
+  "created": "2026-11-28T13:03:20Z",
+  "history": [
+    {
+      "at": "2026-11-28T13:03:20Z",
+      "event": "opened by the opener for #172, #173"
+    }
+  ]
+}

@@ -1,0 +1,58 @@
+{
+  "title": "scripts/release.sh reads the landing commit's Release trailer and makes no tag",
+  "objective": "agent-control's release command releases a landed commit by printing the name in its `Release:` trailer, and never creates or pushes a git tag.",
+  "outline": "scripts/release.sh, rewritten (about 15 lines): keep `#!/bin/sh`, `set -eu` and the DEVLOOP_RELEASE_SHA guard. name = first line of `git log -1 --format='%(trailers:key=Release,valueonly)' \"$DEVLOOP_RELEASE_SHA\"`; empty -> one stderr line naming the sha and saying it carries no `Release:` trailer, exit 86; else `echo \"released $name\"`, exit 0. DEVLOOP_GROUP, DEVLOOP_TICKETS and DEVLOOP_REMOTE are no longer needed (the record is written by devloop at landing, ticket new-1). Header comment: what A's release is now (devloop records it on the landing commit as trailers `Release:` / `Tickets:`, D-104; main was already pushed when this runs; projects take A by pulling main), how to list releases (`git log --grep '^Release:'`, `git log --format='%(trailers:key=Release)'`), and the exit codes: 0 released (prints `released <name>`), 86 the environment (the commit carries no Release: trailer); never 1; no retry, no rollback. Keep line 2 starting `# agent-control's own release` (CODE-MAP.md reads the first comment line; CODE-MAP.md itself is regenerated at landing, do not edit it).\n\ntests_devloop/test_pool_git.py: rewrite the two existing classes AgentControlRelease and T110Acceptance in place (they sit between `class RemindUnits` and `class DagRules`); update both docstrings (no more 'tags the landed commit' / 'when its tag exists or its push is refused').",
+  "test_plan": "No verifier: the implementer writes the cases, in tests_devloop/test_pool_git.py by rewriting the two existing classes in place, keeping their GitIsolatedCase base, their setUp (temp repo, `git init -q -b main`) and their `release(**env)` helper (it pops DEVLOOP_REMOTE before applying env).\n\nOld cases changed in place: AgentControlRelease.test_tags_the_landed_commit_once -> item 1 (setUp's commit gets the trailer message of item 1; a second commit or a separate method makes the bare `c` commit for item 3); AgentControlRelease.test_a_failed_push_fails_the_release -> item 2; T110Acceptance.test_refused_push_exits_86 -> item 3; T110Acceptance.test_existing_tag_exits_86 -> items 4 and 5 (two methods). AgentControlRelease.test_refuses_without_a_sha and test_agent_control_config_names_it stay as they are (item 6, they already pass today).\n\nItem 5 walks os.path.join(HOME, d) for d in ('bin', 'devloop', 'scripts'), skips files ending in .md and directories named __pycache__, and reports each hit as path:line. Keep the three searched strings in constants of the test class.\n\nRed before (measured by the opener with today's release.sh on these fixtures): item 1 prints `released a-20261128-g1-<short sha>` and creates a tag; item 2 exits 86 with `made here but not pushed to nowhere`; item 3 exits 0 and tags. Items 4 and 5: today's release.sh contains `git tag` and `refs/tags` (read). Run the cases on main before the change once and record that items 1-5 are red. Then run test_pool_git.AgentControlRelease and test_pool_git.T110Acceptance plus the base set.",
+  "notes": "Group new-g1, depends on new-1: the trailer this script checks is written by the controller (new-1); the dependency keeps this check from ever landing without its writer.\n\nTransition (for the main session): the group holding both tickets is landed by the controller that is already running, which does not reload its code, so its landing commit has no record; the new release.sh runs from the landed tree and exits 86 (no Release: trailer): one release-failed decision page for that group, as every landing gets today. Restart the controller after that landing (CLAUDE.md procedure); from the next landing on, release.sh exits 0.\n\nDocs: by grep, A's release tags are described only in scripts/release.sh, in docs/HANDOFF.md (dated history, the main session's file) and in docs/DECISIONS.md (hard_block, D-104 already records the change). This ticket edits only scripts/release.sh's header; devloop/README.md's description of the release record is ticket new-1's. Do not touch docs/HANDOFF.md, docs/DECISIONS.md, docs/VISION.md or CODE-MAP.md.\n\nWords to avoid in every added line (hard_block patterns): `os.kill`, `killpg`, `pkill`, `kill -`. In scripts/release.sh do not write `git tag`, `refs/tags` or `git push` even in a comment (item 4 scans the whole file); write e.g. 'makes no tag' instead.\n\nThe release name format (`<YYYYMMDD>-<gid>`, e.g. `20261128-g1`) is decided by new-1; this script prints whatever value the trailer holds.",
+  "acceptance": [
+    "In a fresh git repo with a commit whose message is `devloop: release record for group g1\\n\\nRelease: 20261128-g1\\nTickets: 1,2`, `sh scripts/release.sh` run in that repo with DEVLOOP_RELEASE_SHA=<that commit>, DEVLOOP_GROUP=g1, DEVLOOP_TICKETS=1,2 and no DEVLOOP_REMOTE exits 0, the last line of its stdout is exactly `released 20261128-g1`, and `git tag -l` prints nothing; a second identical run also exits 0 with the same last line and still no tag.",
+    "The same run with DEVLOOP_REMOTE=nowhere also exits 0 with last stdout line `released 20261128-g1`, `git tag -l` prints nothing and stderr does not contain `not pushed`.",
+    "With DEVLOOP_RELEASE_SHA set to a commit whose message is just `c` (no trailer), release.sh exits 86, its stderr contains `Release:`, and its stdout does not contain `released`.",
+    "scripts/release.sh's text (comments included) contains none of the strings `git tag`, `refs/tags` and `git push`; its header comment (the comment lines before `set -eu`) contains `Release:`, `86` and `git log --grep '^Release:'`.",
+    "No non-markdown file under bin/, devloop/ and scripts/ of the tree (walked from the repo root, `__pycache__` skipped, read as text with errors='replace') contains `refs/tags/`, `git tag` or `push --tags`.",
+    "Unchanged and still passing: AgentControlRelease.test_refuses_without_a_sha (DEVLOOP_RELEASE_SHA unset -> non-zero exit) and AgentControlRelease.test_agent_control_config_names_it (board/config.json devloop.release is `sh scripts/release.sh`)."
+  ],
+  "needs_verifier": false,
+  "complexity": "simple",
+  "token_estimate": 3000000,
+  "token_basis": "Calibrated on landed simple tickets without a verifier (#152, #153, #155, #169: 3.0M-5.1M). A 15-line shell script rewrite, two test classes rewritten in place (seven methods, each a subprocess call of well under a second), no other file.",
+  "vision": "VISION, 目的與成功指標: 等我處理的事積了多少 (down): removes the release-failed decision page agent-control's release raised on every cloud landing (HTTP 403 on the tag push; g12-g24 = 13 pages), one page fewer per landing.",
+  "removes": "The tag creation and tag push in scripts/release.sh and its exit 86 for an existing or refused tag.",
+  "id": "173",
+  "state": "ready",
+  "round": 0,
+  "created": "2026-11-28T13:03:20Z",
+  "request": "Releases of agent-control are recorded on the landing commit, not as git tags (decision D-104 in docs/DECISIONS.md;\nuser's words: \"我要純雲端處理 tag 不能用就不要打 改寫在commit上\").\n\nProblem (measured): in the cloud session every tag push to GitHub is refused with HTTP 403 while branch pushes to main\nwork, so `scripts/release.sh` exits 86 on every group and every landing raises a release-failed decision page\n(g12..g24 all did). The user wants releases done fully in the cloud: no tags.\n\nWanted:\n1. The commit main lands on carries the release record in its message, as git trailers, e.g.\n   `Release: a-<UTC date>-<group>` and `Tickets: <ids>` (the release name cannot contain the commit's own sha).\n   The controller writes it in the commit it already adds on top of the verified sha (`refresh_index`, the\n   \"devloop: code map for group gN\" commit). When the code map did not change and that commit is not made, the\n   controller adds one commit with no file change (same tree) carrying the record, so the landing commit always has\n   it. The regression result still holds (the tree is the verified one plus only the generated code map).\n   This applies to every project, not only agent-control: the release record trailer is devloop's own; a project's\n   `devloop.release` command still runs after landing as now.\n2. `scripts/release.sh` (agent-control's own release command) no longer creates or pushes a tag. It checks that the\n   commit it is given carries the `Release:` trailer and exits 0 printing the release name; it never exits 86 for a\n   tag. Its header comment and the exit codes it documents are updated.\n3. devloop/README.md describes where a release is recorded and how to list releases (`git log --grep '^Release:'`\n   or `git log --format='%(trailers:key=Release)'`); docs mentioning release tags for A are updated.\n\nAcceptance: a landed group's main tip has `Release:` and `Tickets:` trailers both when the code map changed and when\nit did not (then the tip's tree equals the verified sha's tree); release.sh exits 0 and creates no tag; no test or\ncode path in agent-control pushes a tag.\n\nvision: a release of agent-control finishes in the cloud: it is a line on the landing commit, readable with git log.\nremoves: the tag creation and tag push in scripts/release.sh and the exit 86 for a refused tag push.\n",
+  "feedback": [],
+  "cases": null,
+  "history": [
+    {
+      "at": "2026-11-28T13:03:20Z",
+      "event": "opened"
+    }
+  ],
+  "cost": [
+    {
+      "role": "creator",
+      "model": "opus",
+      "effort": "xhigh",
+      "command": "claude",
+      "round": null,
+      "seconds": 532.3,
+      "at": "2026-11-28T13:03:18Z",
+      "outcome": "tickets",
+      "run_dir": "/home/user/agent-control-devloop/runs/creator/2026-11-28T124533Z-a1",
+      "input_tokens": 50,
+      "output_tokens": 30408,
+      "cache_read_tokens": 2750842,
+      "cache_write_tokens": 71847,
+      "usd": 1.7333085,
+      "session_id": "3c1125c7-5fd0-4af5-be3c-03a457a15940",
+      "split_over": [
+        "172",
+        "173"
+      ]
+    }
+  ],
+  "group": "g25"
+}
