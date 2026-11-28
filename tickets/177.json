@@ -67,6 +67,14 @@
       "at": "2026-11-28T20:44:45Z",
       "event": "round start",
       "round": 2
+    },
+    {
+      "at": "2026-11-28T20:44:48Z",
+      "event": "rebased",
+      "branch": "t/177",
+      "onto": "int/g26",
+      "base": "d113f6c8471509c79968dcb91043dc00a69db1fd",
+      "replayed": 1
     }
   ],
   "cost": [
