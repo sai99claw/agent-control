@@ -1819,6 +1819,61 @@ class WorktreeSetup(LoopCase):
             self.assertIn(words, section)
 
 
+class ReleaseRecordUnits(LoopCase):
+    """#172 (the implementer's): refresh_index writes the release record on the landing commit."""
+
+    def setUp(self):
+        super().setUp()
+        patch = mock.patch.dict(os.environ)
+        patch.start()
+        self.addCleanup(patch.stop)
+        for key in [k for k in os.environ if k.startswith("DEVLOOP_")]:
+            os.environ.pop(key)
+        os.environ["AC_ROOT"] = self.proj
+
+    def ctl(self):
+        import ticket_controller
+        from core.config import Config
+        return ticket_controller.Controller(Config(self.proj), self.pool)
+
+    def group(self, message="g1 work"):
+        tree = os.path.join(self.tmp, "g1-wt")
+        git(self.proj, "branch", "int/g1", "main")
+        git(self.proj, "worktree", "add", "-q", tree, "int/g1")
+        with open(os.path.join(tree, "g1.txt"), "w") as fh:
+            fh.write("g1\n")
+        git(tree, "add", "g1.txt")
+        git(tree, "commit", "-q", "-m", message)
+        tip = git(tree, "rev-parse", "HEAD")
+        git(self.proj, "worktree", "remove", "--force", tree)
+        g = {"id": "g1", "branch": "int/g1", "state": "verified", "members": ["1"], "fix_round": 0,
+             "job": None, "history": [], "verified_sha": tip}
+        self.pool.update(lambda tx: tx.put_group(g), "test: group g1")
+        return g, tip
+
+    def test_an_empty_ticket_list_is_written_none(self):
+        self.config(index_path=None)
+        g, tip = self.group()
+        new = self.ctl().refresh_index(g, tip, [])
+        self.assertNotEqual(new, tip)
+        self.assertEqual(git(self.proj, "log", "-1", "--format=%(trailers:key=Tickets,valueonly)", new), "none")
+        self.assertEqual(git(self.proj, "rev-parse", "int/g1"), new)
+        self.assertEqual(self.snap().groups["g1"]["verified_sha"], new)
+
+    def test_a_record_of_another_group_does_not_count(self):
+        self.config(index_path=None)
+        g, tip = self.group("g1 work\n\nRelease: 20200101-g11\nTickets: 1")
+        new = self.ctl().refresh_index(g, tip, ["1"])
+        self.assertNotEqual(new, tip)
+        self.assertEqual(git(self.proj, "log", "-1", "--format=%s", new), "devloop: release record for group g1")
+
+    def test_a_moved_branch_lands_the_verified_sha_without_a_record(self):
+        self.config(index_path=None)
+        g, tip = self.group()
+        git(self.proj, "branch", "-f", "int/g1", "main")      # the compare-and-swap fails
+        self.assertEqual(self.ctl().refresh_index(g, tip, ["1"]), tip)
+        self.assertEqual(git(self.proj, "rev-parse", "int/g1"), git(self.proj, "rev-parse", "main"))
+
 class NoReverifyPaths(LoopCase):
     """#29 / D-090: main moved only in devloop.no_reverify_paths -> the controller merges it in."""
 

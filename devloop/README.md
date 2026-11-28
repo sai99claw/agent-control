@@ -547,7 +547,7 @@ Defaults come from `DEFAULT_AGENTS` in `devloop/core/config.py` (override per pr
   retries in the test. The verifier writes its cases into existing test modules of the layer that covers the
   change, never one new file per ticket.
 - `index_path` (default `CODE-MAP.md`): a code index generated from the code and committed onto
-  the integration branch just before main moves. Agents read it before searching. Test files (`test_*.py`) are listed by path only and private (`_`) functions are not listed.
+  the integration branch just before main moves (that commit carries the **Release record**). Agents read it before searching. Test files (`test_*.py`) are listed by path only and private (`_`) functions are not listed.
 - `required_fields`: extra ticket fields the opener must fill (agent-control requires `vision` and
   `removes`).
 - Cost rows: role, model, effort, round, seconds, tokens (input, output, cache read and write),
@@ -806,6 +806,15 @@ in CLAUDE.md / AGENTS.md, and a file that must never change goes in `hard_block.
   the opener, then one rerun on the same sha, issue #1) · 86 the environment (one decision page). Any
   other code and a timeout count as 86: one decision page, no ticket, no rerun. `tickets.py release gN`
   always runs once.
+- **Release record**: devloop writes it for every project on the commit main lands on: the code map
+  commit (subject `devloop: code map for group <gid>`) or, when the code map did not change or no
+  `index_path` is set, a commit with the same tree as the verified sha
+  (subject `devloop: release record for group <gid>`). Its message ends with two trailer lines, `Release: <UTC YYYYMMDD>-<gid>`
+  (the release name) and `Tickets: <ids>` (the tickets this landing writes landed, comma-separated,
+  `none` when empty). A verified sha that already carries a `Release:` trailer for this group (an
+  interrupted landing) is landed as it is, so the record is not written twice. List releases with
+  `git log --grep '^Release:'` or `git log --format='%(trailers:key=Release)'`. The project's
+  `devloop.release` still runs after landing as before, with `DEVLOOP_RELEASE_SHA` naming that commit.
 - **A merged or landed ticket is frozen**: nobody revises or reopens it (`ticket_creator.py
   --revise` from any caller and `tickets.py ready` refuse with one line, D-089); overturning one takes a
   new ticket through `actl new --request "..."`, which may revert it.

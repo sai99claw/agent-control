@@ -780,7 +780,11 @@ class Controller:
             self.set_group(gid, None, why, main_tried=old)
             self.fix_main_moved(self.pool.snapshot().groups[gid])
             return
-        sha = self.refresh_index(g, sha)
+        snap = self.pool.snapshot()
+        ids = [i for i in g.get("members") or []
+               if (snap.tickets.get(i) or {}).get("state") == "merged"
+               and (snap.tickets.get(i) or {}).get("group") == gid]
+        sha = self.refresh_index(g, sha, ids)
         where = self.repo.checked_out_at(main)
         if where:
             res = Git(where).run("merge", "--ff-only", sha, check=False)
@@ -803,10 +807,6 @@ class Controller:
                                      "%s is in local %s but the push to %s failed: push it by hand?" % (gid, main, self.cfg.remote),
                                      [pages.option("ack", "nothing is run: push %s to %s by hand; %s stays landed" % (main, self.cfg.remote, gid))],
                                      "the landing itself succeeded; only the push is missing"))
-        snap = self.pool.snapshot()
-        ids = [i for i in g.get("members") or []
-               if (snap.tickets.get(i) or {}).get("state") == "merged"
-               and (snap.tickets.get(i) or {}).get("group") == gid]
         rel_log = release.log_path(self.cfg, gid)
 
         def change(tx):
@@ -1070,35 +1070,48 @@ class Controller:
             except osx.OSFailure:
                 pass
 
-    def refresh_index(self, g, sha):
-        """Commit the regenerated code index on top of the verified sha (D-084 Q11); a change to
-        one generated file only, so the regression result still holds. Returns the sha to land."""
-        rel = self.cfg.index_path
-        if not rel:
+    def refresh_index(self, g, sha, ids):
+        """Write the landing commit on top of the verified sha: the regenerated code index when it
+        changed (D-084 Q11), else an empty commit, carrying the release record as the trailers
+        `Release: <UTC YYYYMMDD>-<gid>` and `Tickets: <ids>`. The tree is the verified one plus at
+        most the generated code map, so the regression result still holds. A sha that already
+        carries this group's record (an interrupted landing) is returned as it is. Returns the sha
+        to land."""
+        gid, rel = g["id"], self.cfg.index_path
+        res = self.repo.run("log", "-1", "--format=%(trailers:key=Release,valueonly)", sha, check=False)
+        if res.ok and (res.out.strip().splitlines() or [""])[0].strip().endswith("-" + gid):
             return sha
-        tree = os.path.join(self.cfg.worktree_root, "index-" + g["id"])
+        tree = os.path.join(self.cfg.worktree_root, "index-" + gid)
         try:
             self.repo.detached(tree, sha)
-            text = codemap.build(tree, skip={rel})
-            path = os.path.join(tree, rel)
-            try:
-                with open(path, errors="replace") as fh:
-                    if fh.read() == text:
-                        return sha
-            except FileNotFoundError:
-                pass
-            osx.atomic_write(path, text)
             t = Git(tree)
-            t.run("add", "--", rel)
+            subject, what = "devloop: release record for group %s" % gid, "release record written"
+            if rel:
+                text = codemap.build(tree, skip={rel})
+                path = os.path.join(tree, rel)
+                try:
+                    with open(path, errors="replace") as fh:
+                        same = fh.read() == text
+                except FileNotFoundError:
+                    same = False
+                if not same:
+                    osx.atomic_write(path, text)
+                    t.run("add", "--", rel)
+                    subject = "devloop: code map for group %s" % gid
+                    what = "code map refreshed, release record written"
+            message = "%s\n\nRelease: %s-%s\nTickets: %s" % (
+                subject, time.strftime("%Y%m%d", time.gmtime()), gid, ",".join(ids) or "none")
             t.run("-c", "user.name=devloop", "-c", "user.email=devloop@localhost", "commit", "-q",
-                  "-m", "devloop: code map for group %s" % g["id"])
+                  "--allow-empty", "-m", message)
             new = t.sha("HEAD")
             if not self.repo.move_ref(g["branch"], new, sha):
+                print("ticket_controller: release record not written: %s moved" % g["branch"],
+                      file=sys.stderr)
                 return sha
-            self.set_group(g["id"], None, "code map refreshed", verified_sha=new)
+            self.set_group(gid, None, what, verified_sha=new)
             return new
         except osx.OSFailure as exc:
-            print("ticket_controller: code map not refreshed: %s" % exc, file=sys.stderr)
+            print("ticket_controller: release record not written: %s" % exc, file=sys.stderr)
             return sha
         finally:
             try:
