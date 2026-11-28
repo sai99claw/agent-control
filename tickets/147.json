@@ -123,6 +123,11 @@
       "at": "2026-11-28T12:11:27Z",
       "event": "dispatched",
       "target": "int/g24"
+    },
+    {
+      "at": "2026-11-28T12:11:30Z",
+      "event": "issuer started",
+      "target": "int/g24"
     }
   ],
   "cost": [
@@ -154,7 +159,12 @@
   ],
   "group": "g24",
   "target": "int/g24",
-  "run": null,
+  "run": {
+    "pid": 426,
+    "host": "vm",
+    "boot": "186544b0-15e3-4ba4-959a-5db3d2ab6d9e",
+    "started": "2026-11-28T12:11:29Z"
+  },
   "claimed_at": "2026-11-28T12:11:27Z",
   "branch_base": {
     "t/147-cases": "1ba5de2d53cffcdc2f1d9677cd50295b80f90501",
