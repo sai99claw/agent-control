@@ -33,7 +33,12 @@
     {
       "at": "2026-11-28T19:42:18Z",
       "event": "branch int/g27 made from main 93b50db628ff"
+    },
+    {
+      "at": "2026-11-28T22:02:26Z",
+      "event": "main moved to 64d8c8bbf932: it conflicts with int/g27; not merged"
     }
   ],
-  "base": "93b50db628ff5acc320db5a3b7898f356f5054e3"
+  "base": "93b50db628ff5acc320db5a3b7898f356f5054e3",
+  "main_tried": "64d8c8bbf932a3146f60d4774196960216153388"
 }
