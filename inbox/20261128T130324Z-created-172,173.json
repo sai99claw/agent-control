@@ -1,0 +1,7 @@
+{
+  "kind": "created",
+  "ref": "172,173",
+  "text": "opened #172 The commit main lands on carries the release record as git trailers; #173 scripts/release.sh reads the landing commit's Release trailer and makes no tag",
+  "at": "2026-11-28T13:03:24Z",
+  "acked": false
+}
