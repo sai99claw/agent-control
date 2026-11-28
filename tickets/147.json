@@ -133,6 +133,13 @@
       "at": "2026-11-28T12:11:32Z",
       "event": "round start",
       "round": 1
+    },
+    {
+      "at": "2026-11-28T12:11:36Z",
+      "event": "hard_block approval applied",
+      "by": "user",
+      "approved_at": "2026-11-28T12:11:11Z",
+      "fingerprint": "1a4db375a8bf80669be5ba9aa6f9cf7550d6fdaa70c90a5a4e4cd1e03d4bb951"
     }
   ],
   "cost": [
