@@ -13,6 +13,11 @@
     {
       "at": "2026-11-28T13:03:20Z",
       "event": "opened by the opener for #172, #173"
+    },
+    {
+      "at": "2026-11-28T13:03:42Z",
+      "event": "branch int/g25 made from main 7d9cb686fef5"
     }
-  ]
+  ],
+  "base": "7d9cb686fef5a31c009071bf893c512ad44a0bae"
 }
