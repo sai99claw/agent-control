@@ -50,6 +50,12 @@
     {
       "at": "2026-11-28T12:22:31Z",
       "event": "release failed"
+    },
+    {
+      "at": "2026-11-28T12:22:49Z",
+      "event": "page acknowledged",
+      "page": "20261128T122233Z-decision-g24",
+      "by": "main-session"
     }
   ],
   "base": "1ba5de2d53cffcdc2f1d9677cd50295b80f90501",
