@@ -1121,6 +1121,22 @@ class CliErrorUnits(unittest.TestCase):
             self.assertIn(phrase, section)
 
 
+class CompactSpanUnits(unittest.TestCase):
+    AT = time.mktime((2026, 11, 7, 14, 0, 0, 0, 0, -1))
+
+    def test_compact_spellings(self):
+        for text, secs in (("Resets in 2H14M.", 8040), ("resets in 1d2h3m", 93780),
+                           ("resets in 3 days 2h", 266400), ("resets in 2h14m30s", 8040),
+                           ("resets in 2hours", 7200)):
+            self.assertEqual(agents.quota_reset(text, self.AT), self.AT + secs, text)
+
+    def test_word_after_unit_reads_nothing(self):
+        self.assertIsNone(agents.quota_reset("resets in 5 months", self.AT))
+
+    def test_resource_exhausted_is_last_sign(self):
+        self.assertEqual(agents.QUOTA_SIGNS[-1], "resource exhausted")
+
+
 class UnderscoredQuotaUnits(LoopCase):
     """#102: usage_limit_reached and rate_limit_error read as out of quota; the excerpt keeps the CLI's words."""
 
