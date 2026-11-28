@@ -25,7 +25,12 @@
   "created": "2026-11-28T17:59:54Z",
   "request": "Source: GitHub issues sai99claw/agent-control#19 and the quota/login part of #21 (from tabby_pool).\n\nGeneral rule for these tickets (decision D-105, user: \"A 是一個通用方案 要留給T porting 的地方 介面要乾淨\"): agent-control is a generic tool. Nothing project-specific (account names, paths under a home, model names, thresholds) is hard-coded in A: such values come from the project config (board/config.json devloop.*) with documented defaults. Each feature documents its config shape in devloop/README.md, and a section \"Porting from project wrappers\" says how a project that does this today in its own scripts (e.g. tabby_pool board/agents/rotate.sh, agy.sh, claude-api/claude) switches to the A feature. Interfaces are small and stable: one config key per concept, CLI commands with --reason/--by like the existing ones.\n\n1. Signs that never reset need a human (confirmed in code: devloop/core/agents.py QUOTA_SIGNS has \"credit balance\",\n   so \"Credit balance is too low\" waits as a quota that never resets; agy's \"RESOURCE_EXHAUSTED ... Resets in 2h14m\" is\n   not recognized and its reset time is not parsed). Classify: a resettable quota (with a parsed reset time when the\n   text has one, including the agy \"Resets in XhYm\" form) vs a needs-human state (credit balance too low; login expired\n   already has needs_login). Credit-type states park the command machine-wide like needs_login, with one env page,\n   cleared by the existing `actl tickets login-ok <command>` (or one clearly named sibling if login-ok is the wrong\n   word; keep it to one command).\n2. Handoff command: `actl tickets handoff N [--reason R] [--by NAME]`: stop ticket N's issuer and agent cleanly (only\n   processes devloop started for N), keep the work: commit what is uncommitted in its worktree onto the ticket branch as\n   a WIP commit, write a handoff note into the round (which command ran, how far it got, last log lines), put N back to\n   ready without counting a round, and the next dispatch starts it on the current config's chain. The next agent's\n   prompt includes the handoff note. Main session CLI; the board may show it only under its existing trusted-user rules.\n3. Automatic handoff instead of long waits: when every command of the role's chain is parked (quota or needs-human) and\n   the earliest reset is more than `devloop.handoff_wait_minutes` away (default 30) or never resets, the issuer does the\n   handoff above itself instead of waiting, and pages the main session for the needs-human cases.\n4. Adopted issuers use the current config: after a controller restart, an issuer that is only waiting (no agent\n   running) re-reads the role chain from the current config before its next start.\n\nvision: a ticket never sits for hours on a dead account: it is handed to the next usable agent with its work kept.\nremoves: \"credit balance\" from the resettable quota signs.\n",
   "feedback": [],
-  "cases": null,
+  "cases": {
+    "branch": "t/179-cases",
+    "run": [
+      "test_auto_handoff.T179Acceptance"
+    ]
+  },
   "history": [
     {
       "at": "2026-11-28T17:59:54Z",
@@ -45,6 +50,10 @@
       "at": "2026-11-28T20:46:27Z",
       "event": "round start",
       "round": 1
+    },
+    {
+      "at": "2026-11-28T21:35:13Z",
+      "event": "cases ready"
     }
   ],
   "cost": [
