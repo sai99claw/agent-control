@@ -1,0 +1,7 @@
+{
+  "layer": "role",
+  "name": "creator",
+  "text": "Before a ticket adds a share of a stored total, check that the total's source covers the part: a share out of an undercounted total can exceed it; fix the total in the same ticket and say which one owns the part.",
+  "source": "request (opener)",
+  "at": "2026-11-28T18:31:34Z"
+}
