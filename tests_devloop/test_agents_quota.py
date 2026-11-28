@@ -1233,15 +1233,18 @@ class CompactSpanUnits(unittest.TestCase):
     AT = time.mktime((2026, 11, 7, 14, 0, 0, 0, 0, -1))
 
     def test_compact_spellings(self):
+        from core import agents
         for text, secs in (("Resets in 2H14M.", 8040), ("resets in 1d2h3m", 93780),
                            ("resets in 3 days 2h", 266400), ("resets in 2h14m30s", 8040),
                            ("resets in 2hours", 7200)):
             self.assertEqual(agents.quota_reset(text, self.AT), self.AT + secs, text)
 
     def test_word_after_unit_reads_nothing(self):
+        from core import agents
         self.assertIsNone(agents.quota_reset("resets in 5 months", self.AT))
 
     def test_resource_exhausted_is_last_sign(self):
+        from core import agents
         self.assertEqual(agents.QUOTA_SIGNS[-1], "resource exhausted")
 
 
