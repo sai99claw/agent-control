@@ -1,0 +1,7 @@
+{
+  "layer": "project",
+  "name": "project",
+  "text": "A running controller does not reload its own code, while the release command runs from the landed tree at once: a change to what the controller writes at landing and a script that checks it take effect at different landings. The group that lands such a pair is landed by the old controller; say so in the tickets and have the main session restart the controller after it lands.",
+  "source": "request (opener)",
+  "at": "2026-11-28T13:03:18Z"
+}
