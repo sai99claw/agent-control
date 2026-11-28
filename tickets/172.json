@@ -19,7 +19,7 @@
   "vision": "VISION, 目的與成功指標: 等我處理的事積了多少 (down). Today every agent-control landing in the cloud raises one release-failed decision page (g12-g24: 13 pages); with the release recorded on the landing commit (and ticket new-2) that page goes away, one fewer page per landing. Also serves step 10 (全綠就落地進主線): the release finishes in the cloud, where pushing main works.",
   "removes": "The landing's two shapes (the verified sha landed as is when the code map is unchanged or off, a code map commit otherwise): every landing is now one commit on top of the verified sha. With ticket new-2 it replaces the git tag as the release record.",
   "id": "172",
-  "state": "running",
+  "state": "merged",
   "round": 1,
   "created": "2026-11-28T13:03:20Z",
   "request": "Releases of agent-control are recorded on the landing commit, not as git tags (decision D-104 in docs/DECISIONS.md;\nuser's words: \"我要純雲端處理 tag 不能用就不要打 改寫在commit上\").\n\nProblem (measured): in the cloud session every tag push to GitHub is refused with HTTP 403 while branch pushes to main\nwork, so `scripts/release.sh` exits 86 on every group and every landing raises a release-failed decision page\n(g12..g24 all did). The user wants releases done fully in the cloud: no tags.\n\nWanted:\n1. The commit main lands on carries the release record in its message, as git trailers, e.g.\n   `Release: a-<UTC date>-<group>` and `Tickets: <ids>` (the release name cannot contain the commit's own sha).\n   The controller writes it in the commit it already adds on top of the verified sha (`refresh_index`, the\n   \"devloop: code map for group gN\" commit). When the code map did not change and that commit is not made, the\n   controller adds one commit with no file change (same tree) carrying the record, so the landing commit always has\n   it. The regression result still holds (the tree is the verified one plus only the generated code map).\n   This applies to every project, not only agent-control: the release record trailer is devloop's own; a project's\n   `devloop.release` command still runs after landing as now.\n2. `scripts/release.sh` (agent-control's own release command) no longer creates or pushes a tag. It checks that the\n   commit it is given carries the `Release:` trailer and exits 0 printing the release name; it never exits 86 for a\n   tag. Its header comment and the exit codes it documents are updated.\n3. devloop/README.md describes where a release is recorded and how to list releases (`git log --grep '^Release:'`\n   or `git log --format='%(trailers:key=Release)'`); docs mentioning release tags for A are updated.\n\nAcceptance: a landed group's main tip has `Release:` and `Tickets:` trailers both when the code map changed and when\nit did not (then the tip's tree equals the verified sha's tree); release.sh exits 0 and creates no tag; no test or\ncode path in agent-control pushes a tag.\n\nvision: a release of agent-control finishes in the cloud: it is a line on the landing commit, readable with git log.\nremoves: the tag creation and tag push in scripts/release.sh and the exit 86 for a refused tag push.\n",
@@ -53,6 +53,11 @@
     {
       "at": "2026-11-28T13:11:14Z",
       "event": "cases ready"
+    },
+    {
+      "at": "2026-11-28T13:12:02Z",
+      "event": "merged",
+      "target": "int/g25"
     }
   ],
   "cost": [
@@ -76,16 +81,62 @@
         "172",
         "173"
       ]
+    },
+    {
+      "role": "worker",
+      "model": "opus",
+      "effort": "medium",
+      "command": "claude",
+      "round": 1,
+      "seconds": 429.4,
+      "at": "2026-11-28T13:11:02Z",
+      "outcome": "done",
+      "run_dir": "/home/user/agent-control-devloop/runs/172/r1-worker",
+      "input_tokens": 44,
+      "output_tokens": 9066,
+      "cache_read_tokens": 1374830,
+      "cache_write_tokens": 41395,
+      "usd": 0.787622,
+      "session_id": "5cd09ffb-e36e-4e36-9805-ac99692897e1"
+    },
+    {
+      "role": "verifier",
+      "model": "opus",
+      "effort": "medium",
+      "command": "claude",
+      "round": 1,
+      "seconds": 429.4,
+      "at": "2026-11-28T13:11:02Z",
+      "outcome": "cases",
+      "run_dir": "/home/user/agent-control-devloop/runs/172/r1-verifier",
+      "input_tokens": 28,
+      "output_tokens": 7859,
+      "cache_read_tokens": 825910,
+      "cache_write_tokens": 35821,
+      "usd": 0.609042,
+      "session_id": "7cb8ad0b-14c6-4ff7-9189-8f2acf5ba7b6"
+    },
+    {
+      "role": "reviewer",
+      "model": "opus",
+      "effort": "medium",
+      "command": "claude",
+      "round": 1,
+      "seconds": 36.1,
+      "at": "2026-11-28T13:11:52Z",
+      "outcome": "review",
+      "run_dir": "/home/user/agent-control-devloop/runs/172/r1-reviewer",
+      "input_tokens": 10,
+      "output_tokens": 2528,
+      "cache_read_tokens": 247677,
+      "cache_write_tokens": 28789,
+      "usd": 0.33044739999999995,
+      "session_id": "0d3e1dee-f1c3-4e1c-b20f-4d36342f9df6"
     }
   ],
   "group": "g25",
   "target": "int/g25",
-  "run": {
-    "pid": 15861,
-    "host": "vm",
-    "boot": "13d74c7b-c6a3-47c6-81b3-d3411b5cf13a",
-    "started": "2026-11-28T13:03:46Z"
-  },
+  "run": null,
   "claimed_at": "2026-11-28T13:03:44Z",
   "branch_base": {
     "t/172-cases": "7d9cb686fef5a31c009071bf893c512ad44a0bae",
