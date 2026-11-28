@@ -175,7 +175,7 @@ _model = model_of   # older name, still imported in places
 # ---------------------------------------------------------------- running
 
 def start(cfg, role, prompt, cwd, run_dir, timeout, extra_env=None, effort=None, round_no=None,
-          chain_role=None, on_quota=None, first=0, before_spawn=None):
+          chain_role=None, on_quota=None, first=0, before_spawn=None, wait_check=None):
     """Start an agent without waiting. Returns a Pending. `chain_role` picks the commands when
     they differ from the role's (a simple ticket's worker uses "worker_simple"). `first` starts
     the chain at that index; a quota wait then restarts from that command too.
@@ -188,7 +188,11 @@ def start(cfg, role, prompt, cwd, run_dir, timeout, extra_env=None, effort=None,
     reset of the cooling commands and text that record's text.
 
     `before_spawn()`: when given, called right before every command start of the chain (the
-    first, each fall-through, each restart after a quota wait); what it raises leaves launch()."""
+    first, each fall-through, each restart after a quota wait); what it raises leaves launch().
+
+    `wait_check()`: when given, called on every devloop.poll_seconds poll while the run waits for a
+    quota reset or for a parked chain (a plain quota sleep is cut into slices of at most
+    poll_seconds); what it raises leaves finish()."""
     osx.makedirs(run_dir)
     result_path = os.path.join(run_dir, "result.json")
     osx.atomic_write(os.path.join(run_dir, "prompt.md"), prompt)
@@ -198,7 +202,8 @@ def start(cfg, role, prompt, cwd, run_dir, timeout, extra_env=None, effort=None,
     extra = extra_env or {}
     p = Pending(role, chain, prompt, cwd, env, run_dir, result_path, timeout, round_no, cfg,
                 on_quota=on_quota, chain_role=chain_role, ticket=extra.get("DEVLOOP_TICKET"),
-                group=extra.get("DEVLOOP_GROUP"), first=first, before_spawn=before_spawn, effort=effort)
+                group=extra.get("DEVLOOP_GROUP"), first=first, before_spawn=before_spawn, effort=effort,
+                wait_check=wait_check)
     p.launch()
     return p
 
@@ -216,12 +221,14 @@ class Interrupted(Exception):
 class Pending:
     def __init__(self, role, chain, prompt, cwd, env, run_dir, result_path, timeout, round_no, cfg=None,
                  on_quota=None, chain_role=None, ticket=None, group=None, first=0, before_spawn=None,
-                 effort=None):
+                 effort=None, wait_check=None):
         self.role, self.chain, self.prompt, self.cwd, self.env = role, chain, prompt, cwd, env
         self.run_dir, self.result_path, self.timeout, self.round_no = run_dir, result_path, timeout, round_no
         self.cfg = cfg
         self.on_quota = on_quota
         self.before_spawn = before_spawn
+        self.wait_check = wait_check
+        self.until = None        # the epoch the current quota / parked wait ends (set by the waits)
         self.full_chain = list(chain)
         self.effort = effort     # applied to the chain read again after a wait (_current_chain)
         # index, in the role's whole chain, of the command running now (its hand-in is the one
@@ -490,6 +497,7 @@ class Pending:
         self._live("quota", osx.stamp(), argv, until=until)
         self.on_quota("wait", row=row, until=until, text=text)
         self.sleeping = True     # from here on the row is the caller's: stop() returns None
+        self.until = until
         began = time.time()
         poll = getattr(self.cfg, "poll_seconds", None) or 10
         while True:
@@ -498,6 +506,8 @@ class Pending:
                 break
             if self._current_chain(say=False) != self.full_chain:   # board/config.json changed the chain
                 break
+            if self.wait_check is not None:
+                self.wait_check()
             time.sleep(min(poll, until - now))
         self.waited += time.time() - began
         self._restart()
@@ -571,10 +581,19 @@ class Pending:
 
     def _sleep_and_restart(self, until):
         """Sleep until `until` with no slot held, then start the whole chain again with a fresh
-        clock; the sleep is added to self.waited."""
+        clock; the sleep is added to self.waited. It sleeps in slices of at most
+        devloop.poll_seconds with wait_check() before each."""
         self.sleeping = True     # from here on the row is the caller's: stop() returns None
+        self.until = until
         began = time.time()
-        time.sleep(max(0.0, until - began))
+        poll = getattr(self.cfg, "poll_seconds", None) or 10
+        while True:
+            rest = until - time.time()
+            if rest <= 0:
+                break
+            if self.wait_check is not None:
+                self.wait_check()
+            time.sleep(min(poll, rest))
         self.waited += time.time() - began
         self._restart()
 

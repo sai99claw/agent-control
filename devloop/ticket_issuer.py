@@ -50,7 +50,14 @@ run's cost row (outcome "quota"), and the agent runs again (D-091).
 Exit: 0 merged · 1 stuck (reported) · 2 refused (wrong state / usage / another issuer of the
 ticket holds its lock <worktrees>/locks/issuer-<N>.lock), or the ticket is no longer this issuer's
 (not running under the stamp written at the claim: nothing more is written, no branch moves) ·
-4 interrupted (left "ready" so the controller dispatches it again).
+4 interrupted or handed off (left "ready" so the controller dispatches it again).
+
+A handoff request (`tickets.py handoff N`, the ticket's 'handoff' mark) is read from the local
+pool checkout right after a round starts, right before every agent command starts, and every
+devloop.poll_seconds while an agent runs or waits for a quota reset or a parked chain: the
+issuer stops the round's agents, commits what is uncommitted in t<N> and t<N>-cases as a WIP
+commit, appends a handoff note to the ticket's feedback and leaves it "ready" with the round not
+counted (exit 4).
 """
 
 import argparse
@@ -65,7 +72,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from core import agents, chain, inflight, memory, osx, pages, slots, testrun, ticketlock, worktrees  # noqa: E402
+from core import agents, chain, inflight, logtail, memory, osx, pages, slots, testrun, ticketlock, worktrees  # noqa: E402
 from core.config import Config, pool_for  # noqa: E402
 from core.gitx import Git, GitError  # noqa: E402
 from core.pool import event  # noqa: E402
@@ -76,6 +83,54 @@ LOOP = os.path.dirname(os.path.abspath(__file__))
 
 class Interrupted(Exception):
     pass
+
+
+class HandoffRequested(Exception):
+    """The ticket carries a 'handoff' request (tickets.py handoff N): raised at a check point.
+    Not an OSFailure, so no handler on the way swallows it."""
+
+    def __init__(self, request):
+        super().__init__("handoff requested")
+        self.request = request
+
+
+DEVLOOP_WHO = {"GIT_AUTHOR_NAME": "devloop", "GIT_AUTHOR_EMAIL": "devloop@localhost",
+               "GIT_COMMITTER_NAME": "devloop", "GIT_COMMITTER_EMAIL": "devloop@localhost"}
+
+
+def abort_in_progress(g):
+    """Abort a merge, rebase, cherry-pick or revert in progress in Git `g`'s worktree."""
+    for op in ("merge", "rebase", "cherry-pick", "revert"):
+        g.run(op, "--abort", check=False)
+
+
+def wip_commit(path, message):
+    """Abort an operation in progress in the worktree at `path`, then commit everything left
+    uncommitted (tracked changes and untracked files git does not ignore) as devloop. Returns the
+    new commit's sha, or None when nothing was uncommitted."""
+    g = Git(path)
+    abort_in_progress(g)
+    if not g.out("status", "--porcelain"):
+        return None
+    g.run("add", "-A")
+    g.run("commit", "-q", "-m", message, env=DEVLOOP_WHO)
+    return g.sha("HEAD")
+
+
+def handoff_note(reason, r, runs, trees):
+    """The handoff note: `runs` is [(role, argv, model, state, log)] (state 'running' or
+    'waiting (for quota until <stamp>)'), `trees` is [(branch, sha or None)]."""
+    out = ["reason: %s" % (reason or "(none given)")]
+    if not runs:
+        out.append("no agent ran in round %d" % r)
+    for role, argv, model, state, log in runs:
+        tail = logtail.tail(log, 20) if log else ""
+        out.append("%s: %s, model %s, %s; last 20 lines of its log:" % (
+            role, os.path.basename(argv[0]) if argv else "(no command)", model or "(none)", state))
+        out.append(tail if tail else "(no log)")
+    for branch, sha in trees:
+        out.append("%s: %s" % (branch, "WIP commit %s" % sha[:12] if sha else "nothing uncommitted"))
+    return "\n".join(out)
 
 
 class NotOwned(Exception):
@@ -270,6 +325,7 @@ class Issuer:
                 x["round"] = int(x.get("round") or 0) + 1
                 event(x, "round start", round=x["round"])
             t = self.save(start_round, "round start")
+            self.check_handoff()
             r = t["round"]
             self._free = None
             self.live(t)
@@ -286,6 +342,7 @@ class Issuer:
 
     def _merged(self, t, costs):
         t["state"], t["run"], t["feedback"] = "merged", None, []
+        t.pop("handoff", None)
         t.setdefault("cost", []).extend(costs)
         event(t, "merged", target=self.target)
 
@@ -327,7 +384,7 @@ class Issuer:
         wkept = False     # the worker's revise hand-in ended UNCHANGED
         for p in [work, ver]:
             if p:
-                h = p.finish(self.revision_seen, self.cfg.poll_seconds)
+                h = p.finish(self.watch, self.cfg.poll_seconds)
                 costs.append(h.cost)
                 if h.stopped:
                     return self.revised_mid_round([work, ver], costs), costs
@@ -419,7 +476,7 @@ class Issuer:
 
         if complexity(t) == "complex":
             rh = self.start("reviewer", "reviewer.md", t, r, self.wt).finish(
-                self.revision_seen, self.cfg.poll_seconds)
+                self.watch, self.cfg.poll_seconds)
             costs.append(rh.cost)
             self.pending = []
             if rh.stopped:
@@ -477,6 +534,28 @@ class Issuer:
             return False
         return isinstance(t, dict) and brief_revised(t)
 
+    def handoff_wanted(self):
+        """The 'handoff' request of the ticket file in the local pool checkout (as revision_seen
+        reads it), or None; an unreadable file counts as none yet."""
+        try:
+            t = osx.read_json(os.path.join(self.pool.path, "tickets", "%s.json" % self.id), None)
+        except osx.OSFailure:
+            return None
+        req = t.get("handoff") if isinstance(t, dict) else None
+        return req if isinstance(req, dict) else None
+
+    def check_handoff(self):
+        """A check point: raise HandoffRequested when the ticket carries a handoff request."""
+        req = self.handoff_wanted()
+        if req is not None:
+            raise HandoffRequested(req)
+
+    def watch(self):
+        """The watch every finish() of the issuer's agents gets: a handoff request raises, a
+        work-changing revision returns True."""
+        self.check_handoff()
+        return self.revision_seen()
+
     def revised_mid_round(self, pendings, costs):
         """End the round on a work-changing revision: every agent of `pendings` not collected yet
         is collected when it already exited (its hand-in unused) and stopped when it still runs;
@@ -533,13 +612,10 @@ class Issuer:
         try:
             for branch, path in trees:
                 g = Git(path)
-                for op in ("merge", "rebase", "cherry-pick", "revert"):
-                    g.run(op, "--abort", check=False)
+                abort_in_progress(g)
                 if g.dirty():
-                    who = {"GIT_AUTHOR_NAME": "devloop", "GIT_AUTHOR_EMAIL": "devloop@localhost",
-                           "GIT_COMMITTER_NAME": "devloop", "GIT_COMMITTER_EMAIL": "devloop@localhost"}
                     g.run("commit", "-q", "-a", "-m", "devloop: uncommitted changes in %s at the "
-                          "start of round %d" % (branch, r), env=who)
+                          "start of round %d" % (branch, r), env=DEVLOOP_WHO)
                 heads[branch] = g.sha("HEAD")
             failed, start = None, target
             starts[self.branch] = (self.target, target)
@@ -837,8 +913,9 @@ class Issuer:
                          extra_env={"DEVLOOP_TICKET": self.id, "AC_CODE_ROOT": cwd},
                          effort=t.get("effort") if role == "worker" else None, round_no=r,
                          chain_role=chain, on_quota=self.on_quota, first=first,
-                         before_spawn=lambda: self.remake_tree(cwd, self.cases_branch if cwd == self.cwt
-                                                               else self.branch))
+                         before_spawn=lambda: (self.check_handoff(), self.remake_tree(
+                             cwd, self.cases_branch if cwd == self.cwt else self.branch)),
+                         wait_check=self.check_handoff)
         self.pending.append(p)
         self.started_agents.append(p)
         return p
@@ -921,6 +998,7 @@ class Issuer:
         def mutate(t):
             t["state"], t["run"] = "stuck", None
             t.pop("waiting", None)
+            t.pop("handoff", None)
             t["stuck"] = {"reason": reason, "text": text, "at": osx.now()}
             if detail is not None:
                 t["stuck"]["hard_block"] = detail
@@ -973,11 +1051,50 @@ class Issuer:
             if costs:
                 t.setdefault("cost", []).extend(costs)
             t.pop("waiting", None)
+            t.pop("handoff", None)
             if t.get("state") == "running":
                 t["state"], t["run"] = "ready", None
                 t["round"] = max(0, int(t.get("round") or 0) - 1)
                 event(t, "interrupted", why=why)
         self.save(mutate, "interrupted")
+
+    def hand_off(self, request, rows):
+        """After interrupted_costs() stopped the round's agents (their rows in `rows`): WIP commits
+        in t<N> and t<N>-cases, then one write: ready, round not counted, the handoff note in
+        feedback and one 'handed off' event."""
+        r = int(self.ticket().get("round") or 0)
+        runs = []
+        for p in self.started_agents:
+            if p.round_no != r or p.hand is not None:
+                continue
+            if p.sleeping:
+                state = "waiting (for quota until %s)" % (
+                    time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(p.until)) if p.until else "?")
+            else:
+                state = "running"
+            argv = p.argv or p.cooling_argv
+            runs.append((p.role, argv, agents.model_of(argv) if argv else None, state, p.log))
+        wip, trees = {}, []
+        for branch, path in ((self.branch, self.wt), (self.cases_branch, self.cwt)):
+            if not worktrees._exists(path):
+                continue
+            sha = wip_commit(path, "devloop: handoff of #%s in round %d (work in progress)" % (self.id, r))
+            trees.append((branch, sha))
+            if sha:
+                wip[branch] = sha
+        reason, by = request.get("reason") or "", request.get("by")
+        note = handoff_note(reason, r, runs, trees)
+
+        def mutate(t):
+            t["state"], t["run"] = "ready", None
+            t["round"] = max(0, int(t.get("round") or 0) - 1)
+            t.pop("waiting", None)
+            t.pop("handoff", None)
+            t.setdefault("cost", []).extend(rows)
+            event(t, "handed off", round=r, reason=reason, wip=wip, **({"by": by} if by else {}))
+            t.setdefault("feedback", []).append("round %d: handed off: %s" % (r, note))
+            del t["feedback"][:-5]
+        self.save(mutate, "handed off")
 
     def interrupted_costs(self):
         """Stop the running agents and return every cost row of the interrupted round: the rows
@@ -1117,6 +1234,17 @@ def _outcome(issuer):
             print("ticket_issuer: could not record every agent's cost: %s" % err, file=sys.stderr)
             _safe(issuer.stop_agents)
         _safe(lambda: issuer.release(str(exc), rows))
+        return 4
+    except HandoffRequested as exc:
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        rows = []
+        try:
+            rows = issuer.interrupted_costs()
+        except Exception as err:  # still stop the rest and hand the ticket off
+            print("ticket_issuer: could not record every agent's cost: %s" % err, file=sys.stderr)
+            _safe(issuer.stop_agents)
+        _safe(lambda: issuer.hand_off(exc.request, rows))
         return 4
     except osx.OSFailure as exc:
         issuer.stop_agents()

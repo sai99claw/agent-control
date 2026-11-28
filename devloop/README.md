@@ -45,6 +45,7 @@ group complete (= one PR, a local mark) -> regression.py (preflight + quick, if 
 | `python3 devloop/tickets.py list` / `show N` | state of tickets and groups; a merged ticket shows as 功能完成 and a landed one as 驗證完成, while the pool keeps merged / landed |
 | `python3 devloop/tickets.py ready N [--by NAME] [--page P]` | after deciding on a stuck ticket (one without an open group must then be placed with `actl dag move`) |
 | `python3 devloop/tickets.py approve N --page P --reason "..." [--by NAME]` | only for a ticket stopped on hard_block, and only with N's current hard_block page (the page's fingerprint equals `stuck.hard_block`'s; else exit 2 and nothing is written): records the user's approval on the ticket (`approval`: by, at, reason, page, and the page's paths, lines and fingerprint) with one `hard_block approved` event, acks the pages, and makes the ready transition `ready N` makes (an ungrouped ticket is then placed with `actl dag move N --to gK|new`); the first round after it starts no worker and merges the change as it is, while the hard_block check lets it through only when its hits and fingerprint are equal to the approved ones, else it stops again with a fresh page saying the approval no longer matches (D-103). Main session only: the board has no approve button. A ticket stopped before hit lists existed has none on its page: ready it once so it stops again with one, then approve that page |
+| `python3 devloop/tickets.py handoff N [--reason R] [--by NAME]` | only for a running ticket without a pending request (else exit 2 and nothing is written): writes the request `handoff` (at, reason, by) with one `handoff requested` event; N's issuer hands the ticket off at its next check point (its work kept as a WIP commit, a handoff note in its feedback, back to ready with the round not counted, exit 4) and the next dispatch starts it on the chain board/config.json has then. The printed line names the issuer's run stamp |
 | `python3 devloop/tickets.py ready gN` `[--note "..."] [--by NAME] [--page P] [--via main|web]` | a stuck group whose branch and merged tickets are still there: verify it again (fix rounds back to 0); the `--note` is stored on the group and every later fixer of it gets it as the user's ruling (`--via web` marks a note sent from the board: the fixer gets it cleaned and wrapped behind the injection check, like web text for the opener); `--by` names who gave the answer on the events and `--page` acks that page in the same write |
 | `python3 devloop/tickets.py cancel N --why ... [--by NAME] [--page P]` | drop a ticket |
 | `python3 devloop/tickets.py release gN [--again] [--by NAME] [--page P]` | re-run a landed group's failed release once (`--again` also when it was ok); the outcome is a page; refused (exit 2, one line naming the pid) while the group's release job still runs, and its write removes the group's job; `--by` is stored on the 'release re-run' event and `--page` acks that page in the same write (a refused re-run writes nothing) |
@@ -358,6 +359,23 @@ slot or machine and records `stopped by <signal> during <stage>` as an unmeasure
 regression that could not record it is named on the unmeasured page by pid, exit code or signal,
 with the last line of its log (`runs/regression/<gid>/regression.log`).
 
+A running ticket is handed off with `tickets.py handoff N`: the command writes a `handoff` request
+into the ticket and its issuer acts on it at a check point - right after a round starts (its
+`round start` event written), right before every agent command starts, and every
+devloop.poll_seconds while an agent runs or waits for a quota reset or a parked chain; during a
+test run, the opener's revision run or a git step it acts at the next check point. It stops only
+its own agent runs of the round (a running one gets an `interrupted` cost row, one waiting for a
+reset no second row), aborts a merge, rebase, cherry-pick or revert in progress in t<N> and
+t<N>-cases and commits whatever is left uncommitted there (`git add -A`, as devloop:
+`devloop: handoff of #N in round R (work in progress)`). Then one pool write leaves the ticket
+ready with the round not counted, a `handed off` event (round, reason, by, wip: branch -> sha)
+and a note in its feedback (`round R: handed off: ...`: the reason, each agent run's role,
+command, model, running or waiting, the last 20 lines of its log, and each worktree's WIP commit
+or `nothing uncommitted`), which the next worker's prompt shows; the issuer exits 4. A request
+never outlives its run: merged, stuck, interrupted and the controller's release of an orphaned
+ticket drop it. Known limit: an issuer started before this feature landed never reads the
+request; compare the run stamp the command prints with the issuer's start.
+
 `devloop.worktree_setup` (D-091 item 10; default null = nothing runs; otherwise a non-empty shell
 command): run with `sh -c` right after devloop creates a worktree for a ticket (`t<id>`), its cases
 (`t<id>-cases`), a red check (`red-t<id>`), a regression (`regression-<branch>`), a fixer
@@ -599,6 +617,9 @@ change in the wrapper.
 - Changing a chain: edit board/config.json devloop.agents; every waiting run (issuer, fixer,
   memory keeper) picks the new chain up at its next restart or poll, with no controller restart
   and no stopping issuers by hand.
+- Handing a ticket over: `actl tickets handoff N [--reason R]` replaces stopping an issuer by hand
+  to move a ticket to another agent: change the chain in board/config.json, then hand the ticket
+  off; its work is kept as a WIP commit and the next run starts on the new chain with the note.
 
 ## Memory
 
