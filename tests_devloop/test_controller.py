@@ -868,6 +868,149 @@ class Landing(LoopCase):
         self.assertIsNone(total["input_tokens"])
 
 
+class T172Acceptance(LoopCase):
+    """#172: the commit main lands on carries `Release: <UTC YYYYMMDD>-<group>` and `Tickets: <ids>`
+    trailers, whether or not the code map changed."""
+
+    def setUp(self):
+        super().setUp()
+        for key in [k for k in self.env if k.startswith("DEVLOOP_")]:
+            self.env.pop(key)
+        self.plan()
+
+    @staticmethod
+    def today():
+        return time.strftime('%Y%m%d', time.gmtime())
+
+    def run_controller(self):
+        """One controller run, exit 0; returns the UTC dates taken before and after it."""
+        before = self.today()
+        res = self.controller()
+        after = self.today()
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        return {before, after}
+
+    def release_value(self):
+        return git(self.proj, "log", "-1", "--format=%(trailers:key=Release,valueonly)", "main")
+
+    def tickets_value(self):
+        return git(self.proj, "log", "-1", "--format=%(trailers:key=Tickets,valueonly)", "main")
+
+    def assert_body(self, subject, gid, tickets, dates):
+        body = git(self.proj, "log", "-1", "--format=%B", "main")
+        wanted = ["%s\n\nRelease: %s-%s\nTickets: %s" % (subject, d, gid, tickets) for d in sorted(dates)]
+        self.assertIn(body, wanted)
+
+    def assert_same_tree_as_parent(self):
+        self.assertEqual(git(self.proj, "rev-parse", "main^{tree}"), git(self.proj, "rev-parse", "main^^{tree}"))
+
+    def verified_g1(self, message, tickets, groups):
+        """g1 verified by hand at a commit with `message` on int/g1; returns that commit."""
+        git(self.proj, "branch", "int/g1", "main")
+        git(self.proj, "branch", "int/g2", "main")
+        wt = os.path.join(self.tmp, "g1-wt")
+        git(self.proj, "worktree", "add", "-q", wt, "int/g1")
+        with open(os.path.join(wt, "g1.txt"), "w") as fh:
+            fh.write("g1\n")
+        git(wt, "add", "g1.txt")
+        git(wt, "commit", "-q", "-m", message)
+        tip = git(wt, "rev-parse", "HEAD")
+        git(self.proj, "worktree", "remove", "--force", wt)
+        for ident in tickets:
+            self.add(ident)
+
+        def change(tx):
+            for ident, fields in tickets.items():
+                t = tx.ticket(ident)
+                t.update(fields)
+                tx.put_ticket(t)
+            for gid, fields in groups.items():
+                g = {"id": gid, "branch": "int/" + gid, "fix_round": 0, "job": None, "history": []}
+                g.update(fields)
+                if gid == "g1":
+                    g["verified_sha"] = tip
+                tx.put_group(g)
+        self.pool.update(change, "test: #172 fixture")
+        return tip
+
+    def assert_g1_landed(self):
+        g1 = self.snap().groups["g1"]
+        self.assertEqual(g1.get("state"), "landed", g1)
+        return g1
+
+    def test_item1_code_map_commit_carries_the_record(self):
+        self.add(1)
+        dates = self.run_controller()
+        self.assertEqual(git(self.proj, "log", "-1", "--format=%s", "main"), "devloop: code map for group g1")
+        self.assert_body("devloop: code map for group g1", "g1", "1", dates)
+        self.assertEqual(git(self.proj, "diff", "--name-only", "main^", "main"), "CODE-MAP.md")
+        head = git(self.proj, "rev-parse", "main")
+        snap = self.snap()
+        self.assertEqual(snap.groups["g1"].get("landed_sha"), head, snap.groups["g1"])
+        self.assertEqual(snap.ticket("1").get("landed_sha"), head, snap.ticket("1"))
+
+    def test_item2_unchanged_code_map_gets_a_release_record_commit(self):
+        self.add(1, needs_verifier=False)
+        self.run_controller()
+        self.add(2, needs_verifier=False)
+        dates = self.run_controller()
+        subject = "devloop: release record for group g2"
+        self.assertEqual(git(self.proj, "log", "-1", "--format=%s", "main"), subject)
+        self.assert_body(subject, "g2", "2", dates)
+        parents = git(self.proj, "rev-list", "--parents", "-n", "1", "main").split()
+        self.assertEqual(len(parents), 2, parents)
+        self.assert_same_tree_as_parent()
+        g2 = self.snap().groups["g2"]
+        self.assertEqual(g2.get("landed_sha"), git(self.proj, "rev-parse", "main"), g2)
+
+    def test_item3_no_code_map_configured_still_gets_the_record(self):
+        self.config(index_path=None)
+        self.add(1, needs_verifier=False)
+        dates = self.run_controller()
+        self.assertEqual(git(self.proj, "log", "-1", "--format=%s", "main"), "devloop: release record for group g1")
+        self.assertIn(self.release_value(), ["%s-g1" % d for d in sorted(dates)])
+        self.assertEqual(self.tickets_value(), "1")
+        self.assert_same_tree_as_parent()
+        self.assertNotIn("CODE-MAP.md", git(self.proj, "ls-tree", "--name-only", "main").splitlines())
+
+    def test_item4a_tickets_lists_only_members_landed_in_this_group(self):
+        self.verified_g1("g1 work",
+                         {"1": {"state": "merged", "group": "g1"}, "2": {"state": "merged", "group": "g2"}},
+                         {"g1": {"state": "verified", "members": ["1", "2"]},
+                          "g2": {"state": "stuck", "members": ["2"]}})
+        self.run_controller()
+        self.assert_g1_landed()
+        self.assertEqual(self.tickets_value(), "1")
+
+    def test_item4b_tickets_are_comma_separated_in_members_order(self):
+        self.verified_g1("g1 work",
+                         {"1": {"state": "merged", "group": "g1"}, "2": {"state": "merged", "group": "g1"}},
+                         {"g1": {"state": "verified", "members": ["1", "2"]}})
+        self.run_controller()
+        self.assert_g1_landed()
+        self.assertEqual(self.tickets_value(), "1,2")
+
+    def test_item5_a_sha_already_carrying_this_groups_record_lands_as_it_is(self):
+        tip = self.verified_g1("g1 work\n\nRelease: 20200101-g1\nTickets: 1",
+                               {"1": {"state": "merged", "group": "g1"}},
+                               {"g1": {"state": "verified", "members": ["1"]}})
+        self.run_controller()
+        g1 = self.assert_g1_landed()
+        self.assertEqual(git(self.proj, "rev-parse", "main"), tip)
+        self.assertEqual(g1.get("landed_sha"), tip, g1)
+
+    def test_item6_readme_contracts_has_the_release_record_bullet(self):
+        with open(os.path.join(LOOP, "README.md")) as fh:
+            text = fh.read()
+        self.assertIn("## Contracts", text)
+        section = text.split("## Contracts", 1)[1].split("\n## ", 1)[0]
+        bullets = [b for b in section.split("\n- ") if b.lstrip("- ").startswith("**Release record**:")]
+        self.assertEqual(len(bullets), 1, "want exactly one Contracts bullet starting '**Release record**:'")
+        for part in ("Release:", "Tickets:", "devloop: code map for group", "devloop: release record for group",
+                     "git log --grep '^Release:'", "%(trailers:key=Release", "devloop.release"):
+            self.assertIn(part, bullets[0])
+
+
 T167_HOLDER = (
     "import fcntl, os, sys\n"
     "fd = os.open(sys.argv[1], os.O_RDWR | os.O_CREAT, 0o644)\n"
