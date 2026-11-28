@@ -29,7 +29,10 @@ Each tick, in this order:
                     is started only in its own open group, once its dependencies are in its
                     starting point (landed, or merged into the same integration branch) and,
                     with a landed one, the branch has main or does not exist yet (it is then
-                    made from main); up to devloop.max_parallel at a time.
+                    made from main); up to devloop.max_parallel at a time. A ready ticket
+                    with a 'parked' mark is skipped (takes no place) while every command of
+                    its role's chain in board/config.json is parked in the cooldown file
+                    (core/cooldown.blocking); the start that follows drops the mark.
                     Ready tickets are taken by their group's place in the chain (core/chain.order;
                     tickets of groups outside the chain last), then in DAG order inside a group
   4. memory       - one memory_keeper at a time for a memory file whose lessons are due
@@ -61,7 +64,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from core import dag as dagmod  # noqa: E402
-from core import agents, chain, codemap, host, inflight, memory, osx, pages, release, ticketlock  # noqa: E402
+from core import agents, chain, codemap, cooldown, host, inflight, memory, osx, pages, release, ticketlock  # noqa: E402
 from core.config import Config, pool_for  # noqa: E402
 from core.gitx import Git  # noqa: E402
 from core.pool import close_pages, event, leave_group, new_group  # noqa: E402
@@ -100,11 +103,39 @@ def _first_line(text):
     return lines[0].strip() if lines else ""
 
 
-def idle_lines(snap):
+def _config_or_none():
+    """Config() of the project this process runs in, or None when it cannot be read."""
+    try:
+        return Config()
+    except osx.OSFailure:
+        return None
+
+
+def held_part(argv, rec):
+    """One command of a held ticket's line: what its cooldown record waits for."""
+    if rec.get("state") == "quota":
+        return "%s until %s" % (cooldown.key(argv), rec.get("until"))
+    if rec.get("state") == "needs_login":
+        name = os.path.basename(argv[0])
+        return "%s needs a login (actl tickets login-ok %s)" % (name, name)
+    return "%s needs a human (actl tickets login-ok %s)" % (argv[0], argv[0])
+
+
+def idle_lines(snap, cfg=None, now=None):
     """What each ticket or group left undone waits for, one line each (empty = nothing left).
     Tickets in numeric id order, then groups in chain.sequence order; landed, cancelled and merged
-    tickets and landed or cancelled groups get no line."""
+    tickets and landed or cancelled groups get no line. A held ticket (Controller.held, with `cfg`'s
+    chains, else Config() read here, and the cooldown file at `now`) gets its held line."""
     out = []
+    now = time.time() if now is None else now
+    found = {}
+
+    def held_recs(ident):
+        if "cfg" not in found:
+            found["cfg"] = cfg if cfg is not None else _config_or_none()
+        if ident not in found:
+            found[ident] = Controller.held(snap.tickets[ident], found["cfg"], now)
+        return found[ident]
     for ident in sorted(snap.tickets, key=dagmod._order_key):
         t = snap.tickets[ident]
         state = t.get("state")
@@ -114,6 +145,9 @@ def idle_lines(snap):
         elif state == "ready" and "group" in t and (snap.groups.get(t.get("group") or "") or {}).get("state") != "open":
             out.append("#%s ready, has no open group: waits for the main session to place it (actl dag move %s --to gK|new)"
                        % (ident, ident))
+        elif state == "ready" and t.get("parked") and held_recs(ident):
+            out.append("#%s ready, held until a %s command is free: %s"
+                       % (ident, t["parked"]["role"], "; ".join(held_part(a, r) for a, r in held_recs(ident))))
         elif state == "ready":
             waits = []
             for d in dagmod.deps(snap.dag, ident):
@@ -192,6 +226,7 @@ class Controller:
         self.stopping = False
         self.forever = False        # run(forever) sets it: an env result pauses the group instead of Stop(3)
         self.hold_since = None      # #145: when the current memory hold began
+        self._chains_now = None     # chains_now(): board/config.json read this tick
 
     def memory_short(self):
         """#145: the available bytes when they are below devloop.min_free_memory_gib, else None.
@@ -244,7 +279,8 @@ class Controller:
         the controller is stopping."""
         if self.stopping:
             return None
-        lines = idle_lines(self.pool.snapshot())
+        snap = self.pool.snapshot()
+        lines = idle_lines(snap, self.chains_now(snap))
         if not lines:
             return None
         avail = self.memory_short()
@@ -266,6 +302,7 @@ class Controller:
             print("ticket_controller: reminder failed: %s" % exc, file=sys.stderr)
 
     def tick(self):
+        self._chains_now = None
         self.keep_hold_record()
         snap = self.pool.snapshot()
         self.finish_jobs(snap)
@@ -1171,6 +1208,8 @@ class Controller:
             g = snap.groups.get(t.get("group") or "")
             if not g or g.get("state") != "open" or not self.can_start_now(snap, ident, g):
                 continue
+            if self.held(t, self.chains_now(snap), time.time()) is not None:
+                continue                       # its role's chain is wholly parked: no place taken
             if ticketlock.held(self.cfg, ident):
                 continue                       # its last issuer has not exited yet: a later tick starts it
             if self.memory_short() is not None:
@@ -1256,14 +1295,46 @@ class Controller:
         return not landed or self.main_ok(group)
 
     def open_has_work(self, snap, g):
-        """tick(): an open group is work while a member runs or a ready member can start now."""
+        """tick(): an open group is work while a member runs or a ready member can start now; a
+        held member (held()) only while one of its records is a quota record cooling into the
+        future (its reset comes; a login or other park waits for a human)."""
         for i in g.get("members") or []:
             t = snap.tickets.get(i) or {}
             if t.get("state") == "running":
                 return True
             if t.get("state") == "ready" and t.get("group") == g["id"] and self.can_start_now(snap, i, g):
-                return True
+                recs = self.held(t, self.chains_now(snap), time.time())
+                if recs is None or any(rec.get("state") == "quota" for _, rec in recs):
+                    return True
         return False
+
+    @staticmethod
+    def held(t, cfg_now, now):
+        """A ready ticket whose 'parked' mark names a role every command of which `cfg_now` gives
+        is blocked in the cooldown file at `now`: [(argv, record)] in chain order. None when it is
+        not held (no mark, no config, or a role with no usable chain)."""
+        mark = t.get("parked")
+        role = mark.get("role") if isinstance(mark, dict) else None
+        if t.get("state") != "ready" or not isinstance(role, str) or cfg_now is None:
+            return None
+        try:
+            argvs = cfg_now.agent_chain(role)
+        except osx.OSFailure:
+            return None
+        recs = [(argv, cooldown.blocking(argv, now)) for argv in argvs]
+        return None if any(rec is None for _, rec in recs) else recs
+
+    def chains_now(self, snap):
+        """board/config.json read again once per tick when a ready ticket has a 'parked' mark (its
+        chains decide held()); self.cfg when none has one or the file cannot be read."""
+        if not any(t.get("state") == "ready" and t.get("parked") for t in snap.tickets.values()):
+            return self.cfg
+        if self._chains_now is None:
+            try:
+                self._chains_now = Config(self.cfg.root)
+            except osx.OSFailure:
+                self._chains_now = self.cfg
+        return self._chains_now
 
     def has_main(self, group):
         """Is main an ancestor of the group's branch?"""
@@ -1289,6 +1360,7 @@ class Controller:
                 return False
             t["state"], t["group"], t["target"], t["run"] = "running", gid, branch, None
             t["claimed_at"] = osx.now()
+            t.pop("parked", None)
             event(t, "dispatched", target=branch)
             tx.put_ticket(t)
             close_pages(tx, ident, "superseded")
