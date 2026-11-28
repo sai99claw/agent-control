@@ -20,7 +20,13 @@ A run that ends with no hand-in, not timed out and a non-zero exit code, whose C
 a LOGIN_SIGNS phrase, is a login failure (checked before quota): its program is parked machine-wide
 as needs_login (fell_back_from / cost outcome "needs login") until `actl tickets login-ok`, and the
 first such failure sends one env page "login-<program>". A chain whose every command is parked
-(needs_login or cooling) waits like a cooling one, re-reading the file every devloop.poll_seconds.
+(needs_login, needs_human or cooling) waits like a cooling one, re-reading the file every
+devloop.poll_seconds.
+
+A run that fails the same way with a HUMAN_SIGNS phrase instead (checked after login, before quota)
+needs a human: its command (argv[0] as configured) is parked machine-wide as needs_human (outcome
+"needs human", no quota record) until `actl tickets login-ok`, and the first such failure sends one
+env page "human-<basename>".
 
 Cost (D-045, D-084): every run records role, model, effort, seconds, tokens (input, output, cache
 read, cache write), dollars, session id, outcome and run dir. A run that was stopped (timeout)
@@ -49,13 +55,14 @@ from . import cooldown, inflight, osx, slots
 
 PROMPTS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "prompts")
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
-QUOTA_SIGNS = ("usage limit", "rate limit", "quota", "credit balance", "limit reached",
+QUOTA_SIGNS = ("usage limit", "rate limit", "quota", "limit reached",
                "out of credits", "too many requests", "resource exhausted")
 LOGIN_SIGNS = ("not logged in", "please run /login", "run /login", "claude auth login", "login expired",
                "oauth token has expired", "oauth token revoked", "oauth access token is invalid",
                "invalid api key", "invalid auth token", "failed to authenticate", "authentication required",
                "sign in again", "log in again", "reached its time limit", "refresh token has expired",
                "no codex credentials", "run codex login")
+HUMAN_SIGNS = ("credit balance is too low", "credit balance too low")
 
 
 # Roles that start without a machine slot (issue #7): the opener (also when revising) and memory
@@ -66,13 +73,15 @@ NO_SLOT_ROLES = ("creator", "consolidator", "consolidator_peer")
 class Hand:
     """What came back from one agent run."""
 
-    def __init__(self, role, result, rc, timed_out, log, cost, why=None, cooling=None, stopped=False):
+    def __init__(self, role, result, rc, timed_out, log, cost, why=None, cooling=None, stopped=False,
+                 argv=None):
         self.role, self.result, self.rc, self.timed_out = role, result, rc, timed_out
+        self.argv = argv         # the command that ran, as configured (None when nothing ran)
         self.log, self.cost, self.why = log, cost, why
         self.stopped = stopped   # finish()'s watch stopped the run
         # nothing ran, every command was parked: {"until": epoch, "text", "command": key,
-        # "state": "quota" | "needs_login"}; a login park has the program as command and the
-        # record's text
+        # "state": "quota" | "needs_login" | "needs_human"}; a login park has the program as
+        # command, a human park argv[0] as configured, both the record's text
         self.cooling = cooling
 
     @property
@@ -298,8 +307,9 @@ class Pending:
             self.popped += 1
             rec = cooldown.blocking(argv, time.time())
             if rec is not None:
-                if rec.get("state") == "needs_login":
-                    self.tried.append({"command": argv[0], "model": model_of(argv), "outcome": "needs login"})
+                if rec.get("state") in ("needs_login", "needs_human"):
+                    self.tried.append({"command": argv[0], "model": model_of(argv),
+                                       "outcome": rec["state"].replace("_", " ")})
                 else:
                     self.tried.append({"command": argv[0], "model": model_of(argv), "outcome": "cooling",
                                        "until": rec["until"]})
@@ -362,6 +372,9 @@ class Pending:
                     if self.cooling["state"] == "needs_login":
                         why = "every command of %s is parked: %s needs a new login" % (
                             self.chain_role or self.role, self.cooling["command"])
+                    elif self.cooling["state"] == "needs_human":
+                        why = "every command of %s is parked: %s needs a human" % (
+                            self.chain_role or self.role, self.cooling["command"])
                     else:
                         why = "every command of %s is cooling after a quota hit (%s until %s)" % (
                             self.chain_role or self.role, self.cooling["command"],
@@ -385,27 +398,31 @@ class Pending:
             if result is not None and not isinstance(result, dict):
                 result = None
             login = result is None and not timed_out and _says_login(self.log, rc)
-            out_of_quota = result is None and not timed_out and not login and _says_quota(self.log)
+            human = result is None and not timed_out and not login and _says_human(self.log, rc)
+            out_of_quota = result is None and not timed_out and not login and not human and _says_quota(self.log)
+            parked = "needs login" if login else "needs human" if human else None
             if login:
                 self._park_login()
+            if human:
+                self._park_human()
             if out_of_quota:
                 self._cool()
-            if (login or out_of_quota) and self.chain:
+            if (parked or out_of_quota) and self.chain:
                 ran = (self.argv, self.log, self.attempt_started, len(self.tried))
                 self.tried.append({"command": self.argv[0], "model": model_of(self.argv),
-                                   "outcome": "needs login" if login else "out of quota"})
+                                   "outcome": parked or "out of quota"})
                 self.launch()
                 if self.proc is not None:
                     continue
                 # every command left is parked: the run that said quota or login is the one that ends
                 self.argv, self.log, self.attempt_started, n = ran
                 del self.tried[n:]
-            if (login or out_of_quota) and self.on_quota is not None:
-                self._wait_for_quota(login)
+            if (parked or out_of_quota) and self.on_quota is not None:
+                self._wait_for_quota(parked)
                 continue
             self._release()
-            cost = self._cost(result, rc, timed_out, out_of_quota, outcome="needs login" if login else None)
-            return Hand(self.role, result, rc, timed_out, self.log, cost)
+            cost = self._cost(result, rc, timed_out, out_of_quota, outcome=parked)
+            return Hand(self.role, result, rc, timed_out, self.log, cost, argv=self.argv)
 
     def _wait_watched(self, left, watch, interval):
         """osx.wait in slices with watch() between them: (rc, timed_out), or (None, False) when
@@ -425,16 +442,19 @@ class Pending:
 
     def _park_of(self, parked, now):
         """(the Hand's cooling dict, the argv it names) for [(argv, record)] that are all parked:
-        the earliest cooling record, else the first needs_login program in chain order with the
-        quota_retry_seconds horizon."""
+        the earliest cooling record, else the first needs_login program or needs_human command in
+        chain order with the quota_retry_seconds horizon."""
         cool = [(cooldown.epoch(rec["until"]), rec, argv) for argv, rec in parked
-                if rec.get("state") != "needs_login"]
+                if rec.get("state") == "quota"]
         if cool:
             until, rec, argv = min(cool, key=lambda c: c[0])
             return {"until": until, "text": rec.get("text") or "", "command": cooldown.key(argv),
                     "state": "quota"}, argv
         argv, rec = parked[0]
         retry = getattr(self.cfg, "quota_retry_seconds", None) or 1800
+        if rec.get("state") == "needs_human":
+            return {"until": now + retry, "text": rec.get("text") or "", "command": argv[0],
+                    "state": "needs_human"}, argv
         return {"until": now + retry, "text": rec.get("text") or "", "command": os.path.basename(argv[0]),
                 "state": "needs_login"}, argv
 
@@ -462,6 +482,8 @@ class Pending:
         text = park["text"] if park else ""
         if park and park["state"] == "needs_login":
             text = "%s needs a new login (actl tickets login-ok %s)" % (park["command"], park["command"])
+        elif park and park["state"] == "needs_human":
+            text = "%s needs a human (actl tickets login-ok %s)" % (park["command"], park["command"])
         self._live("quota", osx.stamp(), argv, until=until)
         self.on_quota("wait", row=row, until=until, text=text)
         self.sleeping = True     # from here on the row is the caller's: stop() returns None
@@ -491,6 +513,23 @@ class Pending:
         except Exception as exc:
             print("agents: cannot write the login page for %s (%s)" % (program, exc), file=sys.stderr)
 
+    def _park_human(self):
+        """A needs-human failure parks argv[0] (as configured) machine-wide; the run that makes the
+        transition sends the one env page (a page that cannot be written prints one line)."""
+        name = self.argv[0]
+        text = human_line(cli_error(self.log)[0])
+        if not cooldown.record_human(self.argv, text, getattr(self.cfg, "name", None),
+                                     self.chain_role or self.role) or self.cfg is None:
+            return
+        from .config import pool_for
+        try:
+            pool_for(self.cfg).report("env", "human-" + os.path.basename(name), (
+                "%s needs a human\n%s\ndevloop skips %s in every project on this machine until you fix its "
+                "account (a credit balance that is too low: add credit) and run `actl tickets login-ok %s`")
+                % (name, text, name, name))
+        except Exception as exc:
+            print("agents: cannot write the needs-human page for %s (%s)" % (name, exc), file=sys.stderr)
+
     def _cool(self):
         """An out-of-quota run whose message names a reset cools its command machine-wide."""
         text, at = cli_error(self.log)
@@ -501,13 +540,13 @@ class Pending:
         cooldown.record_quota(self.argv, now + quota_wait(text, at, now, retry), _excerpt(text),
                               getattr(self.cfg, "name", None), self.chain_role or self.role)
 
-    def _wait_for_quota(self, login=False):
+    def _wait_for_quota(self, parked=None):
         """The last command said quota or login (or every one after it is parked): hand the row to
         the caller; when every command of the chain is parked, wait as _wait_parked; else sleep
         until the reset (or the earliest end of a cooling command of the chain) with no slot held,
         then start the whole chain again with a fresh clock (D-091)."""
         self._release()
-        row = self._cost(None, None, False, True, outcome="needs login" if login else "quota")
+        row = self._cost(None, None, False, True, outcome=parked or "quota")
         now = time.time()
         if self._all_parked(self.full_chain, now) is not None:
             self._wait_parked(row, self.full_chain)
@@ -518,7 +557,7 @@ class Pending:
         own = cooldown.key(self.argv)
         for argv in self.full_chain:
             rec = cooldown.blocking(argv, now) if cooldown.key(argv) != own else None
-            if rec is not None and rec.get("state") != "needs_login":
+            if rec is not None and rec.get("state") == "quota":
                 until = min(until, cooldown.epoch(rec["until"]))
         self.proc = None
         self._live("quota", osx.stamp(), self.argv, until=until)
@@ -646,6 +685,22 @@ def _says_login(log, rc):
         return False
     low = cli_error(log)[0].lower()
     return any(sign in low for sign in LOGIN_SIGNS)
+
+
+def _says_human(log, rc):
+    """A run with a non-zero exit code whose CLI error text holds a HUMAN_SIGNS phrase."""
+    if not rc:
+        return False
+    low = cli_error(log)[0].lower()
+    return any(sign in low for sign in HUMAN_SIGNS)
+
+
+def human_line(text, limit=200):
+    """The first line of `text` that holds a HUMAN_SIGNS phrase, at most `limit` characters."""
+    for line in text.splitlines():
+        if any(sign in line.lower() for sign in HUMAN_SIGNS):
+            return line.strip()[:limit]
+    return text.strip()[:limit]
 
 
 def login_line(text, limit=200):

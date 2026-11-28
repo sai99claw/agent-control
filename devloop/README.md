@@ -41,7 +41,7 @@ group complete (= one PR, a local mark) -> regression.py (preflight + quick, if 
 | `python3 devloop/ticket_controller.py` | run until nothing is left (`--forever` keeps watching); a run that ends idle with tickets or groups left undone writes one idle page (ref `controller`, the same lines on stderr) saying what each waits for; an open group held by stuck members gets `<gid> waits for the decision on #<N>[, #<M>]` (D-097); after a group's own line, each group that waits on an earlier one gets `<gid> waits for <gM> to land (place <k> in the chain)`; a controller started without devloop.notify prints one stderr line at start (`devloop.notify is not set`) |
 | `python3 devloop/tickets.py inbox` / `ack P [--by NAME]` | pages: created, landed, decision, env, cancelled, idle; `--by` sets acked_by and, for a page whose ref is a ticket or group, writes a 'page acknowledged' event on it (`ack --all --by NAME` only sets acked_by); a page with options also prints its question, each option with the command it runs, and the recommendation |
 | `python3 devloop/tickets.py wait [--timeout S] [--kind K,...]` | block until a page arrives that was not in the inbox at its start (new = not there then, not acked, kind listed in `--kind`), print it as inbox does, exit 0; exit 1 after `--timeout S` with no new page; exit 2 for a bad kind, a timeout <= 0 or no pool |
-| `python3 devloop/tickets.py login-ok <command> [--by NAME]` | after logging in again: remove the machine-wide needs_login record of `<command>` (matched by basename; every other record stays) and ack this project's unread env pages with ref `login-<command>` (acked_by `--by`, default `tickets login-ok`); prints `<command>: login marked ok`. Runs waiting on that record start again within `poll_seconds` + 5 s. Exit 2 with nothing written when `<command>` has no needs_login record |
+| `python3 devloop/tickets.py login-ok <command> [--by NAME]` | after logging in again: remove the machine-wide needs_login record of `<command>` (matched by basename; every other record stays) and ack this project's unread env pages with ref `login-<command>` (acked_by `--by`, default `tickets login-ok`); prints `<command>: login marked ok`. Runs waiting on that record start again within `poll_seconds` + 5 s. It also removes every needs_human record whose key is `<command>` or has its basename, and acks the pages with ref `human-<command>`. Exit 2 with nothing written when `<command>` has neither record |
 | `python3 devloop/tickets.py list` / `show N` | state of tickets and groups; a merged ticket shows as 功能完成 and a landed one as 驗證完成, while the pool keeps merged / landed |
 | `python3 devloop/tickets.py ready N [--by NAME] [--page P]` | after deciding on a stuck ticket (one without an open group must then be placed with `actl dag move`) |
 | `python3 devloop/tickets.py approve N --page P --reason "..." [--by NAME]` | only for a ticket stopped on hard_block, and only with N's current hard_block page (the page's fingerprint equals `stuck.hard_block`'s; else exit 2 and nothing is written): records the user's approval on the ticket (`approval`: by, at, reason, page, and the page's paths, lines and fingerprint) with one `hard_block approved` event, acks the pages, and makes the ready transition `ready N` makes (an ungrouped ticket is then placed with `actl dag move N --to gK|new`); the first round after it starts no worker and merges the change as it is, while the hard_block check lets it through only when its hits and fingerprint are equal to the approved ones, else it stops again with a fresh page saying the approval no longer matches (D-103). Main session only: the board has no approve button. A ticket stopped before hit lists existed has none on its page: ready it once so it stops again with one, then approve that page |
@@ -510,6 +510,17 @@ Defaults come from `DEFAULT_AGENTS` in `devloop/core/config.py` (override per pr
   `quota_retry_seconds` at most, then it looks again) and starts again as soon as one command is
   free; the opener does not wait: it ends with a decision page `request` telling you to log in and
   run `actl tickets login-ok <program>`.
+- Needs a human (machine-wide): a run that fails the same way (no hand-in, not timed out, non-zero
+  exit) with one of `agents.HUMAN_SIGNS` ("credit balance is too low", "credit balance too low")
+  in its CLI error text is a needs-human failure, checked after login and before quota (it writes
+  no quota record). The command is written into the cooldown file as `{"state": "needs_human",
+  "since", "text", "project", "role"}` (no `until`) under its key, the command as configured
+  (argv[0] as the chain writes it: a path stays a path, not its basename), so two wrappers with
+  one basename are parked apart. Every chain start of every role and project skips it (cost row
+  and `fell_back_from` outcome `needs human`); the failure that parks it sends one env page
+  `human-<program>`; a chain whose every command is parked waits as for a login, and the opener
+  ends with a decision page `request`. `actl tickets login-ok <command>` removes the record once
+  the account has credit again.
 - A ticket may carry `effort` (low … max); it replaces the worker command's `--effort`.
 - The verifier names every acceptance case `T<id>Acceptance`: the mark must appear in each case's id as the test interface reports it in
   result.json (Python unittest: a class of that name; other runners: the test or file name); the
@@ -577,6 +588,11 @@ change in the wrapper.
   wrapper; devloop reads the texts the agents bullet lists ("RESOURCE_EXHAUSTED", "Resets in
   2h14m", ...); a wrapper that rewrites its output as codex-style JSON events puts the CLI's error
   into an `error` event (agents.cli_error reads only the error events of such a log).
+- Accounts that need a human: configure each account's wrapper by its own path in the chain (e.g.
+  `claude-api/claude` rather than a bare `claude`): a needs_human park is keyed by the command as
+  configured, so two wrappers with one basename are parked apart (quota cooldowns stay keyed by
+  basename and `--model`). In the wrapper, let the CLI's credit error ("Credit balance is too
+  low") through and exit non-zero; once the account is fixed, run `actl tickets login-ok <command>`.
 
 ## Memory
 

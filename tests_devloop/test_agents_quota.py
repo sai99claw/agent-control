@@ -2380,6 +2380,158 @@ class MissingProgramKeepsText(unittest.TestCase):
                     "cannot start no-such-program-132: not found ("), str(ctx.exception))
 
 
+
+class NeedsHumanUnits(LoopCase):
+    """needs_human records and the needs-human failure (implementer's tests of #175)."""
+
+    CREDIT = {"type": "result", "subtype": "success", "is_error": True, "result": "Credit balance is too low",
+              "total_cost_usd": 0, "session_id": "s1",
+              "usage": {"input_tokens": 0, "output_tokens": 0, "cache_read_input_tokens": 0,
+                        "cache_creation_input_tokens": 0}}
+
+    def setUp(self):
+        super().setUp()
+        patch = mock.patch.dict(os.environ)
+        patch.start()
+        self.addCleanup(patch.stop)
+        os.environ.pop("DEVLOOP_SLOT", None)
+        os.environ["AC_ROOT"] = self.proj
+        self.env.pop("DEVLOOP_TICKET", None)
+        self.env.pop("DEVLOOP_GROUP", None)
+        self.cool = os.environ["AC_COOLDOWN_FILE"]
+
+    def wrapper(self, folder, said):
+        d = os.path.join(self.tmp, folder)
+        os.makedirs(d, exist_ok=True)
+        out = os.path.join(d, "said.json")
+        with open(out, "w") as fh:
+            fh.write(json.dumps(dict(self.CREDIT, result=said)) + "\n")
+        path = os.path.join(d, "claude")
+        with open(path, "w") as fh:
+            fh.write("#!/bin/sh\ncat >/dev/null\ncat %s\nexit 1\n" % out)
+        os.chmod(path, 0o755)
+        return path
+
+    def records(self):
+        with open(self.cool) as fh:
+            return json.load(fh)["commands"]
+
+    def test_record_human_transitions_and_blocking(self):
+        from core import cooldown
+        a, b = os.path.join(self.tmp, "api", "claude"), os.path.join(self.tmp, "sub", "claude")
+        now = time.time()
+        cooldown.record_quota(["agy.sh"], now + 600, "q", "p", "worker")     # bare: same key as the park
+        self.assertTrue(cooldown.record_human(["agy.sh"], "Credit balance is too low", "p", "worker"))
+        self.assertFalse(cooldown.record_human(["agy.sh"], "again", "p", "worker"))
+        cooldown.record_quota(["agy.sh"], now + 600, "q", "p", "worker")
+        rec = self.records()["agy.sh"]
+        self.assertEqual((rec["state"], rec["text"]), ("needs_human", "Credit balance is too low"))
+        self.assertNotIn("until", rec)
+        self.assertTrue(cooldown.record_human([a], "Credit balance too low", "p", "worker"))
+        self.assertEqual(cooldown.blocking([a, "--model", "opus"], now)["state"], "needs_human")
+        self.assertIsNone(cooldown.blocking([b], now))
+        cooldown.record_quota([b], now + 600, "q", "p", "worker")   # a rewrite keeps the human records
+        self.assertEqual(cooldown.blocking([b], now)["state"], "quota")
+        self.assertIn(a, self.records())
+        cooldown.record_login(["claude"], "Not logged in", "p", "worker")
+        self.assertFalse(cooldown.record_human(["claude"], "x", "p", "worker"))
+        self.assertEqual(self.records()["claude"]["state"], "needs_login")
+        self.assertEqual(cooldown.human_names(), sorted([a, "agy.sh"]))
+        self.assertTrue(cooldown.clear_human(os.path.join("elsewhere", "claude")))
+        self.assertEqual(cooldown.human_names(), ["agy.sh"])
+        self.assertFalse(cooldown.clear_human(a))
+        self.assertEqual(self.records()["claude"]["state"], "needs_login")
+
+    def test_human_line_and_signs(self):
+        from core import agents
+        self.assertEqual(agents.human_line("one\nOops: Credit balance is too low  \nthree"),
+                         "Oops: Credit balance is too low")
+        self.assertNotIn("credit balance", agents.QUOTA_SIGNS)
+
+    def test_failure_parks_by_path_pages_once_and_falls_through(self):
+        from core import agents
+        from core.config import Config
+        api = self.wrapper("api", "Credit balance is too low (usage limit reached)")
+        mark = os.path.join(self.tmp, "ran")
+        done = ["sh", "-c", "cat >/dev/null; touch %s; echo '{\"kind\": \"done\"}' > \"$DEVLOOP_RESULT\"" % mark]
+        with open(os.path.join(self.proj, "board", "config.json")) as fh:
+            chains = json.load(fh)["devloop"]["agents"]
+        self.config(agents=dict(chains, worker=[[api], done]))
+        for n in (1, 2):
+            hand = agents.start(Config(self.proj), "worker", "go", self.proj,
+                                os.path.join(self.tmp, "run%d" % n), 30).finish()
+            self.assertEqual(hand.kind, "done")
+            self.assertEqual(hand.cost["fell_back_from"][0]["outcome"], "needs human")
+        recs = self.records()
+        self.assertEqual(list(recs), [api])
+        self.assertEqual(recs[api]["text"], "Credit balance is too low (usage limit reached)")
+        pages_ = [r for r in self.snap().inbox.values() if r.get("ref") == "human-claude"]
+        self.assertEqual(len(pages_), 1)
+        self.assertTrue(pages_[0]["text"].startswith("%s needs a human\n" % api))
+
+    def test_parked_chain_waits_with_the_human_text_and_resumes(self):
+        import threading
+        from core import agents, cooldown
+        from core.config import Config
+        api = os.path.join(self.tmp, "api", "claude")
+        os.makedirs(os.path.dirname(api))
+        with open(api, "w") as fh:
+            fh.write("#!/bin/sh\ncat >/dev/null\necho '{\"kind\": \"done\"}' > \"$DEVLOOP_RESULT\"\n")
+        os.chmod(api, 0o755)
+        cooldown.record_human([api], "Credit balance is too low", "p", "worker")
+        self.addCleanup(lambda: osx.write_json(self.cool, {"version": 1, "commands": {}}))
+        with open(os.path.join(self.proj, "board", "config.json")) as fh:
+            chains = json.load(fh)["devloop"]["agents"]
+        self.config(agents=dict(chains, worker=[[api]]), poll_seconds=1)
+        calls, out = [], {}
+
+        def hook(phase, row=None, until=None, text=None):
+            calls.append((phase, row, until, text))
+
+        def go():
+            out["hand"] = agents.start(Config(self.proj), "worker", "go", self.proj,
+                                       os.path.join(self.tmp, "run"), 30, on_quota=hook).finish()
+        began = time.time()
+        th = threading.Thread(target=go, daemon=True)
+        th.start()
+        deadline = time.time() + 10
+        while not calls and time.time() < deadline:
+            time.sleep(0.05)
+        self.assertTrue(calls, "no wait was handed to on_quota")
+        phase, row, until, text = calls[0]
+        self.assertEqual((phase, row), ("wait", None))
+        self.assertEqual(text, "%s needs a human (actl tickets login-ok %s)" % (api, api))
+        self.assertAlmostEqual(until, began + 1800, delta=10)
+        self.assertTrue(cooldown.clear_human(api))
+        th.join(10)
+        self.assertFalse(th.is_alive())
+        self.assertEqual(out["hand"].kind, "done")
+
+    def test_opener_writes_the_human_decision_page(self):
+        api = self.wrapper("api", "Credit balance is too low")
+        with open(os.path.join(self.proj, "board", "config.json")) as fh:
+            chains = json.load(fh)["devloop"]["agents"]
+        self.config(agents=dict(chains, creator=[[api]]))
+        for _ in (1, 2):         # the failing run, then the chain parked by its record
+            res = self.run_py("ticket_creator.py", "--request", "x")
+            self.assertEqual(res.returncode, 1, res.stderr[-2000:])
+        rows = [r for r in self.snap().inbox.values() if r.get("kind") == "decision" and r.get("ref") == "request"]
+        self.assertEqual(len(rows), 2)
+        for r in rows:
+            self.assertTrue(r["text"].startswith("the opener could not run: %s needs a human; nothing was opened:\n"
+                                                 "Credit balance is too low\n" % api), r["text"])
+
+    def test_login_ok_refusal_names_human_records(self):
+        from core import cooldown
+        cooldown.record_human([os.path.join(self.tmp, "api", "claude")], "Credit balance is too low", "p", "w")
+        res = self.run_py("tickets.py", "login-ok", "other")
+        self.assertEqual(res.returncode, 2)
+        self.assertIn("is not waiting for a login or a human (waiting for a login: none; needs a human: %s)"
+                      % os.path.join(self.tmp, "api", "claude"), res.stderr)
+        res = self.run_py("tickets.py", "login-ok", "claude")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(self.records(), {})
+
 class T151Acceptance(LoopCase):
     """#151: `tickets.py login-ok <command>` removes the program's machine-wide needs_login record
     and acks its env page, so a run waiting on it resumes. Expected values come from the ticket's

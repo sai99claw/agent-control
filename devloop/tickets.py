@@ -14,7 +14,7 @@
     python3 devloop/tickets.py ack <page>|--all
     python3 devloop/tickets.py lessons --layer role --name worker --file OLD.md   # old notes -> lessons
     python3 devloop/tickets.py release g1 [--again] [--by NAME] [--page P]  # re-run a landed group's failed release
-    python3 devloop/tickets.py login-ok agy.sh [--by NAME]   # after a new login: clear its needs_login mark, ack its page
+    python3 devloop/tickets.py login-ok agy.sh [--by NAME]   # after a new login or a fixed account: clear its needs_login / needs_human marks, ack its pages
     python3 devloop/tickets.py approve 203 --page P --reason "..." [--by NAME]   # let the change a hard_block page listed merge
 
 Opening tickets is ticket_creator.py; moving them is ticket_controller.py.
@@ -339,15 +339,24 @@ def cmd_release(pool, cfg, args):
 
 
 def cmd_login_ok(pool, args):
-    """Clear the needs_login record of a program (the machine-wide file decides whether runs start),
-    then ack this project's env pages about it."""
+    """Clear the needs_login record of a program and its needs_human records (the machine-wide file
+    decides whether runs start), then ack this project's env pages about them."""
     name = os.path.basename(args.command)
     by = args.by or "tickets login-ok"
-    if not cooldown.clear_login(name):
+    login = cooldown.clear_login(name)
+    human = cooldown.clear_human(args.command)
+    if not (login or human):
         waiting = ", ".join(cooldown.login_names()) or "none"
-        print("tickets: %s is not waiting for a login (waiting for a login: %s)" % (name, waiting), file=sys.stderr)
+        humans = cooldown.human_names()
+        if humans:
+            print("tickets: %s is not waiting for a login or a human (waiting for a login: %s; needs a human: %s)"
+                  % (name, waiting, ", ".join(humans)), file=sys.stderr)
+        else:
+            print("tickets: %s is not waiting for a login (waiting for a login: %s)" % (name, waiting),
+                  file=sys.stderr)
         return 2
-    pool.update(lambda tx: close_pages(tx, "login-" + name, by), "%s: login marked ok" % name)
+    pool.update(lambda tx: close_pages(tx, "login-" + name, by) + close_pages(tx, "human-" + name, by),
+                "%s: login marked ok" % name)
     print("%s: login marked ok" % name)
     return 0
 
