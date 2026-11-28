@@ -569,8 +569,11 @@ class Pending:
             cost["fell_back_from"] = self.tried
         prices = getattr(self.cfg, "prices", None) if self.cfg is not None else None
         usage = usage_from_log(self.log, (prices or {}).get(cost["model"]))
-        if usage.get("input_tokens") is None and os.path.basename(self.argv[0]) == "claude":
-            usage = usage_from_transcript(self.cwd, self.attempt_started) or usage
+        if os.path.basename(self.argv[0]) == "claude":
+            if usage.get("input_tokens") is None:
+                usage = usage_from_transcript(self.cwd, self.attempt_started) or usage
+            if not usage.get("from_transcript"):
+                usage.update(subagent_usage(self.cwd, usage.get("session_id")))
         cost.update(usage)
         return cost
 
@@ -770,7 +773,13 @@ def quota_wait(text, at, now, retry_seconds):
 # ---------------------------------------------------------------- usage
 
 EMPTY = {"input_tokens": None, "output_tokens": None, "cache_read_tokens": None,
-         "cache_write_tokens": None, "usd": None, "session_id": None}
+         "cache_write_tokens": None, "usd": None, "session_id": None,
+         "subagent_input_tokens": None, "subagent_output_tokens": None,
+         "subagent_cache_read_tokens": None, "subagent_cache_write_tokens": None}
+
+TOKENS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens")
+SUBAGENT = tuple("subagent_" + k for k in TOKENS)
+_MODEL_USAGE = ("inputTokens", "outputTokens", "cacheReadInputTokens", "cacheCreationInputTokens")
 
 
 def _codex_usage(text, price):
@@ -817,8 +826,10 @@ def usage_from_log(log, price=None):
 
     A log with a codex `turn.completed` event (with a dict `usage`) is read as codex: the events
     are summed, and dollars are computed from `price` ({"input", "cached_input", "output"} per
-    million tokens) or None. Any other log is read as a `claude -p --output-format json` log, whose
-    usage and total_cost_usd are taken as they are (`price` does not apply)."""
+    million tokens) or None. Any other log is read as a `claude -p --output-format json` log: its
+    last line with a dict usage gives total_cost_usd and session_id as they are (`price` does not
+    apply), and its tokens are the sums of its modelUsage entries (every model the run used, its
+    subagents included) when every entry holds the four integer counts, else its usage."""
     out = dict(EMPTY)
     try:
         with open(log, errors="replace") as fh:
@@ -842,17 +853,72 @@ def usage_from_log(log, price=None):
                        cache_read_tokens=usage.get("cache_read_input_tokens"),
                        cache_write_tokens=usage.get("cache_creation_input_tokens"),
                        usd=data.get("total_cost_usd"), session_id=data.get("session_id"))
+            models = data.get("modelUsage")
+            if (isinstance(models, dict) and models
+                    and all(isinstance(e, dict) and all(isinstance(e.get(k), int) and not isinstance(e.get(k), bool)
+                                                        for k in _MODEL_USAGE) for e in models.values())):
+                out.update({t: sum(e[k] for e in models.values()) for t, k in zip(TOKENS, _MODEL_USAGE)})
             break
     return out
+
+
+def _transcript_folder(cwd):
+    """The CLI's transcript folder for `cwd`: ~/.claude/projects/<abspath with every
+    non-alphanumeric character turned into "-">."""
+    return os.path.join(os.path.expanduser("~"), ".claude", "projects",
+                        re.sub(r"[^A-Za-z0-9]", "-", os.path.abspath(cwd)))
+
+
+def _sum_transcript(path, totals, seen):
+    """Add one transcript file's message usages to `totals`, each message id in `seen` once.
+    Raises OSError when the file cannot be read."""
+    with open(path, errors="replace") as fh:
+        for line in fh:
+            try:
+                row = json.loads(line)
+            except ValueError:
+                continue
+            msg = row.get("message") if isinstance(row, dict) else None
+            usage = msg.get("usage") if isinstance(msg, dict) else None
+            if not isinstance(usage, dict) or msg.get("id") in seen:
+                continue
+            seen.add(msg.get("id"))
+            totals["input_tokens"] += usage.get("input_tokens") or 0
+            totals["output_tokens"] += usage.get("output_tokens") or 0
+            totals["cache_read_tokens"] += usage.get("cache_read_input_tokens") or 0
+            totals["cache_write_tokens"] += usage.get("cache_creation_input_tokens") or 0
+
+
+def subagent_usage(cwd, session_id):
+    """The tokens a claude session's subagents spent: the sums of every transcript file under
+    <transcript folder>/<session_id>/subagents/ (any depth), each message id once; 0 when there is
+    none. All None when session_id is not a non-empty string or the session's own transcript
+    <session_id>.jsonl is not there."""
+    out = dict.fromkeys(SUBAGENT)
+    if not isinstance(session_id, str) or not session_id:
+        return out
+    folder = _transcript_folder(cwd)
+    if not os.path.isfile(os.path.join(folder, session_id + ".jsonl")):
+        return out
+    totals = dict.fromkeys(TOKENS, 0)
+    seen = set()
+    for path in sorted(glob.glob(os.path.join(glob.escape(folder), glob.escape(session_id), "subagents", "**", "*.jsonl"),
+                                 recursive=True)):
+        if os.path.isfile(path):
+            try:
+                _sum_transcript(path, totals, seen)
+            except OSError:
+                return out
+    return {"subagent_" + k: v for k, v in totals.items()}
 
 
 def usage_from_transcript(cwd, since):
     """Sum the usage of a stopped run from the CLI transcript written under ~/.claude/projects.
 
     The transcript folder is the run's cwd with every non-alphanumeric character turned into "-";
-    the run's file is the newest one there that was written after it started."""
-    folder = os.path.join(os.path.expanduser("~"), ".claude", "projects",
-                          re.sub(r"[^A-Za-z0-9]", "-", os.path.abspath(cwd)))
+    the run's file is the newest one there that was written after it started. The totals include
+    its subagents' transcripts, whose part is also in the subagent_* fields (subagent_usage)."""
+    folder = _transcript_folder(cwd)
     try:
         files = [f for f in glob.glob(os.path.join(folder, "*.jsonl")) if os.path.getmtime(f) >= since - 5]
     except OSError:
@@ -860,31 +926,19 @@ def usage_from_transcript(cwd, since):
     if not files:
         return None
     path = max(files, key=os.path.getmtime)
-    totals = {"input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0, "cache_write_tokens": 0}
+    totals = dict.fromkeys(TOKENS, 0)
     seen = set()
     try:
-        with open(path, errors="replace") as fh:
-            for line in fh:
-                try:
-                    row = json.loads(line)
-                except ValueError:
-                    continue
-                msg = row.get("message") if isinstance(row, dict) else None
-                usage = msg.get("usage") if isinstance(msg, dict) else None
-                if not isinstance(usage, dict) or msg.get("id") in seen:
-                    continue
-                seen.add(msg.get("id"))
-                totals["input_tokens"] += usage.get("input_tokens") or 0
-                totals["output_tokens"] += usage.get("output_tokens") or 0
-                totals["cache_read_tokens"] += usage.get("cache_read_input_tokens") or 0
-                totals["cache_write_tokens"] += usage.get("cache_creation_input_tokens") or 0
+        _sum_transcript(path, totals, seen)
     except OSError:
         return None
     if not seen:
         return None
     out = dict(EMPTY)
-    out.update(totals)
     out["session_id"] = os.path.basename(path)[:-6]
+    sub = subagent_usage(cwd, out["session_id"])
+    out.update(sub)
+    out.update({k: totals[k] + (sub["subagent_" + k] or 0) for k in TOKENS})
     out["from_transcript"] = True
     return out
 
@@ -892,7 +946,7 @@ def usage_from_transcript(cwd, since):
 def total(rows):
     """Sum of cost rows (D-045: the ticket's total when it lands). A field nobody recorded stays
     None - unknown is not zero."""
-    keys = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "usd", "seconds")
+    keys = TOKENS + SUBAGENT + ("usd", "seconds")
     out = {k: None for k in keys}
     for row in rows or []:
         for k in keys:

@@ -551,7 +551,14 @@ Defaults come from `DEFAULT_AGENTS` in `devloop/core/config.py` (override per pr
 - `required_fields`: extra ticket fields the opener must fill (agent-control requires `vision` and
   `removes`).
 - Cost rows: role, model, effort, round, seconds, tokens (input, output, cache read and write),
-  dollars, session id, outcome; a stopped run's tokens are read from the CLI transcript; when an
+  dollars, session id, outcome; a claude row's token counts are the sums of its result's
+  `modelUsage` (every model the run used, its subagents included) when every entry has the four
+  counts, else its `usage`; `subagent_input_tokens`, `subagent_output_tokens`,
+  `subagent_cache_read_tokens` and `subagent_cache_write_tokens` are the part its subagents spent,
+  read from the session's transcript files under `~/.claude/projects/<cwd>/<session>/subagents/`
+  (0 when the session's transcript has none), null for every other CLI and when the session's
+  transcript is not there; they are part of the row's tokens, never added to them (a stopped run's
+  totals include them too); a stopped run's tokens are read from the CLI transcript; when an
   issuer is interrupted (SIGTERM/SIGINT) every run of the interrupted round is recorded too, the
   ones it stopped with outcome `interrupted`; a run whose last command hit the usage limit gets
   its row with outcome `quota` when the wait starts (the commands before it in its chain are in

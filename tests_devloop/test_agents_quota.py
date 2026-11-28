@@ -2070,6 +2070,114 @@ class CodexUsageUnits(LoopCase):
 
 
 
+class SubagentUsageUnits(LoopCase):
+    """modelUsage fallback, the subagent part never added twice, and unchanged shapes (ticket #182)."""
+
+    USAGE = {"input_tokens": 1, "output_tokens": 2, "cache_read_input_tokens": 3, "cache_creation_input_tokens": 4}
+
+    def setUp(self):
+        super().setUp()
+        patcher = mock.patch.dict(os.environ)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        os.environ["HOME"] = os.path.join(self.tmp, "home")
+
+    def log(self, data):
+        path = os.path.join(self.tmp, "claude.log")
+        with open(path, "w") as fh:
+            fh.write(json.dumps(data) + "\n")
+        return path
+
+    def folder(self, cwd):
+        path = os.path.join(self.tmp, "home", ".claude", "projects",
+                            re.sub(r"[^A-Za-z0-9]", "-", os.path.abspath(cwd)))
+        os.makedirs(path, exist_ok=True)
+        return path
+
+    def write(self, path, rows):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as fh:
+            fh.write("".join(json.dumps(r) + "\n" for r in rows))
+
+    def msg(self, mid, a, b, c, d):
+        return {"message": {"id": mid, "usage": {"input_tokens": a, "output_tokens": b,
+                                                  "cache_read_input_tokens": c, "cache_creation_input_tokens": d}}}
+
+    def four(self, got, prefix=""):
+        return tuple(got[prefix + k] for k in ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens"))
+
+    def test_entry_without_a_count_keeps_usage(self):
+        from core import agents
+        got = agents.usage_from_log(self.log({"usage": self.USAGE, "total_cost_usd": 0.1, "modelUsage": {
+            "a": {"inputTokens": 10, "outputTokens": 20, "cacheReadInputTokens": 30, "cacheCreationInputTokens": 40},
+            "b": {"inputTokens": 10, "outputTokens": 20, "cacheCreationInputTokens": 40}}}))
+        self.assertEqual(self.four(got), (1, 2, 3, 4))
+
+    def test_harness_envelope_shape_keeps_usage(self):
+        from core import agents
+        got = agents.usage_from_log(self.log({"usage": self.USAGE, "modelUsage": {
+            "fixture-model": {"inputTokens": 10, "outputTokens": 20}}}))
+        self.assertEqual(self.four(got), (1, 2, 3, 4))
+
+    def test_bool_or_empty_model_usage_keeps_usage(self):
+        from core import agents
+        for models in ({}, {"a": {"inputTokens": True, "outputTokens": 1, "cacheReadInputTokens": 1,
+                                  "cacheCreationInputTokens": 1}}, {"a": 5}, []):
+            got = agents.usage_from_log(self.log({"usage": self.USAGE, "modelUsage": models}))
+            self.assertEqual(self.four(got), (1, 2, 3, 4), models)
+
+    def test_plain_text_and_codex_logs_are_empty_shaped(self):
+        from core import agents
+        path = os.path.join(self.tmp, "plain.log")
+        with open(path, "w") as fh:
+            fh.write("hello\n")
+        self.assertEqual(agents.usage_from_log(path), agents.EMPTY)
+        path = os.path.join(self.tmp, "codex.log")
+        with open(path, "w") as fh:
+            fh.write("\n".join(json.dumps(e) for e in CodexUsageUnits.EVENTS) + "\n")
+        got = agents.usage_from_log(path)
+        self.assertEqual(set(got), set(agents.EMPTY))
+        self.assertEqual(self.four(got, "subagent_"), (None,) * 4)
+
+    def test_subagent_files_at_any_depth_and_ids_once_across_files(self):
+        from core import agents
+        p = self.folder(self.proj)
+        self.write(os.path.join(p, "s.jsonl"), [self.msg("m1", 1, 1, 1, 1)])
+        self.write(os.path.join(p, "s", "subagents", "agent-a.jsonl"), [self.msg("x", 1, 2, 3, 4), "text"])
+        self.write(os.path.join(p, "s", "subagents", "deep", "agent-b.jsonl"),
+                   [self.msg("x", 1, 2, 3, 4), self.msg("y", 10, 20, 30, None)])
+        self.assertEqual(self.four(agents.subagent_usage(self.proj, "s"), "subagent_"), (11, 22, 33, 4))
+        self.assertEqual(self.four(agents.subagent_usage(self.proj, ""), "subagent_"), (None,) * 4)
+
+    def test_transcript_totals_hold_the_subagent_part(self):
+        from core import agents
+        p = self.folder(self.proj)
+        self.write(os.path.join(p, "s.jsonl"), [self.msg("m1", 1, 2, 3, 4)])
+        self.write(os.path.join(p, "s", "subagents", "agent-a.jsonl"), [self.msg("x", 10, 20, 30, 40)])
+        got = agents.usage_from_transcript(self.proj, time.time() - 60)
+        self.assertEqual(self.four(got), (11, 22, 33, 44))
+        self.assertEqual(self.four(got, "subagent_"), (10, 20, 30, 40))
+        self.assertTrue(got["from_transcript"])
+
+    def test_subagent_fields_never_add_to_token_readers(self):
+        import board
+        from core import agents
+        plain = {"input_tokens": 15, "output_tokens": 260, "cache_read_tokens": 3700, "cache_write_tokens": 480,
+                 "usd": 0.25}
+        full = dict(plain, subagent_input_tokens=5, subagent_output_tokens=60,
+                    subagent_cache_read_tokens=700, subagent_cache_write_tokens=80)
+        a, b = {"cost": [plain]}, {"cost": [full]}
+        self.assertEqual(board.tokens(a), board.tokens(b))
+        self.assertEqual(board.ticket_tokens(a), board.ticket_tokens(b))
+        self.assertEqual(board.cache_written(a), board.cache_written(b))
+        self.assertEqual(board._measure_cells([plain]), board._measure_cells([full]))
+        for m, _ in board.TOKEN_MEASURES:
+            self.assertEqual(board.measure_sum([plain], m), board.measure_sum([full], m))
+        ta, tb = agents.total([plain]), agents.total([full])
+        for k in ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "usd"):
+            self.assertEqual(ta[k], tb[k], k)
+
+
 class LoginOkUnits(LoopCase):
     def setUp(self):
         super().setUp()
