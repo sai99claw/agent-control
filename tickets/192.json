@@ -32,6 +32,11 @@
       "at": "2026-11-28T20:04:19Z",
       "event": "dispatched",
       "target": "int/g27"
+    },
+    {
+      "at": "2026-11-28T20:04:21Z",
+      "event": "issuer started",
+      "target": "int/g27"
     }
   ],
   "cost": [
@@ -59,6 +64,11 @@
     }
   ],
   "target": "int/g27",
-  "run": null,
+  "run": {
+    "pid": 12035,
+    "host": "vm",
+    "boot": "882b9794-1dbe-403f-9e22-1d536cd85665",
+    "started": "2026-11-28T20:04:21Z"
+  },
   "claimed_at": "2026-11-28T20:04:19Z"
 }
