@@ -1,0 +1,7 @@
+{
+  "layer": "role",
+  "name": "verifier",
+  "text": "When the ticket forbids words in added lines (hard_block patterns), a doc case must not list those words as literals to check their absence: the case itself becomes a hit.",
+  "source": "#177 r1 verifier",
+  "at": "2026-11-28T20:43:05Z"
+}
