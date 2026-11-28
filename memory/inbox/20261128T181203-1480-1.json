@@ -1,0 +1,7 @@
+{
+  "layer": "role",
+  "name": "creator",
+  "text": "When a request adds structure to a value many readers consume (a chain gaining tiers), keep the old accessor's shape for those readers and add a new accessor for the structure; list the readers, including the ones open tickets add.",
+  "source": "request (opener)",
+  "at": "2026-11-28T18:12:02Z"
+}

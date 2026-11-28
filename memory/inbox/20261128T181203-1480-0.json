@@ -1,0 +1,7 @@
+{
+  "layer": "role",
+  "name": "creator",
+  "text": "When a request groups commands that a machine-wide record is keyed on (a cooldown key, a lock name), check whether the key tells the group's members apart; if it does not, one member's record silently blocks the others, and the ticket must choose (refuse the config, or re-key) and say why.",
+  "source": "request (opener)",
+  "at": "2026-11-28T18:12:02Z"
+}
