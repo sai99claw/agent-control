@@ -58,6 +58,12 @@ devloop.poll_seconds while an agent runs or waits for a quota reset or a parked 
 issuer stops the round's agents, commits what is uncommitted in t<N> and t<N>-cases as a WIP
 commit, appends a handoff note to the ticket's feedback and leaves it "ready" with the round not
 counted (exit 4).
+
+When every command of an agent's chain is parked and the earliest reset is more than
+devloop.handoff_wait_minutes away or never comes (agents.LongWait), the issuer hands the ticket off
+the same way by itself (event 'handed off' with auto true) and marks it 'parked' {role, since,
+until, text}, so the controller holds it until a command of that chain is free; a park that needs
+a login or a human also writes one env page.
 """
 
 import argparse
@@ -72,7 +78,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from core import agents, chain, inflight, logtail, memory, osx, pages, slots, testrun, ticketlock, worktrees  # noqa: E402
+from core import agents, chain, cooldown, inflight, logtail, memory, osx, pages, slots, testrun, ticketlock, worktrees  # noqa: E402
 from core.config import Config, pool_for  # noqa: E402
 from core.gitx import Git, GitError  # noqa: E402
 from core.pool import event  # noqa: E402
@@ -915,7 +921,9 @@ class Issuer:
                          chain_role=chain, on_quota=self.on_quota, first=first,
                          before_spawn=lambda: (self.check_handoff(), self.remake_tree(
                              cwd, self.cases_branch if cwd == self.cwt else self.branch)),
-                         wait_check=self.check_handoff)
+                         wait_check=self.check_handoff,
+                         handoff_after=(self.cfg.handoff_wait_minutes * 60
+                                        if self.cfg.handoff_wait_minutes is not None else None))
         self.pending.append(p)
         self.started_agents.append(p)
         return p
@@ -1058,10 +1066,11 @@ class Issuer:
                 event(t, "interrupted", why=why)
         self.save(mutate, "interrupted")
 
-    def hand_off(self, request, rows):
+    def hand_off(self, request, rows, parked=None):
         """After interrupted_costs() stopped the round's agents (their rows in `rows`): WIP commits
         in t<N> and t<N>-cases, then one write: ready, round not counted, the handoff note in
-        feedback and one 'handed off' event."""
+        feedback and one 'handed off' event. `parked` (an automatic handoff on agents.LongWait): the
+        event gets auto true and the same write sets the ticket's 'parked' mark to it."""
         r = int(self.ticket().get("round") or 0)
         runs = []
         for p in self.started_agents:
@@ -1094,10 +1103,25 @@ class Issuer:
             t.pop("waiting", None)
             t.pop("handoff", None)
             t.setdefault("cost", []).extend(rows)
-            event(t, "handed off", round=r, reason=reason, wip=wip, **({"by": by} if by else {}))
+            if parked is not None:
+                t["parked"] = parked
+            event(t, "handed off", round=r, reason=reason, wip=wip, **({"by": by} if by else {}),
+                  **({"auto": True} if parked is not None else {}))
             t.setdefault("feedback", []).append("round %d: handed off: %s" % (r, note))
             del t["feedback"][:-5]
         self.save(mutate, "handed off")
+
+    def long_wait_off(self, exc, rows):
+        """agents.LongWait: hand the ticket off by itself with the LongWait row, the 'parked' mark
+        and, when a parked command needs a login or a human, one env page."""
+        reason = "every %s command is parked: %s" % (
+            exc.role, "; ".join(cooldown.part(p["command"], p["state"], p["until"]) for p in exc.parked))
+        until = time.strftime(cooldown.FMT, time.gmtime(exc.until)) if exc.until is not None else None
+        self.hand_off({"reason": reason}, rows + ([exc.row] if exc.row is not None else []),
+                      parked={"role": exc.role, "since": osx.now(), "until": until, "text": reason})
+        if any(p["state"] in ("needs_login", "needs_human") for p in exc.parked):
+            self.pool.report("env", self.id, "#%s was handed off: %s\nit starts again by itself when one "
+                             "of them is free" % (self.id, reason))
 
     def interrupted_costs(self):
         """Stop the running agents and return every cost row of the interrupted round: the rows
@@ -1248,6 +1272,17 @@ def _outcome(issuer):
             print("ticket_issuer: could not record every agent's cost: %s" % err, file=sys.stderr)
             _safe(issuer.stop_agents)
         _safe(lambda: issuer.hand_off(exc.request, rows))
+        return 4
+    except agents.LongWait as exc:
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        signal.signal(signal.SIGINT, signal.SIG_IGN)
+        rows = []
+        try:
+            rows = issuer.interrupted_costs()
+        except Exception as err:  # still stop the rest and hand the ticket off
+            print("ticket_issuer: could not record every agent's cost: %s" % err, file=sys.stderr)
+            _safe(issuer.stop_agents)
+        _safe(lambda: issuer.long_wait_off(exc, rows))
         return 4
     except osx.OSFailure as exc:
         issuer.stop_agents()

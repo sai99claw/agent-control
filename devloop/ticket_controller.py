@@ -111,14 +111,7 @@ def _config_or_none():
         return None
 
 
-def held_part(argv, rec):
-    """One command of a held ticket's line: what its cooldown record waits for."""
-    if rec.get("state") == "quota":
-        return "%s until %s" % (cooldown.key(argv), rec.get("until"))
-    if rec.get("state") == "needs_login":
-        name = os.path.basename(argv[0])
-        return "%s needs a login (actl tickets login-ok %s)" % (name, name)
-    return "%s needs a human (actl tickets login-ok %s)" % (argv[0], argv[0])
+held_part = cooldown.held_part
 
 
 def idle_lines(snap, cfg=None, now=None):

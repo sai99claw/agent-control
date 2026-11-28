@@ -62,6 +62,30 @@ def epoch(ts):
         return None
 
 
+def record_key(argv, rec):
+    """The key `rec` (a record blocking argv) is stored under: the program's basename for
+    needs_login, key(argv) for quota, else argv[0] as configured."""
+    if rec.get("state") == "needs_login":
+        return os.path.basename(argv[0])
+    if rec.get("state") == "quota":
+        return key(argv)
+    return argv[0]
+
+
+def part(command, state, until):
+    """What one parked command waits for, from its record's key, state and until stamp."""
+    if state == "quota":
+        return "%s until %s" % (command, until)
+    if state == "needs_login":
+        return "%s needs a login (actl tickets login-ok %s)" % (command, command)
+    return "%s needs a human (actl tickets login-ok %s)" % (command, command)
+
+
+def held_part(argv, rec):
+    """One command of a held ticket's line: what its cooldown record waits for."""
+    return part(record_key(argv, rec), rec.get("state"), rec.get("until"))
+
+
 def records():
     """{key: record} from the file; {} when it is missing, unreadable or broken."""
     try:

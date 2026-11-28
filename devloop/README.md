@@ -245,6 +245,14 @@ of the page file) added to the environment. Nothing waits for it: its output is 
 phone push with ntfy.sh: `"notify": "curl -s -H \"Title: $DEVLOOP_PAGE_KIND $DEVLOOP_PAGE_SUBJECT\" -d \"$DEVLOOP_PAGE_TEXT\" ntfy.sh/my-topic"`.
 In the shell command itself (before JSON escaping) read the variables quoted, as in `curl -s -d "$DEVLOOP_PAGE_TEXT" ntfy.sh/my-topic`.
 
+`devloop.handoff_wait_minutes` (default `30`, a number of minutes > 0; `null` = off: issuers wait
+as before): when every command of an agent's chain is parked and the earliest reset is more than
+that many minutes away, or never comes (only `needs_login` / `needs_human` records), the issuer does
+not wait: it hands its ticket off by itself as `actl tickets handoff` does (work kept as a WIP
+commit, the round not counted, event `handed off` with `auto` true) and marks it `parked`, so the
+controller holds it `ready` until a command of that chain is free. A park that needs a login or a
+human also writes one `env` page. Only issuers hand off; auto_fixer and memory_keeper keep waiting.
+
 `devloop.notify_remind_hours` (default `2`, a number of hours > 0; `null` = no reminders) and
 `devloop.notify_remind_max` (default `3`): while a controller runs, every unread `decision` or `env`
 page is pushed again through `devloop.notify` once that many hours have passed since its last push
@@ -542,6 +550,14 @@ Defaults come from `DEFAULT_AGENTS` in `devloop/core/config.py` (override per pr
   `human-<program>`; a chain whose every command is parked waits as for a login, and the opener
   ends with a decision page `request`. `actl tickets login-ok <command>` removes the record once
   the account has credit again.
+- Handoff instead of a long wait: when every command of an issuer's agent chain is parked and the
+  earliest quota reset is more than `devloop.handoff_wait_minutes` away (or there is no quota
+  record: a login or human park never resets), `finish()` raises `agents.LongWait` instead of
+  waiting and the issuer hands the ticket off by itself: reason `every <role> command is parked:
+  <parts>` (the parts as the controller's held line writes them), the mark `parked` = `{"role",
+  "since", "until", "text"}` in the same write, and, when a part needs a login or a human, one env
+  page `#N was handed off: ...` (acked `superseded` when N is dispatched again). A wait within the
+  threshold, a plain quota sleep (no readable reset), the fixer and the memory keeper wait as before.
 - A ticket may carry `effort` (low … max); it replaces the worker command's `--effort`.
 - The verifier names every acceptance case `T<id>Acceptance`: the mark must appear in each case's id as the test interface reports it in
   result.json (Python unittest: a class of that name; other runners: the test or file name); the
@@ -620,6 +636,10 @@ change in the wrapper.
 - Handing a ticket over: `actl tickets handoff N [--reason R]` replaces stopping an issuer by hand
   to move a ticket to another agent: change the chain in board/config.json, then hand the ticket
   off; its work is kept as a WIP commit and the next run starts on the new chain with the note.
+- Long waits: `devloop.handoff_wait_minutes` replaces a wrapper's own "stop and switch when the
+  reset is far" logic: drop it from the wrapper and put the project's threshold (in minutes) in that
+  key; an issuer whose chain is parked longer than that hands its ticket off and the controller
+  starts it again once a command is free.
 
 ## Memory
 

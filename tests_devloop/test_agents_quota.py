@@ -928,7 +928,7 @@ class QuotaWaitUnits(LoopCase):
         git(self.proj, "branch", "int/g1", "main")
 
     def test_sigterm_during_the_wait_releases_the_ticket_with_one_quota_row(self):
-        self.config(quota_retry_seconds=600)
+        self.config(quota_retry_seconds=600, handoff_wait_minutes=None)
         self.running_ticket()
         self.plan(worker={"1": ["quota"]})
         proc = subprocess.Popen(["python3", os.path.join(LOOP, "ticket_issuer.py"), "--id", "1",
@@ -3133,7 +3133,8 @@ class T151Acceptance(LoopCase):
         os.chmod(ok, 0o755)
         with open(os.path.join(self.proj, "board", "config.json")) as fh:
             agents_cfg = json.load(fh)["devloop"]["agents"]
-        self.config(quota_retry_seconds=600, agents=dict(agents_cfg, worker=[[ok]], worker_simple=[[ok]]))
+        self.config(quota_retry_seconds=600, agents=dict(agents_cfg, worker=[[ok]], worker_simple=[[ok]]),
+                    handoff_wait_minutes=None)
         self.write({"agy.sh": self.parked})
         self.add(1, needs_verifier=False)
         proc = subprocess.Popen(["python3", os.path.join(LOOP, "ticket_controller.py")], cwd=self.proj,

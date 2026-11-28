@@ -48,6 +48,8 @@ DEFAULTS = {
     "issuer_timeout_seconds": 3 * 3600,
     "agent_timeout_seconds": 3600,
     "quota_retry_seconds": 1800,     # wait after an agent hit its usage limit when its message names no reset
+    "handoff_wait_minutes": 30,      # an issuer hands its ticket off instead of a parked wait longer than this;
+                                     # null = issuers wait as before
     "regression_timeout_seconds": 3 * 3600,
     "poll_seconds": 10,
     "release": None,                 # required: shell command run at the landed sha
@@ -115,6 +117,10 @@ class Config:
                                       and hours > 0):
             raise osx.OSFailure("board/config.json devloop.notify_remind_hours must be null or a "
                                 "number of hours > 0, not %r" % (hours,))
+        wait = self.values.get("handoff_wait_minutes")
+        if wait is not None and not (isinstance(wait, (int, float)) and not isinstance(wait, bool) and wait > 0):
+            raise osx.OSFailure("board/config.json devloop.handoff_wait_minutes must be null or a "
+                                "number of minutes > 0, not %r" % (wait,))
         most = self.values.get("notify_remind_max")
         if not (isinstance(most, int) and not isinstance(most, bool) and most >= 1):
             raise osx.OSFailure("board/config.json devloop.notify_remind_max must be a whole number "

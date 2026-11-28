@@ -28,6 +28,10 @@ needs a human: its command (argv[0] as configured) is parked machine-wide as nee
 "needs human", no quota record) until `actl tickets login-ok`, and the first such failure sends one
 env page "human-<basename>".
 
+A caller that passes `handoff_after` (seconds; the issuer passes devloop.handoff_wait_minutes) does
+not wait on a parked chain whose earliest quota reset is further away than that or that has no
+quota record (needs_login / needs_human never reset): finish() raises LongWait instead.
+
 Cost (D-045, D-084): every run records role, model, effort, seconds, tokens (input, output, cache
 read, cache write), dollars, session id, outcome and run dir. A run that was stopped (timeout)
 prints no usage; its tokens are then read from the CLI's transcript (D-076 #124). A codex log
@@ -175,7 +179,7 @@ _model = model_of   # older name, still imported in places
 # ---------------------------------------------------------------- running
 
 def start(cfg, role, prompt, cwd, run_dir, timeout, extra_env=None, effort=None, round_no=None,
-          chain_role=None, on_quota=None, first=0, before_spawn=None, wait_check=None):
+          chain_role=None, on_quota=None, first=0, before_spawn=None, wait_check=None, handoff_after=None):
     """Start an agent without waiting. Returns a Pending. `chain_role` picks the commands when
     they differ from the role's (a simple ticket's worker uses "worker_simple"). `first` starts
     the chain at that index; a quota wait then restarts from that command too.
@@ -192,7 +196,12 @@ def start(cfg, role, prompt, cwd, run_dir, timeout, extra_env=None, effort=None,
 
     `wait_check()`: when given, called on every devloop.poll_seconds poll while the run waits for a
     quota reset or for a parked chain (a plain quota sleep is cut into slices of at most
-    poll_seconds); what it raises leaves finish()."""
+    poll_seconds); what it raises leaves finish().
+
+    `handoff_after`: when given (seconds), a parked wait (every command of the chain has a
+    cooldown record) whose earliest quota reset is more than that away, or that has no quota
+    record, is not waited: finish() raises LongWait (on_quota is not called; stop() then returns
+    None)."""
     osx.makedirs(run_dir)
     result_path = os.path.join(run_dir, "result.json")
     osx.atomic_write(os.path.join(run_dir, "prompt.md"), prompt)
@@ -203,7 +212,7 @@ def start(cfg, role, prompt, cwd, run_dir, timeout, extra_env=None, effort=None,
     p = Pending(role, chain, prompt, cwd, env, run_dir, result_path, timeout, round_no, cfg,
                 on_quota=on_quota, chain_role=chain_role, ticket=extra.get("DEVLOOP_TICKET"),
                 group=extra.get("DEVLOOP_GROUP"), first=first, before_spawn=before_spawn, effort=effort,
-                wait_check=wait_check)
+                wait_check=wait_check, handoff_after=handoff_after)
     p.launch()
     return p
 
@@ -218,16 +227,28 @@ class Interrupted(Exception):
     """Raised by a script's SIGTERM/SIGINT handler."""
 
 
+class LongWait(Exception):
+    """A parked wait longer than the caller's handoff_after (or one that never ends): `row` (the
+    cost row of the run that ended just before, or None when nothing ran), `until` (the earliest
+    quota reset as an epoch, or None), `parked` ([{"command": record key, "state", "until": stamp
+    or None}] in chain order) and `role` (the chain role)."""
+
+    def __init__(self, row, until, parked, role):
+        super().__init__("every %s command is parked" % role)
+        self.row, self.until, self.parked, self.role = row, until, parked, role
+
+
 class Pending:
     def __init__(self, role, chain, prompt, cwd, env, run_dir, result_path, timeout, round_no, cfg=None,
                  on_quota=None, chain_role=None, ticket=None, group=None, first=0, before_spawn=None,
-                 effort=None, wait_check=None):
+                 effort=None, wait_check=None, handoff_after=None):
         self.role, self.chain, self.prompt, self.cwd, self.env = role, chain, prompt, cwd, env
         self.run_dir, self.result_path, self.timeout, self.round_no = run_dir, result_path, timeout, round_no
         self.cfg = cfg
         self.on_quota = on_quota
         self.before_spawn = before_spawn
         self.wait_check = wait_check
+        self.handoff_after = handoff_after
         self.until = None        # the epoch the current quota / parked wait ends (set by the waits)
         self.full_chain = list(chain)
         self.effort = effort     # applied to the chain read again after a wait (_current_chain)
@@ -487,6 +508,7 @@ class Pending:
             park, argv = self.cooling, self.cooling_argv
             until = now
         else:
+            self._long_wait(row, recs, now)
             park, argv = self._park_of(recs, now)
             until = park["until"]
         text = park["text"] if park else ""
@@ -511,6 +533,21 @@ class Pending:
             time.sleep(min(poll, until - now))
         self.waited += time.time() - began
         self._restart()
+
+    def _long_wait(self, row, recs, now):
+        """Raise LongWait when handoff_after is set and the parked `recs` ([(argv, record)]) have no
+        quota record or their earliest reset is more than handoff_after away."""
+        if self.handoff_after is None:
+            return
+        resets = [cooldown.epoch(rec["until"]) for _, rec in recs if rec.get("state") == "quota"]
+        until = min(resets) if resets else None
+        if until is not None and until - now <= self.handoff_after:
+            return
+        self.sleeping = True     # the row goes with the LongWait: stop() returns None
+        self.until = until
+        raise LongWait(row, until, [{"command": cooldown.record_key(argv, rec), "state": rec.get("state"),
+                                     "until": rec.get("until")} for argv, rec in recs],
+                       self.chain_role or self.role)
 
     def _park_login(self):
         """A login failure parks its program machine-wide; the run that makes the transition sends
