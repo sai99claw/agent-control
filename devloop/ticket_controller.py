@@ -16,7 +16,9 @@ Each tick, in this order:
                     green -> main fast-forwards to the integration branch (a main that moved
                     meanwhile is merged in and verified again), the group and its tickets are
                     written landed with release "pending", and the project's release runs as a
-                    background job (release_job.py) collected in step 1 of a later tick; a
+                    background job (release_job.py) collected in step 1 of a later tick (while
+                    the pool's release.json is paused it is recorded held instead and not run,
+                    one landed page per pause, core/release_pause.py); a
                     release that exits 1 (the product failed a check) has the opener open a
                     fix ticket (none while one opened this way is still open) and runs once
                     more on the same sha, and that run decides the page; a release job gone
@@ -61,7 +63,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from core import dag as dagmod  # noqa: E402
-from core import agents, chain, codemap, host, inflight, memory, osx, pages, release, ticketlock  # noqa: E402
+from core import agents, chain, codemap, host, inflight, memory, osx, pages, release, release_pause, ticketlock  # noqa: E402
 from core.config import Config, pool_for  # noqa: E402
 from core.gitx import Git  # noqa: E402
 from core.pool import close_pages, event, leave_group, new_group  # noqa: E402
@@ -821,11 +823,28 @@ class Controller:
             grp["state"], grp["landed_sha"], grp["release"] = "landed", sha, "pending"
             grp["release_log"] = rel_log
             event(grp, "landed")
+            mark = release_pause.paused(tx.data)
+            first = mark is not None and release_pause.hold(tx, grp, mark)
+            if mark is not None:
+                event(grp, "release held", pause=mark["id"])
             tx.put_group(grp)
             close_pages(tx, gid, "superseded", before)
-        self.pool.update(change, "group %s landed" % gid)
+            return mark, first
+        mark, first = self.pool.update(change, "group %s landed" % gid)
         self.repo.remove_worktree(os.path.join(self.cfg.worktree_root, "fix-" + gid))
+        if mark is not None:
+            self.release_held(gid, sha, ids, mark, first, "group %s landed: #%s (%s); its release is held "
+                              "because releases are paused" % (gid, ", #".join(ids), sha[:12]))
+            return
         self.start_release(gid, sha, ids)
+
+    def release_held(self, gid, sha, ids, mark, first, head):
+        """After a write that held gid's release under the pause `mark`: the flaky fix as after a
+        release, and, when gid is the first group held under that pause, its one landed page."""
+        g = self.pool.snapshot().groups[gid]
+        fix = self.flaky_fix(g, sha, landing=ids)
+        if first:
+            self.pool.report("landed", gid, with_flaky("\n".join([head] + release_pause.page_lines(mark, gid)), g, fix))
 
     def start_release(self, gid, sha, ids, rerun=None):
         """Start release_job.py for a landed group and record it as the group's job; acks no page.
@@ -872,7 +891,24 @@ class Controller:
                and (snap.tickets.get(i) or {}).get("group") == gid]
         released, rel_text = res["ok"], str(res.get("text") or "")
         if not job.get("rerun") and not released and release.product_failed(rel_text):
-            self.start_release(gid, sha, ids, rerun=self.release_fix(dict(g, members=ids), sha, rel_log, rel_text))
+            rerun = self.release_fix(dict(g, members=ids), sha, rel_log, rel_text)
+
+            def hold(tx):
+                grp, mark = tx.data.groups[gid], release_pause.paused(tx.data)
+                if mark is None:
+                    return None, False
+                first = release_pause.hold(tx, grp, mark)
+                grp["job"] = None
+                grp.pop("release_rerun", None)
+                event(grp, "release held", pause=mark["id"], line=rerun["line"])
+                tx.put_group(grp)
+                return mark, first
+            mark, first = self.pool.update(hold, "group %s: release held" % gid)
+            if mark is None:
+                self.start_release(gid, sha, ids, rerun=rerun)
+            else:
+                self.release_held(gid, sha, ids, mark, first, "group %s (%s): its release exited 1 and the run "
+                                  "once more is held because releases are paused\n%s" % (gid, sha[:12], rerun["line"]))
             return
         rerun = g.get("release_rerun") if job.get("rerun") else None
         fix = self.flaky_fix(g, sha, landing=ids)   # its own tickets count as open, as at landing before #142
