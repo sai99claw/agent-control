@@ -1808,6 +1808,107 @@ class PidLockFlockUnits(unittest.TestCase):
                                r"[^\n]*stays after the controller stops, emptied")
 
 
+class HeldTicketUnits(LoopCase):
+    """The implementer's tests of the dispatch hold for a ready ticket with a 'parked' mark:
+    Controller.held(), chains_now(), open_has_work() and the held line of idle_lines()."""
+
+    def setUp(self):
+        super().setUp()
+        for key in ("DEVLOOP_TICKET", "DEVLOOP_GROUP", "DEVLOOP_SLOT"):
+            self.env.pop(key, None)
+            os.environ.pop(key, None)
+        self.cool = os.environ["AC_COOLDOWN_FILE"]
+        self.a = [os.path.join(self.tmp, "bin", "agy.sh"), "--model", "m1"]
+        self.b = ["api/claude"]
+        self.config(agents=dict({r: AGENT for r in ROLES}, worker=[self.a, self.b], worker_simple=[self.a, self.b]))
+
+    def records(self, **commands):
+        osx.write_json(self.cool, {"version": 1, "commands": commands})
+
+    def stamp(self, offset):
+        return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() + offset))
+
+    def ctl(self):
+        import ticket_controller
+        from core.config import Config
+        return ticket_controller.Controller(Config(self.proj), self.pool)
+
+    def ticket(self, role="worker_simple", state="ready"):
+        return {"id": "1", "state": state, "group": "g1",
+                "parked": {"role": role, "since": osx.now(), "until": None, "text": "x"}}
+
+    def snapshot(self, t):
+        from core.pool import Snapshot
+        return Snapshot({"dag": {"tickets": {"1": {"depends_on": []}}}, "tickets": {"1": t},
+                         "groups": {"g1": {"id": "g1", "state": "open", "members": ["1"]}}, "inbox": {}})
+
+    def test_held_only_while_every_command_is_blocked(self):
+        import ticket_controller
+        cfg = self.ctl().cfg
+        until = self.stamp(600)
+        self.records(**{"agy.sh m1": {"state": "quota", "until": until}})
+        self.assertIsNone(ticket_controller.Controller.held(self.ticket(), cfg, time.time()))
+        self.records(**{"agy.sh m1": {"state": "quota", "until": until}, "claude": {"state": "needs_login"}})
+        recs = ticket_controller.Controller.held(self.ticket(), cfg, time.time())
+        self.assertEqual([argv for argv, _ in recs], [self.a, self.b])
+        self.assertIsNone(ticket_controller.Controller.held(self.ticket(state="running"), cfg, time.time()))
+        self.assertIsNone(ticket_controller.Controller.held({"id": "1", "state": "ready"}, cfg, time.time()))
+
+    def test_role_without_usable_chain_holds_nothing(self):
+        import ticket_controller
+        self.records(**{"agy.sh m1": {"state": "quota", "until": self.stamp(600)},
+                        "claude": {"state": "needs_login"}})
+        cfg = self.ctl().cfg
+        for role in ("nosuch", None, ["worker"]):
+            self.assertIsNone(ticket_controller.Controller.held(self.ticket(role=role), cfg, time.time()), role)
+        self.assertIsNone(ticket_controller.Controller.held(self.ticket(), None, time.time()))
+
+    def test_chains_now_reads_the_file_again_and_falls_back(self):
+        ctl = self.ctl()
+        snap = self.snapshot(self.ticket())
+        self.config(agents=dict({r: AGENT for r in ROLES}, worker_simple=[self.b]))
+        ctl._chains_now = None
+        self.assertEqual(ctl.chains_now(snap).agent_chain("worker_simple"), [self.b])
+        with open(os.path.join(self.proj, "board", "config.json"), "w") as fh:
+            fh.write("{broken")
+        ctl._chains_now = None
+        self.assertIs(ctl.chains_now(snap), ctl.cfg)
+        self.assertIs(ctl.chains_now(self.snapshot({"id": "1", "state": "ready"})), ctl.cfg)
+
+    def test_idle_line_mixes_record_kinds_in_chain_order(self):
+        import ticket_controller
+        until = self.stamp(600)
+        self.records(**{"agy.sh m1": {"state": "quota", "until": until}, "claude": {"state": "needs_login"}})
+        lines = ticket_controller.idle_lines(self.snapshot(self.ticket()), self.ctl().cfg)
+        self.assertEqual(lines, ["#1 ready, held until a worker_simple command is free: agy.sh m1 until %s; "
+                                 "claude needs a login (actl tickets login-ok claude)" % until])
+        self.assertEqual(ticket_controller.held_part(self.b, {"state": "odd"}),
+                         "api/claude needs a human (actl tickets login-ok api/claude)")
+
+    def test_idle_lines_of_a_stand_in_snapshot_read_the_config_itself(self):
+        import ticket_controller
+        self.records(**{"agy.sh": {"state": "needs_login"}, "claude": {"state": "needs_login"}})
+        with mock.patch.dict(os.environ, {"AC_ROOT": self.proj}):
+            lines = ticket_controller.idle_lines(self.snapshot(self.ticket()))
+        self.assertEqual(lines, ["#1 ready, held until a worker_simple command is free: agy.sh needs a login "
+                                 "(actl tickets login-ok agy.sh); claude needs a login (actl tickets login-ok claude)"])
+        self.records()
+        with mock.patch.dict(os.environ, {"AC_ROOT": self.proj}):
+            self.assertEqual(ticket_controller.idle_lines(self.snapshot(self.ticket())),
+                             ["#1 ready, waits for: nothing found"])
+
+    def test_open_has_work_only_while_a_quota_reset_is_due(self):
+        ctl = self.ctl()
+        snap = self.snapshot(self.ticket())
+        g = snap.groups["g1"]
+        self.records(**{"agy.sh": {"state": "needs_login"}, "claude": {"state": "needs_login"}})
+        self.assertFalse(ctl.open_has_work(snap, g))
+        self.records(**{"agy.sh": {"state": "needs_login"}, "claude": {"state": "quota", "until": self.stamp(600)}})
+        self.assertTrue(ctl.open_has_work(snap, g))
+        self.records()
+        self.assertTrue(ctl.open_has_work(snap, g))
+
+
 class WorktreeSetup(LoopCase):
     """devloop.worktree_setup: the implementer's tests (core/worktrees.py and what it leaves)."""
 
