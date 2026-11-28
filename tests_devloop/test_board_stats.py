@@ -437,6 +437,115 @@ class TokenTabUnit(LoopCase):
         self.assertLess(page.index('href="?ticket=3"'), page.index('href="?ticket=1"'))
 
 
+class T183Acceptance(LoopCase):
+    """#183 items 2 and 5: the Token tab's 近 30 天, 每天, 依角色 and 依模型 tables have a 子代理 column
+    right after 快取寫, and README says so. Expected values come from the ticket's fixture, never
+    from board.py. T43Acceptance's helpers are borrowed without inheriting its cases."""
+
+    TABLES = ("近 30 天", "每天", "依角色", "依模型")
+
+    def setUp(self):
+        super().setUp()
+        old = os.environ.get("TZ")
+
+        def restore():
+            if old is None:
+                os.environ.pop("TZ", None)
+            else:
+                os.environ["TZ"] = old
+            time.tzset()
+        self.addCleanup(restore)
+        os.environ["TZ"] = "UTC"
+        time.tzset()
+        import calendar
+        self.now = calendar.timegm((2026, 11, 6, 12, 0, 0))
+        self.helpers = T43Acceptance("test_daily_table")
+        for name in ("assertEqual", "assertIn", "assertTrue", "assertGreaterEqual", "fail"):
+            setattr(self.helpers, name, getattr(self, name))
+
+    @staticmethod
+    def row(role, model, at, i, o, cr, cw, usd, sub=None):
+        r = {"role": role, "model": model, "at": at, "input_tokens": i, "output_tokens": o,
+             "cache_read_tokens": cr, "cache_write_tokens": cw, "usd": usd}
+        if sub is not None:
+            r.update(zip(("subagent_input_tokens", "subagent_output_tokens", "subagent_cache_read_tokens",
+                          "subagent_cache_write_tokens"), sub))
+        return r
+
+    def fixture(self):
+        self.add(1, state="landed", cost=[
+            self.row("worker", "sonnet", "2026-11-06T10:00:00Z", 10, 1000, 50000, 2000, 0.50, (5, 60, 700, 80)),
+            self.row("verifier", "opus", "2026-11-05T09:00:00Z", 20, 2000, 100000, 3000, 1.00)])
+
+        def change(tx):
+            tx.write("groups/g1.json", {"id": "g1", "state": "open", "tickets": [], "cost": [
+                self.row("fixer", "opus", "2026-11-06T08:00:00Z", 1, 100, 1000, 10, 0.10, (0, 0, 0, 0))]})
+        self.pool.update(change, "test: token fixture")
+
+    def page(self):
+        import inspect
+        import board
+        from core.config import Config
+        self.assertTrue(hasattr(board, "render_tokens_tab"), "no render_tokens_tab")
+        self.assertIn("now", inspect.signature(board.render).parameters, "render() takes now")
+        page = board.render(Config(self.proj), self.snap(), query={"tab": "tokens"}, now=self.now)
+        at = page.find('id="tab-tokens"')
+        self.assertGreaterEqual(at, 0, "no Token tab element")
+        return page[page.find(">", at) + 1:]
+
+    def tables(self):
+        """{title: (head, body)} of the four tables, with the 子代理 column placed right after 快取寫
+        and right before 美元 checked; each body row as its cells."""
+        self.fixture()
+        stream, _ = self.helpers.parse(self.page())
+        out = {}
+        for title in self.TABLES:
+            head, body = self.helpers.head_body(self.helpers.find_table(stream, title))
+            names = [self.helpers.squash(h) for h in head]
+            self.assertIn("子代理", names, "%s: no 子代理 column in %r" % (title, head))
+            self.assertEqual(names.count("子代理"), 1, "%s: one 子代理 column" % title)
+            sub = names.index("子代理")
+            self.assertEqual(names[sub - 1], "快取寫", "%s: 子代理 right after 快取寫: %r" % (title, head))
+            self.assertEqual(names[sub + 1], "美元", "%s: 子代理 right before 美元: %r" % (title, head))
+            out[title] = (sub, [r["cells"] for r in body])
+        return out
+
+    # ------------------------------------------------------------ item 2
+
+    def test_item2_token_tables_subagent_cells(self):
+        t = self.tables()
+        sub, body = t["近 30 天"]
+        self.assertEqual(len(body), 1, body)
+        self.assertEqual(body[0][sub], "765(1 筆未知)", "近 30 天")
+        sub, body = t["每天"]
+        by_day = dict((r[0], r[sub]) for r in body)
+        self.assertEqual(len(body), 30, "30 days")
+        self.assertEqual((by_day.get("2026-11-06"), by_day.get("2026-11-05"), by_day.get("2026-11-04")),
+                         ("765", "未知", "—"), "每天")
+        sub, body = t["依角色"]
+        self.assertEqual(dict((r[0], r[sub]) for r in body),
+                         {"fixer": "0", "verifier": "未知", "worker": "765"}, "依角色")
+        sub, body = t["依模型"]
+        self.assertEqual(dict((r[0], r[sub]) for r in body),
+                         {"opus": "0(1 筆未知)", "sonnet": "765"}, "依模型")
+
+    # ------------------------------------------------------------ item 5
+
+    def test_item5_readme_dashboard_paragraph(self):
+        path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "devloop", "README.md")
+        with open(path, encoding="utf-8") as fh:
+            text = fh.read()
+        at = text.find("\n## Dashboard\n")
+        self.assertGreaterEqual(at, 0, "README has a ## Dashboard section")
+        para = text[at:].split("\n\n")[1]
+        flat = " ".join(para.split())
+        for want in ("子代理", "subagent_", "cost table", "Token", "近 30 天", "每天", "依角色", "依模型",
+                     "未知", "never 0"):
+            self.assertIn(want, flat, "the first paragraph of ## Dashboard names %s" % want)
+        for want in ("input", "output", "cache read"):
+            self.assertIn(want, flat.lower(), "the first paragraph says 子代理 counts %s" % want)
+
+
 class T45Acceptance(LoopCase):
     """Ticket #45: the 主機 tab draws each host file in <worktrees>/runs/host/ as SVG line charts over
     the last 24 hours and 7 days. Expected values are worked out by hand from the ticket and the
