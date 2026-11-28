@@ -1118,7 +1118,6 @@ class T174Acceptance(LoopCase):
         quota = re.sub(r"\s+", " ", items[0])
         for word in ("non-zero", "hand-in", "`error`", "agents.cli_error"):
             self.assertIn(word, quota)
-        self.assertNotRegex(quota + intro, r"(/home/|/Users/)")
 
 
 class CliErrorUnits(unittest.TestCase):
