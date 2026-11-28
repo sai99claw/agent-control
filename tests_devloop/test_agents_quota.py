@@ -102,6 +102,462 @@ class AgentChains(LoopCase):
             agents.with_effort(["claude"], "huge")
 
 
+class T180Acceptance(LoopCase):
+    """#180: a chain entry {"rotate": [...]} makes a role's chain starts take turns over its members.
+    Expected values come from the ticket's acceptance items 1-9 (configured order, the step rule),
+    not from the code."""
+
+    FMT = "%Y-%m-%dT%H:%M:%SZ"
+    QUOTA = 'echo "Error: usage limit reached"\nexit 1\n'
+
+    def setUp(self):
+        super().setUp()
+        patch = mock.patch.dict(os.environ)
+        patch.start()
+        self.addCleanup(patch.stop)
+        os.environ.pop("DEVLOOP_SLOT", None)
+        os.environ["AC_ROOT"] = self.proj
+        self.env.pop("DEVLOOP_TICKET", None)
+        self.env.pop("DEVLOOP_GROUP", None)
+        self.cool = os.environ["AC_COOLDOWN_FILE"]
+        self.rot = os.path.join(self.tmp, "wt", "rotation.json")
+        self.starts = 0
+
+    # ---------------------------------------------------------------- helpers
+
+    def ready(self):
+        from core.config import Config
+        self.assertTrue(hasattr(Config, "agent_entries"), "Config has no agent_entries")
+
+    def member(self, name, body):
+        d = os.path.join(self.tmp, "bin")
+        os.makedirs(d, exist_ok=True)
+        path = os.path.join(d, name + ".sh")
+        with open(path, "w") as fh:
+            fh.write("#!/bin/sh\ncat > %s\n%s" % (os.path.join(self.tmp, name + ".prompt"), body))
+        os.chmod(path, 0o755)
+        return path
+
+    def done(self, name, live=False):
+        pre = ("cat %s > %s\n" % (os.path.join(self.tmp, "wt", "runs", "live", "agent-*.json"),
+                                  os.path.join(self.tmp, name + ".live"))) if live else ""
+        return self.member(name, pre + 'printf \'{"kind": "done"}\' > "$DEVLOOP_RESULT"\n')
+
+    def quota(self, name):
+        return self.member(name, self.QUOTA)
+
+    def boom(self, name):
+        return self.member(name, "echo boom\nexit 1\n")
+
+    def quota_once(self, name):
+        calls = os.path.join(self.tmp, name + ".calls")
+        return self.member(name, 'n=$(cat %s 2>/dev/null || echo 0); echo $((n+1)) > %s\n'
+                                 'if [ "$n" -lt 1 ]; then\n%sfi\n'
+                                 'printf \'{"kind": "done"}\' > "$DEVLOOP_RESULT"\n'
+                           % (calls, calls, self.QUOTA))
+
+    def ran(self, name):
+        return os.path.exists(os.path.join(self.tmp, name + ".prompt"))
+
+    def prompt_of(self, name):
+        with open(os.path.join(self.tmp, name + ".prompt")) as fh:
+            return fh.read()
+
+    def agents_cfg(self):
+        with open(os.path.join(self.proj, "board", "config.json")) as fh:
+            return json.load(fh)["devloop"]["agents"]
+
+    def set_agents(self, **roles):
+        self.config(agents=dict(self.agents_cfg(), **roles))
+
+    def stamp(self, epoch):
+        return time.strftime(self.FMT, time.gmtime(epoch))
+
+    def write_cool(self, commands):
+        osx.write_json(self.cool, {"version": 1, "commands": commands})
+
+    def tiers(self):
+        self.assertTrue(os.path.isfile(self.rot), "no rotation.json at %s" % self.rot)
+        with open(self.rot) as fh:
+            return json.load(fh).get("tiers")
+
+    def begin(self, prompt="go", **kw):
+        from core import agents
+        from core.config import Config
+        self.starts += 1
+        run_dir = os.path.join(self.tmp, "run-%d" % self.starts)
+        try:
+            p = agents.start(Config(self.proj), "worker", prompt, self.proj, run_dir, 30, **kw)
+        except osx.OSFailure as exc:
+            self.fail(str(exc))
+        self.addCleanup(p.stop)
+        return p
+
+    def go(self, prompt="go", **kw):
+        p = self.begin(prompt, **kw)
+        try:
+            return p, p.finish()
+        except osx.OSFailure as exc:
+            self.fail(str(exc))
+
+    def finish_in_thread(self, p):
+        import threading
+        out = {}
+
+        def run():
+            try:
+                out["hand"] = p.finish()
+            except Exception as exc:   # surfaced by the assertions
+                out["error"] = repr(exc)
+        th = threading.Thread(target=run, daemon=True)
+        th.start()
+        return th, out
+
+    def cfg_with(self, **roles):
+        from core.config import Config
+        self.set_agents(**roles)
+        return Config(self.proj)
+
+    def message(self, fn, role):
+        try:
+            fn(role)
+        except osx.OSFailure as exc:
+            return str(exc)
+        self.fail("%s(%r) raised nothing" % (fn.__name__, role))
+
+    # ---------------------------------------------------------------- item 1
+
+    def test_item1_shapes(self):
+        self.ready()
+        tier = {"rotate": [["m1.sh"], ["m2.sh", "--model", "x"]]}
+        cfg = self.cfg_with(worker=[["a.sh"], tier])
+        self.assertEqual(cfg.agent_entries("worker"), [[["a.sh"]], [["m1.sh"], ["m2.sh", "--model", "x"]]])
+        self.assertEqual(cfg.agent_chain("worker"), [["a.sh"], ["m1.sh"], ["m2.sh", "--model", "x"]])
+        self.assertEqual(cfg.agent("worker"), ["a.sh"])
+        cfg = self.cfg_with(worker=["a.sh"])
+        self.assertEqual(cfg.agent_entries("worker"), [[["a.sh"]]])
+        self.assertEqual(cfg.agent_chain("worker"), [["a.sh"]])
+        self.assertEqual(cfg.agent("worker"), ["a.sh"])
+        cfg = self.cfg_with(worker=[["a.sh"], ["b.sh"]])
+        self.assertEqual(cfg.agent_entries("worker"), [[["a.sh"]], [["b.sh"]]])
+        self.assertEqual(cfg.agent_chain("worker"), [["a.sh"], ["b.sh"]])
+        for empty in ([], None):
+            cfg = self.cfg_with(worker=[["a.sh"], tier], worker_simple=empty)
+            self.assertEqual(cfg.agent_entries("worker_simple"),
+                             [[["a.sh"]], [["m1.sh"], ["m2.sh", "--model", "x"]]], empty)
+            self.assertEqual(cfg.agent_chain("worker_simple"),
+                             [["a.sh"], ["m1.sh"], ["m2.sh", "--model", "x"]], empty)
+
+    # ---------------------------------------------------------------- item 2
+
+    def test_item2_validation_messages(self):
+        self.ready()
+        head = "board/config.json devloop.agents."
+        top = (" must be a command (a list of strings) or a chain (a list of commands and "
+               "{\"rotate\": [command, ...]} tiers), not ")
+        entry = " must be a command (a list of strings) or a tier {\"rotate\": [command, ...]}, not "
+        cases = [
+            ({"worker": {"rotate": [["m1.sh"]]}}, "worker",
+             head + "worker" + top + json.dumps({"rotate": [["m1.sh"]]})),
+            ({"worker": []}, "worker", head + "worker" + top + "[]"),
+            ({"worker": "claude"}, "worker", head + "worker" + top + '"claude"'),
+            ({"worker": [], "worker_simple": None}, "worker_simple", head + "worker" + top + "[]"),
+            ({"worker": [["a.sh"], 5]}, "worker", head + "worker[1]" + entry + "5"),
+            ({"worker": [["a.sh"], {"rotate": [["m1.sh"]], "x": 1}]}, "worker",
+             head + "worker[1]" + entry + json.dumps({"rotate": [["m1.sh"]], "x": 1})),
+            ({"worker": [["a.sh", 3]]}, "worker", head + "worker[0]" + entry + '["a.sh", 3]'),
+            ({"worker": [["a.sh"], []]}, "worker", head + "worker[1]" + entry + "[]"),
+            ({"worker": [{"rotate": []}]}, "worker",
+             head + "worker[0].rotate must be a non-empty list of commands, not []"),
+            ({"worker": [{"rotate": [["m1.sh"], "m2.sh"]}]}, "worker",
+             head + "worker[0].rotate[1] must be a command (a list of strings), not \"m2.sh\""),
+            ({"worker": [{"rotate": [["m1.sh"], {"rotate": [["m2.sh"]]}]}]}, "worker",
+             head + "worker[0].rotate[1] must be a command (a list of strings), not "
+             + json.dumps({"rotate": [["m2.sh"]]})),
+            ({"worker": [{"rotate": [["m1.sh", "--model", "x"], ["m2.sh"],
+                                     ["other/m1.sh", "--model", "x", "--effort", "low"]]}]}, "worker",
+             "board/config.json devloop.agents.worker[0].rotate[0] and rotate[2] share the cooldown key "
+             "\"m1.sh x\" (one quota record skips both); give each member its own program name or --model"),
+            # the earliest invalid entry wins over a later one
+            ({"worker": [["a.sh"], {"rotate": []}, 5]}, "worker",
+             head + "worker[1].rotate must be a non-empty list of commands, not []"),
+        ]
+        for roles, role, text in cases:
+            cfg = self.cfg_with(**roles)
+            self.assertEqual(self.message(cfg.agent_entries, role), text, (roles, "agent_entries"))
+            self.assertEqual(self.message(cfg.agent_chain, role), text, (roles, "agent_chain"))
+        # a role with no value
+        from core.config import Config
+        cfg = Config(self.proj)
+        self.assertEqual(self.message(cfg.agent_entries, "nosuch"), head + "nosuch" + top + "null")
+        # one basename with different --model values is accepted
+        ok = [{"rotate": [["m.sh", "--model", "x"], ["m.sh", "--model", "y"]]}]
+        cfg = self.cfg_with(worker=ok)
+        self.assertEqual(cfg.agent_entries("worker"), [[["m.sh", "--model", "x"], ["m.sh", "--model", "y"]]])
+        # Config(root) itself does not check agents
+        self.set_agents(worker=[{"rotate": []}])
+        Config(self.proj)
+
+    # ---------------------------------------------------------------- item 3
+
+    def test_item3_a_recorded_last_steps_on(self):
+        self.ready()
+        d = [self.done("d%d" % i) for i in (1, 2, 3)]
+        self.set_agents(worker=[{"rotate": [[x] for x in d]}])
+        osx.makedirs(os.path.dirname(self.rot))
+        osx.write_json(self.rot, {"version": 1, "tiers": {"worker/0": {"last": 4}}})
+        _, hand = self.go()
+        self.assertEqual(hand.result, {"kind": "done"})
+        self.assertEqual(hand.cost["command"], "d3.sh")
+        self.assertFalse(self.ran("d1") or self.ran("d2"))
+        self.assertEqual(self.tiers()["worker/0"], {"last": 2})
+
+    def test_item3_a_broken_file_starts_at_the_first_member(self):
+        self.ready()
+        d = [self.done("d%d" % i) for i in (1, 2, 3)]
+        self.set_agents(worker=[{"rotate": [[x] for x in d]}])
+        osx.makedirs(os.path.dirname(self.rot))
+        with open(self.rot, "w") as fh:
+            fh.write("not json")
+        _, hand = self.go()
+        self.assertEqual(hand.cost["command"], "d1.sh")
+        self.assertEqual(self.tiers()["worker/0"], {"last": 0})
+
+    def test_item3_other_keys_are_kept_and_simple_counts_apart(self):
+        self.ready()
+        d = [self.done("d1"), self.done("d2")]
+        self.set_agents(worker=[{"rotate": [[x] for x in d]}], worker_simple=None)
+        osx.makedirs(os.path.dirname(self.rot))
+        osx.write_json(self.rot, {"version": 1, "tiers": {"other/3": {"last": 7}}})
+        _, hand = self.go(chain_role="worker_simple")
+        self.assertEqual(hand.cost["command"], "d1.sh")
+        tiers = self.tiers()
+        self.assertEqual(tiers.get("worker_simple/0"), {"last": 0}, tiers)
+        self.assertNotIn("worker/0", tiers)
+        self.assertEqual(tiers.get("other/3"), {"last": 7})
+        with open(self.rot) as fh:
+            self.assertEqual(json.load(fh).get("version"), 1)
+
+    def test_item3_no_tier_of_two_creates_no_file(self):
+        self.ready()
+        d1 = self.done("d1")
+        self.set_agents(worker=[{"rotate": [[d1]]}])
+        _, hand = self.go()
+        self.assertEqual(hand.result, {"kind": "done"})
+        self.assertEqual(hand.cost["command"], "d1.sh")
+        self.assertFalse(os.path.exists(self.rot))
+        self.assertFalse(os.path.exists(self.rot + ".lock"))
+
+    # ---------------------------------------------------------------- item 4
+
+    def test_item4_a_fully_out_tier_moves_on_and_the_next_start_turns(self):
+        self.ready()
+        q1, q2, d = self.quota("q1"), self.quota("q2"), self.done("d")
+        self.set_agents(worker=[{"rotate": [[q1], [q2]]}, [d]])
+        fb1 = {"command": q1, "model": "q1.sh", "outcome": "out of quota"}
+        fb2 = {"command": q2, "model": "q2.sh", "outcome": "out of quota"}
+        _, hand = self.go("go-1")
+        self.assertEqual(hand.result, {"kind": "done"})
+        self.assertEqual(hand.cost["command"], "d.sh")
+        self.assertEqual(hand.cost.get("fell_back_from"), [fb1, fb2])
+        for name in ("q1", "q2", "d"):
+            self.assertEqual(self.prompt_of(name), "go-1", name)
+        _, hand = self.go("go-2")
+        self.assertEqual(hand.result, {"kind": "done"})
+        self.assertEqual(hand.cost.get("fell_back_from"), [fb2, fb1])
+        for name in ("q1", "q2", "d"):
+            self.assertEqual(self.prompt_of(name), "go-2", name)
+
+    def test_item4_a_cooling_member_is_skipped(self):
+        self.ready()
+        c1, d2 = self.done("c1"), self.done("d2")
+        now = time.time()
+        until = self.stamp(now + 600)
+        self.write_cool({"c1.sh": {"state": "quota", "until": until, "since": self.stamp(now), "text": "x",
+                                   "project": "p", "role": "worker"}})
+        self.set_agents(worker=[{"rotate": [[c1], [d2]]}])
+        _, hand = self.go()
+        self.assertEqual(hand.result, {"kind": "done"})
+        self.assertEqual(hand.cost["command"], "d2.sh")
+        self.assertEqual(hand.cost["fell_back_from"][0],
+                         {"command": c1, "model": "c1.sh", "outcome": "cooling", "until": until})
+        self.assertFalse(self.ran("c1"), "the cooling member ran")
+        self.assertEqual(self.tiers()["worker/0"], {"last": 0})
+
+    def test_item4_another_failure_ends_the_run(self):
+        self.ready()
+        n1, d2 = self.boom("n1"), self.done("d2")
+        self.set_agents(worker=[{"rotate": [[n1], [d2]]}])
+        _, hand = self.go()
+        self.assertIsNone(hand.result)
+        self.assertEqual(hand.rc, 1)
+        self.assertTrue(self.ran("n1"))
+        self.assertFalse(self.ran("d2"), "the run fell through after a plain failure")
+
+    # ---------------------------------------------------------------- item 5
+
+    def test_item5_records_name_the_member_that_ran(self):
+        self.ready()
+        from core import agents
+        d1, d2 = self.done("d1", live=True), self.done("d2", live=True)
+        self.set_agents(worker=[{"rotate": [[d1], [d2]]}])
+        for name, argv in (("d1", [d1]), ("d2", [d2])):
+            _, hand = self.go()
+            self.assertEqual(hand.result, {"kind": "done"})
+            self.assertEqual(hand.cost["command"], name + ".sh")
+            self.assertEqual(hand.cost["model"], agents.model_of(argv))
+            self.assertEqual(hand.cost["model"], name + ".sh")
+            self.assertEqual(hand.cost.get("effort"), agents.effort_of(argv))
+            with open(os.path.join(self.tmp, name + ".live")) as fh:
+                live = json.load(fh)
+            self.assertEqual((live.get("command"), live.get("model")), (name + ".sh", name + ".sh"))
+
+    # ---------------------------------------------------------------- item 6
+
+    def test_item6_index_stays_the_configured_position(self):
+        self.ready()
+        a, d1, d2 = self.quota("a"), self.done("d1"), self.done("d2")
+        self.set_agents(worker=[[a], {"rotate": [[d1], [d2]]}])
+        for name, index, last in (("d1", 1, 0), ("d2", 2, 1)):
+            p, hand = self.go()
+            self.assertEqual(hand.result, {"kind": "done"})
+            self.assertEqual(hand.cost["command"], name + ".sh")
+            self.assertEqual(p.index, index)
+            self.assertEqual(self.tiers().get("worker/1"), {"last": last})
+
+    def test_item6_first_takes_no_step(self):
+        self.ready()
+        d = [self.done("d%d" % i) for i in (1, 2, 3)]
+        self.set_agents(worker=[{"rotate": [[x] for x in d]}])
+        for first, name, index, last in ((0, "d1", 0, 0), (0, "d2", 1, 1), (1, "d2", 1, 1), (0, "d3", 2, 2)):
+            p, hand = self.go(first=first)
+            self.assertEqual(hand.cost["command"], name + ".sh", first)
+            self.assertEqual(p.index, index, first)
+            self.assertEqual(self.tiers()["worker/0"], {"last": last}, first)
+
+    # ---------------------------------------------------------------- item 7
+
+    def test_item7_a_quota_sleep_restart_takes_a_step(self):
+        self.ready()
+        q1, q2 = self.quota_once("q1"), self.quota("q2")
+        self.config(quota_retry_seconds=2)
+        self.set_agents(worker=[{"rotate": [[q1], [q2]]}])
+        calls = []
+
+        def hook(phase, row=None, until=None, text=None):
+            calls.append(phase)
+        p = self.begin(on_quota=hook)
+        th, out = self.finish_in_thread(p)
+        th.join(30)
+        self.assertFalse(th.is_alive(), "the run did not finish within 30 s (%s)" % calls)
+        self.assertNotIn("error", out)
+        hand = out["hand"]
+        self.assertEqual(hand.result, {"kind": "done"})
+        self.assertEqual(hand.cost["command"], "q1.sh")
+        self.assertEqual(calls, ["wait", "over"])
+        self.assertEqual(hand.cost.get("fell_back_from"),
+                         [{"command": q2, "model": "q2.sh", "outcome": "out of quota"}])
+        self.assertEqual(self.tiers()["worker/0"], {"last": 1})
+
+    def test_item7_a_parked_wait_restart_takes_a_step(self):
+        self.ready()
+        p1, p2 = self.done("p1"), self.done("p2")
+        now = self.stamp(time.time())
+        self.write_cool({n: {"state": "needs_login", "since": now, "text": "x", "project": "p", "role": "worker"}
+                         for n in ("p1.sh", "p2.sh")})
+        self.addCleanup(self.write_cool, {})
+        self.config(quota_retry_seconds=600)
+        self.set_agents(worker=[{"rotate": [[p1], [p2]]}])
+        osx.makedirs(os.path.dirname(self.rot))
+        osx.write_json(self.rot, {"version": 1, "tiers": {"worker/0": {"last": 0}}})
+        calls = []
+
+        def hook(phase, row=None, until=None, text=None):
+            calls.append(phase)
+        p = self.begin(on_quota=hook)
+        th, out = self.finish_in_thread(p)
+        time.sleep(2)
+        self.assertNotIn("error", out)
+        self.assertEqual(calls, ["wait"])
+        self.assertEqual(self.tiers()["worker/0"], {"last": 1})
+        self.assertFalse(self.ran("p1") or self.ran("p2"), "a parked member ran")
+        self.assertTrue(th.is_alive(), "the parked wait ended")
+        self.write_cool({})
+        th.join(0.2 + 5)
+        self.assertFalse(th.is_alive(), "the run did not finish within poll_seconds + 5 s of the clear")
+        self.assertNotIn("error", out)
+        hand = out["hand"]
+        self.assertEqual(hand.result, {"kind": "done"})
+        self.assertEqual(hand.cost["command"], "p1.sh")
+        self.assertEqual(calls, ["wait", "over"])
+        self.assertEqual(self.tiers()["worker/0"], {"last": 0})
+        self.assertFalse(self.ran("p2"), "P2 ran")
+
+    # ---------------------------------------------------------------- item 8
+
+    def test_item8_tickets_take_turns_through_the_loop(self):
+        self.ready()
+        fake = os.path.join(HERE, "fake_agent.py")
+        ws = []
+        for name in ("w1", "w2"):
+            path = os.path.join(self.tmp, "bin", name + ".sh")
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w") as fh:
+                fh.write("#!/bin/sh\nexec python3 %s\n" % fake)
+            os.chmod(path, 0o755)
+            ws.append([path])
+        chain = [{"rotate": ws}]
+        self.set_agents(worker=chain, worker_simple=chain)
+        self.add(1, needs_verifier=False)
+        self.add(2, needs_verifier=False)
+        try:
+            res = self.controller()
+        except subprocess.TimeoutExpired:
+            self.fail("the controller did not end")
+        self.assertEqual(res.returncode, 0, res.stderr[-2000:])
+        commands = set()
+        for ident in ("1", "2"):
+            t = self.snap().ticket(ident)
+            self.assertEqual(t["state"], "landed", (ident, t.get("stuck")))
+            rows = [c for c in t.get("cost") or [] if c.get("role") == "worker"]
+            self.assertEqual(len(rows), 1, (ident, rows))
+            commands.add(rows[0]["command"])
+        self.assertEqual(commands, {"w1.sh", "w2.sh"})
+        self.assertEqual(self.tiers()["worker_simple/0"], {"last": 1})
+
+    # ---------------------------------------------------------------- item 9
+
+    def test_item9_readme(self):
+        self.ready()
+        with open(os.path.join(HOME, "devloop", "README.md")) as fh:
+            text = fh.read()
+        sections = {s.split("\n", 1)[0].strip(): s for s in text.split("\n## ")[1:]}
+        agents_s = sections.get("Agents, models and tests (D-084)")
+        self.assertIsNotNone(agents_s, "no section '## Agents, models and tests (D-084)'")
+        bullets = agents_s.split("\n- ")[1:]
+        self.assertTrue(bullets[0].startswith("`agents.<role>` is one command"), bullets[0][:80])
+        self.assertTrue(bullets[1].startswith("Quota cooldown"), bullets[1][:80])
+        self.assertTrue(bullets[2].startswith("Expired login"), bullets[2][:80])
+        first = " ".join(bullets[0].split())
+        for word in ('{"rotate": [', "<worktrees>/rotation.json", "cooldown key"):
+            self.assertIn(word, first)
+        low = first.lower()
+        for pat in (r"\bturns?\b", r"chain start|start of (the|a|its) chain", r"counter", r"chain role", r"entr(y|ies)",
+                    r"same prompt", r"next member", r"next entry", r"order", r"program name", r"--model"):
+            self.assertRegex(low, pat)
+        porting = sections.get("Porting from project wrappers")
+        self.assertIsNotNone(porting, "no section '## Porting from project wrappers'")
+        pb = [b for b in porting.split("\n- ")[1:] if b.startswith("Rotating accounts:")]
+        self.assertEqual(len(pb), 1, "no single '- Rotating accounts:' bullet")
+        self.assertTrue(porting.split("\n- ")[-1].startswith("Rotating accounts:"),
+                        "the '- Rotating accounts:' bullet is not last")
+        b = " ".join(pb[0].split())
+        for word in ("rotate.sh", '"rotate"', "acct1.sh", "acct2.sh", "--model", "--effort", "tier",
+                     "priority", "chain", "cost row"):
+            self.assertIn(word, b)
+        self.assertRegex(b.lower(), r"one command (per|for each) account")
+
+
 class T133Acceptance(LoopCase):
     """#133: a ticket worktree that vanished before an agent command starts is made again from its
     branch, or the ticket is stuck (env) with 'worktree missing: <path>'."""
