@@ -66,6 +66,12 @@ if role == "worker":
     if action == "blocked":
         hand({"kind": "blocked", "text": "need the user"})
         sys.exit(0)
+    if action == "handoff_work":   # #177: uncommitted work (one untracked file, one edit), then no hand-in
+        open("handoff-wip.txt", "w").write("wip\n")
+        open("README.md", "a").write("handoff line\n")
+        print("fake: handoff work in progress", flush=True)
+        time.sleep(60)
+        sys.exit(0)
     if action == "revise_blocked":   # issue #4: revise (escalates when the creator plan says question), then hand in blocked
         out = subprocess.run(["python3", os.path.join(os.environ["AC_HOME"], "devloop", "ticket_creator.py"),
                               "--revise", ticket, "--from", "worker", "--reason", "acceptance 2 is impossible"],
