@@ -60,7 +60,8 @@ def run(argv, cwd=None, env=None, timeout=None, stdin_text=None, check=False, wh
     """Run a command to completion, capture text output, never hang past `timeout`.
 
     A missing program or a bad cwd raises OSFailure. A timeout kills the whole process
-    group and returns `timed_out=True` with rc -9. `check=True` raises OSFailure on rc != 0.
+    group and returns `timed_out=True` with rc -9. Any other exception while waiting (one a
+    signal handler raised, KeyboardInterrupt) stops the group too, then propagates. `check=True` raises OSFailure on rc != 0.
     """
     what = what or os.path.basename(str(argv[0]))
     try:
@@ -80,6 +81,9 @@ def run(argv, cwd=None, env=None, timeout=None, stdin_text=None, check=False, wh
         except (subprocess.TimeoutExpired, OSError, ValueError):
             out, err = "", ""
         res = Result(-9, out or "", err or "", timed_out=True)
+    except BaseException:
+        kill_tree(proc.pid)   # a signal handler's exception or ^C: the child must not outlive us
+        raise
     if check and not res.ok:
         tail = (res.err or res.out).strip().splitlines()[-1:] or [""]
         raise OSFailure("%s failed (rc %s%s): %s" % (

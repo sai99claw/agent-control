@@ -1846,6 +1846,48 @@ class T28Acceptance(LoopCase):
         self.assertNotIn("fixer", by_name["`creator`"])
 
 
+class StopStopsTestCommandUnits(unittest.TestCase):
+    """#147 implementer units: osx.run's normal and timed-out paths are unchanged; testiface's
+    stop helpers cope with a child that is no longer running."""
+
+    def testiface(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "testiface_t147", os.path.join(HOME, "scripts", "testiface.py"))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
+    def test_normal_run_returns_output_and_rc(self):
+        res = osx.run(["sh", "-c", "echo out; echo err >&2; exit 3"], timeout=10)
+        self.assertEqual((res.rc, res.out, res.err, res.timed_out), (3, "out\n", "err\n", False))
+
+    def test_timed_out_run_returns_timed_out_and_stops_the_child(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pidfile = os.path.join(tmp, "pid")
+            started = time.monotonic()
+            res = osx.run(["sh", "-c", "echo $$ > %s; exec sleep 30" % pidfile], timeout=1)
+            self.assertTrue(res.timed_out)
+            self.assertEqual(res.rc, -9)
+            self.assertLess(time.monotonic() - started, 10)
+            with open(pidfile) as fh:
+                self.assertFalse(osx.alive(int(fh.read())))
+
+    def test_stop_group_of_a_finished_child_returns_at_once(self):
+        mod = self.testiface()
+        child = subprocess.Popen(["true"], start_new_session=True)
+        child.wait()
+        started = time.monotonic()
+        mod.stop_group(child)
+        self.assertLess(time.monotonic() - started, 1)
+        self.assertFalse(mod.signal_group(child.pid, 0))
+
+    def test_stopped_line_names_the_signal(self):
+        mod = self.testiface()
+        self.assertEqual(mod.stopped_line(signal.SIGHUP),
+                         "stopped by SIGHUP; the test command's process group was stopped")
+
+
 class FakeTestsMainDuringFull(unittest.TestCase):
     """#71: the `full` hook of fake_tests.py commits once, and is a no-op with the marker or without the variable."""
 

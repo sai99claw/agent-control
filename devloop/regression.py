@@ -30,8 +30,9 @@ had none), [] when none did.
 
 SIGTERM, SIGINT or SIGHUP stops it: the worktree is removed, the slot (or machine) released, the
 live record dropped, and --out says {"status": "unmeasured", "signal": "<SIGNAME>", "summary":
-"stopped by <SIGNAME> during <stage>; ...", ...} (exit 2). The test command it had started is not
-stopped (it runs in its own session).
+"stopped by <SIGNAME> during <stage>; ...", ...} (exit 2).
+A stop signal also stops the test command it started: osx.run stops testiface.py's process group,
+and testiface.py stops the test command's.
 """
 
 import argparse

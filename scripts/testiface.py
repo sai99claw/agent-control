@@ -163,11 +163,57 @@ def mode_of(command, args):
 # ------------------------------------------------------------ running it
 
 
+STOP_SIGNALS = (signal.SIGTERM, signal.SIGINT, signal.SIGHUP)
+STOP_GRACE = 2.0   # seconds between TERM and KILL for the test command's process group
+
+
+class Stopped(Exception):
+    def __init__(self, signum):
+        super().__init__(signum)
+        self.signum = signum
+
+
+def on_stop(signum, frame):
+    for sig in STOP_SIGNALS:   # a second signal must not interrupt the stop itself
+        signal.signal(sig, signal.SIG_IGN)
+    raise Stopped(signum)
+
+
+def stopped_line(signum):
+    return ("stopped by %s; the test command's process group was stopped"
+            % signal.Signals(signum).name)
+
+
+def signal_group(pgid, sig):
+    """Send `sig` to process group `pgid`; False when no process of it is left."""
+    try:
+        os.killpg(pgid, sig)
+    except ProcessLookupError:
+        return False
+    return True
+
+
+def stop_group(child):
+    """TERM the child's process group, KILL it if any of it is left after STOP_GRACE."""
+    signal_group(child.pid, signal.SIGTERM)
+    deadline = time.monotonic() + STOP_GRACE
+    while time.monotonic() < deadline:
+        child.poll()   # reap the shell so its zombie does not keep the group alive
+        if not signal_group(child.pid, 0):
+            break
+        time.sleep(0.05)
+    else:
+        signal_group(child.pid, signal.SIGKILL)
+    child.wait()
+
+
 def launch(cmd, args, env, cwd, out, command, timeout, stdin_text, split):
     """Run `cmd` once; return `(rc or None on timeout, stdout text, stderr text)`.
 
     Output goes to files, not pipes: a grandchild that outlives the timeout cannot hold a pipe
     open. The child gets its own session, so a timeout stops the whole group this call started.
+    SIGTERM, SIGINT or SIGHUP while it runs stops that group too (TERM, then KILL after
+    STOP_GRACE), logs `testiface: stopped by <SIGNAME>; …` and exits 2 (unmeasured).
     `split` keeps stdout and stderr apart (select / preflight read stdout); otherwise they share
     one file in the order they were written."""
     scratch = tempfile.mkdtemp(prefix="testiface-")   # outside AC_TEST_OUT: it stays empty
@@ -176,13 +222,14 @@ def launch(cmd, args, env, cwd, out, command, timeout, stdin_text, split):
     stdin_path = os.path.join(scratch, "stdin")
     with open(stdin_path, "w", encoding="utf-8") as handle:
         handle.write(stdin_text)
-    rc = None
+    rc, stopped = None, None
     with open(capture_out, "wb") as so, open(stdin_path, "rb") as si:
         se = open(capture_err, "wb") if split else so
         try:
             child = subprocess.Popen(["sh", "-c", '%s "$@"' % cmd, "ac-test", *args],
                                      cwd=cwd, env=env, stdin=si, stdout=so, stderr=se,
                                      start_new_session=True)
+            previous = {sig: signal.signal(sig, on_stop) for sig in STOP_SIGNALS}
             try:
                 rc = child.wait(timeout=timeout)
             except subprocess.TimeoutExpired:
@@ -191,6 +238,12 @@ def launch(cmd, args, env, cwd, out, command, timeout, stdin_text, split):
                 except OSError:
                     pass
                 child.wait()
+            except Stopped as exc:
+                stopped = exc.signum
+                stop_group(child)
+            finally:
+                for sig, handler in previous.items():
+                    signal.signal(sig, handler)
         finally:
             if split:
                 se.close()
@@ -201,9 +254,14 @@ def launch(cmd, args, env, cwd, out, command, timeout, stdin_text, split):
     log = os.path.join(out, "%s.log" % command)
     with open(log, "a", encoding="utf-8") as handle:
         handle.write("".join(texts))
-        if rc is None:
+        if stopped is not None:
+            handle.write("\ntestiface: %s\n" % stopped_line(stopped))
+        elif rc is None:
             handle.write("\ntestiface: unmeasured: timeout after %ds\n" % timeout)
     shutil.rmtree(scratch, ignore_errors=True)
+    if stopped is not None:
+        say(stopped_line(stopped))
+        sys.exit(UNMEASURED)
     stdout = texts[0]
     stderr = texts[1] if split else ""
     return rc, stdout, stderr
