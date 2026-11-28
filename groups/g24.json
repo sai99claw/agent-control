@@ -6,16 +6,7 @@
     "147"
   ],
   "fix_round": 0,
-  "job": {
-    "kind": "release",
-    "stamp": {
-      "pid": 16620,
-      "host": "vm",
-      "boot": "186544b0-15e3-4ba4-959a-5db3d2ab6d9e",
-      "started": "2026-11-28T12:22:17Z"
-    },
-    "out": "/home/user/agent-control-devloop/runs/release-job/g24/result-1795868537.json"
-  },
+  "job": null,
   "created": "2026-11-28T12:11:21Z",
   "history": [
     {
@@ -55,12 +46,16 @@
     {
       "at": "2026-11-28T12:22:17Z",
       "event": "release started"
+    },
+    {
+      "at": "2026-11-28T12:22:31Z",
+      "event": "release failed"
     }
   ],
   "base": "1ba5de2d53cffcdc2f1d9677cd50295b80f90501",
   "last_regression": "green",
   "verified_sha": "8f2cd2c14a611dc358a698b5a1689195e4216260",
   "landed_sha": "8f2cd2c14a611dc358a698b5a1689195e4216260",
-  "release": "pending",
+  "release": "failed",
   "release_log": "/home/user/agent-control-devloop/runs/release/g24.log"
 }
