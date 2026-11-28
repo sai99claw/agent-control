@@ -1,7 +1,7 @@
 {
   "id": "g25",
   "branch": "int/g25",
-  "state": "verified",
+  "state": "landed",
   "members": [
     "172",
     "173"
@@ -37,9 +37,16 @@
     {
       "at": "2026-11-28T13:21:44Z",
       "event": "code map refreshed"
+    },
+    {
+      "at": "2026-11-28T13:21:48Z",
+      "event": "landed"
     }
   ],
   "base": "7d9cb686fef5a31c009071bf893c512ad44a0bae",
   "last_regression": "green",
-  "verified_sha": "8d91fd0c6b777a0cb184690f53226a88e57ad16c"
+  "verified_sha": "8d91fd0c6b777a0cb184690f53226a88e57ad16c",
+  "landed_sha": "8d91fd0c6b777a0cb184690f53226a88e57ad16c",
+  "release": "pending",
+  "release_log": "/home/user/agent-control-devloop/runs/release/g25.log"
 }
