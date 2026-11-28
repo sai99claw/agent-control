@@ -21,7 +21,7 @@
   "vision": "看板與統計「每個角色使用的 token 數與時間要被統計」「拿不到的數字顯示未知，不顯示 0」; metric 每張落地票的 token 與時間 (makes it correct): measured, a run whose subagent ran in the background records today 38% of its tokens (42,380 of 111,543) while its dollars cover the whole run; after this ticket the row covers the whole run and states the subagent part, or unknown.",
   "removes": "none: a measurement fix that adds no gate, rule or step (the request states 'removes: nothing').",
   "id": "182",
-  "state": "running",
+  "state": "merged",
   "round": 1,
   "created": "2026-11-28T18:31:36Z",
   "request": "Source: GitHub issue sai99claw/agent-control#18 part 2 (from tabby_pool).\n\nGeneral rule for these tickets (decision D-105, user: \"A 是一個通用方案 要留給T porting 的地方 介面要乾淨\"): agent-control is a generic tool. Nothing project-specific (account names, paths under a home, model names, thresholds) is hard-coded in A: such values come from the project config (board/config.json devloop.*) with documented defaults. Each feature documents its config shape in devloop/README.md, and a section \"Porting from project wrappers\" says how a project that does this today in its own scripts (e.g. tabby_pool board/agents/rotate.sh, agy.sh, claude-api/claude) switches to the A feature. Interfaces are small and stable: one config key per concept, CLI commands with --reason/--by like the existing ones.\n\nCheap models for bulk reading. A devloop-level setting per role (e.g. `devloop.delegate_reading`: a list of roles)\nadds one guidance line to that role's prompt: hand broad reading, searching and file sweeps to a cheaper model (a\nsubagent) and keep only its conclusion; do the judging and the edits yourself. For the claude CLI devloop also makes\nthe Agent tool available to that run (where devloop builds claude's flags); for other CLIs only the prompt line is\nadded. The subagent model is configurable (documented default), not hard-coded. Token rows show the subagent share\nwhen the CLI's usage output reports it (claude transcript); when a CLI does not report it, the row says unknown, not 0.\n\nvision: agents spend expensive tokens on judging and edits, not on bulk reading.\nremoves: nothing.\n",
@@ -55,6 +55,11 @@
     {
       "at": "2026-11-28T19:48:49Z",
       "event": "cases ready"
+    },
+    {
+      "at": "2026-11-28T19:49:47Z",
+      "event": "merged",
+      "target": "int/g27"
     }
   ],
   "cost": [
@@ -79,16 +84,62 @@
         "182",
         "183"
       ]
+    },
+    {
+      "role": "worker",
+      "model": "opus",
+      "effort": "medium",
+      "command": "claude",
+      "round": 1,
+      "seconds": 376.5,
+      "at": "2026-11-28T19:48:45Z",
+      "outcome": "done",
+      "run_dir": "/home/user/agent-control-devloop/runs/182/r1-worker",
+      "input_tokens": 8,
+      "output_tokens": 1682,
+      "cache_read_tokens": 222449,
+      "cache_write_tokens": 1518,
+      "usd": 0.8238943999999999,
+      "session_id": "3d0f7fa7-ae18-4814-98e0-a1644cf64d61"
+    },
+    {
+      "role": "verifier",
+      "model": "opus",
+      "effort": "medium",
+      "command": "claude",
+      "round": 1,
+      "seconds": 376.5,
+      "at": "2026-11-28T19:48:45Z",
+      "outcome": "cases",
+      "run_dir": "/home/user/agent-control-devloop/runs/182/r1-verifier",
+      "input_tokens": 20,
+      "output_tokens": 10547,
+      "cache_read_tokens": 608861,
+      "cache_write_tokens": 45858,
+      "usd": 0.6996562,
+      "session_id": "439c611d-6f96-4420-8d92-7136cee77008"
+    },
+    {
+      "role": "reviewer",
+      "model": "opus",
+      "effort": "medium",
+      "command": "claude",
+      "round": 1,
+      "seconds": 52.3,
+      "at": "2026-11-28T19:49:43Z",
+      "outcome": "review",
+      "run_dir": "/home/user/agent-control-devloop/runs/182/r1-reviewer",
+      "input_tokens": 18,
+      "output_tokens": 3710,
+      "cache_read_tokens": 505267,
+      "cache_write_tokens": 37061,
+      "usd": 0.4718134,
+      "session_id": "10f2077c-bb2b-45ff-829a-d85230d411e1"
     }
   ],
   "group": "g27",
   "target": "int/g27",
-  "run": {
-    "pid": 828,
-    "host": "vm",
-    "boot": "882b9794-1dbe-403f-9e22-1d536cd85665",
-    "started": "2026-11-28T19:42:21Z"
-  },
+  "run": null,
   "claimed_at": "2026-11-28T19:42:20Z",
   "branch_base": {
     "t/182-cases": "93b50db628ff5acc320db5a3b7898f356f5054e3",
