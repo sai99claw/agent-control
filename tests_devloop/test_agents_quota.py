@@ -2622,6 +2622,21 @@ class T175Acceptance(LoopCase):
         self.check_opener(res, asks, rows, self.api, "Your credit balance is too low (acct)")
         self.assertEqual(self.runs(self.api) + self.runs(b), 0)
 
+    def test_item7_a_parked_opener_beside_a_cooling_one_keeps_the_quota_page(self):
+        self.need()
+        b = self.hand_in_cmd(os.path.join(self.tmp, "b", "acct1"))
+        said = "Claude AI usage limit reached|1900000000"
+        self.write({self.api: self.human("Your credit balance is too low (acct)"),
+                    "acct1 m": dict(self.quota(0, said), until="2030-03-17T17:46:40Z")})
+        res, asks, rows = self.opener([self.api], [b, "--model", "m"])
+        self.assertEqual(res.returncode, 1, (res.stdout[-1000:], res.stderr[-1000:]))
+        self.assertEqual(self.runs(self.api) + self.runs(b), 0, "a parked or cooling opener command ran")
+        self.assertEqual(len(asks), 1, [(r.get("kind"), r.get("ref")) for r in rows])
+        self.assertEqual(asks[0].get("text"),
+                         "the opener is out of quota; nothing was opened:\n%s\nthe limit resets at "
+                         "2030-03-17T17:46:40Z: send the request again after that time with "
+                         "`actl new --request`" % said)
+
     # ---------------------------------------------------------------- item 8
 
     def test_item8_login_ok_clears_by_key_or_basename_and_acks(self):
