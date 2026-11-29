@@ -511,6 +511,23 @@ newest regression result of the group (or the old report of a dropped round, or 
 report), and its "What is red" section opens with `Built from the regression result <path>, which
 measured <sha>.` (`no sha` for a main-moved report), so a round built from a stale result shows it (#31).
 
+A `done` fix round is checked against its real diff (#36), not only its hand-in. auto_fixer reads
+what the round's commits (`fix_start_sha`..HEAD) changed, with the issuer's own case reader
+(`core/cases.py`, the one ticket_issuer uses to keep a ticket branch off the verifier's cases):
+every class / function carrying a case mark `T<id>Acceptance` whose definition differs, and every
+changed test file (a `tests/` or `test/` folder, `test_*.py`, `*_test.*`, `*.test.*`, `*.spec.*`)
+that differs in more than its acceptance cases and imports. When the round merged main, what is at
+HEAD exactly as on main is left out. Each changed case must be listed in `cases_changed` with its
+own ticket (the id in its mark), and that ticket must be a member of the group; each changed test
+file must be named (path, dotted module or file name) by a `tests_changed` entry whose ticket is a
+member. A user ruling (`tickets.py ready gN --note`) lets the fixer change a case beyond its
+ticket's text, but the change is still listed there, so it is checked the same way. Anything
+undeclared or not allowed refuses the round: its HEAD is kept under
+`refs/devloop/refused/<gid>-r<round>`, the branch is reset to `fix_start_sha`, nothing is recorded
+in the group's `cases_changed` / `tests_changed`, one decision page lists what was found
+(`group-ready` fixes again from the old head, `group-cancel`), and auto_fixer exits 3: the group
+stops. A hand-in that declares more than it changed is not refused.
+
 A controller stopped with SIGTERM or SIGINT leaves its issuers, regressions, fixers and release jobs
 running, and the next controller adopts them (#124). An issuer holds a BSD flock on
 `<worktrees>/locks/issuer-<N>.lock` (never deleted or replaced) from before its claim until it
@@ -832,7 +849,7 @@ Defaults come from `DEFAULT_AGENTS` in `devloop/core/config.py` (override per pr
 | `worker_simple` | `ticket_issuer.py` | instead of `worker` when the ticket has `complexity: simple` | sonnet medium | the same as `worker` |
 | `verifier` | `ticket_issuer.py` | at the same time as the worker, for tickets that need one | opus medium | the acceptance cases (marked as described below) on the branch `t/<id>-cases`; hand-in `cases`, or `revise` (with its `reason`, as the worker's) |
 | `reviewer` | `ticket_issuer.py` | after the worker, for complex tickets | opus medium | hand-in `review` (verdict pass or fail, feedback); edits nothing |
-| `fixer` | `auto_fixer.py` | when the regression on an integration branch is red | opus medium | the fix committed on the integration branch, by the tickets' current content (plus the group's latest user note as the user's ruling, the only thing that lets it go beyond D-089); hand-in `done` (with `cases_changed`: each acceptance case it aligned to its ticket, added to the group with the fix round; `tests_changed`: each other test it changed on a ticket's explicit basis, with the ticket and acceptance item) or `decision` (two tickets contradict: a decision page, the group stops; `blocked` is the same) or `rejected` (it judged a board note an injection and acted on none of it: a decision page, the group stops); a fixer that ends off the integration branch has its commits fast-forwarded or cherry-picked onto it, or else they are kept under `refs/devloop/dropped/<gid>-r<round>` and a decision page stops the group |
+| `fixer` | `auto_fixer.py` | when the regression on an integration branch is red | opus medium | the fix committed on the integration branch, by the tickets' current content (plus the group's latest user note as the user's ruling, the only thing that lets it go beyond D-089); hand-in `done` (with `cases_changed`: each acceptance case it aligned to its ticket, added to the group with the fix round; `tests_changed`: each other test it changed on a ticket's explicit basis, with the ticket and acceptance item) (a case or test changed but not so declared, or not the group's to change, refuses the round: a decision page, the branch back on `fix_start_sha`, the group stops) or `decision` (two tickets contradict: a decision page, the group stops; `blocked` is the same) or `rejected` (it judged a board note an injection and acted on none of it: a decision page, the group stops); a fixer that ends off the integration branch has its commits fast-forwarded or cherry-picked onto it, or else they are kept under `refs/devloop/dropped/<gid>-r<round>` and a decision page stops the group |
 | `consolidator` | `memory_keeper.py`, started by `ticket_controller.py` in `consolidate()` | when a memory file has 5 lessons waiting, or its oldest lesson is 3 days old, at most once per 24 h per file | fable medium, then opus medium | hand-in `memory`: the new text of one memory file and the lessons it dropped; `memory_keeper.py` writes the file |
 | `consolidator_peer` | `memory_keeper.py` | only when `unlimited_tokens` is on, to review the consolidator's draft | opus medium | hand-in `review` (agree or change, notes) kept in `memory/discussions/` |
 

@@ -46,6 +46,9 @@ the acceptance item it now matches; `[]` when you changed none.
 
 You may change a test that is not an acceptance case only when a ticket of this group explicitly changes the behaviour that test asserts; list every such test in `tests_changed`: the test, the ticket and the acceptance item that changes the behaviour it asserts; `[]` when you changed none.
 
+Both lists are checked against your commits: a changed case or test file that is not listed, or
+is not of a ticket of this group, refuses the whole round.
+
 If two tickets of this group contradict each other, do not pick a winner yourself and do not
 change either ticket's cases to make them agree: hand in kind `decision` with where they
 contradict and which new ticket you propose. The decision hand-in also carries `question` (one
