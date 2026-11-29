@@ -362,6 +362,50 @@ class LiveRecordUnits(unittest.TestCase):
         self.assertEqual(inflight.records(cfg), [])
 
 
+class LiveRecordWrites(unittest.TestCase):
+    """A reader of a live record never sees it half-written: put() writes through a temp file and a rename."""
+
+    class Cfg:
+        def __init__(self, root):
+            self.worktree_root = root
+
+    def test_readers_never_see_a_partial_record(self):
+        import threading
+        from core import inflight
+        root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, root, True)
+        cfg = self.Cfg(root)
+        path = os.path.join(inflight.folder(cfg), "agent-x.json")
+        first = threading.Event()
+
+        def write():
+            for n in range(300):
+                inflight.put(cfg, "agent-x", {"kind": "agent", "state": "running", "stamp": osx.stamp(),
+                                              "pad": "x" * 200000, "n": n})
+                first.set()
+
+        th = threading.Thread(target=write)
+        started = time.time()
+        th.start()
+        self.assertTrue(first.wait(10))
+        reads, bad, wrong = 0, [], []
+        while th.is_alive() and time.time() - started < 10:
+            try:
+                with open(path) as fh:
+                    json.load(fh)
+            except (ValueError, FileNotFoundError) as e:
+                bad.append(repr(e))
+            recs = inflight.records(cfg)
+            if [n for n, _ in recs] != ["agent-x"]:
+                wrong.append(recs)
+            reads += 1
+        th.join(10)
+        self.assertFalse(th.is_alive(), "the writer did not end within 10 s")
+        self.assertGreater(reads, 0)
+        self.assertEqual(bad, [])
+        self.assertEqual(wrong, [])
+
+
 class T64Acceptance(LoopCase):
     """Acceptance of #64: live records under <worktrees>/runs/live/ (core/inflight.py, the opener,
     the issuer and every agent devloop starts)."""
