@@ -83,13 +83,17 @@ HUMAN_SIGNS = ("credit balance is too low", "credit balance too low")
 # consolidation never wait for a regression or for other agents.
 NO_SLOT_ROLES = ("creator", "consolidator", "consolidator_peer")
 
+AGENT_LIMIT = "devloop.agent_timeout_seconds"   # the limit a run started with no limit name has
+
 
 class Hand:
     """What came back from one agent run."""
 
     def __init__(self, role, result, rc, timed_out, log, cost, why=None, cooling=None, stopped=False,
-                 argv=None):
+                 argv=None, timing=None):
         self.role, self.result, self.rc, self.timed_out = role, result, rc, timed_out
+        # a timed-out run's (limit, limit name, seconds since start, slot wait, quota/parked wait)
+        self.timing = timing
         self.argv = argv         # the command that ran, as configured (None when nothing ran)
         self.log, self.cost, self.why = log, cost, why
         self.stopped = stopped   # finish()'s watch stopped the run
@@ -108,7 +112,13 @@ class Hand:
         if self.why:
             return self.why
         if self.timed_out:
-            return "%s ran out of time and was stopped" % self.role
+            if self.timing is None:
+                return "%s ran out of time and was stopped" % self.role
+            limit, name, ran, slot, quota = self.timing
+            return ("%s ran out of time and was stopped: its limit was %d s (%s); %d s passed since it "
+                    "started, of which %d s waiting for a slot (devloop.machine_slots) and %d s waiting "
+                    "for a quota reset or a parked command, which do not count"
+                    % (self.role, limit, name or AGENT_LIMIT, ran, slot, quota))
         if self.result is None:
             return "%s exited (rc %s) without writing result.json; log: %s" % (
                 self.role, self.rc, self.log)
@@ -233,7 +243,8 @@ def chain_order(cfg, role, effort, first=0):
 
 
 def start(cfg, role, prompt, cwd, run_dir, timeout, extra_env=None, effort=None, round_no=None,
-          chain_role=None, on_quota=None, first=0, before_spawn=None, wait_check=None, handoff_after=None):
+          chain_role=None, on_quota=None, first=0, before_spawn=None, wait_check=None, handoff_after=None,
+          limit_name=None):
     """Start an agent without waiting. Returns a Pending. `chain_role` picks the commands when
     they differ from the role's (a simple ticket's worker uses "worker_simple"). `first` starts
     the chain at that index; a quota wait then restarts from that command too.
@@ -255,7 +266,10 @@ def start(cfg, role, prompt, cwd, run_dir, timeout, extra_env=None, effort=None,
     `handoff_after`: when given (seconds), a parked wait (every command of the chain has a
     cooldown record) whose earliest quota reset is more than that away, or that has no quota
     record, is not waited: finish() raises LongWait (on_quota is not called; stop() then returns
-    None)."""
+    None).
+
+    `limit_name`: what set `timeout`, named in a timed-out run's problem text (None =
+    devloop.agent_timeout_seconds)."""
     osx.makedirs(run_dir)
     result_path = os.path.join(run_dir, "result.json")
     delegate = None
@@ -271,7 +285,7 @@ def start(cfg, role, prompt, cwd, run_dir, timeout, extra_env=None, effort=None,
                 on_quota=on_quota, chain_role=chain_role, ticket=extra.get("DEVLOOP_TICKET"),
                 group=extra.get("DEVLOOP_GROUP"), first=first, before_spawn=before_spawn, effort=effort,
                 wait_check=wait_check, handoff_after=handoff_after, indexes=[i for i, _ in order],
-                delegate=delegate)
+                delegate=delegate, limit_name=limit_name)
     p.launch()
     return p
 
@@ -300,7 +314,8 @@ class LongWait(Exception):
 class Pending:
     def __init__(self, role, chain, prompt, cwd, env, run_dir, result_path, timeout, round_no, cfg=None,
                  on_quota=None, chain_role=None, ticket=None, group=None, first=0, before_spawn=None,
-                 effort=None, wait_check=None, handoff_after=None, indexes=None, delegate=None):
+                 effort=None, wait_check=None, handoff_after=None, indexes=None, delegate=None,
+                 limit_name=None):
         self.role, self.chain, self.prompt, self.cwd, self.env = role, chain, prompt, cwd, env
         self.run_dir, self.result_path, self.timeout, self.round_no = run_dir, result_path, timeout, round_no
         self.cfg = cfg
@@ -325,11 +340,14 @@ class Pending:
         self.index = None
         self.popped = 0
         self.started = time.time()
+        self.began = self.started   # when start() was called; self.started restarts after a quota wait
+        self.limit_name = limit_name
         self.proc = self.argv = self.log = self.slot = None
         self.cooling = self.cooling_argv = None   # set when the last start found only parked commands
         self.parked = []         # the commands that start found parked
         # seconds spent waiting for a machine slot (every launch adds) or for a quota reset
         self.waited = 0.0
+        self.slot_waited = 0.0   # the machine-slot part of self.waited
         self.waited_before = 0.0  # self.waited when this run's own clock (self.started) last started
         self.logs = 0            # agent-<n>.log files used so far (they keep counting across quota waits)
         self.tried = []
@@ -352,7 +370,9 @@ class Pending:
                 self._live("slot", osx.stamp(), self.chain[0] if self.chain else None)
             began = time.time()
             self.slot = slots.take(self.cfg, None)
-            self.waited += time.time() - began
+            took = time.time() - began
+            self.waited += took
+            self.slot_waited += took
         try:
             self._spawn_next()
         except BaseException:
@@ -525,7 +545,9 @@ class Pending:
                 continue
             self._release()
             cost = self._cost(result, rc, timed_out, out_of_quota, outcome=parked)
-            return Hand(self.role, result, rc, timed_out, self.log, cost, argv=self.argv)
+            timing = (self.timeout, self.limit_name, time.time() - self.began, self.slot_waited,
+                      self.waited - self.slot_waited) if timed_out else None
+            return Hand(self.role, result, rc, timed_out, self.log, cost, argv=self.argv, timing=timing)
 
     def _wait_watched(self, left, watch, interval):
         """osx.wait in slices with watch() between them: (rc, timed_out), or (None, False) when

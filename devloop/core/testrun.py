@@ -35,8 +35,10 @@ class Outcome:
         return "\n".join(lines)
 
 
-def run(cfg, code_root, command, ids=(), timeout=None, keep_dir=None):
-    """Run `preflight`, `quick`, `run <ids>` or `full` on `code_root` (quick maps rc 0/1/86/2 as full does)."""
+def run(cfg, code_root, command, ids=(), timeout=None, keep_dir=None, limit=None):
+    """Run `preflight`, `quick`, `run <ids>` or `full` on `code_root` (quick maps rc 0/1/86/2 as full does).
+    `limit`: what set `timeout`; an unmeasured run whose testiface line blames the caller's
+    AC_TEST_TIMEOUT gets its value and this name appended to the detail."""
     out = keep_dir or tempfile.mkdtemp(prefix="devloop-test-")
     if keep_dir:
         shutil.rmtree(out, ignore_errors=True)
@@ -67,7 +69,10 @@ def run(cfg, code_root, command, ids=(), timeout=None, keep_dir=None):
             except osx.OSFailure:
                 env_rows = []
         return Outcome(ENV, env_rows=env_rows, detail=_tail(res), log_dir=out)
-    return Outcome(UNMEASURED, detail=_tail(res) or "rc %s" % res.rc, log_dir=out)
+    detail = _tail(res) or "rc %s" % res.rc
+    if limit and timeout and "the caller's AC_TEST_TIMEOUT" in detail:
+        detail += "; the caller's AC_TEST_TIMEOUT was %d s: %s" % (int(timeout), limit)
+    return Outcome(UNMEASURED, detail=detail, log_dir=out)
 
 
 def _tail(res):

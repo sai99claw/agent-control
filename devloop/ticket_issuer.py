@@ -297,6 +297,9 @@ def same_red_streak(t, r, red):
         k += 1
 
 
+ISSUER_LEFT = "the issuer's time left under devloop.issuer_timeout_seconds"   # a limit name
+
+
 class Issuer:
     # Every Pending this issuer started (never cleared, unlike self.pending) and the seconds its
     # own test runs waited for a machine slot: neither counts against issuer_timeout_seconds.
@@ -814,7 +817,7 @@ class Issuer:
         self.check_time()
         slot = self.test_slot()
         try:
-            out = testrun.run(self.cfg, self.wt, "run", ids, timeout=self.left(),
+            out = testrun.run(self.cfg, self.wt, "run", ids, timeout=self.left(), limit=ISSUER_LEFT,
                               keep_dir=os.path.join(self.cfg.runs_dir(self.id), "blocked-check"))
         finally:
             slot.release()
@@ -873,7 +876,7 @@ class Issuer:
         self.check_time()
         slot = self.test_slot()
         try:
-            out = testrun.run(self.cfg, self.wt, "run", ids, timeout=self.left(),
+            out = testrun.run(self.cfg, self.wt, "run", ids, timeout=self.left(), limit=ISSUER_LEFT,
                               keep_dir=os.path.join(self.cfg.runs_dir(self.id), "cases"))
         finally:
             slot.release()
@@ -904,7 +907,7 @@ class Issuer:
         try:
             slot = self.test_slot()
             try:
-                out = testrun.run(self.cfg, tree, "run", ids, timeout=self.left(),
+                out = testrun.run(self.cfg, tree, "run", ids, timeout=self.left(), limit=ISSUER_LEFT,
                                   keep_dir=os.path.join(self.cfg.runs_dir(self.id), "red-check"))
             finally:
                 slot.release()
@@ -1035,7 +1038,8 @@ class Issuer:
             "memory": memory.for_prompt(self.cfg, role, agents.model_of(self.cfg.agent(chain))),
             "project_memory": memory.project_path(self.cfg),
         }
-        timeout = min(self.cfg.agent_timeout_seconds, self.left())
+        left = self.left()
+        timeout = min(self.cfg.agent_timeout_seconds, left)
         first = 0
         if role == "worker":
             first, self.next_worker = self.next_worker, 0
@@ -1047,7 +1051,8 @@ class Issuer:
                              cwd, self.cases_branch if cwd == self.cwt else self.branch)),
                          wait_check=self.check_handoff,
                          handoff_after=(self.cfg.handoff_wait_minutes * 60
-                                        if self.cfg.handoff_wait_minutes is not None else None))
+                                        if self.cfg.handoff_wait_minutes is not None else None),
+                         limit_name=ISSUER_LEFT if left < self.cfg.agent_timeout_seconds else None)
         self.pending.append(p)
         self.started_agents.append(p)
         return p
@@ -1110,7 +1115,12 @@ class Issuer:
 
     def check_time(self):
         if time.time() >= self.deadline:
-            raise Stuck("timeout", "issuer ran longer than %d s" % self.cfg.issuer_timeout_seconds)
+            slot = self.test_waited + sum(p.slot_waited for p in self.started_agents)
+            quota = sum(p.waited - p.slot_waited for p in self.started_agents)
+            raise Stuck("timeout", "issuer ran longer than %d s (devloop.issuer_timeout_seconds): %d s passed "
+                        "since it started, of which %d s waiting for a slot (devloop.machine_slots) and "
+                        "%d s waiting for a quota reset or a parked command, which do not count"
+                        % (self.cfg.issuer_timeout_seconds, time.time() - self.started, slot, quota))
 
     def stop_agents(self):
         for p in self.pending:

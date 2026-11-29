@@ -1678,6 +1678,98 @@ class FreeRounds(LoopCase):
                          "conflict, 1 revision); last feedback:\nround 4: last")
 
 
+class TimeoutTextIssuerUnits(LoopCase):
+    """#213 implementer's tests: the issuer's timeout text, its limit names, testrun's clause and
+    the revising opener's limit name."""
+
+    def setUp(self):
+        super().setUp()
+        import ticket_issuer
+        from core.config import Config
+        self.ti = ticket_issuer
+        self.cfg = Config(self.proj)
+
+    def bare(self, started_ago, agents=(), test_waited=0.0):
+        issuer = self.ti.Issuer.__new__(self.ti.Issuer)
+        issuer.cfg = self.cfg
+        issuer.started = time.time() - started_ago
+        issuer.started_agents, issuer.test_waited = list(agents), test_waited
+        issuer.deadline = time.time() - 1000    # the waits move it later
+        return issuer
+
+    def test_the_issuer_text_names_its_limit_and_splits_the_waits(self):
+        a = mock.Mock(waited=10.5, slot_waited=3.2)
+        b = mock.Mock(waited=4.0, slot_waited=0.0)
+        issuer = self.bare(100.4, [a, b], test_waited=2.9)
+        with self.assertRaises(self.ti.Stuck) as cm:
+            issuer.check_time()
+        self.assertEqual(cm.exception.reason, "timeout")
+        self.assertEqual(cm.exception.text, (
+            "issuer ran longer than %d s (devloop.issuer_timeout_seconds): 100 s passed since it started, "
+            "of which 6 s waiting for a slot (devloop.machine_slots) and 11 s waiting for a quota reset or "
+            "a parked command, which do not count") % self.cfg.issuer_timeout_seconds)
+
+    def test_the_board_files_the_issuer_text_under_timeout(self):
+        import board
+        issuer = self.bare(5)
+        with self.assertRaises(self.ti.Stuck) as cm:
+            issuer.check_time()
+        t = {"id": "1", "state": "stuck", "round": 1, "feedback": [],
+             "stuck": {"reason": "timeout", "text": cm.exception.text}}
+        self.assertNotIn("machine slot", cm.exception.text)
+        self.assertEqual(board.ticket_category(t), "timeout")
+
+    def test_agents_get_the_issuers_limit_name_only_when_its_time_left_is_smaller(self):
+        names = []
+        for agent_limit, left in ((60, 30.0), (60, 600.0)):
+            iss = mock.Mock()
+            iss.cfg.agent_timeout_seconds, iss.cfg.handoff_wait_minutes = agent_limit, None
+            iss.cfg.base_test_ids, iss.cfg.index_path = [], None
+            iss.cfg.agent.return_value = ["a"]
+            iss.cfg.runs_dir.return_value = "/nowhere/runs/9"
+            iss.id, iss.next_worker, iss.pending, iss.started_agents = "9", 0, [], []
+            iss.left = lambda left=left: left
+            with mock.patch.object(self.ti.agents, "start", return_value=mock.Mock()) as start, \
+                    mock.patch.object(self.ti.agents, "render", return_value="p"), \
+                    mock.patch.object(self.ti.memory, "for_prompt", return_value=""), \
+                    mock.patch.object(self.ti.memory, "project_path", return_value=""):
+                self.ti.Issuer.start(iss, "reviewer", "reviewer.md", {"id": "9"}, 1, "/nowhere")
+            names.append((start.call_args[0][5], start.call_args.kwargs["limit_name"]))
+        self.assertEqual(names, [(30.0, "the issuer's time left under devloop.issuer_timeout_seconds"),
+                                 (60, None)])
+
+    def test_testrun_adds_the_callers_limit_only_to_its_own_timeout_line(self):
+        from core import testrun
+        caller = ("unmeasured: timeout — tests.run ran longer than 25s (the caller's AC_TEST_TIMEOUT); "
+                  "log /x/run.log")
+        own = "unmeasured: timeout — tests.run ran longer than 1800s (tests.timeout_seconds.run); log /x/run.log"
+        cases = [(caller, "L", caller + "; the caller's AC_TEST_TIMEOUT was 25 s: L"),
+                 (caller, None, caller), (own, "L", own)]
+        for line, limit, want in cases:
+            with self.subTest(line=line, limit=limit):
+                res = mock.Mock(timed_out=False, rc=2, err=line + "\n", out="")
+                with mock.patch.object(testrun.osx, "run", return_value=res):
+                    out = testrun.run(self.cfg, self.proj, "run", ["a"], timeout=25.7,
+                                      keep_dir=os.path.join(self.tmp, "keep"), limit=limit)
+                self.assertEqual((out.status, out.detail), (testrun.UNMEASURED, want))
+                self.assertEqual(out.summary(), "could not measure: " + want)
+
+    def test_the_revising_opener_names_its_own_cap_when_it_is_smaller(self):
+        import ticket_creator
+        from core import agents
+        self.add(1)
+        got = []
+        for agent_limit in (ticket_creator.REVISE_TIMEOUT + 1, ticket_creator.REVISE_TIMEOUT):
+            self.cfg.agent_timeout_seconds = agent_limit
+            p = mock.Mock()
+            p.finish.return_value = agents.Hand("creator", {"kind": "unchanged", "note": "n"}, 0, False,
+                                                None, None)
+            with mock.patch.object(ticket_creator.agents, "start", return_value=p) as start:
+                ticket_creator.revise(self.cfg, self.pool, "1", "worker", "why", outcome={})
+            got.append(start.call_args.kwargs.get("limit_name"))
+        self.assertEqual(got, ["the revising opener's limit", None])
+
+
 class T203Acceptance(LoopCase):
     """#203: a round whose only problem is the red check rejecting the verifier's cases is free."""
 

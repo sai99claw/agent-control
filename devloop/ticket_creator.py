@@ -736,7 +736,8 @@ def _revise(cfg, pool, ident, source, reason, via, by, cur, outcome):
     osx.write_json(os.path.join(run_dir, "revise.json"), {"ticket": ident, "source": source})
     p = agents.start(cfg, "creator", prompt, cfg.root, run_dir,
                      min(REVISE_TIMEOUT, cfg.agent_timeout_seconds),
-                     extra_env={"DEVLOOP_TICKET": ident})
+                     extra_env={"DEVLOOP_TICKET": ident},
+                     limit_name="the revising opener's limit" if REVISE_TIMEOUT < cfg.agent_timeout_seconds else None)
     if cur is not None:
         cur.append(p)
     hand = p.finish()

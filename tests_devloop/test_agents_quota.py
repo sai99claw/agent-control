@@ -2534,6 +2534,95 @@ class AgentEnv(LoopCase):
         self.assertEqual(env["DEVLOOP_ROLE"], "worker")
 
 
+class TimeoutTextUnits(LoopCase):
+    """#213 implementer's tests: a timed-out run's problem text and Pending's wait counters."""
+
+    TEXT = (r"worker ran out of time and was stopped: its limit was (\d+) s \((.+?)\); (\d+) s passed "
+            r"since it started, of which (\d+) s waiting for a slot \(devloop\.machine_slots\) and (\d+) s "
+            r"waiting for a quota reset or a parked command, which do not count")
+
+    def setUp(self):
+        super().setUp()
+        from unittest import mock
+        patch = mock.patch.dict(os.environ)
+        patch.start()
+        self.addCleanup(patch.stop)
+        os.environ.pop("DEVLOOP_SLOT", None)
+        os.environ["AC_ROOT"] = self.proj
+        self.env.pop("DEVLOOP_TICKET", None)
+        self.env.pop("DEVLOOP_GROUP", None)
+
+    def cfg(self, worker, **devloop):
+        from core.config import Config
+        with open(os.path.join(self.proj, "board", "config.json")) as fh:
+            agents_cfg = json.load(fh)["devloop"]["agents"]
+        self.config(agents=dict(agents_cfg, worker=worker), **devloop)
+        return Config(self.proj)
+
+    def parse(self, hand):
+        m = re.fullmatch(self.TEXT, hand.problem())
+        self.assertIsNotNone(m, hand.problem())
+        return int(m.group(1)), m.group(2), int(m.group(3)), int(m.group(4)), int(m.group(5))
+
+    SLEEPER = ["sh", "-c", "cat >/dev/null; sleep 30"]
+
+    def test_the_text_rounds_down_and_names_the_source(self):
+        from core import agents
+        hand = agents.Hand("worker", None, None, True, None, None, timing=(6.9, None, 9.99, 2.5, 0.4))
+        self.assertEqual(hand.problem(), (
+            "worker ran out of time and was stopped: its limit was 6 s (devloop.agent_timeout_seconds); "
+            "9 s passed since it started, of which 2 s waiting for a slot (devloop.machine_slots) and 0 s "
+            "waiting for a quota reset or a parked command, which do not count"))
+        hand = agents.Hand("worker", None, None, True, None, None, timing=(3, "the x limit", 4, 0, 0))
+        self.assertIn("its limit was 3 s (the x limit); ", hand.problem())
+        self.assertNotIn("machine slot", hand.problem())
+
+    def test_a_run_past_its_limit_names_it_with_no_waits(self):
+        from core import agents
+        hand = agents.start(self.cfg(self.SLEEPER), "worker", "go", self.proj,
+                            os.path.join(self.tmp, "run"), 2).finish()
+        self.assertTrue(hand.timed_out)
+        limit, name, ran, slot, quota = self.parse(hand)
+        self.assertEqual((limit, name, slot, quota), (2, "devloop.agent_timeout_seconds", 0, 0))
+        self.assertGreaterEqual(ran, 2)
+
+    def test_the_limit_name_is_passed_through(self):
+        from core import agents
+        hand = agents.start(self.cfg(self.SLEEPER), "worker", "go", self.proj,
+                            os.path.join(self.tmp, "run"), 1, limit_name="the given limit").finish()
+        self.assertEqual(self.parse(hand)[1], "the given limit")
+
+    def test_a_slot_wait_is_counted_apart_and_not_against_the_limit(self):
+        import threading
+        from core import agents, slots
+        cfg = self.cfg(self.SLEEPER, machine_slots=1)
+        held = slots.take(cfg, time.time() + 5)
+        self.assertTrue(held and held.held)
+        self.addCleanup(held.release)
+        timer = threading.Timer(2.0, held.release)
+        self.addCleanup(timer.cancel)
+        timer.start()
+        p = agents.start(cfg, "worker", "go", self.proj, os.path.join(self.tmp, "run"), 2)
+        self.assertGreaterEqual(p.slot_waited, 1.5)
+        self.assertEqual(p.slot_waited, p.waited)
+        limit, _, ran, slot, quota = self.parse(p.finish())
+        self.assertEqual((limit, quota), (2, 0))
+        self.assertGreaterEqual(slot, 1)
+        self.assertGreaterEqual(ran, limit + slot)
+
+    def test_a_quota_wait_is_counted_apart_from_the_slot_wait(self):
+        from core import agents
+        count = os.path.join(self.tmp, "count")
+        cmd = ["sh", "-c", 'cat >/dev/null; n=$(cat %s 2>/dev/null || echo 0); echo $((n+1)) > %s; '
+               'if [ "$n" -lt 1 ]; then echo "Error: usage limit reached"; exit 1; fi; sleep 30' % (count, count)]
+        p = agents.start(self.cfg(cmd, quota_retry_seconds=2), "worker", "go", self.proj,
+                         os.path.join(self.tmp, "run"), 2, on_quota=lambda *a, **kw: None)
+        limit, _, ran, slot, quota = self.parse(p.finish())
+        self.assertEqual((limit, slot), (2, 0))
+        self.assertGreaterEqual(quota, 1)
+        self.assertGreaterEqual(ran, limit + quota)
+
+
 class RotationUnits(LoopCase):
     """#180 implementer's tests: core/rotation.py, Config.agent_entries on further shapes and
     agents.chain_order."""

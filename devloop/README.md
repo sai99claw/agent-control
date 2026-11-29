@@ -615,6 +615,52 @@ machine is not free in time) and its run gets `regression_timeout_seconds` from 
 `regression_exclusive` no `slots/exclusive` or `slots/tests` file is made and a nested run takes
 nothing.
 
+## Time limits
+
+Each limit, its key and its default:
+
+- `devloop.agent_timeout_seconds` (default 3600): one agent run (worker, verifier, reviewer,
+  fixer, memory agents, the opener).
+- `devloop.issuer_timeout_seconds` (default 10800): one issuer, from claim to merge or stuck. The
+  issuer gives an agent the smaller of `devloop.agent_timeout_seconds` and its own time left, and
+  gives each of its test runs (the red check, each case run, a blocked worker's ids) its time left
+  as the caller's `AC_TEST_TIMEOUT`.
+- `tests.timeout_seconds.<command>` (testiface's defaults: preflight 60, quick 600, select 60,
+  run 1800, full 3600, regression 2700): one test command; a caller's smaller `AC_TEST_TIMEOUT`
+  wins.
+- `devloop.regression_timeout_seconds` (default 10800): a regression's run, and its wait for a
+  slot or the machine.
+- `devloop.release_timeout_seconds` (default 3600): the release command at landing.
+
+A wait for a slot (`devloop.machine_slots`) and a wait for a quota reset or a parked command do not
+count against the agent and issuer limits: their clocks stop while they wait. A wait inside the
+project's own test command (its own lock, an emulator start) counts as running, because devloop
+cannot see it.
+
+When a limit stops a run, the text says which limit fired, its value and where the time went
+(whole seconds, rounded down).
+
+An agent (the round's feedback, `Hand.problem`):
+
+`<role> ran out of time and was stopped: its limit was <L> s (<source>); <W> s passed since it started, of which <S> s waiting for a slot (devloop.machine_slots) and <Q> s waiting for a quota reset or a parked command, which do not count`
+
+`<source>` is `devloop.agent_timeout_seconds` for a run started with no limit name, `the issuer's time left under devloop.issuer_timeout_seconds` when the issuer's time left was smaller than devloop.agent_timeout_seconds, and `the revising opener's limit` when the revising opener's own cap was the smaller one.
+
+The issuer (the stuck text and the decision page that carries it); S counts its agents' and its
+own test runs' slot waits, Q its agents' quota and parked waits:
+
+`issuer ran longer than <L> s (devloop.issuer_timeout_seconds): <W> s passed since it started, of which <S> s waiting for a slot (devloop.machine_slots) and <Q> s waiting for a quota reset or a parked command, which do not count`
+
+An issuer's test run (the red check, a case run, a blocked worker's ids) that testiface stopped on
+a line naming `the caller's AC_TEST_TIMEOUT`: every text that carries that line (round feedback,
+the red-check feedback, an env page) also carries
+
+`; the caller's AC_TEST_TIMEOUT was <n> s: the issuer's time left under devloop.issuer_timeout_seconds`
+
+A line that names `tests.timeout_seconds.<command>` gets nothing added.
+
+A project with a browser layer may need more than the defaults: suggested are devloop.agent_timeout_seconds 7200 and devloop.issuer_timeout_seconds 14400 (what one project needed for a verifier that ran its browser cases about a dozen times with a fresh emulator each), tests.timeout_seconds.run at least its slowest case run, and tests.timeout_seconds.full and devloop.regression_timeout_seconds at least twice its measured full run.
+
 ## Roles
 
 Every role is an agent started by a script with a prompt on stdin; it hands in one JSON file.
@@ -934,6 +980,7 @@ change in the wrapper.
   (a wrapper, or `devloop.worktree_setup`) drops that, because devloop deletes them itself with no
   `devloop.*` key; a test runner that starts servers in process groups of their own should still
   end them when it ends.
+- Time limits: a wrapper that runs the CLI under its own time limit (for example `timeout 7200 claude ...`) drops it and sets devloop.agent_timeout_seconds (and devloop.issuer_timeout_seconds) instead; the timeout texts then name the limit that fired (see Time limits).
 - Rotating accounts: a wrapper that picks the account itself (e.g. board/agents/rotate.sh) is
   replaced by one command per account, each with its own program name (e.g. acct1.sh and acct2.sh
   that exec the CLI with that account's login or key, carrying the CLI's own --model and --effort
