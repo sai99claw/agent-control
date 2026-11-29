@@ -789,6 +789,10 @@ change in the wrapper.
 - Handing a ticket over: `actl tickets handoff N [--reason R]` replaces stopping an issuer by hand
   to move a ticket to another agent: change the chain in board/config.json, then hand the ticket
   off; its work is kept as a WIP commit and the next run starts on the new chain with the note.
+- Vacuous negative checks: a project that keeps such a rule in its own verifier memory or prompt rules
+  (for example an entry in its memory/role/verifier.md that a negative check must be anchored on a
+  positive one, or that every engine variant needs an assertion that fails before the change) can drop
+  it, because devloop/prompts/verifier.md now gives it to every verifier, with no devloop.* key.
 - Long waits: `devloop.handoff_wait_minutes` replaces a wrapper's own "stop and switch when the
   reset is far" logic: drop it from the wrapper and put the project's threshold (in minutes) in that
   key; an issuer whose chain is parked longer than that hands its ticket off and the controller
