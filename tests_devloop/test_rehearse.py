@@ -1,0 +1,271 @@
+"""rehearse: `actl doctor --rehearse` runs preflight and one test run per layer in a fresh worktree
+under each agent environment (plain, and each account an adapter command selects)."""
+
+import json
+import os
+import subprocess
+import sys
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from loop_harness import AGENT, HOME, LOOP, ROLES, LoopCase, git  # noqa: E402,F401
+from core import osx  # noqa: E402
+
+RUN_PY = r'''import json, os, sys
+ids = sys.argv[2:]
+json.dump({"schema": 1, "ids": [{"id": i, "status": "pass"} for i in ids], "environment_suspect": []},
+          open(os.path.join(os.environ["AC_TEST_OUT"], "result.json"), "w"))
+sys.exit(0)
+'''
+
+PREFLIGHT_PY = r'''import os, sys
+home = os.environ.get("HOME", "").rstrip("/")
+sys.exit(1 if home.endswith("/agy/a1") and FAIL_AGY else 0)
+'''
+
+TRIP = '#!/bin/sh\necho "$0 $*" >> %s\nexit 97\n'
+
+
+class T216Acceptance(LoopCase):
+
+    def setUp(self):
+        super().setUp()
+        self.reg = self.env["AC_ACCOUNTS_DIR"]
+        self.agy_dir = os.path.join(self.reg, "agy", "a1")
+        os.makedirs(self.agy_dir)
+        self._account({"cli": "agy", "kind": "login"})
+        with open(os.path.join(self.agy_dir, "state.json"), "w") as fh:
+            fh.write("{}\n")                      # looks logged in to the agy CLI
+        scripts = os.path.join(self.tmp, "t216-scripts")
+        os.makedirs(scripts)
+        self.run_script = os.path.join(scripts, "run.py")
+        with open(self.run_script, "w") as fh:
+            fh.write(RUN_PY)
+        self.preflight_script = os.path.join(scripts, "preflight.py")
+        self._preflight(fail_agy=True)
+        # tripwires: a real agy / claude / codex must never start
+        self.trip_file = os.path.join(self.tmp, "tripwire.txt")
+        trip_bin = os.path.join(self.tmp, "trip-bin")
+        os.makedirs(trip_bin)
+        for name in ("agy", "claude", "codex"):
+            path = os.path.join(trip_bin, name)
+            with open(path, "w") as fh:
+                fh.write(TRIP % self.trip_file)
+            os.chmod(path, 0o755)
+        self.env["PATH"] = trip_bin + os.pathsep + self.env["PATH"]
+        path = os.path.join(self.proj, "board", "config.json")
+        with open(path) as fh:
+            cfg = json.load(fh)
+        cfg["tests"] = {"preflight": "python3 %s" % self.preflight_script,
+                        "run": "python3 %s" % self.run_script}
+        with open(path, "w") as fh:
+            json.dump(cfg, fh)
+        self.config(rehearse_ids={"unit": "t_ok"})
+        self.wt_root = os.path.join(self.tmp, "wt")
+        self.rehearse_tree = os.path.join(self.wt_root, "rehearse")
+        self.main_sha = git(self.proj, "rev-parse", "main")
+
+    # ------------------------------------------------------------ helpers
+
+    def _account(self, data):
+        with open(os.path.join(self.agy_dir, "account.json"), "w") as fh:
+            json.dump(data, fh)
+
+    def _preflight(self, fail_agy):
+        with open(self.preflight_script, "w") as fh:
+            fh.write(PREFLIGHT_PY.replace("FAIL_AGY", "True" if fail_agy else "False"))
+
+    def _agents(self, **roles):
+        agents = {r: AGENT for r in ROLES}
+        agents.update(roles)
+        self.config(agents=agents)
+
+    def _doctor(self, *args, actl=False):
+        if actl:
+            cmd = [os.path.join(HOME, "bin", "actl"), "doctor"] + list(args)
+        else:
+            cmd = ["python3", os.path.join(LOOP, "doctor.py")] + list(args)
+        res = subprocess.run(cmd, cwd=self.proj, env=self.env, capture_output=True, text=True, timeout=300)
+        return res, res.stdout.splitlines()
+
+    def _tripwire(self):
+        if not os.path.exists(self.trip_file):
+            return ""
+        with open(self.trip_file) as fh:
+            return fh.read()
+
+    def _counters(self):
+        return sorted(n for n in os.listdir(os.path.dirname(self.plan_path)) if n.startswith("count-"))
+
+    def _tree_line(self, lines):
+        want = ["rehearse: worktree %s at main %s" % (p, self.main_sha[:12])
+                for p in (self.rehearse_tree, os.path.realpath(self.rehearse_tree))]
+        return [l for l in lines if l in want]
+
+    def _block(self, lines, head_prefix):
+        """The lines of the environment block whose header starts with head_prefix: [header, steps...]."""
+        for i, line in enumerate(lines):
+            if line.startswith(head_prefix):
+                out = [line]
+                for nxt in lines[i + 1:]:
+                    if not nxt.startswith("  "):
+                        break
+                    out.append(nxt)
+                return out
+        return None
+
+    # ------------------------------------------------------------ item 1
+
+    def test_worktree_made_at_main_and_removed(self):
+        self._agents()
+        plain, plain_lines = self._doctor()
+        res, lines = self._doctor("--rehearse")
+        self.assertEqual(len(self._tree_line(lines)), 1,
+                         "one line 'rehearse: worktree <wt>/rehearse at main <sha12>' (rc %d)" % res.returncode)
+        n = len(plain_lines)
+        self.assertGreater(n, 0)
+        self.assertEqual(lines[:n], plain_lines, "doctor's usual output comes first")
+        self.assertFalse(os.path.exists(self.rehearse_tree), "the rehearsal worktree is removed")
+        self.assertNotIn("rehearse", git(self.proj, "worktree", "list"))
+
+    def test_setup_failure(self):
+        self._agents()
+        self.config(worktree_setup="exit 3")
+        res, lines = self._doctor("--rehearse")
+        setup = [l for l in lines if l.startswith("rehearse: devloop.worktree_setup failed: ")]
+        self.assertEqual(len(setup), 1, "the setup line (rc %d)" % res.returncode)
+        self.assertEqual(res.returncode, 1)
+        self.assertEqual([l for l in lines if l.startswith("environment ")], [], "no environment rehearsed")
+        self.assertFalse(os.path.exists(self.rehearse_tree), "the rehearsal worktree is removed")
+
+    # ------------------------------------------------------------ item 2
+
+    def test_rehearse_ids_check(self):
+        from core import config as cfgmod
+        self.assertTrue("rehearse_ids" in cfgmod.DEFAULTS, "devloop.rehearse_ids is a known key")
+        self.assertIsNone(cfgmod.DEFAULTS["rehearse_ids"])
+        for good in (None, {"unit": "test_event"},
+                     {"unit": "test_event", "browser": "browser:chromium:test_login"}):
+            self.config(rehearse_ids=good)
+            cfgmod.Config(self.proj)
+        bad_values = [5, {}, [], "unit", True, {"": "x"}, {"unit": ""}, {"unit": 3},
+                      {"unit": ["a"]}, {"unit": None}, ["unit", "t"]]
+        for bad in bad_values:
+            self.config(rehearse_ids=bad)
+            with self.assertRaises(osx.OSFailure, msg=json.dumps(bad)) as cm:
+                cfgmod.Config(self.proj)
+            self.assertIn("devloop.rehearse_ids", str(cm.exception), json.dumps(bad))
+
+    def test_rehearse_ids_bad_cli(self):
+        self._agents()
+        self.config(rehearse_ids=5)
+        res, lines = self._doctor("--rehearse")
+        self.assertEqual(res.returncode, 2)
+        self.assertTrue(any("devloop.rehearse_ids" in l for l in (res.stdout + res.stderr).splitlines()),
+                        "a line names devloop.rehearse_ids")
+        self.assertFalse(os.path.exists(self.rehearse_tree))
+
+    def test_nothing_to_run(self):
+        self._agents()
+        self.config(rehearse_ids=None, base_tests=None)
+        res, lines = self._doctor("--rehearse")
+        block = self._block(lines, "environment plain (HOME=")
+        self.assertIsNotNone(block, "a plain environment block (rc %d)" % res.returncode)
+        self.assertIn("  preflight: ok", block)
+        self.assertIn("  run: nothing to run (set devloop.rehearse_ids)", block)
+        self.assertEqual([l for l in block if l.startswith("  run ")], [], "no run step")
+
+    # ------------------------------------------------------------ items 3-6
+
+    def test_plain_and_account(self):
+        self._agents(verifier={"accounts": ["agy/*"]})
+        res, lines = self._doctor("--rehearse")
+        envs = [l for l in lines if l.startswith("environment ")]
+        self.assertEqual(len(envs), 2, "two environments (rc %d)" % res.returncode)
+        home = self.env.get("HOME", "")
+        self.assertEqual(envs[0], "environment plain (HOME=%s): ok" % home)
+        self.assertEqual(envs[1], "environment agy/a1 (HOME=%s): failed" % self.agy_dir)
+        plain = self._block(lines, "environment plain ")
+        self.assertEqual(plain[1:], ["  preflight: ok", "  run unit (t_ok): ok"])
+        agy = self._block(lines, "environment agy/a1 ")
+        self.assertEqual(len(agy), 3, agy)
+        self.assertTrue(agy[1].startswith("  preflight: "), agy[1])
+        self.assertNotEqual(agy[1], "  preflight: ok")
+        self.assertIn("(log ", agy[1], "a step that is not green names its log folder")
+        self.assertEqual(agy[2], "  run unit (t_ok): ok", "each step runs whatever the earlier steps gave")
+        self.assertEqual(lines[-1], "actl doctor --rehearse: 1 of 2 environments failed")
+        self.assertEqual(res.returncode, 1)
+        self.assertEqual(self._tripwire(), "", "no real agy/claude/codex started")
+        self.assertEqual(self._counters(), [], "no agent command started")
+        self.assertFalse(os.path.exists(self.rehearse_tree))
+
+    def test_account_refused(self):
+        self._account({"cli": "agy", "kind": "login", "enabled": False})
+        adapter = os.path.join(HOME, "devloop", "adapters", "agy")
+        self._agents(verifier=[[adapter, "--account", "agy/a1"]])
+        res, lines = self._doctor("--rehearse")
+        refused = [l for l in lines if l.startswith("environment agy/a1: cannot run: agy/a1 is not logged in:")]
+        self.assertEqual(len(refused), 1, "the refusal line (rc %d)" % res.returncode)
+        self.assertEqual(res.returncode, 1)
+        self.assertEqual(lines[-1], "actl doctor --rehearse: 1 of 2 environments failed")
+        self.assertEqual(self._tripwire(), "")
+
+    # ------------------------------------------------------------ item 7
+
+    def test_all_pass_through_actl(self):
+        self._preflight(fail_agy=False)
+        self._agents(verifier={"accounts": ["agy/*"]})
+        res, lines = self._doctor("--rehearse", actl=True)
+        self.assertEqual(len(self._tree_line(lines)), 1, "the worktree line (rc %d)" % res.returncode)
+        self.assertEqual([l for l in lines if l.startswith("environment ")],
+                         ["environment plain (HOME=%s): ok" % self.env.get("HOME", ""),
+                          "environment agy/a1 (HOME=%s): ok" % self.agy_dir])
+        self.assertEqual(lines[-1], "actl doctor --rehearse: 2 environments passed")
+        self.assertEqual(res.returncode, 0)
+        self.assertEqual(self._tripwire(), "")
+        self.assertFalse(os.path.exists(self.rehearse_tree))
+
+    def test_no_main_branch(self):
+        self._agents()
+        res, lines = self._doctor("--rehearse")
+        self.assertEqual(len(self._tree_line(lines)), 1, "with main the rehearsal starts (rc %d)" % res.returncode)
+        self.config(main_branch="no-such-branch")
+        res, lines = self._doctor("--rehearse")
+        self.assertEqual(res.returncode, 2)
+        self.assertEqual([l for l in lines if l.startswith("environment ")], [])
+        self.assertFalse(os.path.exists(self.rehearse_tree))
+
+    # ------------------------------------------------------------ item 9
+
+    def test_readme(self):
+        with open(os.path.join(LOOP, "README.md")) as fh:
+            text = fh.read()
+        heads = [l for l in text.splitlines() if l.startswith("## ")]
+        title = "## Rehearsal (`actl doctor --rehearse`)"
+        self.assertIn(title, heads)
+        i = heads.index(title)
+        self.assertTrue(heads[i - 1].startswith("## Doctor"), heads[i - 1])
+        self.assertEqual(heads[i + 1], "## Running the controller and the board as a service")
+        section = text.split(title, 1)[1].split("\n## ", 1)[0]
+        for word in ("rehearse_ids", "plain", "agy", "claude", "codex", "environments passed",
+                     "environments failed"):
+            self.assertIn(word, section, word)
+        bullets = [l for l in text.splitlines() if l.startswith("- ")]
+        names = [b for b in bullets if b.startswith(("- agy (agy.sh):", "- Rehearsing agent environments:",
+                                                      "- API-key Claude (claude-api/claude):"))]
+        self.assertEqual([n.split(":")[0] for n in names],
+                         ["- agy (agy.sh)", "- Rehearsing agent environments", "- API-key Claude (claude-api/claude)"])
+        a = bullets.index(names[0])
+        self.assertEqual(bullets[a + 1], names[1], "the rehearsal bullet right after agy (agy.sh)")
+        porting = text.split("- Rehearsing agent environments:", 1)[1].split("\n- ", 1)[0]
+        self.assertIn("accounts", porting)
+        with open(os.path.join(HOME, "README.md")) as fh:
+            quick = fh.read().splitlines()
+        doc = [k for k, l in enumerate(quick) if l.strip().startswith("actl doctor") and "--rehearse" not in l]
+        self.assertTrue(doc, "README.md has the actl doctor line")
+        self.assertTrue(quick[doc[0] + 1].strip().startswith("actl doctor --rehearse"),
+                        "actl doctor --rehearse right after the actl doctor line")
+
+
+if __name__ == "__main__":
+    unittest.main()
