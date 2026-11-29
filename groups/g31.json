@@ -1,7 +1,7 @@
 {
   "id": "g31",
   "branch": "int/g31",
-  "state": "verified",
+  "state": "landed",
   "members": [
     "201",
     "202",
@@ -39,9 +39,16 @@
     {
       "at": "2026-11-29T04:14:20Z",
       "event": "code map refreshed, release record written"
+    },
+    {
+      "at": "2026-11-29T04:14:24Z",
+      "event": "landed"
     }
   ],
   "base": "47ddd961e78fa1d5c67b8ed5572f0414e4de6c38",
   "last_regression": "green",
-  "verified_sha": "bb06b6112918fcd34d613412f3cdd250a98c9f2c"
+  "verified_sha": "bb06b6112918fcd34d613412f3cdd250a98c9f2c",
+  "landed_sha": "bb06b6112918fcd34d613412f3cdd250a98c9f2c",
+  "release": "pending",
+  "release_log": "/home/user/agent-control-devloop/runs/release/g31.log"
 }

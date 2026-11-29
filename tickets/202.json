@@ -20,7 +20,7 @@
   "vision": "VISION '目的與成功指標': '一次就過測試的比例' up and '每張落地票的 token 與時間' down: a verifier whose case passed on the base sees which lines passed instead of only the id (in the reported case the same variant came back three rounds in a row with only its id in the feedback).",
   "removes": "none: it lengthens one feedback text; no gate, rule or config key is added",
   "id": "202",
-  "state": "merged",
+  "state": "landed",
   "round": 1,
   "created": "2026-11-29T03:56:45Z",
   "request": "Issue #24 (from tabby_pool, 2026-11-28; read it in full on GitHub sai99claw/agent-control). A verifier's browser case had a firefox variant with only a negative check (\"#hdMenu is hidden\"), vacuously true on a base that lacks #hdMenu; the red check correctly said it already passes before the change; the verifier kept the same variant three rounds, the ticket went stuck and held 7 groups.\n1. Verifier prompt (devloop/prompts/verifier.md): a negative check (hidden / absent / not shown / does not happen) is vacuously green on a base that lacks the feature; anchor it on a positive presence check in the same subtest, and every variant that runs (each engine, each parameter) must have an assertion that fails on base. Keep it generic (no project names).\n2. When the red check says a case already passes before the change, the feedback to the verifier quotes the passing subtest id and, when the test interface reports them, the assertions or the test body lines that ran in it (not only the id). Use what result.json and the run log already carry; do not require a new field from projects.\n3. The same red-check failure on the same case id in two consecutive verifier rounds is not a product problem: it goes to the opener as a revise of the test plan (the existing revise path) instead of burning the next round, and those rounds do not count against the worker.\n\nGeneral rule for these tickets (decision D-105, user: \"A 是一個通用方案 要留給T porting 的地方 介面要乾淨\"): agent-control is a generic tool. Nothing project-specific (account names, paths under a home, model names, thresholds) is hard-coded in A: such values come from the project config (board/config.json devloop.*) with documented defaults. Each feature documents its config shape in devloop/README.md, and a section \"Porting from project wrappers\" says how a project that does this today in its own scripts (e.g. tabby_pool board/agents/rotate.sh, agy.sh, claude-api/claude) switches to the A feature. Interfaces are small and stable: one config key per concept, CLI commands with --reason/--by like the existing ones.\n\nvision: a verifier that keeps writing a case that cannot fail on base is stopped by devloop and the plan is fixed, instead of burning rounds and blocking later groups.\nremoves: nothing.\n",
@@ -59,6 +59,11 @@
       "at": "2026-11-29T03:58:54Z",
       "event": "merged",
       "target": "int/g31"
+    },
+    {
+      "at": "2026-11-29T04:14:24Z",
+      "event": "landed",
+      "group": "g31"
     }
   ],
   "cost": [
@@ -139,5 +144,20 @@
   "branch_base": {
     "t/202-cases": "47ddd961e78fa1d5c67b8ed5572f0414e4de6c38",
     "t/202": "47ddd961e78fa1d5c67b8ed5572f0414e4de6c38"
+  },
+  "landed_sha": "bb06b6112918fcd34d613412f3cdd250a98c9f2c",
+  "cost_total": {
+    "input_tokens": 89,
+    "output_tokens": 50013,
+    "cache_read_tokens": 6263840,
+    "cache_write_tokens": 147754,
+    "subagent_input_tokens": 0,
+    "subagent_output_tokens": 0,
+    "subagent_cache_read_tokens": 0,
+    "subagent_cache_write_tokens": 0,
+    "usd": 3.1889540500000004,
+    "seconds": 548.9499999999999,
+    "runs": 3,
+    "unknown_runs": 0
   }
 }
