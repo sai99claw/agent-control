@@ -264,6 +264,27 @@ elif role == "fixer":
         hand({"kind": "done", "summary": "removed red",
               "tests_changed": [{"test": "suite.red", "ticket": "1", "acceptance": "a"}]})
         sys.exit(0)
+    if action in ("case_undeclared", "case_declared", "test_undeclared", "test_declared"):
+        # #36: what "fix" does, plus a changed acceptance case of #1 or a changed test file,
+        # declared in the hand-in or not
+        if os.path.exists("red.txt"):
+            os.unlink("red.txt")
+        done = {"kind": "done", "summary": "removed red"}
+        if action.startswith("case"):
+            os.makedirs("cases", exist_ok=True)
+            open("cases/test_case_1.py", "w").write(
+                "import unittest\n\n\nclass T1Acceptance(unittest.TestCase):\n"
+                "    def test_it(self):\n        self.assertTrue(True)\n")
+            if action == "case_declared":
+                done["cases_changed"] = [{"ticket": "1", "case": "T1Acceptance", "acceptance": "a"}]
+        else:
+            os.makedirs("tests", exist_ok=True)
+            open("tests/test_suite.py", "w").write("def test_red():\n    assert True\n")
+            if action == "test_declared":
+                done["tests_changed"] = [{"test": "tests.test_suite.test_red", "ticket": "1", "acceptance": "a"}]
+        commit("fix")
+        hand(done)
+        sys.exit(0)
     if action == "worse":   # #74: every impl_*.txt says 'bad', red.txt stays: more failing cases
         import glob
         for path in glob.glob("impl_*.txt"):

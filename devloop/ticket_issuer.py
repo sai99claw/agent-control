@@ -92,6 +92,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from core import agents, chain, cooldown, inflight, logtail, memory, osx, pages, slots, testrun, ticketlock, worktrees  # noqa: E402
+from core.cases import case_definitions, case_mark, changed_definitions  # noqa: E402,F401
 from core.config import Config, pool_for  # noqa: E402
 from core.gitx import Git, GitError, TreeInUse  # noqa: E402
 from core.pool import event  # noqa: E402
@@ -855,10 +856,8 @@ class Issuer:
     def cases_changed(self, g, cases_branch):
         """What the ticket branch changed in the verifier's acceptance cases, or None."""
         mark = case_mark(self.id)
-        mine = case_definitions(g, g.sha("HEAD"), mark)
-        theirs = case_definitions(self.repo, self.repo.sha(cases_branch), mark)
-        keys = sorted((k for k in set(mine) | set(theirs) if mine.get(k) != theirs.get(k)),
-                      key=lambda k: (k[0], k[1] or ""))
+        keys = changed_definitions(case_definitions(g, g.sha("HEAD"), mark),
+                                   case_definitions(self.repo, self.repo.sha(cases_branch), mark))
         if not keys:
             return None
         return ("this branch changes the verifier's acceptance cases (%s): %s; put them back as "
@@ -1357,38 +1356,6 @@ def complexity(t):
 def _last_line(text):
     lines = str(text or "error").strip().splitlines()
     return lines[-1] if lines else "error"
-
-
-def case_mark(ident):
-    """The name every acceptance case of ticket N carries, so the verifier's cases and the
-    implementer's unit tests never collide (D-084 Q8) and the red check can find them."""
-    return "T%sAcceptance" % ident
-
-
-def case_definitions(git, rev, mark):
-    """{(path, name): [ast.dump, ...]} of every class / function whose name contains mark, in the
-    .py files at rev (a sha) that contain mark; a file that does not parse is (path, None):
-    ["SyntaxError ..."]. Line numbers, comments and order of definitions do not count."""
-    res = git.run("grep", "-l", "-F", mark, rev, "--", "*.py", check=False)
-    if res.rc == 1:
-        return {}
-    if not res.ok:
-        raise GitError("git grep failed at %s: %s" % (rev, (res.err or res.out).strip()))
-    found = {}
-    for line in res.out.splitlines():
-        path = line[len(rev) + 1:] if line.startswith(rev + ":") else line
-        if not path:
-            continue
-        source = git.run("show", "%s:%s" % (rev, path)).out
-        try:
-            tree = ast.parse(source)
-        except SyntaxError as exc:
-            found[(path, None)] = ["SyntaxError: %s" % exc]
-            continue
-        for node in ast.walk(tree):
-            if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and mark in node.name:
-                found.setdefault((path, node.name), []).append(ast.dump(node))
-    return found
 
 
 def passing_detail(git, rev, branch, mark, rows, log_path):

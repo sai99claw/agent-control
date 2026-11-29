@@ -676,6 +676,127 @@ class T35Acceptance(LoopCase):
             self.assertIn(w, by_name["`fixer`"])
 
 
+class FixerDiffAudit(LoopCase):
+    """#36: auto_fixer checks a done round against its real diff: an acceptance case or test file
+    changed but not declared stops the group with a decision page and the branch goes back to where
+    the round started; declared, allowed changes land."""
+
+    def setUp(self):
+        super().setUp()
+        self.env.pop("DEVLOOP_TICKET", None)
+        self.env.pop("DEVLOOP_GROUP", None)
+
+    def run_fixer(self, action):
+        self.add(1)
+        self.plan(worker={"1": ["red"]}, fixer={"g1": [action]})
+        res = self.controller()
+        self.assertEqual(res.returncode, 0, res.stderr)
+        return self.snap().groups["g1"]
+
+    def assert_refused(self, g, what):
+        self.assertEqual(g["state"], "stuck", g)
+        self.assertEqual(self.state(1), "merged")
+        with open(os.path.join(self.tmp, "plan", "count-fixer-g1")) as fh:
+            self.assertEqual(fh.read().strip(), "1", "the fixer ran more than once")
+        rows = [row for row in self.snap().inbox.values() if row["kind"] == "decision"]
+        self.assertEqual(len(rows), 1, rows)
+        self.assertEqual(rows[0]["ref"], "g1", rows)
+        self.assertIn("fix round 1 refused", rows[0]["text"])
+        self.assertIn(what, rows[0]["text"])
+        self.assertEqual([o["action"] for o in rows[0]["options"]], ["group-ready", "group-cancel"])
+        self.assertNotIn("cases_changed", g)
+        self.assertNotIn("tests_changed", g)
+        tree = os.path.join(self.tmp, "wt", "fix-g1")
+        kept = git(tree, "rev-parse", "refs/devloop/refused/g1-r1")
+        self.assertEqual(git(tree, "rev-parse", "int/g1"), g["fix_start_sha"])
+        self.assertNotEqual(kept, g["fix_start_sha"])
+
+    def test_undeclared_case_change_is_refused(self):
+        g = self.run_fixer("case_undeclared")
+        self.assert_refused(g, "cases/test_case_1.py T1Acceptance: changed but not in cases_changed")
+
+    def test_declared_case_change_lands(self):
+        g = self.run_fixer("case_declared")
+        self.assertEqual(self.state(1), "landed")
+        self.assertEqual(g["cases_changed"],
+                         [{"ticket": "1", "case": "T1Acceptance", "acceptance": "a", "round": 1}])
+
+    def test_undeclared_test_change_is_refused(self):
+        g = self.run_fixer("test_undeclared")
+        self.assert_refused(g, "tests/test_suite.py: test file changed but not in tests_changed")
+
+    def test_declared_test_change_lands(self):
+        g = self.run_fixer("test_declared")
+        self.assertEqual(self.state(1), "landed")
+        self.assertEqual(g["tests_changed"][0]["test"], "tests.test_suite.test_red")
+
+
+class FixerDiffAuditUnits(GitIsolatedCase):
+    """#36: auto_fixer.undeclared on a small repo; the issuer and the fixer share core.cases."""
+
+    def setUp(self):
+        super().setUp()
+        import auto_fixer
+        from core.gitx import Git
+        self.fixer = auto_fixer
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        git(self.tmp, "init", "-q", "-b", "main")
+        self.write("t/test_a.py", "class T1Acceptance:\n    x = 1\n\n\ndef test_other():\n    pass\n")
+        self.write("t/test_b.py", "class T2Acceptance:\n    x = 1\n")
+        self.g = Git(self.tmp)
+        self.start = self.commit()
+        git(self.tmp, "checkout", "-q", "-b", "int/g1")
+
+    def write(self, path, text):
+        full = os.path.join(self.tmp, path)
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        with open(full, "w") as fh:
+            fh.write(text)
+
+    def commit(self):
+        git(self.tmp, "add", "-A")
+        git(self.tmp, "commit", "-q", "-m", "c")
+        return git(self.tmp, "rev-parse", "HEAD")
+
+    def check(self, result, members=("1",)):
+        return self.fixer.undeclared(self.g, self.start, "main", list(members), result)
+
+    def test_a_changed_case_needs_cases_changed_with_its_ticket(self):
+        self.write("t/test_a.py", "class T1Acceptance:\n    x = 2\n\n\ndef test_other():\n    pass\n")
+        self.commit()
+        self.assertEqual(self.check({}), ["t/test_a.py T1Acceptance: changed but not in cases_changed"])
+        self.assertEqual(self.check({"cases_changed": [{"ticket": "1", "case": "T1Acceptance"}]}), [])
+        self.assertEqual(len(self.check({"cases_changed": [{"ticket": "2", "case": "T1Acceptance"}]})), 1)
+
+    def test_a_case_of_a_ticket_outside_the_group_is_not_allowed_even_declared(self):
+        self.write("t/test_b.py", "class T2Acceptance:\n    x = 2\n")
+        self.commit()
+        self.assertEqual(self.check({"cases_changed": [{"ticket": "2", "case": "T2Acceptance"}]}),
+                         ["t/test_b.py T2Acceptance: an acceptance case of #2, not a ticket of this group"])
+
+    def test_a_test_changed_beside_the_cases_needs_tests_changed(self):
+        self.write("t/test_a.py", "class T1Acceptance:\n    x = 1\n\n\ndef test_other():\n    assert 0\n")
+        self.commit()
+        self.assertEqual(self.check({}), ["t/test_a.py: test file changed but not in tests_changed"])
+        self.assertEqual(self.check({"tests_changed": [{"test": "t.test_a.test_other", "ticket": "1"}]}), [])
+        self.assertEqual(self.check({"tests_changed": [{"test": "test_a.test_other", "ticket": "9"}]}),
+                         ["t/test_a.py: tests_changed names no ticket of this group for it"])
+
+    def test_no_commit_and_source_only_changes_pass(self):
+        self.assertEqual(self.check({}), [])
+        self.write("src/app.py", "x = 1\n")
+        self.commit()
+        self.assertEqual(self.check({}), [])
+
+    def test_issuer_and_fixer_share_the_helpers(self):
+        import ticket_issuer
+        from core import cases
+        self.assertIs(ticket_issuer.case_definitions, cases.case_definitions)
+        self.assertIs(ticket_issuer.case_mark, cases.case_mark)
+        self.assertIs(self.fixer.case_mark, cases.case_mark)
+
+
 class FixRoundStartUnits(LoopCase):
     """auto_fixer.round_start: the fix worktree is reused, left alone when it is no worktree, and
     created again when git refuses to put it back on the branch."""
