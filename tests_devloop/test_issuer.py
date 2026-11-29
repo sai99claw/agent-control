@@ -465,7 +465,7 @@ class T213Acceptance(LoopCase):
         path = os.path.join(self.proj, "board", "config.json")
         with open(path) as fh:
             cfg = json.load(fh)
-        cfg["tests"]["run"] = 'case "$PWD" in */red-t1|*/red-t2) sleep 60;; esac; %s run' % TESTS
+        cfg["tests"]["run"] = 'case "$PWD" in */red-t1) sleep 60;; esac; %s run' % TESTS
         cfg["devloop"]["issuer_timeout_seconds"] = 25
         with open(path, "w") as fh:
             json.dump(cfg, fh)
@@ -554,8 +554,8 @@ class T213Acceptance(LoopCase):
         heads = [b.split(":")[0] for b in bullets]
         self.assertIn("- Time limits", heads)
         i = heads.index("- Time limits")
-        self.assertEqual(heads[i - 1], "- Leftover worktree folders")
-        self.assertEqual(heads[i + 1], "- Rotating accounts")
+        self.assertEqual(heads[i - 1], "- Accounts that need a human")
+        self.assertEqual(heads[i + 1], "- Changing a chain")
         b = bullets[i]
         for words in ("timeout 7200 claude", "devloop.agent_timeout_seconds", "devloop.issuer_timeout_seconds"):
             self.assertIn(words, b)
