@@ -66,5 +66,28 @@
   "main_tried": "e265d3e0da73cae846097404bda4b52f10635197",
   "fix_report": "/home/user/agent-control-devloop/runs/regression/g34/main-moved.json",
   "fix_agent_round": 1,
-  "fix_start_sha": "56a9d004fdc7ffc21ff342918846c5f621ead354"
+  "fix_start_sha": "56a9d004fdc7ffc21ff342918846c5f621ead354",
+  "cost": [
+    {
+      "role": "fixer",
+      "model": "opus",
+      "effort": "medium",
+      "command": "claude",
+      "round": null,
+      "seconds": 59.1,
+      "at": "2026-11-29T07:49:59Z",
+      "outcome": "decision",
+      "run_dir": "/home/user/agent-control-devloop/runs/fix/g34/r1",
+      "input_tokens": 20,
+      "output_tokens": 4732,
+      "cache_read_tokens": 554259,
+      "cache_write_tokens": 32452,
+      "usd": 0.46518780000000004,
+      "session_id": "36369141-ace0-446b-b6f1-6269c8a98cb2",
+      "subagent_input_tokens": 0,
+      "subagent_output_tokens": 0,
+      "subagent_cache_read_tokens": 0,
+      "subagent_cache_write_tokens": 0
+    }
+  ]
 }
