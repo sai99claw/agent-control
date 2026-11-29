@@ -106,7 +106,13 @@ def mark_agent_round(pool, gid, rnd, start_sha=None):
     pool.update(change, "group %s: fixer agent started (round %d)" % (gid, rnd))
 
 
-def fix(cfg, pool, gid, report, live=None, rnd=None):
+def report_source(report_path, report):
+    """The prompt line naming the regression result a fix round was built from (#31)."""
+    return "Built from the regression result %s, which measured %s." % (
+        report_path or "(no path)", report.get("sha") or "no sha")
+
+
+def fix(cfg, pool, gid, report, live=None, rnd=None, report_path=None):
     live = [] if live is None else live
     snap = pool.snapshot()
     group = snap.groups.get(gid)
@@ -141,6 +147,7 @@ def fix(cfg, pool, gid, report, live=None, rnd=None):
         "main_moved": "yes - merge %s into this branch and resolve the conflicts" % main
                       if main_moved and not g.is_ancestor(main, "HEAD") else "no",
         "red": report.get("summary") or "(no red list)",
+        "report_source": report_source(report_path, report),
         "ruling": ruling_section(group),
         "tickets_json": json.dumps(members, indent=2, ensure_ascii=False),
         "diffstat": g.out("diff", "--stat", "%s...HEAD" % main) or "(none)",
@@ -378,7 +385,7 @@ def main(argv=None):
         inflight.put(cfg, fixer_name, {
             "kind": "fixer", "stamp": osx.stamp(), "group": args.group,
             "round": args.round if args.round is not None else grp.get("fix_round") or 0, "max_rounds": cfg.max_rounds, "result": None})
-        return fix(cfg, pool, args.group, report, live, args.round)
+        return fix(cfg, pool, args.group, report, live, args.round, report_path=args.report)
     except agents.Interrupted:
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
         signal.signal(signal.SIGINT, signal.SIG_IGN)

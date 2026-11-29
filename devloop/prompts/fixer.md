@@ -7,6 +7,8 @@ Merge {main} first? {main_moved}
 
 ## What is red
 
+{report_source}
+
 {red}
 
 ## The tickets in this branch

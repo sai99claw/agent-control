@@ -487,8 +487,9 @@ Every round starts from the latest verified point (D-098; the target takes in ma
 A fix round that leaves the branch redder is dropped (#74). auto_fixer records `fix_start_sha` (the
 branch head the fixer agent starts from, after its own clean merge of main) in the same pool write
 as `fix_agent_round`; the controller records `fix_end_sha` (the branch head) when it reads the
-fixer's outcome. When the next regression is red, tested exactly `fix_end_sha` and fails more cases
-than the red report the round started from, the round's head is kept under
+fixer's outcome. When the next regression is red, tested exactly `fix_end_sha` and is redder than
+the red report the round started from (red at quick after a red full, or red at the same stage with
+more failing cases; a red full after a red quick is progress, not redder, #31), the round's head is kept under
 `refs/devloop/dropped/<gid>-r<round>`, the branch is compare-and-swapped back to `fix_start_sha`
 (a lost swap resets nothing) and one group event names the round, both failure counts, the ref and
 the dropped commits. The round still counts: the next round starts right away from the old report,
@@ -496,6 +497,11 @@ without another regression; at `devloop.max_rounds` the group is stuck and the d
 the ref. A main-moved report, the same or fewer failing cases, or a group sent back by
 `tickets.py ready gN` (which drops `fix_end_sha`) never resets. Neither `int/<gid>` nor
 `refs/devloop/*` is pushed.
+
+Every fix round's prompt is built from the report the controller started that round with: the
+newest regression result of the group (or the old report of a dropped round, or a main-moved
+report), and its "What is red" section opens with `Built from the regression result <path>, which
+measured <sha>.` (`no sha` for a main-moved report), so a round built from a stale result shows it (#31).
 
 A controller stopped with SIGTERM or SIGINT leaves its issuers, regressions, fixers and release jobs
 running, and the next controller adopts them (#124). An issuer holds a BSD flock on
