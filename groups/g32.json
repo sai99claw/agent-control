@@ -1,7 +1,7 @@
 {
   "id": "g32",
   "branch": "int/g32",
-  "state": "verified",
+  "state": "landed",
   "members": [
     "205",
     "206",
@@ -52,10 +52,17 @@
     {
       "at": "2026-11-29T04:43:39Z",
       "event": "code map refreshed, release record written"
+    },
+    {
+      "at": "2026-11-29T04:43:42Z",
+      "event": "landed"
     }
   ],
   "base": "bb06b6112918fcd34d613412f3cdd250a98c9f2c",
   "main_tried": "2a4f44e6510059e7e266ef19d100d5003019793e",
   "last_regression": "green",
-  "verified_sha": "2c3439fa35747531826cc9308ab1084a67670085"
+  "verified_sha": "2c3439fa35747531826cc9308ab1084a67670085",
+  "landed_sha": "2c3439fa35747531826cc9308ab1084a67670085",
+  "release": "pending",
+  "release_log": "/home/user/agent-control-devloop/runs/release/g32.log"
 }
