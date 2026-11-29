@@ -6,9 +6,12 @@
 release_switch.py is its only writer; the controller only reads it, inside a landing's own pool
 write: while paused, a landed group's release is recorded "held" (release_held: {pause, at})
 instead of run, and the first group held under a pause gets the one page of that pause.
+resume() ends the pause: the newest candidate stays held (the controller starts its release when
+not paused) and every other held group becomes "superseded" (release_superseded: {by, at}).
 """
 
-from . import osx
+from . import chain, osx
+from .pool import event
 
 RECORD = "release.json"
 
@@ -57,3 +60,35 @@ def hold(tx, grp, mark):
                     for gid, g in tx.data.groups.items() if gid != grp["id"])
     grp["release"], grp["release_held"] = "held", {"pause": mark["id"], "at": osx.now()}
     return first
+
+
+def supersede(tx, grp, by):
+    """Inside the caller's change(tx): `grp`'s held release is superseded by group `by`; writes the group."""
+    grp["release"], grp["release_superseded"] = "superseded", {"by": by, "at": osx.now()}
+    event(grp, "release superseded", by=by)
+    tx.put_group(grp)
+
+
+def resume(tx, by, newest):
+    """End the current pause inside the caller's change(tx). `newest` (candidate gids -> the newest
+    one) orders the candidates: every held group plus every group held under this pause. The newest
+    stays held when it is held; every other held candidate is superseded. Returns
+    {"id", "newest", "release", "superseded"}. Raises osx.OSFailure (nothing written) when not paused."""
+    now = paused(tx.data)
+    if now is None:
+        raise osx.OSFailure("releases are not paused")
+    n, groups = now["id"], tx.data.groups
+    cands = [gid for gid, g in groups.items()
+             if g.get("release") == "held" or (g.get("release_held") or {}).get("pause") == n]
+    top = newest(cands) if cands else None
+    keep = top if top is not None and groups[top].get("release") == "held" else None
+    gone = [gid for gid in chain.sequence(tx.data) if gid in cands and gid != keep
+            and groups[gid].get("release") == "held"]
+    for gid in gone:
+        supersede(tx, groups[gid], top)
+    rec = dict(tx.data.raw.get("release") or {})
+    rec["paused"] = None
+    rec["history"] = list(rec.get("history") or []) + [dict(at=osx.now(), event="resumed", id=n, by=_given(by),
+                                                            release=keep, superseded=gone)]
+    tx.write(RECORD, rec)
+    return {"id": n, "newest": top, "release": keep, "superseded": gone}

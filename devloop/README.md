@@ -51,6 +51,7 @@ group complete (= one PR, a local mark) -> regression.py (preflight + quick, if 
 | `python3 devloop/tickets.py release gN [--again] [--by NAME] [--page P]` | re-run a landed group's failed release once (`--again` also when it was ok); the outcome is a page; refused (exit 2, one line naming the pid) while the group's release job still runs, and its write removes the group's job; `--by` is stored on the 'release re-run' event and `--page` acks that page in the same write (a refused re-run writes nothing) |
 | `python3 devloop/tickets.py cancel gN --why ... [--by NAME] [--page P]` | close a stuck or open group with no running member: its ready and merged tickets are cancelled, the branch is kept; one `cancelled` page lists them (it names `--by`); `--page` acks that page in the same write |
 | `actl release pause [--reason R] [--by NAME]` | pause the project's releases (`devloop/release_switch.py`): one pool write to `release.json` with a `paused` event; landings go on and each landed group's release is recorded `held` instead of run (also the run once more after a release rc 1); the first held group of a pause gets one `landed` page, later ones none; a release already running is not stopped; `actl tickets release gN` still releases one group now; no config edit and no controller restart (a `--forever` controller applies it from its next landing). Already paused: exit 2, one stderr line, nothing written |
+| `actl release resume [--by NAME]` | end the release pause (`devloop/release_switch.py`): one pool write to `release.json` with a `resumed` event; of the groups held, plus those of this pause whose release was run on purpose, the newest (by git ancestry of `landed_sha`) is released once by the controller at its next tick (start one with `actl run` when none runs); older held groups become `superseded` and are never released; nothing to release when the newest was released on purpose (`actl tickets release gN`). Not paused: exit 2, one stderr line, nothing written |
 | `python3 devloop/tickets.py rerun gN [--why …] [--by NAME] [--page P]` | the environment of a paused group (regression env or unmeasured, or its fixer's worktree setup failed) is fixed: the paused mark is removed, an 'environment fixed: verify again' event is written and `--page` is acked, in one write; a `--forever` controller picks the group up at its next tick; without `--forever`, run the controller again. Refused (exit 2, nothing written) unless the group is pr or fixing without a job |
 | `actl dag dep N --add M` / `--drop M` / `actl dag move N --to gK|new` (`--reason R` required, `[--by NAME]`, default main-session) | the main session reorders a ready ticket (`devloop/dag_edit.py`, checks in `devloop/core/dagedit.py`): `dep` adds or drops one entry of N's `depends_on`, `move` puts N in another open group or a new one (an old group left empty is cancelled); one pool write with `dag:` events on the ticket and the groups involved; `actl dag after gA --add gB` / `--drop gB` puts group gA after group gB (or drops that edge) in dag.json's `group_after`, also when gA's tickets are merged, with a `dag:` event on both groups; the last stdout line is `chain: ` and the group order after the change. Refused (exit 2, one stderr line, nothing written) as the paragraph after 'Groups form one chain' lists |
 | `python3 devloop/board.py serve [--port 8765] [--key-file F]` | the dashboard (or `board.py html --out F [--query Q]`) |
@@ -685,6 +686,11 @@ change in the wrapper.
   flags), listed as one tier `{"rotate": [["acct1.sh"], ["acct2.sh"]]}` in devloop.agents.<role>.
   Accounts of one priority form a tier, and tiers and plain commands in priority order form the
   chain; cost rows then name each account's command.
+- Holding releases: a project that stops releases by replacing devloop.release with a command that
+  exits 86 (a board/config.json commit that sends every waiting group through another regression, a
+  controller restart, and restoring the saved command by hand later) runs `actl release pause --reason
+  ...` instead, and `actl release resume` when the owner agrees; `actl tickets release gN` still
+  releases one group now. No config key, no restart.
 - Delegating bulk reading: a project that does this in its own wrapper or prompt rules (adds the
   Agent tool to a claude command, sets CLAUDE_CODE_SUBAGENT_MODEL in a wrapper such as
   claude-api/claude, writes a "use a cheap subagent for reading" rule into its agent rules) lists
@@ -948,11 +954,17 @@ in CLAUDE.md / AGENTS.md, and a file that must never change goes in `hard_block.
   `devloop.release` still runs after landing as before, with `DEVLOOP_RELEASE_SHA` naming that commit.
 - **Release pause**: the pool file `release.json` (written only by `devloop/release_switch.py`, read by
   the controller inside a landing's own pool write) holds `paused` (`{id, at, by, reason}`, absent or
-  null when not paused), `pauses` (the last pause id) and `history` (one row per `paused` event). A group
+  null when not paused), `pauses` (the last pause id) and `history` (one row per `paused` or `resumed` event). A group
   that lands while paused gets `release` `held` instead of `pending`, `release_held: {pause, at}` and a
   `release held` event; its release is not run (nor the run once more after rc 1). One page per pause: only
   the first group held under a pause id gets a `landed` page. `tickets.py release gN` releases a held
-  group once and keeps its `release_held`.
+  group once and keeps its `release_held`. `actl release resume` (`release_switch.py resume`) ends the
+  pause: the newest candidate by git ancestry of `landed_sha` (every held group and every group of
+  this pause released on purpose) stays `held` and the controller starts its release at its next tick
+  (`release` `pending` with the job; its flaky fix is not run again); every other held group's release
+  becomes `superseded` (`release_superseded: {by, at}`, a `release superseded` event) and never runs.
+  A group that lands while not paused supersedes every held group the same way, so a held group is
+  never released after a newer landing.
 - **A merged or landed ticket is frozen**: nobody revises or reopens it (`ticket_creator.py
   --revise` from any caller and `tickets.py ready` refuse with one line, D-089); overturning one takes a
   new ticket through `actl new --request "..."`, which may revert it.

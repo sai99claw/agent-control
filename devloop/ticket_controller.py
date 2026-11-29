@@ -353,6 +353,11 @@ class Controller:
             if not job:
                 if g.get("state") == "landed" and g.get("release") == "pending":
                     self.release_lost(g["id"])  # stopped between landing and the job's start
+                elif g.get("state") == "landed" and g.get("release") == "held" and release_pause.paused(snap) is None:
+                    ids = [i for i in g.get("members") or []
+                           if (snap.tickets.get(i) or {}).get("state") == "landed"
+                           and (snap.tickets.get(i) or {}).get("group") == g["id"]]
+                    self.start_release(g["id"], g["landed_sha"], ids, release="pending")   # resumed (#191)
                 continue
             key = "%s:%s" % (job["kind"], g["id"])
             proc = self.children.get(key)
@@ -903,6 +908,10 @@ class Controller:
             first = mark is not None and release_pause.hold(tx, grp, mark)
             if mark is not None:
                 event(grp, "release held", pause=mark["id"])
+            else:                               # a newer landing: no held group is released after it
+                for ogid, other in tx.data.groups.items():
+                    if ogid != gid and other.get("release") == "held":
+                        release_pause.supersede(tx, other, gid)
             tx.put_group(grp)
             close_pages(tx, gid, "superseded", before)
             return mark, first
@@ -922,10 +931,10 @@ class Controller:
         if first:
             self.pool.report("landed", gid, with_flaky("\n".join([head] + release_pause.page_lines(mark, gid)), g, fix))
 
-    def start_release(self, gid, sha, ids, rerun=None):
+    def start_release(self, gid, sha, ids, rerun=None, release=None):
         """Start release_job.py for a landed group and record it as the group's job; acks no page.
         `rerun` (the rc-1 context: fix_tickets, fix_open, line) marks the one run more and is kept
-        on the group as release_rerun until that run is collected."""
+        on the group as release_rerun until that run is collected. `release` is written with the job."""
         out = self._regression_out(gid, "release-job")
         argv = ["python3", os.path.join(LOOP, "release_job.py"), "--group", gid, "--sha", sha,
                 "--tickets", ",".join(ids), "--out", out]
@@ -937,6 +946,8 @@ class Controller:
         fields = {}
         if rerun is not None:
             job["rerun"], fields["release_rerun"] = True, rerun
+        if release is not None:
+            fields["release"] = release
         self.set_group(gid, None, "release %sstarted" % ("rerun " if rerun is not None else ""), job=job, **fields)
 
     def release_lost(self, gid):
@@ -987,7 +998,8 @@ class Controller:
                                   "once more is held because releases are paused\n%s" % (gid, sha[:12], rerun["line"]))
             return
         rerun = g.get("release_rerun") if job.get("rerun") else None
-        fix = self.flaky_fix(g, sha, landing=ids)   # its own tickets count as open, as at landing before #142
+        # its own tickets count as open, as at landing before #142; a held group's fix ran when it was held
+        fix = None if g.get("release_held") else self.flaky_fix(g, sha, landing=ids)
 
         def change(tx):
             grp = tx.data.groups[gid]
