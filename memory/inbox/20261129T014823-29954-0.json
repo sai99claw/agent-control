@@ -1,0 +1,7 @@
+{
+  "layer": "project",
+  "name": "project",
+  "text": "CLAUDE.md is pinned by position tests: test_controller T159 allows exactly one bullet between the agent-control bullet and 不可違反的, test_dag_edit T141 pins the line after the dag move line, and three tests count lines with 頁的種類 or 不輪詢; a new main-session bullet goes right after the page-kinds bullet (before the dag bullet) and avoids those two words.",
+  "source": "request (opener)",
+  "at": "2026-11-29T01:48:22Z"
+}
