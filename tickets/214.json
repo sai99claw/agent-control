@@ -29,7 +29,12 @@
     "round 1: verifier cases: 4 failing:\n- test_project_config.T214Acceptance.test_item2_missing_absent_and_non_executable_programs AssertionError \n- test_project_config.T214Acceptance.test_item2_one_row_per_program_naming_roles_in_order AssertionError \n- test_project_config.T214Acceptance.test_item3_adapter_account_without_its_cli AssertionError \n- test_project_config.T214Acceptance.test_item4_accounts_entry_selecting_nothing_warns AssertionError ",
     "round 2: the ticket was revised during this round and the revision threw out the verifier's cases (cases_wrong); the verifier writes them again next round and the worker works on the revised ticket"
   ],
-  "cases": null,
+  "cases": {
+    "branch": "t/214-cases",
+    "run": [
+      "test_project_config.T214Acceptance"
+    ]
+  },
   "history": [
     {
       "at": "2026-11-29T05:08:45Z",
@@ -93,6 +98,10 @@
       "at": "2026-11-29T06:45:57Z",
       "event": "round start",
       "round": 3
+    },
+    {
+      "at": "2026-11-29T06:47:30Z",
+      "event": "cases ready"
     }
   ],
   "cost": [
