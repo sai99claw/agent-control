@@ -1,15 +1,24 @@
 {
   "id": "g27",
   "branch": "int/g27",
-  "state": "pr",
+  "state": "fixing",
   "members": [
     "182",
     "183",
     "190",
     "192"
   ],
-  "fix_round": 0,
-  "job": null,
+  "fix_round": 1,
+  "job": {
+    "kind": "fixer",
+    "stamp": {
+      "pid": 10200,
+      "host": "vm",
+      "boot": "882b9794-1dbe-403f-9e22-1d536cd85665",
+      "started": "2026-11-29T00:02:46Z"
+    },
+    "out": "/home/user/agent-control-devloop/runs/regression/g27/main-moved.json"
+  },
   "created": "2026-11-28T18:31:36Z",
   "history": [
     {
@@ -55,8 +64,17 @@
     {
       "at": "2026-11-29T00:02:33Z",
       "event": "all tickets merged or stuck: PR ready"
+    },
+    {
+      "at": "2026-11-29T00:02:46Z",
+      "event": "fix round 1"
+    },
+    {
+      "at": "2026-11-29T00:02:46Z",
+      "event": "fixer started"
     }
   ],
   "base": "93b50db628ff5acc320db5a3b7898f356f5054e3",
-  "main_tried": "9e0bd8c68737f86e77b634fec86b8de5c3fdba99"
+  "main_tried": "9e0bd8c68737f86e77b634fec86b8de5c3fdba99",
+  "fix_report": "/home/user/agent-control-devloop/runs/regression/g27/main-moved.json"
 }
