@@ -188,39 +188,8 @@ class T(unittest.TestCase):
             self.assertIsNone(seconds)
             self.assertIn("tests.shard_stall_seconds", why)
 
-    def test_readme_and_docstring_document_the_stall_limit(self):
-        """Item 9, located by headings and the bullet's first words."""
-        text = self._read(ROOT, "devloop", "README.md")
-        head = text.index("\n### Timeouts and stopping\n")
-        ids = text.index("\n### Ids\n", head)
-        section = text[head:ids]
-        prev = "The built-in unittest adapter leaves the Python stacks of a run it stops for time:"
-        self.assertIn(prev, section, "the #229 paragraph is gone")
-        paragraphs = [p.strip() for p in re.split(r"\n\s*\n", section[section.index(prev):])
-                      if p.strip()]
-        self.assertEqual(len(paragraphs), 2, "not exactly one paragraph after #229's")
-        mine = paragraphs[1]
-        self.assertTrue(mine.startswith(
-            "`tests.shard_stall_seconds` (default 600, null turns it off)"),
-            "the last paragraph does not start with the key")
-        flat = " ".join(mine.split())
-        for word in ("run.log", "error row", "last test started:", "second look", "flaky",
-                     "rc 86", "junit"):
-            with self.subTest(word=word):
-                self.assertIn(word, flat)
-
-        port = text.index("\n## Porting from project wrappers\n")
-        nxt = text.find("\n## ", port + 1)
-        porting = text[port:nxt if nxt != -1 else len(text)]
-        begin = porting.index("\n- Stopping test servers:")
-        after = porting.find("\n- ", begin + 1)
-        bullet = " ".join(porting[begin:after if after != -1 else len(porting)].split())
-        self.assertIn("tests.timeout_grace_seconds", bullet)
-        self.assertIn("faulthandler", bullet, "#229's sentence is gone")
-        self.assertIn("tests.shard_stall_seconds", bullet, "the bullet does not name the key")
-        self.assertLess(bullet.index("faulthandler"), bullet.index("tests.shard_stall_seconds"),
-                        "the key's sentence does not come after #229's")
-
+    def test_docstring_documents_the_stall_limit(self):
+        """Item 9: the adapter docstring names a stalled shard."""
         source = self._read(ROOT, "scripts", "adapter-unittest.py")
         doc = source[:source.index('"""', source.index('"""') + 3)]
         start = doc.index("## `full` in parallel")

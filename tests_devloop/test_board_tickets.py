@@ -77,19 +77,6 @@ class T26Acceptance(LoopCase):
             self.assertEqual(out["state_text"], text, "show %s" % ident)
             self.assertEqual(out["ticket"]["state"], stored, "show %s keeps the stored state" % ident)
 
-    def test_item4_readme_list_show_row(self):
-        with open(os.path.join(HOME, "devloop", "README.md")) as fh:
-            readme = fh.read()
-        section = readme.split("## What the main session runs", 1)[1].split("\n## ", 1)[0]
-        rows = [line for line in section.splitlines() if "`python3 devloop/tickets.py list`" in line]
-        self.assertEqual(len(rows), 1, "one list / show N row in 'What the main session runs'")
-        row = rows[0]
-        self.assertIn("show N", row)
-        self.assertIn("功能完成", row)
-        self.assertIn("驗證完成", row)
-        self.assertIn("merged", row)
-        self.assertIn("landed", row)
-
 
 class T38Acceptance(LoopCase):
     """Ticket #38: the board is four tabs (票 DAG Token 主機), each at its own relative ?tab= URL."""

@@ -152,7 +152,7 @@ class WebInput(LoopCase):
 
 
 class BoardKeyCookie(LoopCase):
-    """#37: the board key is traded once for a cookie; helpers, the keyless board and the README."""
+    """#37: the board key is traded once for a cookie; helpers and the keyless board."""
 
     def test_cookie_value_is_the_hmac_of_the_key(self):
         import hashlib
@@ -219,16 +219,6 @@ class BoardKeyCookie(LoopCase):
         for path in ("/request", "/answer"):
             with self.subTest(path=path):
                 self.assertEqual(call("POST", path, "key=anything&text=x")[0], 403)
-
-    def test_the_readme_says_the_key_is_traded_for_a_cookie(self):
-        with open(os.path.join(LOOP, "README.md")) as fh:
-            text = fh.read()
-        section = text.split("## Dashboard", 1)[1].split("\n## ", 1)[0]
-        flat = " ".join(section.split())
-        for words in ("once as `?key=`", "HttpOnly, SameSite=Strict cookie", "redirect to the page without it",
-                      "`X-Board-Key`", "never appears in a URL"):
-            self.assertIn(words, flat)
-        self.assertNotIn("every request carry", flat)
 
 
 class T37Acceptance(LoopCase):
@@ -1048,7 +1038,7 @@ class BoardAddressedUnits(unittest.TestCase):
 
 
 class BoardTrustedUserUnits(unittest.TestCase):
-    """#46: helpers behind board.trusted_user_header / board.allowed_users, the schema rows, the README."""
+    """#46: helpers behind board.trusted_user_header / board.allowed_users and the schema rows."""
 
     S = {"trusted_user_header": "X-Auth-Request-Email", "allowed_users": ["a@x.com", "B@Y.org"]}
 
@@ -1113,15 +1103,6 @@ class BoardTrustedUserUnits(unittest.TestCase):
         self.assertTrue(any("board.trusted_user_header" in b for b in bad), bad)
         self.assertTrue(any("board.allowed_users" in b for b in bad), bad)
         self.assertEqual(project_config.type_errors({"board": dict(self.S)}), [])
-
-    def test_readme_dashboard_describes_the_settings(self):
-        with open(os.path.join(LOOP, "README.md"), encoding="utf-8") as fh:
-            text = fh.read()
-        section = text.split("## Dashboard", 1)[1].split("\n## ", 1)[0]
-        for words in ("board.trusted_user_header", "board.allowed_users", "loopback listen address",
-                      "loopback peer", "set (overwrite) the header", "without the key"):
-            with self.subTest(words=words):
-                self.assertIn(words, section)
 
 
 class T76Acceptance(LoopCase):
@@ -1338,14 +1319,6 @@ class T76Acceptance(LoopCase):
         self.assertTrue(any("board.allowed_hosts" in b for b in bad), bad)
 
     # ------------------------------------------------------------ item 8
-
-    def test_item8_readme_dashboard(self):
-        with open(os.path.join(LOOP, "README.md"), encoding="utf-8") as fh:
-            text = fh.read()
-        section = text.split("## Dashboard", 1)[1].split("\n## ", 1)[0]
-        for words in ("board.public_url", "board.allowed_hosts", "Origin", "Referer", "Host", "X-Board-Key"):
-            with self.subTest(words=words):
-                self.assertIn(words, section)
 
 
 class ByNameHelpers(unittest.TestCase):

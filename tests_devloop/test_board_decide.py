@@ -762,19 +762,6 @@ class T79Acceptance(LoopCase):
 
     # ------------------------------------------------------------ item 8
 
-    def test_item8_readme_dashboard_has_release_row_and_options_paragraph(self):
-        with open(os.path.join(LOOP, "README.md"), encoding="utf-8") as fh:
-            text = fh.read()
-        m = re.search(r"^## Dashboard\n(.*?)(?=^## |\Z)", text, re.S | re.M)
-        self.assertTrue(m, "README has '## Dashboard'")
-        section = m.group(1)
-        rows = [line for line in section.splitlines() if line.startswith("|")]
-        self.assertTrue(any("tickets.py release gN" in r for r in rows), "a button-table row runs tickets.py release gN")
-        paras = [p for p in re.split(r"\n\s*\n", section) if not p.lstrip().startswith("|")]
-        need = ("建議", "question", "consequence", "recommendation", "note")
-        hits = [p for p in paras if all(w in p.lower() for w in need) and re.search(r"read[- ]only", p.lower())]
-        self.assertTrue(hits, "one paragraph says how options appear (%s, read-only)" % ", ".join(need))
-
 
 class BoardPageOptions(LoopCase):
     """#79, the implementer's pieces: a page's question keys reach its card only when valid, the option
@@ -897,15 +884,6 @@ class BoardPageOptions(LoopCase):
         self.assertIn("box.value === box.defaultValue", board.PAGE_SCRIPT)
         self.assertIn("b.value !== b.defaultValue", board.PAGE_SCRIPT)
         self.assertNotIn("!box.value", board.PAGE_SCRIPT)
-
-    def test_readme_dashboard_names_release_and_options(self):
-        with open(os.path.join(LOOP, "README.md"), encoding="utf-8") as fh:
-            text = fh.read()
-        section = text[text.index("## Dashboard"):]
-        section = section[:section.index("\n## ", 1)]
-        self.assertIn("| 重跑發版 | `tickets.py release gN` |", section)
-        for word in ("question", "建議", "recommendation", "Read-only viewers", "free-text box"):
-            self.assertIn(word, section)
 
 
 class T57Acceptance(LoopCase):

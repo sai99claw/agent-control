@@ -259,16 +259,6 @@ class T108Acceptance(LoopCase):
             self.assertIn("quick.red", fh.read())
         self.assertNotIn("full", self.stages())
 
-    def test_a9_readme_names_the_quick_stage(self):
-        with open(os.path.join(HOME, "devloop", "README.md"), encoding="utf-8") as fh:
-            parts = fh.read().split("\n- ")
-        calls = [p for p in parts if p.startswith("devloop calls only")]
-        self.assertTrue(calls, "README lacks the 'devloop calls only' bullet")
-        self.assertIn("tests.quick", calls[0])
-        live = [p for p in parts if p.startswith("`regression-<branch")]
-        self.assertTrue(live, "README lacks the regression live-record bullet")
-        self.assertIn("`quick`", live[0])
-
 
 class T52Acceptance(LoopCase):
     """#52: a group note sent from the board (--via web) reaches the fixer only behind the injection
@@ -661,19 +651,6 @@ class T35Acceptance(LoopCase):
         start = prompt.index('"kind": "done"')
         example = prompt[start:prompt.index('"kind": "decision"', start)]
         self.assertIn("tests_changed", example)
-
-    def test_item3_readme_fixer_row(self):
-        # rows parsed as T28Acceptance.test_item4_readme_roles_rows does
-        with open(os.path.join(HOME, "devloop", "README.md"), encoding="utf-8") as fh:
-            text = fh.read()
-        self.assertIn("\n## Roles\n", text)
-        sec = text.split("\n## Roles\n", 1)[1].split("\n## ", 1)[0]
-        lines = [l for l in sec.splitlines() if l.strip().startswith("|")]
-        self.assertGreaterEqual(len(lines), 3, "the Roles section has no table")
-        by_name = {[c.strip() for c in r.strip().strip("|").split("|")][0]: r for r in lines[2:]}
-        self.assertIn("`fixer`", by_name)
-        for w in ("tests_changed", "cases_changed", "decision"):
-            self.assertIn(w, by_name["`fixer`"])
 
 
 class FixerDiffAudit(LoopCase):
@@ -1269,7 +1246,6 @@ class FixerOffBranchLoop(LoopCase):
         self.assertEqual(git(self.proj, "log", "-1", "--format=%s", head), "conflict")
         self.assert_on_branch_clean()
         self.assertEqual(self.events(), [])
-
 
     def off_branch_page(self, later):
         """#120: the 'fixer left int/g1' page, with or without a later open group g2."""
@@ -1899,7 +1875,7 @@ class T147Acceptance(LoopCase):
 
 class TimeoutGraceUnits(unittest.TestCase):
     """#207 implementer units: a command that ends in time gets no timeout line; stop_group's
-    grace defaults to STOP_GRACE and reports an escalation; the README documents the grace."""
+    grace defaults to STOP_GRACE and reports an escalation."""
 
     def testiface(self):
         import importlib.util
@@ -1908,10 +1884,6 @@ class TimeoutGraceUnits(unittest.TestCase):
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
         return mod
-
-    def readme(self):
-        with open(os.path.join(HOME, "devloop", "README.md"), encoding="utf-8") as fh:
-            return fh.read()
 
     def test_b6_command_in_time_gets_no_timeout_line(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -2022,26 +1994,6 @@ class TimeoutGraceUnits(unittest.TestCase):
         self.assertEqual(mod.timeout_line(10, False), head + "it ended within the grace of 10s")
         self.assertEqual(mod.timeout_line(1, True), head + "SIGKILL after the grace of 1s")
 
-    def test_b7_readme_subsection(self):
-        text = self.readme()
-        sec = text.split("\n## Test interface (`tests.*`)\n", 1)[1].split("\n## ", 1)[0]
-        self.assertNotIn("<!-- test interface: stopping -->", sec)
-        self.assertIn("\n### Timeouts and stopping\n", sec)
-        sub = sec.split("\n### Timeouts and stopping\n", 1)[1]
-        self.assertIn("\n### Ids\n", sub, "the subsection is not before ### Ids")
-        sub = sub.split("\n### ", 1)[0]
-        for word in ("tests.timeout_grace_seconds", "10", "60", "SIGTERM", "SIGKILL",
-                     "60, 600, 60, 1800, 3600", "2700", "AC_TEST_TIMEOUT", "2 s",
-                     "no new session"):
-            self.assertIn(word, sub)
-
-    def test_b8_porting_bullet(self):
-        sec = self.readme().split("\n## Porting from project wrappers\n", 1)[1].split("\n## ", 1)[0]
-        bullets = [b for b in sec.split("\n- ")[1:]]
-        names = [b.split(":", 1)[0] for b in bullets]
-        self.assertIn("Stopping test servers", names)
-        self.assertIn("tests.timeout_grace_seconds", bullets[names.index("Stopping test servers")])
-
 
 class T28Acceptance(LoopCase):
     """#28: auto_fixer fixes by the tickets as they are, lists the cases it aligned, and hands a
@@ -2096,21 +2048,6 @@ class T28Acceptance(LoopCase):
             self.assertNotIn(w, prompt)
         for w in ("T1Acceptance", "cases_changed", '"kind": "decision"', "looser"):
             self.assertIn(w, prompt)
-
-    def test_item4_readme_roles_rows(self):
-        # rows parsed as T19Acceptance.role_rows does
-        with open(os.path.join(HOME, "devloop", "README.md"), encoding="utf-8") as fh:
-            text = fh.read()
-        self.assertIn("\n## Roles\n", text)
-        sec = text.split("\n## Roles\n", 1)[1].split("\n## ", 1)[0]
-        lines = [l for l in sec.splitlines() if l.strip().startswith("|")]
-        self.assertGreaterEqual(len(lines), 3, "the Roles section has no table")
-        by_name = {[c.strip() for c in r.strip().strip("|").split("|")][0]: r for r in lines[2:]}
-        self.assertIn("`fixer`", by_name)
-        self.assertIn("`creator`", by_name)
-        self.assertIn("cases_changed", by_name["`fixer`"])
-        self.assertIn("decision", by_name["`fixer`"])
-        self.assertNotIn("fixer", by_name["`creator`"])
 
 
 class StopStopsTestCommandUnits(unittest.TestCase):
@@ -2384,14 +2321,6 @@ class TestLayerDocs(unittest.TestCase):
     def read(self, *p):
         with open(os.path.join(self.ROOT, *p), encoding="utf-8") as f:
             return f.read()
-
-    def test_readme_bullet_names_the_three_commands(self):
-        text = self.read("devloop", "README.md")
-        bullet = [b for b in text.split("\n- ") if b.startswith("devloop calls only")]
-        self.assertTrue(bullet, "README lacks the 'devloop calls only' bullet")
-        for w in ("tests.preflight", "tests.run", "tests.full", "every id", "result.json"):
-            self.assertIn(w, bullet[0])
-        self.assertIn("(`tests.preflight`, optional `tests.quick`, `tests.run`, `tests.full`;", text)
 
     def test_template_script(self):
         path = os.path.join(self.ROOT, "templates", "project-tests.example.sh")
@@ -2712,14 +2641,12 @@ class T109Acceptance(LoopCase):
 
     # ------------------------------------------------------------ docs
 
-    def test_b12_docs_name_flaky_and_the_limit(self):
+    def test_b12_docstring_names_flaky_and_the_limit(self):
         sys.path.insert(0, LOOP)
         import regression
         doc = regression.__doc__ or ""
         self.assertIn("flaky", doc)
         self.assertIn("5", doc)
-        with open(os.path.join(HOME, "devloop", "README.md"), encoding="utf-8") as fh:
-            self.assertIn("flaky", fh.read())
 
 
 class T113Acceptance(LoopCase):

@@ -405,18 +405,7 @@ class PausedGroupPieces(LoopCase):
         self.assertEqual(git(self.pool_path, "rev-parse", "HEAD"), before)
         self.assertFalse(self.snap().inbox[page]["acked"])
 
-    def test_docs_name_rerun(self):
-        with open(os.path.join(HOME, "devloop", "README.md")) as fh:
-            readme = fh.read()
-        runs = readme.split("## What the main session runs", 1)[1].split("\n## ", 1)[0]
-        self.assertIn("`python3 devloop/tickets.py rerun gN [--why …] [--by NAME] [--page P]`", runs)
-        exits = [line for line in readme.split("- **Exit codes**", 1)[1].split("\n- ", 1)[0].splitlines()]
-        self.assertIn("--forever", " ".join(exits))
-        with open(os.path.join(HOME, "docs", "design", "dev-loop-v2.md")) as fh:
-            row = [line for line in fh if line.startswith("| environment unusable at regression")]
-        self.assertEqual(len(row), 1)
-        self.assertIn("--forever", row[0])
-        self.assertIn("actl tickets rerun gN", row[0])
+    def test_after_regression_names_rerun(self):
         import inspect
         import ticket_controller
         src = inspect.getsource(ticket_controller.Controller.after_regression)
@@ -542,24 +531,12 @@ class IdleEndPieces(LoopCase):
         self.assertEqual(len(ticks), 1)
         self.assertEqual(len(self.idle_pages()), 1)
 
-    def test_docs_name_the_idle_page(self):
+    def test_docstrings_name_the_idle_page(self):
         import ticket_controller
         from core.pool import Pool
-        with open(os.path.join(HOME, "devloop", "README.md")) as fh:
-            readme = fh.read()
-        rows = [line for line in readme.splitlines()
-                if line.startswith("| `python3 devloop/ticket_controller.py` |")
-                or line.startswith("| `python3 devloop/tickets.py inbox`")]
-        self.assertEqual(len(rows), 2)
-        self.assertTrue(all("idle" in r for r in rows), rows)
-        self.assertIn("created, landed, cancelled and idle pages", " ".join(readme.split()))
         self.assertIn("idle", Pool.report.__doc__)
         exit_line = [line for line in ticket_controller.__doc__.split("Exit:", 1)[1].split("\n\n")[0].splitlines()]
         self.assertIn("idle page", " ".join(exit_line))
-        with open(os.path.join(HOME, "CLAUDE.md")) as fh:
-            kinds = [line for line in fh if "頁的種類" in line]
-        self.assertEqual(len(kinds), 1)
-        self.assertIn("`idle`", kinds[0])
 
 
 class T178Acceptance(LoopCase):
@@ -709,15 +686,8 @@ class T178Acceptance(LoopCase):
 
     # ------------------------------------------------------------ item 6
 
-    def test_vi_docs_name_the_hold(self):
+    def test_vi_docstring_names_the_hold(self):
         import ticket_controller
-        with open(os.path.join(LOOP, "README.md")) as fh:
-            lines = fh.read().splitlines()
-        start = lines.index("## What the main session runs")
-        end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
-        rows = [ln for ln in lines[start:end] if ln.startswith("| `python3 devloop/ticket_controller.py` |")]
-        self.assertEqual(len(rows), 1, rows)
-        self.assertIn("held until a <role> command is free", rows[0])
         doc = ticket_controller.__doc__
         self.assertIn("  3. dispatch", doc)
         step3 = " ".join(doc.split("  3. dispatch", 1)[1].split("  4. memory", 1)[0].split())
@@ -727,7 +697,7 @@ class T178Acceptance(LoopCase):
 
 class T160Acceptance(LoopCase):
     """#160 acceptance 4-8: a controller started without devloop.notify writes one stderr warning
-    and changes nothing else; README names it. Expected texts from the ticket, not the code."""
+    and changes nothing else. Expected texts from the ticket, not the code."""
 
     WARN = "devloop.notify is not set"
 
@@ -783,14 +753,6 @@ class T160Acceptance(LoopCase):
         rows = self.warn_lines(text)
         self.assertEqual(len(rows), 1, text[-3000:])
         self.assertTrue(rows[0].startswith("ticket_controller: "), rows[0])
-
-    def test_readme_controller_row_names_the_warning(self):
-        with open(os.path.join(LOOP, "README.md")) as fh:
-            rows = [line for line in fh.read().splitlines()
-                    if line.startswith("| `python3 devloop/ticket_controller.py` |")]
-        self.assertEqual(len(rows), 1, rows)
-        self.assertIn(self.WARN, rows[0])
-        self.assertIn("idle", rows[0])
 
 
 class T215Acceptance(LoopCase):
@@ -1267,17 +1229,6 @@ class T172Acceptance(LoopCase):
         self.assertEqual(git(self.proj, "rev-parse", "main"), tip)
         self.assertEqual(g1.get("landed_sha"), tip, g1)
 
-    def test_item6_readme_contracts_has_the_release_record_bullet(self):
-        with open(os.path.join(LOOP, "README.md")) as fh:
-            text = fh.read()
-        self.assertIn("## Contracts", text)
-        section = text.split("## Contracts", 1)[1].split("\n## ", 1)[0]
-        bullets = [b for b in section.split("\n- ") if b.lstrip("- ").startswith("**Release record**:")]
-        self.assertEqual(len(bullets), 1, "want exactly one Contracts bullet starting '**Release record**:'")
-        for part in ("Release:", "Tickets:", "devloop: code map for group", "devloop: release record for group",
-                     "git log --grep '^Release:'", "%(trailers:key=Release", "devloop.release"):
-            self.assertIn(part, bullets[0])
-
 
 T167_HOLDER = (
     "import fcntl, os, sys\n"
@@ -1336,171 +1287,6 @@ class T167Acceptance(unittest.TestCase):
         self.assertEqual(os.path.getsize(path), 0, "release must clear the stamp")
         self.assertFalse(board.controller_alive(SimpleNamespace(worktree_root=root)))
         lock.release()
-
-
-class T159Acceptance(unittest.TestCase):
-    """#159: devloop/README.md has launchd and systemd templates for the controller and the
-    board, and CLAUDE.md names the restart that stops only the controller."""
-
-    HEADING = "## Running the controller and the board as a service"
-    FENCE = "`" * 3
-    OPENERS = ["xml devloop-launchd-controller", "xml devloop-launchd-board",
-               "ini devloop-systemd-controller", "ini devloop-systemd-board"]
-
-    @staticmethod
-    def _read(path):
-        with open(path, encoding="utf-8") as fh:
-            return fh.read()
-
-    def _readme_lines(self):
-        return self._read(os.path.join(LOOP, "README.md")).split("\n")
-
-    def _section(self):
-        lines = self._readme_lines()
-        self.assertIn(self.HEADING, lines, "README has no service section heading")
-        start = lines.index(self.HEADING)
-        end = len(lines)
-        for i in range(start + 1, len(lines)):
-            if lines[i].startswith("## "):
-                end = i
-                break
-        return lines[start:end]
-
-    def _blocks(self):
-        """[(opening info string, body lines)] of the fenced blocks in the section, in order."""
-        sec = self._section()
-        out, i = [], 0
-        while i < len(sec):
-            if sec[i].startswith(self.FENCE):
-                info = sec[i][len(self.FENCE):]
-                j = i + 1
-                while j < len(sec) and sec[j] != self.FENCE:
-                    j += 1
-                self.assertLess(j, len(sec), "block %r is not closed inside the section" % info)
-                out.append((info, sec[i + 1:j]))
-                i = j + 1
-            else:
-                i += 1
-        return out
-
-    def _block(self, info):
-        found = [body for opener, body in self._blocks() if opener == info]
-        self.assertEqual(len(found), 1, "block %r" % info)
-        return "\n".join(found[0])
-
-    def test_item1_heading_placed_after_run_line_and_before_project_settings(self):
-        lines = self._readme_lines()
-        self.assertEqual(lines.count(self.HEADING), 1, "the section heading line appears once")
-        run_line = "Run them from the project (or set `AC_ROOT` to it)."
-        settings = "## Project settings (`board/config.json`, key `devloop`)"
-        self.assertIn(run_line, lines)
-        self.assertIn(settings, lines)
-        at = lines.index(self.HEADING)
-        self.assertLess(lines.index(run_line), at)
-        self.assertLess(at, lines.index(settings))
-
-    def test_item2_exactly_four_blocks_in_order_each_opener_once(self):
-        self.assertEqual([info for info, _ in self._blocks()], self.OPENERS)
-        lines = self._readme_lines()
-        for info in self.OPENERS:
-            with self.subTest(info=info):
-                self.assertEqual(lines.count(self.FENCE + info), 1)
-
-    def test_item3_launchd_plists_parse_with_the_ticket_values(self):
-        import plistlib
-        argv = ["/bin/sh", "{{AC_HOME}}/bin/actl", "-C", "{{PROJECT_DIR}}"]
-        cases = [
-            ("xml devloop-launchd-controller", "com.agent-control.{{NAME}}.controller",
-             argv + ["run", "--forever"]),
-            ("xml devloop-launchd-board", "com.agent-control.{{NAME}}.board",
-             argv + ["board", "serve", "--port", "8765"]),
-        ]
-        for info, label, args in cases:
-            with self.subTest(block=info):
-                plist = plistlib.loads(self._block(info).encode("utf-8"))
-                self.assertIsInstance(plist, dict)
-                self.assertEqual(plist.get("Label"), label)
-                self.assertEqual(plist.get("ProgramArguments"), args)
-                self.assertEqual(plist.get("WorkingDirectory"), "{{PROJECT_DIR}}")
-                self.assertIs(plist.get("RunAtLoad"), True)
-                self.assertEqual(plist.get("KeepAlive"), {"SuccessfulExit": False})
-                self.assertIs(plist.get("AbandonProcessGroup"), True)
-                self.assertEqual(plist.get("ThrottleInterval"), 300)
-                self.assertEqual(plist.get("ExitTimeOut"), 600)
-                env = plist.get("EnvironmentVariables")
-                self.assertIsInstance(env, dict)
-                self.assertIsInstance(env.get("PATH"), str)
-                parts = env["PATH"].split(":")
-                for want in ("{{HOME}}/.local/bin", "/opt/homebrew/bin", "/usr/bin", "/bin"):
-                    self.assertIn(want, parts)
-                for key in ("StandardOutPath", "StandardErrorPath"):
-                    self.assertIsInstance(plist.get(key), str, key)
-                    self.assertTrue(plist[key].startswith("{{HOME}}/Library/Logs/agent-control/"), key)
-
-    def test_item4_systemd_units_parse_with_the_ticket_values(self):
-        import configparser
-        base = "/bin/sh {{AC_HOME}}/bin/actl -C {{PROJECT_DIR}} "
-        cases = [
-            ("ini devloop-systemd-controller", base + "run --forever"),
-            ("ini devloop-systemd-board", base + "board serve --port 8765"),
-        ]
-        for info, exec_start in cases:
-            with self.subTest(block=info):
-                cp = configparser.ConfigParser(interpolation=None, strict=True)
-                cp.optionxform = str
-                cp.read_string(self._block(info))
-                self.assertEqual(cp.sections(), ["Unit", "Service", "Install"])
-                svc = cp["Service"]
-                self.assertEqual(svc.get("ExecStart"), exec_start)
-                self.assertEqual(svc.get("WorkingDirectory"), "{{PROJECT_DIR}}")
-                self.assertEqual(svc.get("Restart"), "on-failure")
-                self.assertEqual(svc.get("RestartSec"), "300")
-                self.assertEqual(svc.get("KillMode"), "process")
-                self.assertEqual(svc.get("TimeoutStopSec"), "600")
-                self.assertIn("PATH=", svc.get("Environment", ""))
-                self.assertIn("/usr/bin", svc.get("Environment", ""))
-                self.assertEqual(cp["Install"].get("WantedBy"), "default.target")
-
-    def test_item5_section_names_placeholders_and_commands(self):
-        text = "\n".join(self._section())
-        for want in ("{{AC_HOME}}", "{{PROJECT_DIR}}", "{{HOME}}", "{{NAME}}", "sed ",
-                     "~/Library/LaunchAgents/", "launchctl bootstrap gui/$(id -u)",
-                     "launchctl bootout gui/$(id -u)/", "launchctl kill TERM gui/$(id -u)/",
-                     "launchctl kickstart gui/$(id -u)/", "launchctl print gui/$(id -u)/",
-                     "~/.config/systemd/user/", "systemctl --user daemon-reload",
-                     "systemctl --user enable --now", "systemctl --user restart",
-                     "systemctl --user stop", "journalctl --user -u", "loginctl enable-linger",
-                     "controller.lock", "exit 0"):
-            with self.subTest(want=want):
-                self.assertIn(want, text)
-
-    def test_item6_section_has_no_absolute_home_path(self):
-        text = "\n".join(self._section())
-        self.assertIn("launchctl", text, "the section must exist with its templates")
-        for bad in ("/Us" + "ers/", "/home/"):
-            with self.subTest(bad=bad):
-                self.assertNotIn(bad, text)
-
-    def test_item7_claude_md_has_the_restart_bullet(self):
-        lines = self._read(os.path.join(HOME, "CLAUDE.md")).split("\n")
-        heads = [i for i, l in enumerate(lines) if l.startswith("## 怎麼做事")]
-        self.assertEqual(len(heads), 1)
-        after = [i for i, l in enumerate(lines) if l.startswith("- agent-control 自己也是一個專案")]
-        self.assertEqual(len(after), 1)
-        self.assertIn("## 不可違反的", lines)
-        stop = lines.index("## 不可違反的")
-        self.assertLess(heads[0], after[0])
-        self.assertLess(after[0], stop)
-        bullets = [l for l in lines[after[0] + 1:stop] if l.startswith("- ")]
-        self.assertEqual(len(bullets), 1, "one new bullet between the project bullet and the rules")
-        line = bullets[0]
-        for want in ("launchctl kill TERM", "launchctl kickstart", "systemctl --user restart",
-                     "controller.lock", "#11"):
-            with self.subTest(want=want):
-                self.assertIn(want, line)
-        for bad in ("頁的種類", "不輪詢"):
-            with self.subTest(bad=bad):
-                self.assertNotIn(bad, line)
 
 
 class StoppedRegressionPieces(LoopCase):
@@ -1949,13 +1735,6 @@ class T29Acceptance(LoopCase):
             self.assertEqual(res.returncode, 2, "%r: %s" % (bad, res.stdout + res.stderr))
             self.assertIn("devloop.no_reverify_paths", res.stderr, repr(bad))
 
-    def test_v4_the_readme_documents_the_setting(self):
-        """Item 4."""
-        with open(os.path.join(LOOP, "README.md")) as fh:
-            text = fh.read()
-        self.assertIn("no_reverify_paths", text)
-        self.assertIn("docs/HANDOFF.md", text)
-
 
 PIDLOCK_CHILD = (
     "import sys\n"
@@ -2063,17 +1842,13 @@ class PidLockFlockUnits(unittest.TestCase):
             osx.PidLock(self.path).acquire()
         self.assertIn(self.path, str(cm.exception))
 
-    def test_controller_main_and_docs(self):
+    def test_controller_main_and_docstring(self):
         with open(os.path.join(LOOP, "ticket_controller.py")) as fh:
             src = fh.read()
         self.assertIn("osx.PidLock(os.path.join(cfg.worktree_root, \"controller.lock\")).acquire(", src)   # #227: acquire(extra={"ac_sha": ...})
         self.assertIn("lock.release()", src)
         self.assertIn("flock", osx.PidLock.__doc__)
         self.assertIn("emptied", osx.PidLock.__doc__)
-        with open(os.path.join(LOOP, "README.md")) as fh:
-            text = fh.read()
-        self.assertRegex(text, r"controller\.lock`\. The lock is an exclusive flock on that file"
-                               r"[^\n]*stays after the controller stops, emptied")
 
 
 class HeldTicketUnits(LoopCase):
@@ -2319,16 +2094,6 @@ class WorktreeSetup(LoopCase):
         self.assertFalse([n for n in names if n.startswith(("nrv-", "index-"))], names)
         # the index tree was really made this run (refresh_index ran), so its absence above counts
         self.assertTrue(self.main_has("CODE-MAP.md"))
-
-    def test_readme_project_settings_documents_worktree_setup(self):
-        with open(os.path.join(LOOP, "README.md")) as fh:
-            text = fh.read()
-        start = text.index("## Project settings")
-        section = text[start:text.index("\n## ", start + 1)]
-        self.assertIn("devloop.worktree_setup", section)
-        for words in ("cwd", "AC_ROOT", "600 s", "runs/setup/", "issuer", "regression", "fixer",
-                      "release", "not set up again"):
-            self.assertIn(words, section)
 
 
 class ReleaseRecordUnits(LoopCase):

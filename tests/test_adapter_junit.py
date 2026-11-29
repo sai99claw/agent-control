@@ -1,11 +1,10 @@
 """The junit adapter (`scripts/adapter-junit.py`) and `tests.adapter` in `scripts/testiface.py`:
 the implementer's cases of ticket #206 (config refusals, the unchanged built-ins, the zero-row exit,
-the helpers, and the README / docstring texts). The acceptance cases are the verifier's."""
+the helpers, and the docstring text). The acceptance cases are the verifier's."""
 
 import importlib.util
 import json
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -15,9 +14,8 @@ import unittest
 import xml.etree.ElementTree as ET
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from control_harness import AC_HOME, SCRIPTS  # noqa: E402
+from control_harness import SCRIPTS  # noqa: E402
 
-README = os.path.join(AC_HOME, "devloop", "README.md")
 TIMEOUT = 120
 
 FAKE = textwrap.dedent('''\
@@ -321,61 +319,14 @@ class RunAndFull(Project):
         self.assertEqual(set(self.rows(result)), {"t/x.mjs.S.a", "t/x.mjs.S.b"})
 
 
-class Docs(unittest.TestCase):
-    """A14-A16: the README subsection, the porting bullet and testiface's docstring."""
+NODE_CONFIG = {"tests": {"adapter": "junit", "junit": {
+    "files": ["test/**/*.test.mjs"],
+    "command": "node --test --test-reporter=junit --test-reporter-destination=\"$AC_JUNIT_XML\" "
+               "\"$AC_JUNIT_FILE\""}}}
 
-    @classmethod
-    def setUpClass(cls):
-        with open(README, encoding="utf-8") as handle:
-            cls.text = handle.read()
 
-    def section(self):
-        start = self.text.index("\n## Test interface (`tests.*`)\n")
-        end = self.text.index("\n## ", start + 1)
-        return self.text[start:end]
-
-    def subsection(self):
-        part = self.section()
-        start = part.index("\n### Built-in adapters (`tests.adapter`)\n")
-        end = part.find("\n### ", start + 1)
-        return part[start:] if end < 0 else part[start:end]
-
-    def example(self):
-        blocks = re.findall(r"```json\n(.*?)\n```", self.subsection(), re.S)
-        self.assertEqual(len(blocks), 1)
-        return json.loads(blocks[0])
-
-    def test_subsection_sits_after_ids(self):
-        part = self.section()
-        self.assertNotIn("<!-- test interface: junit adapter -->", self.text)
-        self.assertLess(part.index("\n### Ids\n"), part.index("\n### Built-in adapters (`tests.adapter`)\n"))
-
-    def test_subsection_names_the_keys_and_rules(self):
-        flat = " ".join(self.subsection().split())
-        for literal in ("`unittest` is the default", "`tests.unittest.roots`", "`base`", "`map`",
-                        "`serial`", "`tests.junit.files` (required", "`tests.junit.command` (required",
-                        "`AC_JUNIT_FILE`", "`AC_JUNIT_XML`", "`tests.junit.report` (default null",
-                        "`test/tree.test.mjs.Tree.adds a node`", "longest file", "`error` row",
-                        "once per file", "node 22.23.5", "No name filter", "`tests.run` / `tests.full`",
-                        "`devloop.base_tests`", "`test/smoke.test.mjs`"):
-            self.assertIn(literal, flat)
-
-    def test_example_is_the_node_config(self):
-        self.assertEqual(self.example(), {"tests": {"adapter": "junit", "junit": {
-            "files": ["test/**/*.test.mjs"],
-            "command": "node --test --test-reporter=junit --test-reporter-destination=\"$AC_JUNIT_XML\" "
-                       "\"$AC_JUNIT_FILE\""}}})
-
-    def test_porting_bullet_follows_quota(self):
-        start = self.text.index("\n## Porting from project wrappers\n")
-        part = self.text[start:self.text.index("\n## ", start + 1)]
-        bullets = [line for line in part.splitlines() if line.startswith("- ")]
-        names = [line.split(":")[0] for line in bullets]
-        self.assertIn("- Test adapters (junit)", names)
-        whole = " ".join(part[part.index("- Test adapters (junit):"):].split("\n- ")[0].split())
-        for literal in ("scripts/ac-tests.py", '`tests.adapter` to "junit"', "`tests.junit`",
-                        "`tests.run` / `tests.full`", "`devloop.base_tests`", "rewritten"):
-            self.assertIn(literal, whole)
+class DocstringAndNode(unittest.TestCase):
+    """A16: testiface's docstring; the node config runs through the junit adapter."""
 
     def test_docstring_table(self):
         doc = " ".join(load_testiface().__doc__.split())
@@ -389,7 +340,7 @@ class Docs(unittest.TestCase):
         os.makedirs(os.path.join(code, "board"))
         os.makedirs(os.path.join(code, "test"))
         with open(os.path.join(code, "board", "config.json"), "w") as handle:
-            json.dump(self.example(), handle)
+            json.dump(NODE_CONFIG, handle)
         with open(os.path.join(code, "test", "tree.test.mjs"), "w") as handle:
             handle.write(NODE_SOURCE)
         env = {k: v for k, v in os.environ.items()

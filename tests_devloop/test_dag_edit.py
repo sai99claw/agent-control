@@ -541,29 +541,6 @@ class T141Acceptance(LoopCase):
         self.assertEqual(res.returncode, 0, res.stderr)
         self.assertTrue([ln for ln in res.stdout.splitlines() if ln.startswith("  dag dep|move|after")], res.stdout)
 
-    def test_item8_readme(self):
-        with open(os.path.join(HOME, "devloop", "README.md")) as fh:
-            readme = fh.read()
-        start = "| `actl dag dep N --add M` / `--drop M` / `actl dag move N --to gK|new`"
-        lines = readme.splitlines()
-        rows = [i for i, ln in enumerate(lines) if ln.startswith(start)]
-        self.assertEqual(len(rows), 1, rows)
-        self.assertIn("`actl dag after gA --add gB`", lines[rows[0]])
-        self.assertTrue(lines[rows[0] + 1].startswith("| `python3 devloop/board.py serve"), lines[rows[0] + 1])
-        paras = readme.split("\n\n")
-        i = next(i for i, p in enumerate(paras) if p.startswith("Groups form one chain"))
-        self.assertTrue(paras[i + 1].startswith("Only the main session changes the DAG by hand"), paras[i + 1][:80])
-        self.assertIn("actl dag after", paras[i + 1])
-        self.assertIn("D-099", paras[i + 1])
-
-    def test_item8_claude_md(self):
-        with open(os.path.join(HOME, "CLAUDE.md")) as fh:
-            lines = fh.read().splitlines()
-        move = [i for i, ln in enumerate(lines) if '`actl dag move N --to gK|new --reason "…"`' in ln]
-        self.assertEqual(len(move), 1, move)
-        self.assertEqual(lines[move[0] + 1],
-                         '  把整組排到另一組後面是 `actl dag after gA --add gB --reason "…"`(票已合入的組也可以)。')
-
     # ------------------------------------------------------------ item 9: bin/actl
 
     def test_item9_actl_dag_after(self):

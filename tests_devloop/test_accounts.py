@@ -375,52 +375,6 @@ class T184Acceptance(LoopCase):
     def test_9_harness(self):
         self.assertEqual(self.harness_reg, os.path.join(self.tmp, "accounts"))
 
-    # ---------------------------------------------------------------- item 10
-
-    def test_10_readme(self):
-        with open(os.path.join(LOOP, "README.md")) as fh:
-            text = fh.read()
-        sections = text.split("\n## ")
-        titles = [s.split("\n", 1)[0] for s in sections]
-        self.assertIn("Accounts and keys", titles)
-        i = titles.index("Accounts and keys")
-        self.assertLess(titles.index("Roles"), i)
-        self.assertLess(i, titles.index("Agents, models and tests (D-084)"))
-        body = sections[i].split("\n", 1)[1].strip("\n")
-        parts = body.split("\n- ")
-        first = parts[0]
-        for word in ("agy", "claude", "codex", "outside every repository"):
-            self.assertIn(word, first)
-        bullets = parts[1:]
-        prefixes = ["Where:", "Layout:", "API keys:", "Logins:", "Priority:", "`actl accounts list`"]
-        found = []
-        for b in bullets:
-            for p in prefixes:
-                if b.startswith(p):
-                    found.append((p, b))
-        self.assertEqual([p for p, _ in found], prefixes)
-        got = dict(found)
-        needs = {
-            "Where:": ["~/.agent-control/accounts", "devloop.accounts_dir", "AC_ACCOUNTS_DIR", "user database"],
-            "Layout:": ["<cli>/<name>/", "account.json", '"kind"', '"priority"', '"enabled"', '"model"',
-                        '"key_env"'],
-            "API keys:": ["/key", "0600", "chmod 600", "never", "printed", "logged", "prompt", "committed",
-                          "run folder"],
-            "Logins:": ["CLAUDE_CONFIG_DIR=", "claude auth login", "CODEX_HOME=", "codex login", "HOME="],
-            "Priority:": ["lower", "default 10"],
-            "`actl accounts list`": ["actl accounts add", "logged in", "needs login", "no credit", "quota until"],
-        }
-        for p, words in needs.items():
-            for w in words:
-                self.assertIn(w, got[p], "%s bullet lacks %r" % (p, w))
-        runs = sections[titles.index("What the main session runs")].splitlines()
-        rows = [n for n, ln in enumerate(runs) if ln.startswith("| `python3 devloop/board.py serve")]
-        self.assertEqual(len(rows), 1)
-        self.assertTrue(rows[0] + 1 < len(runs) and runs[rows[0] + 1].startswith(
-            "| `actl accounts list` / `actl accounts add <cli> <name> --kind login|api_key [--priority P]`"),
-            runs[rows[0] + 1:rows[0] + 2])
-
-
 # ---- claude adapter: acceptance ----
 
 class T185Acceptance(LoopCase):
@@ -917,36 +871,6 @@ print(json.dumps(%r if mode == "f1" else %r))
         self.assertEqual(hand.result, {"kind": "done"})
         self.assertEqual(tuple((hand.cost or {}).get(k) for k in self.SUB), (5, 60, 700, 80), hand.cost)
 
-    # ---------------------------------------------------------------- item 9
-
-    def sections(self):
-        with open(os.path.join(LOOP, "README.md")) as fh:
-            text = fh.read()
-        return {s.split("\n", 1)[0].strip(): s for s in text.split("\n## ")}
-
-    def test_9_readme_accounts_bullet(self):
-        sec = self.sections().get("Accounts and keys")
-        self.assertIsNotNone(sec, "no '## Accounts and keys'")
-        bullets = sec.split("\n- ")
-        own = [b for b in bullets if b.startswith("claude:")]
-        self.assertEqual(len(own), 1, "one '- claude:' bullet")
-        b = own[0]
-        for s in ("devloop/adapters/claude", "--account claude/<name>", "CLAUDE_CONFIG_DIR", "ANTHROPIC_API_KEY",
-                  "key_env", "not logged in", "--effort", "transcript", "PATH", "first"):
-            self.assertIn(s, b, s)
-
-    def test_9_readme_porting_bullet(self):
-        sec = self.sections().get("Porting from project wrappers")
-        self.assertIsNotNone(sec, "no '## Porting from project wrappers'")
-        bullets = sec.split("\n- ")
-        own = [b for b in bullets if b.startswith("API-key Claude (claude-api/claude):")]
-        self.assertEqual(len(own), 1, "one '- API-key Claude (claude-api/claude):' bullet")
-        b = own[0]
-        for s in ("claude-api/claude", "actl accounts add claude", "--kind api_key", "devloop/adapters/claude",
-                  "--account claude/<name>", "Accounts and keys"):
-            self.assertIn(s, b, s)
-
-
 # ---- claude adapter: unit tests ----
 
 class ClaudeAdapterUnits(unittest.TestCase):
@@ -1423,22 +1347,6 @@ if res:
                                              "session_id")}
         self.assertEqual(got, {"model": "gpt-x", "effort": "high", "input_tokens": 400, "cache_read_tokens": 600,
                                "output_tokens": 50, "session_id": "t-1"}, hand.cost)
-
-    # ---------------------------------------------------------------- item 7
-
-    def test_7_readme_codex_bullet(self):
-        with open(os.path.join(LOOP, "README.md")) as fh:
-            text = fh.read()
-        secs = {s.split("\n", 1)[0].strip(): s for s in text.split("\n## ")}
-        sec = secs.get("Accounts and keys")
-        self.assertIsNotNone(sec, "no '## Accounts and keys'")
-        bullets = sec.split("\n- ")
-        own = [b for b in bullets if b.startswith("codex:")]
-        self.assertEqual(len(own), 1, "one '- codex:' bullet")
-        b = own[0]
-        for s in ("devloop/adapters/codex", "CODEX_HOME", "CODEX_API_KEY", "key_env", "model_reasoning_effort", "xhigh",
-                  "api_key", "~/.codex", "config.toml"):
-            self.assertIn(s, b, s)
 
 # ---- codex adapter: unit tests ----
 
@@ -2028,34 +1936,6 @@ with open(os.path.join(%r, "chrome-got.json"), "w") as fh:
                 fh.write(res.stdout)
             self.assertTrue(agents._says_login(log, 1), "%s: devloop does not read it as a login failure" % ident)
 
-    # ---------------------------------------------------------------- item 7
-
-    def readme_sections(self):
-        with open(os.path.join(LOOP, "README.md")) as fh:
-            text = fh.read()
-        return {s.split("\n", 1)[0].strip(): s for s in text.split("\n## ")}
-
-    def test_7_readme_accounts_bullet(self):
-        sec = self.readme_sections().get("Accounts and keys")
-        self.assertIsNotNone(sec, "no '## Accounts and keys'")
-        bullets = sec.split("\n- ")
-        own = [b for b in bullets if b.startswith("agy:")]
-        self.assertEqual(len(own), 1, "one '- agy:' bullet")
-        b = own[0]
-        for s in ("devloop/adapters/agy", "HOME", "GEMINI_API_KEY", "key_env", "--max-effort", "--chrome-shim",
-                  "--use-mock-keychain", "CHROME_BIN", "enableTerminalSandbox", "SUCCESS", "-p", "codex"):
-            self.assertIn(s, b, s)
-
-    def test_7_readme_porting_bullet(self):
-        sec = self.readme_sections().get("Porting from project wrappers")
-        self.assertIsNotNone(sec, "no '## Porting from project wrappers'")
-        bullets = sec.split("\n- ")
-        self.assertEqual(sum(b.startswith("agy (agy.sh):") for b in bullets), 1, "one '- agy (agy.sh):' bullet")
-        b = [x for x in bullets if x.startswith("agy (agy.sh):")][0]
-        for s in ("agy.sh", ".agy-accounts", "actl accounts add agy", "devloop/adapters/agy", "--model",
-                  "--max-effort"):
-            self.assertIn(s, b, s)
-
 # ---- agy adapter: unit tests ----
 
 class AgyAdapterUnits(unittest.TestCase):
@@ -2513,30 +2393,6 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "re
                          "the opener could not run: claude/a1 needs a new login; nothing was opened:\n"
                          "Not logged in · Please run /login\nlog in again, run `actl tickets login-ok claude/a1`, "
                          "then send the request again with `actl new --request`")
-
-    # ---------------------------------------------------------------- item 8
-
-    def test_8_readme(self):
-        with open(os.path.join(HOME, "devloop", "README.md")) as fh:
-            text = fh.read()
-        secs = {s.split("\n", 1)[0].strip(): s for s in text.split("\n## ")}
-        sec = secs.get("Agents, models and tests (D-084)")
-        self.assertIsNotNone(sec, "no section '## Agents, models and tests (D-084)'")
-        bullets = sec.split("\n- ")
-        own = [b for b in bullets if b.startswith("Per account:")]
-        self.assertEqual(len(own), 1, "no single '- Per account:' bullet")
-        b = own[0]
-        for want in ("devloop/adapters/", "claude/a1 opus", "login-claude/a1", "actl tickets login-ok claude/a1"):
-            self.assertIn(want, b)
-        runs = secs.get("What the main session runs")
-        self.assertIsNotNone(runs)
-        rows = [line for line in runs.splitlines() if line.startswith("| `")]
-        i = [n for n, r in enumerate(rows) if r.startswith("| `python3 devloop/tickets.py login-ok ")]
-        self.assertEqual(len(i), 1, "no single login-ok row")
-        self.assertTrue(rows[i[0] - 1].startswith("| `python3 devloop/tickets.py wait "), "the login-ok row moved")
-        self.assertIn("<cli>/<name>", rows[i[0]])
-        self.assertIn("whole", rows[i[0]])
-
 
 # ---- per-account parks: unit tests ----
 
@@ -3130,30 +2986,6 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "re
                 for i in (1, 2)}
         self.assertEqual([len(rows[1]), len(rows[2])], [1, 1], rows)
         self.assertEqual({rows[1][0].get("command"), rows[2][0].get("command")}, {"claude/a1", "claude/a2"}, rows)
-
-    # ---------------------------------------------------------------- item 9
-
-    def test_9_readme(self):
-        with open(os.path.join(HOME, "devloop", "README.md")) as fh:
-            text = fh.read()
-        secs = {s.split("\n", 1)[0].strip(): s for s in text.split("\n## ")}
-        sec = secs.get("Accounts and keys")
-        self.assertIsNotNone(sec, "no section '## Accounts and keys'")
-        bullets = sec.split("\n- ")
-        own = [b for b in bullets if b.startswith("In a role's chain:")]
-        self.assertEqual(len(own), 1, "no single \"- In a role's chain:\" bullet")
-        b = own[0]
-        for want in ('{"accounts": [', '"model"', '"effort"', "devloop.agy_efforts", "devloop.agy_chrome_shim",
-                     '"rotate"'):
-            self.assertIn(want, b)
-        port = secs.get("Porting from project wrappers")
-        self.assertIsNotNone(port, "no section '## Porting from project wrappers'")
-        bullets = port.split("\n- ")
-        self.assertEqual(len([b for b in bullets if b.startswith("Accounts and priorities (rotate.sh):")]), 1)
-        b = [x for x in bullets if x.startswith("Accounts and priorities (rotate.sh):")][0]
-        for want in ("rotate.sh", '{"accounts":', "priority", "actl accounts add"):
-            self.assertIn(want, b)
-
 
 # ---- account chains: unit tests ----
 

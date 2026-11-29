@@ -227,7 +227,7 @@ class ReleaseRerun(LoopCase):
             self.assertEqual({k: v for k, v in json.load(fh).items() if k != "at"},
                              {"ok": True, "text": "x", "sha": "abc"})
 
-    def test_help_docstring_and_readme_list_the_command(self):
+    def test_help_and_docstring_list_the_command(self):
         def read(*parts):
             with open(os.path.join(HOME, *parts)) as fh:
                 return fh.read()
@@ -236,14 +236,11 @@ class ReleaseRerun(LoopCase):
         self.assertIn("|release", actl[0])
         doc = read("devloop", "tickets.py").split('"""')[1]
         self.assertIn("tickets.py release", doc)
-        readme = read("devloop", "README.md").splitlines()
-        cancel = [i for i, ln in enumerate(readme) if ln.startswith("| `python3 devloop/tickets.py cancel")][0]
-        self.assertIn("tickets.py release", readme[cancel + 1])
 
 
 class ReleaseCheckoutUnits(LoopCase):
     """Ticket #210 pieces: checkout_path, checkout_line's edges, run()'s no-file and error forms,
-    the held page and the README text of the release checkout."""
+    and the held page."""
     PREFIX = "release checkout: modified tracked files (git status --porcelain --untracked-files=no): "
 
     def setUp(self):
@@ -356,25 +353,6 @@ class ReleaseCheckoutUnits(LoopCase):
         self.assertEqual(lines[:3], [
             "group g1 (%s): its release exited 1 and the run once more is held because releases are paused" % sha[:12],
             self.PREFIX + "README.md", "fix ticket already open: #9"])
-
-    def test_readme_checkout_section_and_porting_bullet(self):
-        with open(os.path.join(HOME, "devloop", "README.md")) as fh:
-            text = fh.read()
-        self.assertNotIn("<!-- release contract: checkout -->", text)
-        contract = text.split("\n## Release contract\n", 1)[1].split("\n## ", 1)[0]
-        self.assertIn("\n### The checkout\n", contract)
-        section = contract.split("\n### The checkout\n", 1)[1].split("\n### ", 1)[0]
-        for lit in ("checkout of the landing commit", "<sha>-dirty", "live commit equals HEAD", "$DEVLOOP_RELEASE_DIR",
-                    "git status --porcelain --untracked-files=no", "at most 10",
-                    "<worktrees>/runs/release/<group>.checkout.json", "untracked files are not named", "actl doctor"):
-            self.assertIn(lit, section, lit)
-        porting = text.split("\n## Porting from project wrappers\n", 1)[1].split("\n## ", 1)[0]
-        bullets = ["- " + b for b in porting.split("\n- ")[1:]]
-        names = [b.split(":")[0] for b in bullets]
-        self.assertIn("- Release checkout", names)
-        bullet = " ".join(bullets[names.index("- Release checkout")].split())
-        for lit in ("$DEVLOOP_RELEASE_DIR", "git status --porcelain --untracked-files=no", "no `devloop.*` key"):
-            self.assertIn(lit, bullet, lit)
 
 
 class ReleaseJobUnit(LoopCase):
@@ -527,8 +505,7 @@ class ReleaseJobUnit(LoopCase):
 
 
 class DeployedStageUnits(LoopCase):
-    """Ticket #209 pieces: release.deployed(), an ok release that printed the deployed stage line,
-    and the README text of the deployed stage."""
+    """Ticket #209 pieces: release.deployed() and an ok release that printed the deployed stage line."""
     MARK = "devloop-" + "stage:"
 
     def setUp(self):
@@ -574,43 +551,6 @@ class DeployedStageUnits(LoopCase):
         self.assertEqual([r["kind"] for r in pages], ["landed"], pages)
         self.assertEqual(pages[0]["text"], "group g1 landed and released: #1 (%s); release log: %s" % (
             self.sha[:12], self.log))
-
-    def readme(self):
-        with open(os.path.join(LOOP, "README.md")) as fh:
-            return fh.read()
-
-    def test_readme_deployed_section_and_contract_bullet(self):
-        text = self.readme()
-        self.assertNotIn("<!-- release contract: deployed -->", text)
-        lines = text.split("\n")
-        self.assertEqual(lines.count("### Deployed"), 1)
-        i = lines.index("### Deployed")
-        head = max(k for k in range(i) if lines[k].startswith("## "))
-        self.assertEqual(lines[head], "## Release contract")
-        j = next(k for k in range(i + 1, len(lines)) if lines[k].startswith("#"))
-        body = " ".join(" ".join(lines[i + 1:j]).split())
-        for lit in ["`devloop-stage: deployed`", "post-deploy verification", "timeout", "no fix ticket",
-                    "not run again", "prod has it", "rc 1", "never prints it"]:
-            self.assertIn(lit, body)
-        flat = " ".join(text.split())
-        bullet = flat[flat.index("**Release exit codes**:"):]
-        bullet = bullet[:bullet.index(" - **")]
-        for lit in ["0 released", "1 the product failed a check", "86 the environment", "count as 86",
-                    "`devloop-stage: deployed`"]:
-            self.assertIn(lit, bullet)
-        sent = flat[flat.index("A release that exits 1 at landing"):]
-        sent = sent[:sent.index(") has the opener")]
-        self.assertIn("does not apply after it printed `devloop-stage: deployed`", sent)
-
-    def test_readme_porting_bullet_sits_after_handing_a_ticket_over(self):
-        porting = [p for p in re.split(r"(?m)^## ", self.readme()) if p.startswith("Porting from project wrappers")]
-        self.assertEqual(len(porting), 1)
-        bullets = [b.strip() for b in porting[0].split("\n- ")]
-        idx = [i for i, b in enumerate(bullets) if b.startswith("Release outcomes:")]
-        self.assertEqual(len(idx), 1)
-        flat = " ".join(bullets[idx[0]].split())
-        self.assertIn("`devloop-stage: deployed`", flat)
-        self.assertIn("no `devloop.*` key", flat)
 
 
 class T21Acceptance(LoopCase):
@@ -714,15 +654,6 @@ class T21Acceptance(LoopCase):
         self.assertIn(value, pages[-1]["text"])
         self.assertTrue(os.path.isfile(left), "devloop emptied the release dir")
 
-    def test_docs_name_the_release_dir_and_the_log(self):
-        with open(os.path.join(HOME, "devloop", "README.md")) as fh:
-            readme = fh.read()
-        self.assertTrue("DEVLOOP_RELEASE_DIR" in readme, "devloop/README.md lacks DEVLOOP_RELEASE_DIR")
-        self.assertTrue("runs/release/" in readme, "devloop/README.md lacks runs/release/")
-        with open(os.path.join(HOME, "templates", "project-CLAUDE.md")) as fh:
-            template = fh.read()
-        self.assertTrue("DEVLOOP_RELEASE_DIR" in template, "templates/project-CLAUDE.md lacks DEVLOOP_RELEASE_DIR")
-
 
 class T106Acceptance(LoopCase):
     """Ticket #106: a release-failed page names the last stage and the last 15 lines of the release log."""
@@ -806,7 +737,6 @@ class T106Acceptance(LoopCase):
         import board
         for name in ("live_log_lines", "live_tail", "live_release_step"):
             self.assertTrue(callable(getattr(board, name, None)), "board.%s is gone" % name)
-
 
 
 class T210Acceptance(LoopCase):
@@ -968,16 +898,6 @@ class T112Acceptance(LoopCase):
         pages = self.g1_pages("decision")
         self.assertEqual(len(pages), 1, "decision pages about g1: %r" % pages)
         return pages[0], pages[0]["text"].split("\n")
-
-    def test_contracts_bullet_names_the_release_exit_codes(self):
-        with open(os.path.join(HOME, "devloop", "README.md")) as fh:
-            text = fh.read()
-        self.assertIn("## Contracts", text)
-        section = text.split("## Contracts", 1)[1].split("\n## ", 1)[0]
-        bullets = [b for b in section.split("\n- ") if b.lstrip("- ").startswith("**Release exit codes**:")]
-        self.assertEqual(len(bullets), 1, "no Contracts bullet starting '**Release exit codes**:'")
-        for part in ("0 released", "1 the product failed a check", "86 the environment", "count as 86"):
-            self.assertIn(part, bullets[0])
 
     def test_origin_is_written_unchanged_by_controller_and_not_revisable(self):
         origin = {"kind": "release", "group": "g7", "sha": "abc"}
@@ -1611,53 +1531,6 @@ class T171Acceptance(LoopCase):
             self.fail("not within 10 s: the release command's process was stopped")
 
 
-class ReleaseContractReadme(unittest.TestCase):
-    def _readme(self):
-        with open(os.path.join(HOME, 'devloop', 'README.md')) as f:
-            return f.read()
-
-    def _section(self):
-        text = self._readme()
-        lines = text.split('\n')
-        self.assertEqual(lines.count('## Release contract'), 1)
-        i = lines.index('## Release contract')
-        self.assertLess(lines.index('## Project rules for agents'), i)
-        j = next(k for k in range(i + 1, len(lines)) if lines[k].startswith('## '))
-        self.assertEqual(lines[j], '## Contracts')
-        return lines[i:j]
-
-    def test_section_text(self):
-        sec = '\n'.join(self._section())
-        for lit in ('devloop.release', 'sh -c', 'DEVLOOP_RELEASE_SHA', 'DEVLOOP_GROUP', 'DEVLOOP_TICKETS',
-                    'DEVLOOP_REMOTE', 'DEVLOOP_RELEASE_DIR', 'DEVLOOP_SLOT', 'DEVLOOP_MACHINE',
-                    'release_timeout_seconds', 'runs/release/<group>.log', 'devloop-stage: <text>',
-                    'last step: (none printed)', 'actl tickets release gN', 'actl release pause'):
-            self.assertIn(lit, sec)
-
-    def test_subheadings_in_order_and_exit_codes(self):
-        sec = self._section()
-        pos = [sec.index(h) for h in ('### Environment', '### Stage lines', '### Exit codes', '### Running it again')]
-        self.assertEqual(pos, sorted(pos))
-        body = []
-        for line in sec[pos[2] + 1:]:
-            if line.startswith('### ') or line.startswith('<!--'):
-                break
-            body.append(line)
-        body = '\n'.join(body)
-        for lit in ('0 released', '1 a product check failed', 'prod is untouched', '86 the environment', 'timeout'):
-            self.assertIn(lit, body)
-
-    def test_contracts_bullet_and_template_point_here(self):
-        text = self._readme()
-        bullet = next(b for b in text.split('\n- ') if b.startswith('**Release exit codes**:'))
-        for lit in ('Release contract', '0 released', '1 the product failed a check', '86 the environment', 'count as 86'):
-            self.assertIn(lit, ' '.join(bullet.split()))
-        with open(os.path.join(HOME, 'templates', 'project-CLAUDE.md')) as f:
-            line = next(l for l in f if l.startswith('- Release:'))
-        self.assertIn('DEVLOOP_RELEASE_DIR', line)
-        self.assertIn('Release contract', line)
-
-
 class ReleaseTimeoutSetting(LoopCase):
     def test_release_timeout_defaults_to_3600_and_can_be_set(self):
         from core.config import Config
@@ -1665,7 +1538,6 @@ class ReleaseTimeoutSetting(LoopCase):
         self.assertEqual(Config(self.proj).release_timeout_seconds, 3600)
         self.config(release_timeout_seconds=7)
         self.assertEqual(Config(self.proj).release_timeout_seconds, 7)
-
 
 
 class ReleaseFixTicketPieces(LoopCase):

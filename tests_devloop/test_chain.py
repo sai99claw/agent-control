@@ -229,7 +229,7 @@ class T122Acceptance(LoopCase):
 
 
 class T117Acceptance(LoopCase):
-    """Acceptance 3, 4, 5 (end to end through the controller) and 9 (README)."""
+    """Acceptance 3, 4, 5 (end to end through the controller)."""
 
     def setUp(self):
         super().setUp()
@@ -286,24 +286,6 @@ class T117Acceptance(LoopCase):
         self.assertEqual(self.state(2), "merged")
         idle = [r for r in snap.inbox.values() if r.get("kind") == "idle"]
         self.assertEqual(len(idle), 1, self.inbox_kinds())
-
-    def test_readme_says_groups_form_one_chain(self):
-        """Acceptance 9."""
-        with open(os.path.join(HOME, "devloop", "README.md")) as fh:
-            text = fh.read()
-        lines = text.splitlines()
-        anchor = "group complete (= one PR, a local mark) -> regression.py"
-        start = next((i for i, ln in enumerate(lines) if ln.startswith(anchor)), None)
-        self.assertIsNotNone(start, "flow block line missing")
-        end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("```")), len(lines))
-        flow = " ".join(" ".join(lines[start + 1:end]).split())
-        self.assertIn("one chain", flow, "the flow block after the group-complete line does not name the chain")
-        rest = " ".join(" ".join(lines[end:]).split())
-        self.assertIn("one chain", rest, "the grouping text does not say 'one chain'")
-        self.assertIn("every earlier group is landed or cancelled", rest)
-        paras = [" ".join(p.split()) for p in re.split(r"\n\s*\n", "\n".join(lines[end:]))]
-        self.assertTrue(any("stuck" in p and "holds no one" in p and "merged" in p for p in paras),
-                        "no paragraph says a stuck group with no merged ticket holds no one")
 
 
 if __name__ == "__main__":
@@ -496,13 +478,7 @@ class T139Acceptance(LoopCase):
 
     # ------------------------------------------------------------ acceptance 9
 
-    def test_item9_docs_name_group_after(self):
-        with open(os.path.join(HOME, "devloop", "README.md")) as fh:
-            paras = re.split(r"\n\s*\n", fh.read())
-        para = next((p for p in paras if p.startswith("Groups form one chain")), None)
-        self.assertIsNotNone(para, "no README paragraph starts with 'Groups form one chain'")
-        self.assertIn("group_after", para)
-        self.assertIn("D-099", para)
+    def test_item9_docstring_names_group_after(self):
         with open(os.path.join(HOME, "devloop", "core", "chain.py")) as fh:
             doc = ast.get_docstring(ast.parse(fh.read())) or ""
         self.assertIn("group_after", doc)
@@ -642,11 +618,6 @@ class DagOrderUnits(unittest.TestCase):
             rules = " ".join(fh.read().split("# Rules for the DAG", 1)[1].split())
         self.assertNotIn("Never a group that comes before", rules)
         self.assertIn("cycle", rules)
-        with open(os.path.join(root, "devloop", "README.md")) as fh:
-            readme = " ".join(fh.read().split())
-        for old in ("group-number order", "chain order: existing groups by number"):
-            self.assertNotIn(old, readme)
-        self.assertIn("makes the group order a cycle", readme)
 
     def test_dag_lanes_follow_the_sequence(self):
         import board

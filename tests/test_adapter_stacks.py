@@ -13,7 +13,7 @@ import shutil
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from control_harness import ROOT, SCRIPTS  # noqa: E402
+from control_harness import SCRIPTS  # noqa: E402
 from test_adapter_unittest import ParallelFixture, TWO_GREEN, clean_env  # noqa: E402
 
 
@@ -141,37 +141,6 @@ class T(unittest.TestCase):
                  if i > mark[0] and text.rstrip().endswith("in test_hang")]
         self.assertTrue(frame, "no `in test_hang` frame after the stacks header")
         self.assertLess(frame[0], stop[0], "the stacks come after testiface's timeout line")
-
-    def test_readme_documents_the_stacks(self):
-        """Item 6: the new paragraph ends `### Timeouts and stopping`; the porting bullet gains a
-        faulthandler sentence. Located by headings and the bullet's first words."""
-        text = self._read(ROOT, "devloop", "README.md")
-        head = text.index("\n### Timeouts and stopping\n")
-        ids = text.index("\n### Ids\n", head)
-        section = text[head:ids]
-        old_end = "them when it gets SIGTERM."
-        self.assertIn(old_end, section, "the section's old ending is gone")
-        self.assertIn("testiface: unmeasured: timeout after <T>s", section)
-        tail = section[section.index(old_end) + len(old_end):].strip()
-        start = "The built-in unittest adapter leaves the Python stacks of a run it stops for time:"
-        first = next((p for p in re.split(r"\n\s*\n", tail) if p.strip()), "").strip()
-        self.assertTrue(first.startswith(start), "no new paragraph after the old ending")
-        for word in ("SIGUSR1", "faulthandler", "console.txt", "last test started:", "stacks in",
-                     "30 s"):
-            with self.subTest(word=word):
-                self.assertIn(word, first)
-
-        port = text.index("\n## Porting from project wrappers\n")
-        nxt = text.find("\n## ", port + 1)
-        porting = text[port:nxt if nxt != -1 else len(text)]
-        begin = porting.index("\n- Stopping test servers:")
-        after = porting.find("\n- ", begin + 1)
-        bullet = " ".join(porting[begin:after if after != -1 else len(porting)].split())
-        old = ("them in the test command's process group and stops them on SIGTERM instead; the "
-               "time it gets is `tests.timeout_grace_seconds`.")
-        self.assertIn(old, bullet, "the bullet's old text is gone")
-        added = bullet[bullet.index(old) + len(old):].strip()
-        self.assertIn("faulthandler", added, "no faulthandler sentence at the bullet's end")
 
 
 if __name__ == "__main__":

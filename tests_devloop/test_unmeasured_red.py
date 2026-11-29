@@ -65,19 +65,6 @@ class T199Acceptance(LoopCase):
                          "0 revision, 1 agent environment, 1 unmeasured red check); last feedback:\n"
                          "round 3: last")
 
-    # ------------------------------------------------------------ acceptance 6: porting bullet
-    def test_a6_porting_bullet_follows_holding_releases(self):
-        with open(os.path.join(LOOP, "README.md")) as fh:
-            text = fh.read()
-        self.assertIn("## Porting from project wrappers", text)
-        section = text.split("## Porting from project wrappers", 1)[1].split("\n## ", 1)[0]
-        bullets = section.split("\n- ")
-        own = [b for b in bullets if b.startswith("Unmeasured red checks:")]
-        self.assertEqual(len(own), 1, "no single 'Unmeasured red checks:' bullet")
-        nxt = own[0]
-        self.assertIn("rc 2", nxt)
-        self.assertIn("result.json", nxt)
-
 
 if __name__ == "__main__":
     unittest.main()

@@ -51,44 +51,33 @@ class MarkExplained(unittest.TestCase):
             self.assertIn(word, step)
         self.assertNotIn("in Python unittest: put them in a class named", step)
 
-    def test_readme_bullet_explains_the_mark(self):
-        text = open(os.path.join(os.path.dirname(__file__), "..", "devloop", "README.md")).read()
-        bullet = [b for b in text.split("\n- ") if "T<id>Acceptance" in b][0]
-        self.assertIn("result.json", bullet)
-        self.assertIn("unittest", bullet)
 
-
-class NeighbourPinSentence(unittest.TestCase):
-    S = ("A documentation check asserts that a bullet is in its named section and what it says, and an order "
-         "only among bullets the same ticket adds; never which bullet sits before or after it or where it "
-         "stands in a shared list (first, last, n-th), because other groups add bullets to the same lists.")
+class DocumentationNotTested(unittest.TestCase):
+    """D-111: documentation is not tested. The opener and the verifier are told so; no prompt tells an
+    agent how to write a documentation check."""
+    OLD = "A documentation check asserts"
 
     def read(self, *parts):
         with open(os.path.join(LOOP, "prompts", *parts)) as f:
             return f.read()
 
-    def test_item1_creator_rules_bullet(self):
+    def test_creator_rules_say_documentation_is_not_tested(self):
         text = self.read("creator", "02-rules.md")
-        section = text.split("# Rules for a ticket", 1)[1].split("\n# ", 1)[0]
-        flat = " ".join(section.split())
-        self.assertIn(self.S, flat)
-        self.assertIn("- " + self.S, flat)
-        self.assertGreater(flat.index(self.S), flat.index("- `test_plan`"))
-        self.assertLess(flat.index(self.S), flat.index("- Acceptance and test_plan never ask"))
+        section = " ".join(text.split("# Rules for a ticket", 1)[1].split("\n# ", 1)[0].split())
+        self.assertIn("- Documentation (README and other .md files) is not tested:", section)
+        self.assertIn("no acceptance item or test_plan entry asserts documentation text", section)
 
-    def step_one(self, name):
-        text = self.read(name)
-        return " ".join(text.split("\n1. ", 1)[1].split("\n2. ", 1)[0].split())
+    def test_verifier_step_one_says_documentation_is_not_tested(self):
+        text = self.read("verifier.md")
+        step = " ".join(text.split("\n1. ", 1)[1].split("\n2. ", 1)[0].split())
+        self.assertIn("Documentation (README and other .md files) is not tested: no case asserts "
+                      "documentation text.", step)
 
-    def test_item2_verifier_step_one(self):
-        step = self.step_one("verifier.md")
-        self.assertIn(self.S, step)
-        self.assertGreater(step.index(self.S), step.index("Helpers that only this ticket's cases use"))
-
-    def test_item3_worker_step_one(self):
-        step = self.step_one("worker.md")
-        self.assertIn(self.S, step)
-        self.assertGreater(step.index(self.S), step.index("{tests_rule}"))
+    def test_no_prompt_teaches_documentation_checks(self):
+        for root, _, files in os.walk(os.path.join(LOOP, "prompts")):
+            for name in files:
+                with open(os.path.join(root, name)) as f:
+                    self.assertNotIn(self.OLD, f.read(), os.path.join(root, name))
 
 
 class VerifierNegativeChecks(unittest.TestCase):
@@ -102,15 +91,6 @@ class VerifierNegativeChecks(unittest.TestCase):
         step = " ".join(text.split("\n2. ", 1)[1].split("\n3. ", 1)[0].split())
         self.assertIn(self.SENTENCE, step)
         self.assertLess(step.index(self.SENTENCE), step.index("A script checks this before your cases are used"))
-
-    def test_readme_porting_bullet(self):
-        text = open(os.path.join(LOOP, "README.md")).read()
-        section = text.split("## Porting from project wrappers", 1)[1].split("\n## ", 1)[0]
-        bullets = section.split("\n- ")
-        own = [b for b in bullets if b.startswith("Vacuous negative checks:")]
-        self.assertEqual(len(own), 1)
-        self.assertIn("devloop/prompts/verifier.md", own[0])
-        self.assertIn("negative check", own[0])
 
 
 class AgentChains(LoopCase):
@@ -598,36 +578,6 @@ class T180Acceptance(LoopCase):
             commands.add(rows[0]["command"])
         self.assertEqual(commands, {"w1.sh", "w2.sh"})
         self.assertEqual(self.tiers()['["w1.sh", "w2.sh"]'], {"last": 1})
-
-    # ---------------------------------------------------------------- item 9
-
-    def test_item9_readme(self):
-        self.ready()
-        with open(os.path.join(HOME, "devloop", "README.md")) as fh:
-            text = fh.read()
-        sections = {s.split("\n", 1)[0].strip(): s for s in text.split("\n## ")[1:]}
-        agents_s = sections.get("Agents, models and tests (D-084)")
-        self.assertIsNotNone(agents_s, "no section '## Agents, models and tests (D-084)'")
-        bullets = agents_s.split("\n- ")[1:]
-        own = [b for b in bullets if b.startswith("`agents.<role>` is one command")]
-        self.assertEqual(len(own), 1, [b[:40] for b in bullets])
-        first = " ".join(own[0].split())
-        for word in ('{"rotate": [', "<machine folder>/rotation.json", "cooldown key"):
-            self.assertIn(word, first)
-        low = first.lower()
-        for pat in (r"\bturns?\b", r"chain start|start of (the|a|its) chain", r"counter", r"chain role", r"entr(y|ies)",
-                    r"same prompt", r"next member", r"next entry", r"order", r"program name", r"--model"):
-            self.assertRegex(low, pat)
-        porting = sections.get("Porting from project wrappers")
-        self.assertIsNotNone(porting, "no section '## Porting from project wrappers'")
-        pb = [b for b in porting.split("\n- ")[1:] if b.startswith("Rotating accounts:")]
-        self.assertEqual(len(pb), 1, "no single '- Rotating accounts:' bullet")
-        b = " ".join(pb[0].split())
-        for word in ("rotate.sh", '"rotate"', "acct1.sh", "acct2.sh", "--model", "--effort", "tier",
-                     "priority", "chain", "cost row"):
-            self.assertIn(word, b)
-        self.assertRegex(b.lower(), r"one command (per|for each) account")
-
 
 class T133Acceptance(LoopCase):
     """#133: a ticket worktree that vanished before an agent command starts is made again from its
@@ -1591,14 +1541,6 @@ class QuotaWaitUnits(LoopCase):
         self.assertEqual(t["state"], "ready")
         self.assertNotIn("waiting", t)
 
-    def test_readme_describes_the_wait(self):
-        with open(os.path.join(HOME, "devloop", "README.md")) as fh:
-            text = fh.read()
-        section = text.split("## Agents, models and tests")[1].split("\n## ")[0]
-        for phrase in ("quota_retry_seconds", "1800", "額度用完", "outcome `quota`", "does not wait",
-                       "no machine slot", "no round"):
-            self.assertIn(phrase, section)
-
 
 class EarliestResetUnits(unittest.TestCase):
     """agents.earliest_reset: the smallest reset among the message's and the chain's other records."""
@@ -1742,35 +1684,6 @@ class T174Acceptance(LoopCase):
         expect = os.path.getmtime(os.path.join(run, "agent-1.log")) + 8040 + 60
         self.assertLessEqual(abs(until - expect), 5, (rec["until"], expect))
 
-    def test_item4_readme_names_the_form_and_the_porting_section(self):
-        with open(os.path.join(LOOP, "README.md")) as fh:
-            parts = fh.read().split("\n## ")
-        heads = [p.split("\n", 1)[0].strip() for p in parts]
-        self.assertIn("Agents, models and tests (D-084)", heads)
-        i = heads.index("Agents, models and tests (D-084)")
-        agents_body = parts[i].split("\n", 1)[1]
-        bullets = re.split(r"\n(?=- )", "\n" + agents_body.strip())
-        bullets = [b.strip() for b in bullets if b.strip().startswith("- ")]
-        own = [b for b in bullets if b.startswith("- `agents.<role>` is one command")]
-        self.assertEqual(len(own), 1, [b[:40] for b in bullets])
-        first = re.sub(r"\s+", " ", own[0])
-        self.assertIn("RESOURCE_EXHAUSTED", first)
-        self.assertIn("Resets in 2h14m", first)
-        self.assertTrue(heads[i + 1:i + 3] == ["Porting from project wrappers", "Memory"],
-                        "the sections after the agents section are %r" % heads[i + 1:i + 3])
-        body = parts[i + 1].split("\n", 1)[1].strip()
-        paras = body.split("\n\n")
-        intro = re.sub(r"\s+", " ", paras[0])
-        self.assertFalse(intro.startswith("- "), "the section does not open with a paragraph")
-        for word in ("board/agents/rotate.sh", "agy.sh", "claude-api/claude", "board/config.json", "devloop."):
-            self.assertIn(word, intro)
-        items = [b.strip() for b in re.split(r"\n(?=- )", "\n" + "\n\n".join(paras[1:])) if b.strip().startswith("- ")]
-        own = [b for b in items if b.startswith("- Quota and reset texts:")]
-        self.assertEqual(len(own), 1, "no single '- Quota and reset texts:' bullet")
-        quota = re.sub(r"\s+", " ", own[0])
-        for word in ("non-zero", "hand-in", "`error`", "agents.cli_error"):
-            self.assertIn(word, quota)
-
 
 class CliErrorUnits(unittest.TestCase):
     """agents.cli_error per log format and _says_quota on top of it (implementer's tests of #148)."""
@@ -1872,13 +1785,6 @@ class CliErrorUnits(unittest.TestCase):
             self.assertFalse(agents._says_quota(self.log(raw=raw)), raw)
         err = self.claude(is_error=True, api_error_status=429, result=self.BARE_429)
         self.assertFalse(agents._says_quota(self.log(err)))
-
-    def test_readme_says_where_quota_is_read(self):
-        with open(os.path.join(HOME, "devloop", "README.md")) as fh:
-            section = fh.read().split("## Agents, models and tests")[1].split("\n## ")[0]
-        for phrase in ("--output-format json", "`is_error` is true", "never when it is false",
-                       "exec --json", "turn.failed", "any other log its\n  tail"):
-            self.assertIn(phrase, section)
 
 
 class CompactSpanUnits(unittest.TestCase):
@@ -2306,25 +2212,6 @@ class QuotaWaitFixerKeeper(LoopCase):
         self.assertNotIn("waiting", snap.memory_state)
         self.assertEqual(len(snap.lessons), 5)
 
-    # ---------------------------------------------------------------- 7: docs
-
-    def test_docs_name_fixer_and_keeper_quota_waits(self):
-        with open(os.path.join(HOME, "devloop", "README.md")) as fh:
-            readme = fh.read()
-        start = readme.index("- `agents.<role>` is one command")
-        nxt = readme.find("\n- ", start + 1)
-        bullet = readme[start:nxt if nxt > 0 else None]
-        for word in ("auto_fixer", "memory_keeper", "consolidator_peer"):
-            self.assertIn(word, bullet)
-        with open(os.path.join(HOME, "docs", "design", "dev-loop-v2.md")) as fh:
-            design = fh.read()
-        sec = design[design.index("## 6."):design.index("## 7.")]
-        rows = [line for line in sec.splitlines() if "usage limit" in line]
-        self.assertEqual(len(rows), 1, rows)
-        for word in ("auto_fixer", "memory_keeper"):
-            self.assertIn(word, rows[0])
-
-
 class T181Acceptance(LoopCase):
     """#181: roles in devloop.delegate_reading are told (and, for claude, enabled) to hand bulk
     reading to a subagent on devloop.delegate_model (verifier's cases for items 1-6, 8 and 9)."""
@@ -2564,37 +2451,6 @@ class T181Acceptance(LoopCase):
         with open(newest) as fh:
             text = fh.read()
         self.assertTrue(text.endswith("\n\n" + self.LINE % "haiku" + "\n"), text[-400:])
-
-    # ------------------------------------------------------------ item 9
-
-    def readme_sections(self):
-        with open(os.path.join(LOOP, "README.md")) as fh:
-            text = fh.read()
-        out = {}
-        for part in re.split(r"^## ", text, flags=re.M)[1:]:
-            out[part.split("\n", 1)[0].strip()] = part
-        return out
-
-    def test_item9_settings_paragraph(self):
-        sec = self.readme_sections()["Project settings (`board/config.json`, key `devloop`)"]
-        paras = [" ".join(p.split()) for p in re.split(r"\n\s*\n", sec)]
-        hits = [p for p in paras if p.startswith("`devloop.delegate_reading` (default `[]`")]
-        self.assertEqual(len(hits), 1, "one paragraph starting '`devloop.delegate_reading` (default `[]`'")
-        para = hits[0]
-        for want in ("worker_simple", "`devloop.delegate_model`", "haiku", "Agent", "--allowedTools",
-                     "CLAUDE_CODE_SUBAGENT_MODEL", "--tools", "--disallowedTools",
-                     " ".join((self.LINE % "<model>").split())):
-            self.assertIn(want, para)
-
-    def test_item9_porting_bullet_last(self):
-        sec = self.readme_sections()["Porting from project wrappers"]
-        own = [b for b in sec.split("\n- ") if b.startswith("Delegating bulk reading:")]
-        self.assertEqual(len(own), 1, "no single '- Delegating bulk reading:' bullet")
-        last = " ".join(own[0].split())
-        for want in ("Agent", "CLAUDE_CODE_SUBAGENT_MODEL", "claude-api/claude", "devloop.delegate_reading",
-                     "devloop.delegate_model", "codex"):
-            self.assertIn(want, last)
-
 
 class AgentEnv(LoopCase):
     def test_agents_do_not_inherit_the_parent_claude_session(self):
@@ -3079,17 +2935,6 @@ class CooldownUnits(LoopCase):
         self.assertEqual(self.env["AC_COOLDOWN_FILE"], self.file)
         self.assertEqual(Config(self.proj).env(DEVLOOP_ROLE="worker")["AC_COOLDOWN_FILE"], self.file)
 
-    def test_readme_bullet(self):
-        with open(os.path.join(HOME, "devloop", "README.md")) as fh:
-            text = fh.read()
-        section = text.split("## Agents, models and tests (D-084)")[1].split("\n## ")[0]
-        own = [b for b in section.split("\n- ") if b.startswith("Quota cooldown")]
-        self.assertEqual(len(own), 1, "no single '- Quota cooldown' bullet")
-        bullet = own[0]
-        for phrase in ("~/.agent-control/cooldown.json", "AC_COOLDOWN_FILE", ".lock", "`claude opus`",
-                       "`cooling`", "no cost row", "opener"):
-            self.assertIn(phrase, bullet)
-
 class T132Acceptance(LoopCase):
     """#132: a command whose working directory is gone says so, and an agent chain stops there."""
 
@@ -3572,21 +3417,6 @@ class T182Acceptance(LoopCase):
             self.assertIn(k, got)
         self.assertEqual(self.subs(got), (None,) * 4)
 
-    # ---------------------------------------------------------------- item 8
-
-    def test_item8_readme_cost_rows_bullet(self):
-        with open(os.path.join(LOOP, "README.md")) as fh:
-            text = fh.read()
-        secs = [s for s in text.split("\n## ") if s.startswith("Agents, models and tests (D-084)")]
-        self.assertEqual(len(secs), 1, "no '## Agents, models and tests (D-084)' section")
-        bullets = [b for b in secs[0].split("\n- ") if b.startswith("Cost rows:")]
-        self.assertEqual(len(bullets), 1, "no '- Cost rows:' bullet")
-        b = " ".join(bullets[0].split())
-        for word in ("modelUsage",) + self.SUB + ("~/.claude/projects/<cwd>/<session>/subagents/",
-                                                 "null", "never added"):
-            self.assertIn(word, b)
-
-
 class CodexUsageUnits(LoopCase):
     EVENTS = [{"type": "thread.started", "thread_id": "t-9"}, {"type": "turn.started"},
               {"type": "turn.completed", "usage": {"input_tokens": 100, "cached_input_tokens": 40,
@@ -3637,7 +3467,6 @@ class CodexUsageUnits(LoopCase):
         for ok in (None, {}, good):
             self.config(prices=ok)
             Config(self.proj)
-
 
 
 class SubagentUsageUnits(LoopCase):
@@ -3891,30 +3720,6 @@ class WorktreeRemakeUnits(LoopCase):
         self.assertNotIn("worktree made again",
                          [h["event"] for h in self.snap().ticket("1").get("history") or []])
 
-class ProjectRulesHome(unittest.TestCase):
-    def read(self, *parts):
-        with open(os.path.join(HOME, *parts)) as f:
-            return f.read()
-
-    def test_template_line_one_and_heading(self):
-        text = self.read("templates", "project-CLAUDE.md")
-        first = text.split("\n", 1)[0]
-        self.assertIn("DEVLOOP_ROLE", first)
-        self.assertIn("Rules for every agent", first)
-        self.assertIn("\n## Rules for every agent\n", text)
-
-    def test_template_old_sentence_and_select_gone(self):
-        text = self.read("templates", "project-CLAUDE.md")
-        self.assertNotIn("agents started by devloop read only their prompt", text)
-        self.assertNotIn("select", text)
-
-    def test_readme_section_points_to_the_home(self):
-        text = self.read("devloop", "README.md")
-        self.assertIn("\n## Project rules for agents\n", text)
-        sec = text.split("\n## Project rules for agents\n", 1)[1].split("\n## ", 1)[0]
-        for word in ("CLAUDE.md", "AGENTS.md", "project memory", "hard_block"):
-            self.assertIn(word, sec.replace("Project memory", "project memory"))
-
 
 class DelegateUnits(LoopCase):
     """with_delegate, and runs that do not delegate (implementer's tests of #181)."""
@@ -4016,7 +3821,6 @@ class MissingProgramKeepsText(unittest.TestCase):
                     "cannot start no-such-program-132: not found ("), str(ctx.exception))
 
 
-
 class T151Acceptance(LoopCase):
     """#151: `tickets.py login-ok <command>` removes the program's machine-wide needs_login record
     and acks its env page, so a run waiting on it resumes. Expected values come from the ticket's
@@ -4028,7 +3832,6 @@ class T151Acceptance(LoopCase):
     PAGE_TEXT = "agy.sh needs a new login\nx"
     OK_LINE = "agy.sh: login marked ok"
     REFUSE = "tickets: %s is not waiting for a login (waiting for a login: %s)"
-    ROW = "| `python3 devloop/tickets.py login-ok <command> [--by NAME]`"
 
     def setUp(self):
         super().setUp()
@@ -4140,17 +3943,10 @@ class T151Acceptance(LoopCase):
 
     # ---------------------------------------------------------------- item 4
 
-    def test_item4_docs_name_login_ok(self):
+    def test_item4_help_and_docstring_name_login_ok(self):
         def read(*parts):
             with open(os.path.join(HOME, *parts)) as fh:
                 return fh.read()
-        readme = read("devloop", "README.md").splitlines()
-        rows = [i for i, ln in enumerate(readme) if ln.startswith(self.ROW)]
-        self.assertEqual(len(rows), 1, "README has not exactly one login-ok row")
-        wait = [i for i, ln in enumerate(readme) if ln.startswith("| `python3 devloop/tickets.py wait")]
-        self.assertEqual(len(wait), 1)
-        self.assertEqual(rows[0], wait[0] + 1, "the login-ok row does not follow the wait row")
-        self.assertTrue(readme[rows[0] + 1].startswith("| `python3 devloop/tickets.py list`"), readme[rows[0] + 1])
         actl = [ln for ln in read("bin", "actl").splitlines() if ln.startswith("  tickets ")]
         self.assertEqual(len(actl), 1)
         self.assertIn("|release", actl[0])
@@ -4334,37 +4130,6 @@ class T176Acceptance(LoopCase):
                 if c.get("role") == "worker" and c.get("outcome") == "done"]
         self.assertTrue(done, self.snap().ticket("1").get("cost"))
         self.assertEqual(done[-1].get("model"), "next")
-
-    # ---------------------------------------------------------------- item 6
-
-    def test_item6_readme_says_the_chain_is_read_again(self):
-        with open(os.path.join(HOME, "devloop", "README.md")) as fh:
-            text = fh.read()
-
-        def section(title):
-            m = re.search(r"^## %s\n(.*?)(?=^## |\Z)" % re.escape(title), text, re.S | re.M)
-            self.assertIsNotNone(m, "no section %r" % title)
-            return m.group(1)
-
-        def bullets(body):
-            return [b.strip() for b in re.split(r"^- ", body, flags=re.M)[1:]]
-        agents_b = bullets(section("Agents, models and tests (D-084)"))
-        own = [b for b in agents_b if b.startswith("`agents.<role>` is one command")]
-        self.assertEqual(len(own), 1, [b[:40] for b in agents_b])
-        first = " ".join(own[0].split())
-        self.assertTrue("at that moment" in first, "the first bullet does not say the chain is read at that moment")
-        self.assertTrue("board/config.json" in first, "the first bullet does not name board/config.json")
-        self.assertRegex(first, r"parked wait[^.]*\bends?\b[^.]*chang",
-                         "the first bullet does not say a parked wait ends when the chain changes")
-        porting = section("Porting from project wrappers")
-        change = [b for b in bullets(porting) if b.startswith("Changing a chain:")]
-        self.assertEqual(len(change), 1, "no single '- Changing a chain:' bullet in the porting section")
-        bullet = " ".join(change[0].split())
-        for word in ("board/config.json", "devloop.agents", "issuer", "fixer", "memory keeper",
-                     "restart", "poll"):
-            self.assertIn(word, bullet)
-        self.assertRegex(bullet, r"\bno controller restart|without (a )?(restarting the )?controller")
-
 
 class LoginUnits(LoopCase):
     """#150 implementer's tests: agents.LOGIN_SIGNS and _says_login, cooldown.record_login and the
@@ -4652,20 +4417,6 @@ class LoginUnits(LoopCase):
         self.assertTrue(rows[0]["text"].startswith("the opener is out of quota; nothing was opened:\ncools\n"),
                         "not the out-of-quota page")
         self.assertIn("2030-03-17T17:46:40Z", rows[0]["text"])
-
-    # ---------------------------------------------------------------- acceptance 7: README
-
-    def test_readme_bullet_follows_the_cooldown_bullet(self):
-        with open(os.path.join(LOOP, "README.md")) as fh:
-            text = fh.read()
-        sec = text.split("\n## Agents, models and tests (D-084)", 1)[1].split("\n## ", 1)[0]
-        bullets = sec.split("\n- ")
-        own = [b for b in bullets if b.startswith("Expired login")]
-        self.assertEqual(len(own), 1, "no single '- Expired login' bullet")
-        nxt = own[0]
-        for word in ("claude", "codex", "log tail", "needs_login", "until", "login-<program>",
-                     "`actl tickets login-ok <program>`", "waits"):
-            self.assertIn(word, nxt)
 
     # ---------------------------------------------------------------- exit code kept
 

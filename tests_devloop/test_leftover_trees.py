@@ -8,7 +8,7 @@ import os
 import re
 from unittest import mock
 
-from loop_harness import LOOP, LoopCase, git
+from loop_harness import LoopCase, git
 
 from core import gitx, worktrees  # noqa: E402
 from core.gitx import Git  # noqa: E402
@@ -209,33 +209,3 @@ class T197Acceptance(LoopCase):
         t, conflicts = self.issuer(cfg).rebase_round(self.snap().ticket("1"), 1)
         self.assertEqual(conflicts, [])
         self.assertFalse(os.path.exists(path))
-
-    # ------------------------------------------------------------ (f) acceptance 7
-
-    @staticmethod
-    def sections():
-        with open(os.path.join(LOOP, "README.md")) as fh:
-            text = fh.read()
-        return {s.split("\n", 1)[0].strip(): s for s in text.split("\n## ")}
-
-    def test_7_readme(self):
-        secs = self.sections()
-        sec = secs.get("Porting from project wrappers")
-        self.assertIsNotNone(sec)
-        bullets = sec.split("\n- ")
-        own = [b for b in bullets if b.startswith("Leftover worktree folders:")]
-        self.assertEqual(len(own), 1, "no single 'Leftover worktree folders:' bullet")
-
-        sec = secs.get("Project settings (`board/config.json`, key `devloop`)")
-        self.assertIsNotNone(sec)
-        paras = [p.strip() for p in re.split(r"\n\s*\n", sec)]
-        at = [i for i, p in enumerate(paras) if p.startswith("Right before each command of an issuer agent's chain starts")]
-        self.assertEqual(len(at), 1)
-        self.assertTrue(at[0] + 1 < len(paras))
-        p = paras[at[0] + 1]
-        self.assertTrue(p.startswith("A leftover folder at one of devloop's throwaway paths"), p[:80])
-        for s in ("red-t<id>", "rebase-t<id>-cases", "regression-<branch>", "fix-<group>", "release-<group>",
-                  "main-<group>", "nrv-<group>", "index-<group>",
-                  "`gitx: removed leftover folder <path> (not a git worktree)`"):
-            self.assertIn(s, p, s)
-        self.assertTrue(p.endswith("No `devloop.*` key."), p[-80:])

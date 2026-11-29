@@ -251,15 +251,6 @@ class T118Acceptance(LoopCase):
         title = "".join(heads[0].itertext())
         self.assertTrue(title.endswith(" · 2 張 · 鏈上第 1 個"), title)
 
-    # ------------------------------------------------------------ acceptance 14
-
-    def test_readme_tells_what_happens_to_existing_pools(self):
-        with open(os.path.join(LOOP, "README.md")) as fh:
-            text = fh.read()
-        self.assertIn("a group of its own at the end of the chain", text)
-        self.assertNotIn("max_group_size", text)
-
-
 class T134Acceptance(LoopCase):
     """#134 (D-097): an open group with a stuck member waits for the decision on it unless nothing
     needs it. Expected values come from D-097 and the ticket text, never from the code."""

@@ -236,35 +236,6 @@ sys.exit(1 if home.endswith("/agy/a1") and FAIL_AGY else 0)
         self.assertEqual([l for l in lines if l.startswith("environment ")], [])
         self.assertFalse(os.path.exists(self.rehearse_tree))
 
-    # ------------------------------------------------------------ item 9
-
-    def test_readme(self):
-        with open(os.path.join(LOOP, "README.md")) as fh:
-            text = fh.read()
-        heads = [l for l in text.splitlines() if l.startswith("## ")]
-        title = "## Rehearsal (`actl doctor --rehearse`)"
-        self.assertIn(title, heads)
-        i = heads.index(title)
-        self.assertTrue(heads[i - 1].startswith("## Doctor"), heads[i - 1])
-        self.assertEqual(heads[i + 1], "## Running the controller and the board as a service")
-        section = text.split(title, 1)[1].split("\n## ", 1)[0]
-        for word in ("rehearse_ids", "plain", "agy", "claude", "codex", "environments passed",
-                     "environments failed"):
-            self.assertIn(word, section, word)
-        port = text.split("\n## Porting from project wrappers\n", 1)[1].split("\n## ", 1)[0]
-        bullets = [l for l in port.splitlines() if l.startswith("- ")]
-        self.assertEqual(len([b for b in bullets if b.startswith("- Rehearsing agent environments:")]), 1,
-                         "one '- Rehearsing agent environments:' bullet in the porting section")
-        porting = port.split("- Rehearsing agent environments:", 1)[1].split("\n- ", 1)[0]
-        self.assertIn("accounts", porting)
-        with open(os.path.join(HOME, "README.md")) as fh:
-            quick = fh.read().splitlines()
-        doc = [k for k, l in enumerate(quick) if l.strip().startswith("actl doctor") and "--rehearse" not in l]
-        self.assertTrue(doc, "README.md has the actl doctor line")
-        self.assertTrue(quick[doc[0] + 1].strip().startswith("actl doctor --rehearse"),
-                        "actl doctor --rehearse right after the actl doctor line")
-
-
 class T217Acceptance(LoopCase):
     """Gitignored files (.env* by default) in the main checkout that the rehearsal worktree lacks."""
 
@@ -386,28 +357,6 @@ sys.exit(0)
         self.assertEqual(res.returncode, 2)
         self.assertTrue(any("devloop.rehearse_ignored_files" in l for l in (res.stdout + res.stderr).splitlines()),
                         "a line names devloop.rehearse_ignored_files")
-
-    # ------------------------------------------------------------ item 4
-
-    def test_readme(self):
-        with open(os.path.join(LOOP, "README.md")) as fh:
-            text = fh.read()
-        title = "## Rehearsal (`actl doctor --rehearse`)"
-        self.assertIn(title, text)
-        section = text.split(title, 1)[1].split("\n## ", 1)[0]
-        paras = [p for p in section.split("\n\n") if "rehearse_ignored_files" in p]
-        self.assertTrue(paras, "a paragraph of the Rehearsal section names devloop.rehearse_ignored_files")
-        para = " ".join(paras[0].split())
-        self.assertIn('".env*"', para, "the default")
-        self.assertIn("is gitignored and in the main checkout but not in devloop's worktrees", para, "the row")
-        port = text.split("\n## Porting from project wrappers\n", 1)[1].split("\n## ", 1)[0]
-        bullets = [l for l in port.splitlines() if l.startswith("- ")]
-        self.assertEqual(len([b for b in bullets if b.startswith("- Gitignored env files:")]), 1,
-                         "one '- Gitignored env files:' bullet in the porting section")
-        bullet = " ".join(port.split("\n- Gitignored env files:", 1)[1].split("\n- ", 1)[0].split())
-        self.assertIn("devloop.worktree_setup", bullet)
-        self.assertIn("devloop.rehearse_ignored_files", bullet)
-
 
 class T218Acceptance(LoopCase):
     """The two-worktree step: each layer run in <worktrees>/rehearse and <worktrees>/rehearse-2 at once."""
@@ -581,27 +530,6 @@ finish("pass", None)
         self.assertIn(line, lines, "the not-rehearsed line (rc %d)" % res.returncode)
         self._check_after_envs(lines, line)
         self._check_removed()
-
-    # ------------------------------------------------------------ item 5
-
-    def test_readme(self):
-        with open(os.path.join(LOOP, "README.md")) as fh:
-            text = fh.read()
-        title = "## Rehearsal (`actl doctor --rehearse`)"
-        self.assertIn(title, text)
-        section = text.split(title, 1)[1].split("\n## ", 1)[0]
-        paras = [" ".join(p.split()) for p in section.split("\n\n") if "two worktrees at once" in p]
-        self.assertTrue(paras, "a paragraph of the Rehearsal section on the two-worktree step")
-        self.assertIn("rehearse-2", paras[0])
-        self.assertIn("devloop.machine_slots", paras[0], "when it runs")
-        port = text.split("\n## Porting from project wrappers\n", 1)[1].split("\n## ", 1)[0]
-        bullets = [l for l in port.splitlines() if l.startswith("- ")]
-        self.assertEqual(len([b for b in bullets if b.startswith("- Fixed ports:")]), 1,
-                         "one '- Fixed ports:' bullet in the porting section")
-        bullet = " ".join(port.split("\n- Fixed ports:", 1)[1].split("\n- ", 1)[0].split())
-        self.assertIn("devloop.machine_slots", bullet)
-        self.assertIn("actl doctor --rehearse", bullet)
-
 
 if __name__ == "__main__":
     unittest.main()

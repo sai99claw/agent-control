@@ -87,28 +87,6 @@ class T200Acceptance(LoopCase):
                 self.assertIn("board/config.json devloop.max_unmeasured_red_checks must be a whole "
                               "number >= 1, not %r" % (v,), str(ctx.exception))
 
-    # ------------------------------------------------------------ acceptance 6: README
-    def test_a6_readme_paragraph_and_porting_bullet(self):
-        with open(os.path.join(LOOP, "README.md")) as fh:
-            text = fh.read()
-        self.assertIn("## Project settings", text)
-        section = text.split("## Project settings", 1)[1].split("\n## ", 1)[0]
-        paras = [p.strip() for p in section.split("\n\n") if p.strip()]
-        idx = [i for i, p in enumerate(paras) if p.startswith("`devloop.handoff_wait_minutes`")]
-        self.assertEqual(len(idx), 1, "no single paragraph starting `devloop.handoff_wait_minutes`")
-        self.assertLess(idx[0] + 1, len(paras))
-        nxt = paras[idx[0] + 1]
-        self.assertTrue(nxt.startswith("`devloop.max_unmeasured_red_checks` (default `2`, a whole number >= 1)"),
-                        nxt[:120])
-        self.assertIn("env", nxt)
-        self.assertIn("runs/<id>/red-check/run.log", nxt)
-        self.assertIn("15", nxt)
-        self.assertIn("## Porting from project wrappers", text)
-        porting = text.split("## Porting from project wrappers", 1)[1].split("\n## ", 1)[0]
-        bullets = [b for b in porting.split("\n- ") if b.startswith("Unmeasured red checks:")]
-        self.assertEqual(len(bullets), 1, "no single 'Unmeasured red checks:' bullet")
-        self.assertIn("devloop.max_unmeasured_red_checks", bullets[0])
-
 
 if __name__ == "__main__":
     unittest.main()

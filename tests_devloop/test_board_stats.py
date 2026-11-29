@@ -438,8 +438,8 @@ class TokenTabUnit(LoopCase):
 
 
 class T183Acceptance(LoopCase):
-    """#183 items 2 and 5: the Token tab's 近 30 天, 每天, 依角色 and 依模型 tables have a 子代理 column
-    right after 快取寫, and README says so. Expected values come from the ticket's fixture, never
+    """#183 item 2: the Token tab's 近 30 天, 每天, 依角色 and 依模型 tables have a 子代理 column
+    right after 快取寫. Expected values come from the ticket's fixture, never
     from board.py. T43Acceptance's helpers are borrowed without inheriting its cases."""
 
     TABLES = ("近 30 天", "每天", "依角色", "依模型")
@@ -530,20 +530,6 @@ class T183Acceptance(LoopCase):
                          {"opus": "0(1 筆未知)", "sonnet": "765"}, "依模型")
 
     # ------------------------------------------------------------ item 5
-
-    def test_item5_readme_dashboard_paragraph(self):
-        path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "devloop", "README.md")
-        with open(path, encoding="utf-8") as fh:
-            text = fh.read()
-        at = text.find("\n## Dashboard\n")
-        self.assertGreaterEqual(at, 0, "README has a ## Dashboard section")
-        para = text[at:].split("\n\n")[1]
-        flat = " ".join(para.split())
-        for want in ("子代理", "subagent_", "cost table", "Token", "近 30 天", "每天", "依角色", "依模型",
-                     "未知", "never 0"):
-            self.assertIn(want, flat, "the first paragraph of ## Dashboard names %s" % want)
-        for want in ("input", "output", "cache read"):
-            self.assertIn(want, flat.lower(), "the first paragraph says 子代理 counts %s" % want)
 
 
 class T45Acceptance(LoopCase):

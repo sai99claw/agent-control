@@ -525,58 +525,6 @@ class T213Acceptance(LoopCase):
         self.assertIn("(tests.timeout_seconds.run)", fb)
         self.assertNotIn("AC_TEST_TIMEOUT was", fb)
 
-    # ---------------------------------------------------------------- README
-
-    def _readme(self):
-        with open(os.path.join(LOOP, "README.md")) as fh:
-            return fh.read()
-
-    def _section(self, text, title):
-        heads = [(m.start(), m.group(0)) for m in re.finditer(r"(?m)^## .*$", text)]
-        names = [h for _, h in heads]
-        self.assertIn(title, names, "README has no section %r" % title)
-        i = names.index(title)
-        end = heads[i + 1][0] if i + 1 < len(heads) else len(text)
-        return text[heads[i][0]:end], names, i
-
-    def test_item7_readme_time_limits_section(self):
-        text = self._readme()
-        sec, names, i = self._section(text, "## Time limits")
-        self.assertEqual(names[i - 1], "## Machine slots")
-        self.assertEqual(names[i + 1], "## Roles")
-        for key, default in (("devloop.agent_timeout_seconds", "3600"),
-                             ("devloop.issuer_timeout_seconds", "10800"),
-                             ("devloop.regression_timeout_seconds", "10800"),
-                             ("devloop.release_timeout_seconds", "3600")):
-            self.assertRegex(sec, re.escape(key) + r"[^\n]*" + default, "%s with default %s" % (key, default))
-        self.assertIn("tests.timeout_seconds.<command>", sec)
-        for words in ("ran out of time and was stopped: its limit was",
-                      "issuer ran longer than",
-                      "waiting for a quota reset or a parked command, which do not count",
-                      "the caller's AC_TEST_TIMEOUT was",
-                      "the issuer's time left under devloop.issuer_timeout_seconds",
-                      "the revising opener's limit"):
-            self.assertIn(words, sec)
-        self.assertRegex(sec, r"counts? as running")
-        self.assertNotRegex(sec, r"/(home|Users)/")
-        paras = [p for p in re.split(r"\n\s*\n", sec) if p.lstrip().startswith("A project with a browser layer")]
-        self.assertTrue(paras, "no paragraph starting 'A project with a browser layer'")
-        p = paras[0]
-        for words in ("devloop.agent_timeout_seconds", "7200", "devloop.issuer_timeout_seconds", "14400",
-                      "tests.timeout_seconds.run", "tests.timeout_seconds.full",
-                      "devloop.regression_timeout_seconds", "twice"):
-            self.assertIn(words, p)
-
-    def test_item8_readme_porting_bullet(self):
-        sec, _, _ = self._section(self._readme(), "## Porting from project wrappers")
-        bullets = [b for b in re.findall(r"(?m)^- [^\n]*(?:\n(?!- |\n)[^\n]*)*", sec)]
-        heads = [b.split(":")[0] for b in bullets]
-        self.assertIn("- Time limits", heads)
-        b = bullets[heads.index("- Time limits")]
-        for words in ("timeout 7200 claude", "devloop.agent_timeout_seconds", "devloop.issuer_timeout_seconds"):
-            self.assertIn(words, b)
-
-
 class StuckPageGroupLine(LoopCase):
     """#136 (the implementer's): Issuer.stuck() adds the D-097 'group waits' line to its page only when the ticket holds its open group."""
 
@@ -1804,34 +1752,6 @@ class T204Acceptance(LoopCase):
                     Config(self.proj)
                 self.assertIn("devloop.max_same_red_checks", str(cm.exception))
 
-    # ------------------------------------------------------------ (e) acceptance 9
-    @staticmethod
-    def section(text, head):
-        parts = re.split(r"(?m)^## ", text)
-        found = [p for p in parts if p.startswith(head)]
-        return found[0] if found else ""
-
-    def test_e_readme_paragraph_and_porting_bullet(self):
-        with open(os.path.join(LOOP, "README.md")) as fh:
-            text = fh.read()
-        settings = self.section(text, "Project settings")
-        self.assertTrue(settings, "no '## Project settings' section")
-        paras = [p.strip() for p in re.split(r"\n\s*\n", settings)]
-        idx = [i for i, p in enumerate(paras) if p.startswith("`devloop.max_unmeasured_red_checks`")]
-        self.assertEqual(len(idx), 1, "no max_unmeasured_red_checks paragraph")
-        self.assertLess(idx[0] + 1, len(paras))
-        nxt = paras[idx[0] + 1]
-        self.assertTrue(nxt.startswith("`devloop.max_same_red_checks` (default `2`, a whole number >= 1)"), nxt[:200])
-        flat = " ".join(nxt.split())
-        self.assertIn("`red check`", flat)
-        self.assertIn("devloop.max_rounds", flat)
-        porting = self.section(text, "Porting from project wrappers")
-        self.assertTrue(porting, "no '## Porting from project wrappers' section")
-        bullets = [b.strip() for b in porting.split("\n- ")]
-        own = [b for b in bullets if b.startswith("Repeated red-check rejections:")]
-        self.assertEqual(len(own), 1, "no single 'Repeated red-check rejections:' bullet")
-        self.assertIn("devloop.max_same_red_checks", own[0])
-
 
 class FreeRounds(LoopCase):
     """Rounds that ended on a merge conflict with the group or a cases_wrong revision are free."""
@@ -2028,15 +1948,6 @@ class T203Acceptance(LoopCase):
                          "4 rounds used and still not passing (1 real red, 3 free: 0 merge conflict, "
                          "0 revision, 1 unmeasured red check, 2 red check rejection); last feedback:\n"
                          "round 4: last")
-
-    # ------------------------------------------------------------ acceptance 4: README half
-    def test_a4_readme_overview_names_red_check_rejection(self):
-        with open(os.path.join(LOOP, "README.md")) as fh:
-            lines = fh.read().split("\n")
-        fences = [i for i, line in enumerate(lines) if line == "```"]
-        self.assertGreaterEqual(len(fences), 2, "README has no overview code block")
-        block = " ".join(" ".join(lines[fences[0] + 1:fences[1]]).split())
-        self.assertIn("or whose only problem was the red check rejecting the verifier's cases", block)
 
 
 class CaseDefinitionsGate(LoopCase):
@@ -2971,17 +2882,6 @@ class T27Acceptance(LoopCase):
         self.assertIn("decision · 1 · ", page, "the page is listed by its header")
         self.assertNotIn("不改,再試一次", page)
 
-    # acceptance 6
-    def test_the_readme_contracts_say_merged_and_landed_are_frozen(self):
-        with open(os.path.join(LOOP, "README.md")) as fh:
-            text = fh.read()
-        self.assertIn("## Contracts", text)
-        section = text.split("## Contracts", 1)[1].split("\n## ", 1)[0]
-        bullets = [b for b in section.split("\n- ") if "frozen" in b]
-        self.assertTrue(bullets, "a Contracts bullet says frozen")
-        self.assertTrue(any("actl new --request" in b and "merged" in b and "landed" in b for b in bullets),
-                        bullets)
-
 
 class IssuerLock(LoopCase):
     """core/ticketlock helpers and the controller's reading of a free lock (#130)."""
@@ -3251,14 +3151,6 @@ class T202Acceptance(LoopCase):
         self.assertEqual(self._round_one_feedback("weak"),
                          self.FIRST + "\n- case_1.T1Acceptance.test_it"
                          "\n  no message, log line or source was found for this case")
-
-    def test_a7_readme_bullet_says_what_the_feedback_quotes(self):
-        text = open(os.path.join(HOME, "devloop", "README.md")).read()
-        parts = [p for p in text.split("\n- ") if p.startswith("devloop calls only")]
-        self.assertEqual(len(parts), 1, "no bullet starting '- devloop calls only'")
-        bullet = " ".join(parts[0].split())
-        for words in ("already pass", "`message`", "run log", "no new field"):
-            self.assertIn(words, bullet)
 
 
 class T166Acceptance(LoopCase):

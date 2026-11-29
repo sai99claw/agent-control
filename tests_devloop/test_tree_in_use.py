@@ -5,11 +5,10 @@ with reason env."""
 import contextlib
 import io
 import os
-import re
 import subprocess
 from unittest import mock
 
-from loop_harness import LOOP, LoopCase, git
+from loop_harness import LoopCase, git
 
 from core import gitx  # noqa: E402
 from core.gitx import Git  # noqa: E402
@@ -154,16 +153,3 @@ class T198Acceptance(LoopCase):
         self.assertTrue(issuer.stuck.called)
         self.assertEqual(issuer.stuck.call_args[0][:2], ("env", str(exc)))
         self.assertIn("ticket_issuer: #7 stuck (env): cannot clear /w/red-t7", err.getvalue())
-
-    # ------------------------------------------------------------ (e) acceptance 5
-
-    def test_e_readme(self):
-        with open(os.path.join(LOOP, "README.md")) as fh:
-            text = fh.read()
-        paras = [p.strip() for p in re.split(r"\n\s*\n", text)]
-        at = [p for p in paras if p.startswith("A leftover folder at one of devloop's throwaway paths")]
-        self.assertEqual(len(at), 1)
-        p = at[0]
-        for s in ("cannot clear <path>", "`env`", "/proc", "lsof"):
-            self.assertIn(s, p, s)
-        self.assertTrue(p.endswith("No `devloop.*` key."), p[-80:])

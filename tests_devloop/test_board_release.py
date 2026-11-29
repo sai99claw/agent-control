@@ -8,7 +8,7 @@ import sys
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from loop_harness import LOOP, LoopCase, git  # noqa: E402
+from loop_harness import LoopCase, git  # noqa: E402
 
 
 class T192Acceptance(LoopCase):
@@ -84,20 +84,6 @@ class T192Acceptance(LoopCase):
         self.assertEqual(self.group_row_last_cell(page, "g2"), "被取代")
         self.assertIn("<dt>發版</dt><dd>暫緩</dd>", board.render_group_detail(self.snap(), "g1"))
         self.assertIn("<dt>發版</dt><dd>被取代</dd>", board.render_group_detail(self.snap(), "g2"))
-
-    def test_item3_readme_dashboard_paragraph(self):
-        with open(os.path.join(LOOP, "README.md"), encoding="utf-8") as fh:
-            text = fh.read()
-        start = text.index("\n## Dashboard\n")
-        nxt = text.find("\n## ", start + 1)
-        section = text[start:nxt if nxt >= 0 else len(text)]
-        paras = [p.strip() for p in re.split(r"\n\s*\n", section) if p.strip()]
-        idx = [i for i, p in enumerate(paras) if p.startswith("DAG draws one lane per group")]
-        self.assertEqual(len(idx), 1, "no single 'DAG draws one lane per group' paragraph")
-        self.assertGreater(idx[0], 0)
-        before = paras[idx[0] - 1]
-        for word in ("actl release pause", "暫緩", "被取代"):
-            self.assertIn(word, before)
 
 
 if __name__ == "__main__":

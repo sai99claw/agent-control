@@ -208,16 +208,6 @@ class LiveRecordUnits(StopRecordsCost):
         got["p"].finish()
         self.assertEqual(inflight.records(cfg), [])
 
-    def test_readme_has_live_records_before_host_samples(self):
-        with open(os.path.join(LOOP, "README.md"), encoding="utf-8") as fh:
-            text = fh.read()
-        self.assertIn("## Live records", text)
-        section = text.split("## Live records", 1)[1].split("\n## ", 1)
-        self.assertTrue(section[1].startswith("Host samples"))
-        for word in ("runs/live/", "opener", "issuer", "agent", "stamp", "running", "handed_in", "ended",
-                     "Pending.finish()", "Pending.stop()", "SIGTERM"):
-            self.assertIn(word, section[0], word)
-
 
 class ReleaseKeptOutput(unittest.TestCase):
     """core.release helpers: where the kept log is and what the environment carries."""

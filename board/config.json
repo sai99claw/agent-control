@@ -27,6 +27,12 @@
       ],
       "map": [
         {
+          "match": "devloop/README.md",
+          "ids": [
+            "test_no_project_names"
+          ]
+        },
+        {
           "match": "devloop/*",
           "ids": [
             "test_agents_quota",

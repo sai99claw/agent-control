@@ -538,51 +538,6 @@ class T219Acceptance(ConfigSandbox):
                                               "--print-agents for a starter devloop.agents block "
                                               "to paste\n" % self.config)
 
-    @staticmethod
-    def _bullets(rel, title):
-        with open(os.path.join(ROOT, rel), encoding="utf-8") as handle:
-            sections = handle.read().split("\n## ")
-        titles = [s.split("\n", 1)[0] for s in sections]
-        body = sections[titles.index(title)].split("\n", 1)[1]
-        return body, body.split("\n- ")[1:]
-
-    def test_item_10_readme_start_section(self):
-        body, _ = self._bullets("README.md", "開始用")
-        start = body.index("```sh\n")
-        end = body.index("\n```", start + 6)
-        lines = body[start + 6:end].split("\n")
-        idx = [i for i, l in enumerate(lines) if l.startswith("actl init ")]
-        self.assertEqual(len(idx), 1, lines)
-        i = idx[0]
-        self.assertTrue(i > 0 and lines[i - 1].startswith(
-            "actl accounts add <cli> <name> --kind login|api_key"), lines)
-        self.assertEqual(lines[i], "actl init            # 在你的專案寫 board/config.json:"
-                                   "測試指令、發版指令、禁區")
-        self.assertTrue(lines[i + 1].startswith("actl doctor          # 檢查設定"), lines)
-        after = body[end + 4:].strip("\n").split("\n\n")
-        self.assertTrue(len(after) >= 2, after)
-        para = after[0]
-        self.assertTrue(after[1].startswith("平常不用自己打這些"), after[:2])
-        for word in ("devloop/adapters/", "devloop.agents", "actl init --print-agents"):
-            self.assertIn(word, para)
-        self.assertTrue(any("一" <= ch <= "鿿" for ch in para), para)
-
-    def test_item_11_devloop_readme_bullets(self):
-        _, bullets = self._bullets(os.path.join("devloop", "README.md"), "Accounts and keys")
-        heads = [i for i, b in enumerate(bullets) if b.startswith("Starting a project (`actl init`):")]
-        self.assertEqual(len(heads), 1, [b[:40] for b in bullets])
-        i = heads[0]
-        for word in ("DEFAULT_AGENTS", '"model": {"claude":', "(priority, id)",
-                     "actl init --print-agents", '"claude/*"'):
-            self.assertIn(word, bullets[i])
-        _, port = self._bullets(os.path.join("devloop", "README.md"), "Porting from project wrappers")
-        heads = [i for i, b in enumerate(port) if b.startswith("Copied agent wrappers (new projects):")]
-        self.assertEqual(len(heads), 1, [b[:40] for b in port])
-        i = heads[0]
-        for word in ("actl accounts add", "actl init", "actl init --print-agents",
-                     "devloop/adapters/<cli>", "rotate.sh", "agy.sh", "claude-api/claude"):
-            self.assertIn(word, port[i])
-
 
 class A5DogfoodAndInit(ConfigSandbox):
 
@@ -860,39 +815,7 @@ class T214Acceptance(ConfigSandbox):
         self.assertEqual([line for line in lines if "agent-control-no-such-cli" in line], [], done.stdout)
         self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
 
-    def test_item8_readme_section_bullet_and_help_line(self):
-        with open(os.path.join(ROOT, "devloop", "README.md"), encoding="utf-8") as handle:
-            text = handle.read()
-        lines = text.splitlines()
-        heads = [line for line in lines if line.startswith("## ")]
-        doctor_head = "## Doctor (`actl doctor`)"
-        self.assertIn(doctor_head, heads)
-        at = heads.index(doctor_head)
-        self.assertEqual(heads[at + 1], "## Rehearsal (`actl doctor --rehearse`)")
-        self.assertEqual(heads[at + 2], "## Running the controller and the board as a service")
-        self.assertEqual(heads[at - 1], "## What the main session runs")
-        start = lines.index(doctor_head)
-        end = lines.index("## Running the controller and the board as a service")
-        body = "\n".join(lines[start:end])
-        for part in ("devloop/doctor.py", "PATH", "launchd", "systemd", "is not on PATH",
-                     "does not exist", "is not executable", "besides the adapter",
-                     "selects no account", "selects no command", "actl accounts list",
-                     "devloop.agents not checked: fix the errors above first"):
-            self.assertIn(part, body, "README doctor section lacks %r" % part)
-        port_at = lines.index("## Porting from project wrappers")
-        port_end = next((j for j in range(port_at + 1, len(lines)) if lines[j].startswith("## ")),
-                        len(lines))
-        bullets = [line for line in lines[port_at:port_end] if line.startswith("- ")]
-        named = [i for i, line in enumerate(bullets) if line.startswith("- Agent commands:")]
-        self.assertEqual(len(named), 1, "one '- Agent commands:' bullet")
-        i = named[0]
-        first = lines.index(bullets[i], port_at)
-        rest = []
-        for line in lines[first + 1:]:
-            if line.startswith("- ") or not line.startswith("  "):
-                break
-            rest.append(line)
-        self.assertIn("command -v", " ".join([bullets[i]] + rest))
+    def test_item8_help_line(self):
         with open(os.path.join(ROOT, "bin", "actl"), encoding="utf-8") as handle:
             actl = handle.read().splitlines()
         help_rows = [line for line in actl
@@ -1064,29 +987,6 @@ class T215Acceptance(ConfigSandbox):
         row = ("warning: agent-control at %s is not a git checkout: its commit and whether it is "
                "behind are unknown" % real)
         self.assertEqual(len(self._rows(done, row)), 1, done.stdout[-3000:])
-
-    def test_readme_doctor_paragraph_and_porting_bullet(self):
-        with open(os.path.join(ROOT, "devloop", "README.md"), encoding="utf-8") as handle:
-            lines = handle.read().splitlines()
-        heads = [i for i, line in enumerate(lines) if line.startswith("## Doctor")]
-        self.assertEqual(len(heads), 1, "one '## Doctor' heading")
-        rest = lines[heads[0] + 1:]
-        start = next(i for i, line in enumerate(rest) if line.strip())
-        para = []
-        for line in rest[start:]:
-            if not line.strip():
-                break
-            para.append(line)
-        text = " ".join(para)
-        self.assertTrue(text.startswith("Which agent-control runs:"), para[:1])
-        for part in ("agent-control", "behind", "git fetch", "600", self.STAMP, "ticket_controller:"):
-            self.assertIn(part, text)
-        port_at = lines.index("## Porting from project wrappers")
-        port_end = next((j for j in range(port_at + 1, len(lines)) if lines[j].startswith("## ")),
-                        len(lines))
-        bullets = [line for line in lines[port_at:port_end] if line.startswith("- ")]
-        named = [i for i, line in enumerate(bullets) if line.startswith("- Knowing which agent-control runs:")]
-        self.assertEqual(len(named), 1, "one '- Knowing which agent-control runs:' bullet")
 
 
 class T125RepairKeys(ConfigSandbox):

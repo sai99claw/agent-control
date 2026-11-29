@@ -715,48 +715,5 @@ class AdapterParallelCases(unittest.TestCase):
         self.assertEqual(len([l for l in log.splitlines() if l.startswith("Ran ")]), 2, log[-3000:])
 
 
-class TestInterfaceReadme(unittest.TestCase):
-    """The README's test interface section keeps its place and its id rules."""
-
-    HEAD = "## Test interface (`tests.*`)"
-
-    def _section(self):
-        from control_harness import ROOT
-        with open(os.path.join(ROOT, "devloop", "README.md"), encoding="utf-8") as f:
-            lines = f.read().split("\n")
-        self.assertEqual(lines.count(self.HEAD), 1)
-        i = lines.index(self.HEAD)
-        proj = lines.index("## Project settings (`board/config.json`, key `devloop`)")
-        self.assertLess(proj, i)
-        nxt = next(j for j in range(i + 1, len(lines)) if lines[j].startswith("## "))
-        self.assertEqual(lines[nxt], "## Machine slots")
-        return lines[i + 1:nxt]
-
-    def test_first_paragraph_names_the_pieces(self):
-        sec = self._section()
-        while sec and not sec[0].strip():
-            sec = sec[1:]
-        para = []
-        for line in sec:
-            if not line.strip():
-                break
-            para.append(line)
-        text = " ".join(para)
-        for word in ("scripts/testiface.py", "tests.run", "tests.full", "result.json"):
-            self.assertIn(word, text)
-
-    def test_ids_text_states_the_rules(self):
-        sec = self._section()
-        self.assertIn("### Ids", sec)
-        body = []
-        for line in sec[sec.index("### Ids") + 1:]:
-            if line.startswith("### ") or line.startswith("<!--"):
-                break
-            body.append(line)
-        text = "\n".join(body)
-        for word in ("tree.test.ts", "longest", "--test-name-pattern", "parent", "error"):
-            self.assertIn(word, text)
-
-
 if __name__ == "__main__":
     unittest.main()

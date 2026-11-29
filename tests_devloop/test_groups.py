@@ -577,10 +577,7 @@ class T13Acceptance(LoopCase):
     def test_refuses_unknown_group(self):
         self.refused("g9", "no group g9")
 
-    def test_docs(self):
-        with open(os.path.join(HOME, "devloop", "README.md")) as fh:
-            readme = fh.read().splitlines()
-        self.assertTrue(any(ln.startswith("| `python3 devloop/tickets.py ready gN`") for ln in readme))
+    def test_docstring(self):
         with open(os.path.join(HOME, "devloop", "tickets.py")) as fh:
             doc = fh.read().split('"""')[1]
         self.assertIn("tickets.py ready g", doc)
@@ -708,20 +705,10 @@ class T25Acceptance(LoopCase):
         self.put_group("open", {"1": "ready"})
         self.refused("g9", "no group g9")
 
-    def test_item5_docs(self):
+    def test_item5_docstring(self):
         with open(os.path.join(HOME, "devloop", "tickets.py")) as fh:
             doc = fh.read().split('"""')[1]
         self.assertIn("tickets.py cancel g", doc)
-        with open(os.path.join(HOME, "devloop", "README.md")) as fh:
-            readme = fh.read().splitlines()
-        rows = [i for i, ln in enumerate(readme) if ln.startswith("| `python3 devloop/tickets.py cancel gN")]
-        self.assertEqual(len(rows), 1, "no `cancel gN` row in README")
-        release = [i for i, ln in enumerate(readme) if ln.startswith("| `python3 devloop/tickets.py release gN")]
-        self.assertTrue(release, "no `release gN` row in README")
-        self.assertGreater(rows[0], release[0])
-        inbox = [ln for ln in readme if ln.startswith("| `python3 devloop/tickets.py inbox")]
-        self.assertEqual(len(inbox), 1)
-        self.assertIn("cancelled", inbox[0])
 
 
 class AllCancelledHelper(unittest.TestCase):
@@ -1404,27 +1391,6 @@ class DagEditUnits(LoopCase):
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertEqual(res.stdout.strip().splitlines()[-1], "chain: g2, g1")
         self.assertEqual(self.snap().tickets["1"]["history"][-1]["by"], "main-session")
-
-    def test_item8_docs(self):
-        with open(os.path.join(HOME, "devloop", "README.md")) as fh:
-            readme = fh.read()
-        rows = readme.split("## What the main session runs", 1)[1].split("\n## ", 1)[0].splitlines()
-        rerun = next(i for i, r in enumerate(rows) if r.startswith("| `python3 devloop/tickets.py rerun gN"))
-        self.assertTrue(rows[rerun + 1].startswith(
-            "| `actl dag dep N --add M` / `--drop M` / `actl dag move N --to gK|new`"), rows[rerun + 1])
-        self.assertTrue(rows[rerun + 2].startswith("| `python3 devloop/board.py serve"), rows[rerun + 2])
-        paras = readme.split("\n\n")
-        i = next(i for i, p in enumerate(paras) if p.startswith("Groups form one chain"))
-        self.assertIn("actl dag dep", paras[i + 1])
-        self.assertIn("D-096", paras[i + 1])
-        with open(os.path.join(HOME, "CLAUDE.md")) as fh:
-            lines = fh.read().splitlines()
-        self.assertEqual(sum("頁的種類" in l for l in lines), 1)
-        self.assertEqual(sum("不輪詢" in l for l in lines), 1)
-        text = "\n".join(lines).split("## 怎麼做事", 1)[1].split("\n## ", 1)[0]
-        self.assertIn('`actl dag dep Y --add X --reason "…"`', text)
-        self.assertIn('`actl dag move N --to gK|new --reason "…"`', text)
-        self.assertIn("D-096", text)
 
     def test_item9_test_map(self):
         with open(os.path.join(HOME, "board", "config.json")) as fh:

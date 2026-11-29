@@ -10,7 +10,7 @@
 - `outline`: where in the code the change goes, as far as you know it. A suggestion, not a fence.
 - `test_plan`: which acceptance items the verifier writes cases for (the verifier owns the cases
   for every acceptance item unless you say the implementer does).
-- A documentation check asserts that a bullet is in its named section and what it says, and an order only among bullets the same ticket adds; never which bullet sits before or after it or where it stands in a shared list (first, last, n-th), because other groups add bullets to the same lists.
+- Documentation (README and other .md files) is not tested: no acceptance item or test_plan entry asserts documentation text.
 - Acceptance and test_plan never ask the worker or the verifier to run the full suite: the full suite is the regression's.
   The worker runs only the verifier's cases, its own unit tests and the base set.
   Every check you give the worker or the verifier must finish well within one agent call (see "Time limits" below).

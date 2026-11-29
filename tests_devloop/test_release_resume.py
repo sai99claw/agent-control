@@ -2,7 +2,6 @@
 
 import json
 import os
-import re
 import subprocess
 import sys
 import unittest
@@ -259,38 +258,12 @@ class T191Acceptance(LoopCase):
 
     # ------------------------------------------------------------ (i) item 8
 
-    def test_i_docs_name_resume(self):
-        with open(os.path.join(HOME, "devloop", "README.md")) as fh:
-            text = fh.read()
-        lines = text.split("\n")
-        pause = [i for i, ln in enumerate(lines) if ln.startswith("| `actl release pause")]
-        resume = [i for i, ln in enumerate(lines) if ln.startswith("| `actl release resume [--by NAME]`")]
-        self.assertEqual(len(pause), 1, pause)
-        self.assertEqual(len(resume), 1, "no resume row")
-        self.assertEqual(resume[0], pause[0] + 1)
-        self.assertTrue(lines[resume[0] + 1].startswith("| `python3 devloop/tickets.py rerun gN"),
-                        lines[resume[0] + 1][:80])
-        contracts = text.split("\n## Contracts\n", 1)[1].split("\n## ", 1)[0]
-        bullet = [b for b in re.split(r"\n(?=- )", contracts) if b.startswith("- **Release pause**:")]
-        self.assertEqual(len(bullet), 1)
-        self.assertIn("actl release resume", bullet[0])
-        self.assertIn("superseded", bullet[0])
+    def test_i_help_and_docstring_name_resume(self):
         help_out = subprocess.run([os.path.join(HOME, "bin", "actl"), "--help"], cwd=self.proj, env=self.env,
                                   capture_output=True, text=True, timeout=60).stdout.split("\n")
         rows = [ln for ln in help_out if ln.startswith("  release pause|resume")]
         self.assertEqual(len(rows), 1, help_out)
         self.assertIn("devloop/release_switch.py", rows[0])
-        porting = [s for s in text.split("\n## ") if s.startswith("Porting from project wrappers")]
-        self.assertEqual(len(porting), 1)
-        bullets = re.split(r"\n(?=- )", porting[0])
-        hold = [i for i, b in enumerate(bullets) if b.startswith("- Holding releases:")]
-        self.assertEqual(len(hold), 1, "no Holding releases bullet")
-        deleg = [i for i, b in enumerate(bullets) if b.startswith("- Delegating bulk reading:")]
-        self.assertEqual(len(deleg), 1, "no Delegating bulk reading bullet")
-        self.assertLess(hold[0], deleg[0])
-        for lit in ("devloop.release", "exit 86", "`actl release pause", "`actl release resume`",
-                    "`actl tickets release gN`"):
-            self.assertIn(lit, bullets[hold[0]])
         import ast
         with open(os.path.join(LOOP, "release_switch.py")) as fh:
             doc = ast.get_docstring(ast.parse(fh.read())) or ""

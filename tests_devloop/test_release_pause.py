@@ -3,7 +3,6 @@
 import glob
 import json
 import os
-import re
 import subprocess
 import sys
 import time
@@ -347,23 +346,7 @@ class T190Acceptance(LoopCase):
 
     # ------------------------------------------------------------ (j) item 9
 
-    def test_j_readme_and_docstring_name_the_pause(self):
-        with open(os.path.join(HOME, "devloop", "README.md")) as fh:
-            text = fh.read()
-        lines = text.split("\n")
-        rows = [i for i, ln in enumerate(lines) if ln.startswith("| `actl release pause [--reason R] [--by NAME]`")]
-        self.assertEqual(len(rows), 1, "no pause row")
-        cancel = [i for i, ln in enumerate(lines) if ln.startswith("| `python3 devloop/tickets.py cancel gN")][0]
-        rerun = [i for i, ln in enumerate(lines) if ln.startswith("| `python3 devloop/tickets.py rerun gN")][0]
-        self.assertLess(cancel, rows[0])
-        self.assertLess(rows[0], rerun)
-        contracts = text.split("\n## Contracts\n", 1)[1].split("\n## ", 1)[0]
-        bullets = re.split(r"\n(?=- )", contracts)
-        own = [b for b in bullets if b.startswith("- **Release pause**:")]
-        self.assertEqual(len(own), 1, "no single '- **Release pause**:' bullet")
-        nxt = own[0]
-        for word in ("release.json", "held", "release_held"):
-            self.assertIn(word, nxt)
+    def test_j_docstring_names_the_pause(self):
         path = os.path.join(LOOP, "release_switch.py")
         self.assertTrue(os.path.isfile(path))
         import ast

@@ -321,20 +321,5 @@ class T224Acceptance(LoopCase):
                     if a[1] < b[2] and b[1] < a[2]]
         self.assertEqual(overlaps, [], "agent intervals overlap across the two projects")
 
-    # ------------------------------------------------------------ item 11
-
-    def test_item11_readme_names_the_machine_folder(self):
-        with open(os.path.join(LOOP, "README.md")) as fh:
-            text = fh.read()
-        section = text.split("## Machine slots", 1)[1].split("\n## ", 1)[0]
-        self.assertIn("<machine folder>/slots/", section)
-        self.assertIn("$AC_MACHINE_DIR", section)
-        self.assertIn("~/.agent-control/machine", section)
-        self.assertNotIn("<worktrees>/slots/", section)
-        self.assertNotIn("Without `regression_exclusive`", section)
-        before = text.split("## Machine slots", 1)[0].rstrip().rsplit("\n## ", 1)[-1]
-        self.assertTrue(before.startswith("Test interface (`tests.*`)"), before[:60])
-
-
 if __name__ == "__main__":
     unittest.main()

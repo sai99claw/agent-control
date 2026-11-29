@@ -4,7 +4,6 @@ import calendar
 import inspect
 import json
 import os
-import re
 import signal
 import subprocess
 import sys
@@ -14,7 +13,7 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from loop_harness import HERE, HOME, LOOP, LoopCase, git  # noqa: E402
+from loop_harness import HERE, LOOP, LoopCase, git  # noqa: E402
 from core import osx  # noqa: E402
 
 
@@ -370,28 +369,6 @@ class T179Acceptance(LoopCase):
         self.assertEqual(row.get("acked_by"), "superseded")
 
     # ---------------------------------------------------------------- item 7
-
-    def test_item7_readme(self):
-        with open(os.path.join(HOME, "devloop", "README.md")) as fh:
-            text = fh.read()
-
-        def section(head):
-            parts = text.split("\n" + head)
-            self.assertEqual(len(parts), 2, "no single section %r" % head)
-            return parts[1].split("\n## ")[0]
-        settings = section("## Project settings")
-        paras = [p.strip() for p in re.split(r"\n\s*\n", settings)]
-        para = [p for p in paras if p.startswith("`devloop.handoff_wait_minutes`")]
-        self.assertEqual(len(para), 1, "no paragraph starting `devloop.handoff_wait_minutes`")
-        for word in ("30", "null", "issuer"):
-            self.assertIn(word, para[0])
-        bullets = [ln for ln in section("## Agents, models and tests (D-084)").splitlines() if ln.startswith("- ")]
-        handoff = [b for b in bullets if b.startswith("- Handoff instead of a long wait")]
-        self.assertEqual(len(handoff), 1, "no single '- Handoff instead of a long wait' bullet")
-        porting = section("## Porting from project wrappers")
-        long_waits = [b for b in re.split(r"\n(?=- )", porting) if b.startswith("- Long waits:")]
-        self.assertEqual(len(long_waits), 1, "no '- Long waits:' bullet")
-        self.assertIn("handoff_wait_minutes", long_waits[0])
 
 
 if __name__ == "__main__":

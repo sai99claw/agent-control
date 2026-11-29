@@ -245,34 +245,6 @@ class T220Acceptance(LoopCase):
         self._open(self.HEAD + self.UNREADABLE + "\n" + self._when("2030-03-17T17:46:40Z"))
         self.assertFalse(os.path.exists(self.marker), "m1 ran although it was cooling")
 
-    def test_item6_readme_bullets(self):
-        with open(os.path.join(LOOP, "README.md")) as fh:
-            text = fh.read()
-        sections = {s.split("\n", 1)[0].strip(): s for s in text.split("\n## ")}
-
-        def bullets(title):
-            self.assertIn(title, sections)
-            return [" ".join(b.split()) for b in sections[title].split("\n- ")[1:]]
-
-        agents = bullets("Agents, models and tests (D-084)")
-        cool = [b for b in agents if b.startswith("Quota cooldown (machine-wide):")]
-        self.assertEqual(len(cool), 1, "no single 'Quota cooldown (machine-wide):' bullet")
-        self.assertEqual(len([b for b in agents if b.startswith("Expired login")]), 1,
-                         "no single 'Expired login' bullet")
-        self.assertIn("the earliest reset among the opener's commands", cool[0])
-        self.assertIn("could not be read", cool[0])
-        porting = bullets("Porting from project wrappers")
-        idx = [i for i, b in enumerate(porting) if b.startswith("Rotating accounts:")]
-        self.assertEqual(len(idx), 1)
-        rot = porting[idx[0]]
-        phrase = "the earliest reset among the members"
-        self.assertIn(phrase, rot)
-        start = rot.rfind(". ", 0, rot.index(phrase))
-        end = rot.find(". ", rot.index(phrase))
-        sentence = rot[start + 2 if start >= 0 else 0:end if end >= 0 else len(rot)]
-        self.assertIn("tier", sentence, "the sentence with %r" % phrase)
-        self.assertIn("accounts level", sentence, "the sentence with %r" % phrase)
-
 
 class T59Acceptance(LoopCase):
     """#59: every opener run leaves a cost row - split over the tickets it opened, on the revised

@@ -1449,38 +1449,6 @@ class T78Acceptance(LoopCase):
         self.assertEqual(git(self.pool_path, "rev-parse", "HEAD"), head)
         self.assertFalse(self.snap().inbox["20261108T100001-decision-g1"]["acked"])
 
-    # ------------------------------------------------------------ item 7
-
-    def test_readme_words(self):
-        with open(os.path.join(LOOP, "README.md")) as fh:
-            readme = fh.read().splitlines()
-        inbox = [ln for ln in readme if ln.startswith("| `python3 devloop/tickets.py inbox")]
-        self.assertEqual(len(inbox), 1)
-        for word in ("idle", "cancelled", "question", "option", "command", "recommendation"):
-            self.assertIn(word, inbox[0])
-        rel = [i for i, ln in enumerate(readme) if ln.startswith("| `python3 devloop/tickets.py release gN")]
-        self.assertEqual(len(rel), 1)
-        self.assertIn("[--by NAME] [--page P]", readme[rel[0]])
-        self.assertTrue(readme[rel[0] - 1].startswith("| `python3 devloop/tickets.py cancel N"))
-        self.assertTrue(readme[rel[0] + 1].startswith("| `python3 devloop/tickets.py cancel gN"))
-        start = readme.index("## Contracts")
-        end = next(i for i in range(start + 1, len(readme)) if readme[i].startswith("## "))
-        section = readme[start:end]
-        heads = [i for i, ln in enumerate(section) if ln.startswith("- **Pages**")]
-        self.assertEqual(len(heads), 1, "no '**Pages**' bullet in ## Contracts")
-        body = [section[heads[0]]]
-        for ln in section[heads[0] + 1:]:
-            if not ln.startswith(" ") or not ln.strip():
-                break
-            body.append(ln)
-        bullet = " ".join(body)
-        for word in ("question", "options", "recommendation", "action", "note", "consequence", "ack",
-                     "first", "(options dropped:") + ACTIONS78:
-            self.assertIn(word, bullet)
-        self.assertRegex(bullet, r"2\s*-\s*4|2\s*–\s*4|2 to 4|two to four")
-
-
-ACTIONS78 = ('revise', 'retry', 'cancel', 'group-ready', 'group-cancel', 'rerun', 'release')
 
 
 class T77Acceptance(LoopCase):
@@ -1637,35 +1605,16 @@ class T77Acceptance(LoopCase):
         self.assertEqual(rc, 1, out + err)
         self.assertEqual(err, "")
 
-    def test_docs_list_the_command(self):
+    def test_help_and_docstring_list_the_command(self):
         def read(*parts):
             with open(os.path.join(HOME, *parts)) as fh:
                 return fh.read()
-        readme = read("devloop", "README.md").splitlines()
-        inbox = [i for i, ln in enumerate(readme) if ln.startswith("| `python3 devloop/tickets.py inbox")]
-        self.assertEqual(len(inbox), 1)
-        self.assertIn("idle", readme[inbox[0]])
-        self.assertIn("cancelled", readme[inbox[0]])
-        row = readme[inbox[0] + 1]
-        self.assertTrue(row.startswith("| `python3 devloop/tickets.py wait"), row)
-        self.assertIn("--kind", row)
-        self.assertIn("start", row)
-        for code in ("0", "1", "2"):
-            self.assertRegex(row, r"(?<![0-9.])%s(?![0-9.])" % code)
-        cancel = [i for i, ln in enumerate(readme) if ln.startswith("| `python3 devloop/tickets.py cancel")][0]
-        self.assertIn("tickets.py release", readme[cancel + 1])
         doc = read("devloop", "tickets.py").split('"""')[1]
         self.assertIn("tickets.py wait", doc)
         actl = [ln for ln in read("bin", "actl").splitlines() if ln.startswith("  tickets ")]
         self.assertEqual(len(actl), 1)
         self.assertIn("|release", actl[0])
         self.assertIn("wait", re.split(r"[\s|]+", actl[0]))
-        claude = read("CLAUDE.md").splitlines()
-        poll = [ln for ln in claude if "不輪詢" in ln]
-        self.assertEqual(len(poll), 1, poll)
-        self.assertIn("`actl tickets wait", poll[0])
-        self.assertIn("背景", poll[0])
-        self.assertEqual(len([ln for ln in claude if "頁的種類" in ln]), 1)
 
 
 class PagesCloseUnit(LoopCase):
@@ -1843,25 +1792,6 @@ class PagesCloseUnit(LoopCase):
         res = self.run_py("tickets.py", "ack", "--all")
         self.assertEqual((res.returncode, res.stdout.strip()), (0, "acked 1"), res.stderr)
         self.assertTrue(self.snap().inbox["c1"]["acked"])
-
-    # ------------------------------------------------ acceptance 13: README
-
-    def test_readme_bullet_follows_pages(self):
-        with open(os.path.join(LOOP, "README.md")) as fh:
-            text = fh.read()
-        section = text.split("\n## Contracts\n", 1)[1].split("\n## ", 1)[0]
-        bullets = re.split(r"\n(?=- )", section.strip())
-        heads = [b.split(":", 1)[0] for b in bullets]
-        own = [b for b in bullets if b.startswith("- **Pages close with their subject**:")]
-        self.assertEqual(len(own), 1, heads)
-        bullet = own[0]
-        flat = " ".join(bullet.split())
-        for word in ("tickets.py ready", "cancel", "rerun", "release", "ticket_creator.py --revise",
-                     "`tickets ready`", "`tickets cancel`", "`tickets rerun`", "`tickets release`",
-                     "`new --revise`", "`superseded`", "`answer`", "dispatches", "regression or fixer",
-                     "lands a group", "cancelled"):
-            self.assertIn(word, flat)
-
 
 class T101Acceptance(LoopCase):
     """#101: devloop.notify runs a shell command, detached, for every new decision, env or idle page."""
@@ -2043,17 +1973,6 @@ class T101Acceptance(LoopCase):
                     and any(l.startswith("idle|controller|") for l in got))
         if not self.wait_for(both):
             self.fail("notify lines: %r; inbox kinds %r" % (lines(), self.inbox_kinds()))
-
-    # ------------------------------------------------------------ 9: README
-
-    def test_9_readme_documents_notify(self):
-        with open(os.path.join(LOOP, "README.md")) as fh:
-            text = fh.read()
-        for part in ("devloop.notify", "DEVLOOP_PAGE_KIND", "DEVLOOP_PAGE_SUBJECT", "DEVLOOP_PAGE_TEXT",
-                     "DEVLOOP_PAGE", "notify.log", "osascript", "ntfy"):
-            self.assertIn(part, text)
-        self.assertRegex(text, r'"\$DEVLOOP_PAGE(_\w+)?"|"\$\{DEVLOOP_PAGE')
-
 
 class T161Acceptance(LoopCase):
     """#161: an unread decision or env page is pushed again through devloop.notify every
@@ -2353,20 +2272,6 @@ class T161Acceptance(LoopCase):
         self.assertEqual(page_after, page_before)
         self.assertIs(page_after.get("acked"), False)
         self.assertEqual(self.state(1), "stuck")
-
-    # ------------------------------------------------------------ item 9: README
-
-    def test_item9_readme_documents_reminders(self):
-        with open(os.path.join(LOOP, "README.md")) as fh:
-            text = fh.read()
-        start = text.index('as in `curl -s -d "$DEVLOOP_PAGE_TEXT" ntfy.sh/my-topic`.')
-        end = text.index("The controller follows main itself (#72)")
-        self.assertLess(start, end)
-        between = text[start:end]
-        for part in ("devloop.notify_remind_hours", "devloop.notify_remind_max", "reminded",
-                     "(reminder ", "--forever"):
-            self.assertIn(part, between)
-
 
 if __name__ == "__main__":
     unittest.main()

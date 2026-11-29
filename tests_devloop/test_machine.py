@@ -25,7 +25,6 @@ from core import pool as pool_mod  # noqa: E402
 from core.pool import Pool, shown_state, TICKET_STATES  # noqa: E402
 
 
-
 def run_worker_in_process(case, timeout):
     """Issue #7: run a worker (the opener takes no slot) in this process with the worker command
     T30Acceptance.done_worker sets; returns the path of the hand-in it wrote."""
@@ -208,12 +207,6 @@ class ExclusiveRegression(LoopCase):
         for name in ("exclusive", "slot-1"):
             with open(os.path.join(self.slot_dir, name), "a") as fh:
                 fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
-
-    def test_readme_describes_it(self):
-        with open(os.path.join(LOOP, "README.md")) as fh:
-            section = fh.read().split("## Machine slots", 1)[1].split("\n## ", 1)[0]
-        for words in ("regression_exclusive", "slots/exclusive", "needs `machine_slots`"):
-            self.assertIn(words, section)
 
 
 class T4Acceptance(LoopCase):
@@ -507,7 +500,7 @@ class T143Acceptance(LoopCase):
 
 
 class TestHostSampler(LoopCase):
-    """#44, implementer's own: the sampler thread's failure handling and stop, and the README section."""
+    """#44, implementer's own: the sampler thread's failure handling and stop."""
 
     def setUp(self):
         super().setUp()
@@ -589,19 +582,6 @@ class TestHostSampler(LoopCase):
         os.makedirs(root)
         self.assertGreater(host.disk_free(root), 0)
         self.assertLessEqual(abs(host.disk_free(root) - shutil.disk_usage(root).free), 1 << 24)
-
-    def test_readme_section_sits_before_dashboard_and_names_the_rules(self):
-        with open(os.path.join(LOOP, "README.md"), encoding="utf-8") as fh:
-            text = fh.read()
-        heads = [line for line in text.splitlines() if line.startswith("## ")]
-        self.assertIn("## Host samples", heads)
-        self.assertEqual(heads[heads.index("## Host samples") + 1], "## Dashboard")
-        section = text.split("## Host samples", 1)[1].split("## Dashboard", 1)[0]
-        flat = " ".join(section.split())
-        for words in ("runs/host/<hostname>.jsonl", "devloop.host_sample_seconds", "default 60",
-                      "null = off", "7 days", "8 days", "DEVLOOP_RUN_DIR", "DEVLOOP_ROLE",
-                      "non-blocking", "mem_available", "disk_free", "slots_used", "load1"):
-            self.assertIn(words, flat)
 
 
 class TestMemoryHold(LoopCase):
@@ -1348,7 +1328,6 @@ class T3Acceptance(LoopCase):
         self.assertEqual(got["status"], "unmeasured")
         self.assertIn("machine slot", got["summary"])
 
-
     def test_no_slot_roles_start_at_once_and_a_worker_waits(self):
         """Issue #7, own unit test: NO_SLOT_ROLES never touch a held slot."""
         from core import agents
@@ -1732,19 +1711,6 @@ class T30Acceptance(LoopCase):
         self.assertEqual((t["state"], t["round"]), ("landed", 1), t.get("stuck") or t.get("history"))
 
 
-class RegressionWaitReadme(LoopCase):
-    def test_the_slot_section_gives_the_run_its_own_time_from_the_slot(self):
-        with open(os.path.join(LOOP, "README.md")) as fh:
-            text = fh.read()
-        flat = " ".join(text.split("## Machine slots", 1)[1].split("\n## ", 1)[0].split())
-        for words in ("A regression waits for its slot at most `regression_timeout_seconds`",
-                      "its run gets `regression_timeout_seconds` from when the slot is taken",
-                      "from when the machine is taken",
-                      "another group's regression runs at most `regression_timeout_seconds`"):
-            self.assertIn(words, flat)
-        self.assertNotIn("still counts against `regression_timeout_seconds`", flat)
-
-
 class ReleaseTakesWhatARegressionTakes(LoopCase):
     """Ticket #144, the implementer's tests: core/release.run takes a slot or the whole machine first."""
 
@@ -1902,19 +1868,6 @@ class ReleaseTakesWhatARegressionTakes(LoopCase):
         self.assertIn("等機器名額", rows[1]["text"])
         self.assertEqual(rows[1]["attrs"]["data-queue"], "1/1")
 
-    def test_item10_the_readme_names_the_release(self):
-        with open(os.path.join(LOOP, "README.md")) as fh:
-            text = fh.read()
-        slots_part = " ".join(text.split("## Machine slots", 1)[1].split("\n## ", 1)[0].split())
-        for words in ("A release (`core/release.py`, at landing and through `tickets.py release`) takes what a "
-                      "regression takes: one slot, or with `regression_exclusive` the whole machine",
-                      "It waits at most `regression_timeout_seconds`",
-                      "its run gets `release_timeout_seconds` from when the slot or machine is taken"):
-            self.assertIn(words, slots_part)
-        live = " ".join(text.split("## Live records", 1)[1].split("\n## ", 1)[0].split())
-        bullet = live.split("`release-<group>.json`", 1)[1].split(" - `", 1)[0]
-        self.assertIn("`stage` `machine` (`regression_exclusive`) or `slot`", bullet)
-
 
 class T116Acceptance(LoopCase):
     """Ticket #116 (issue #7): the opener and memory consolidation start without a machine slot;
@@ -2067,19 +2020,6 @@ class T116Acceptance(LoopCase):
         text = ticket_creator.chain()
         for words in ("run_tests.py", "machine busy", "not measured (machine busy)"):
             self.assertIn(words, text)
-
-    def test_10_readme_slot_section_names_the_slotless_roles_and_machine_busy(self):
-        with open(os.path.join(LOOP, "README.md")) as fh:
-            text = fh.read()
-        section = text.split("## Machine slots", 1)[1].split("\n## ", 1)[0]
-        flat = " ".join(section.split())
-        for words in ("creator", "consolidator_peer", "machine busy",
-                      "agent", "red check", "regression", "slots/slot-", "own limit", "DEVLOOP_SLOT",
-                      "parent's slot", "wait for a slot without a limit", "from when the slot is taken",
-                      "A regression waits for its slot at most `regression_timeout_seconds`", "regression_exclusive",
-                      "slots/exclusive", "needs `machine_slots`"):
-            self.assertIn(words, flat)
-        self.assertNotIn('"no slot"', flat)
 
 
 class TestRunTake(LoopCase):
@@ -2329,25 +2269,6 @@ class MachineSlots(LoopCase):
         listing = set(os.listdir(self.slot_dir))
         self.assertIn("slot-0", listing)
         self.assertLessEqual(listing, {"slot-0", "exclusive", "tests"})
-
-    def test_readme_has_the_section(self):
-        with open(os.path.join(LOOP, "README.md")) as fh:
-            text = fh.read()
-        self.assertLess(text.index("## Project settings"), text.index("## Machine slots"))
-        self.assertLess(text.index("## Machine slots"), text.index("## Agents, models and tests"))
-        section = text.split("## Machine slots", 1)[1].split("\n## ", 1)[0]
-        for words in ("agent", "red check", "regression", "slots/slot-", "own limit", "DEVLOOP_SLOT",
-                      "parent's slot"):
-            self.assertIn(words, section)
-
-    def test_the_slot_section_has_no_no_slot_outcome_and_says_the_clocks_start_at_the_slot(self):
-        with open(os.path.join(LOOP, "README.md")) as fh:
-            section = fh.read().split("## Machine slots", 1)[1].split("\n## ", 1)[0]
-        flat = " ".join(section.split())
-        self.assertNotIn('"no slot"', flat)
-        self.assertIn("wait for a slot without a limit", flat)
-        self.assertIn("from when the slot is taken", flat)
-        self.assertIn("A regression waits for its slot at most `regression_timeout_seconds`", flat)
 
     def test_take_without_a_deadline_waits_until_the_slot_is_freed(self):
         import threading
