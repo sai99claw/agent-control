@@ -1,0 +1,62 @@
+{
+  "title": "The verifier prompt warns that a negative check alone passes on code that lacks the feature",
+  "objective": "devloop/prompts/verifier.md tells every verifier to anchor a negative check on a positive one and to give every variant that runs an assertion that fails on the code before the ticket.",
+  "outline": "devloop/prompts/verifier.md step 2: one sentence after '(not by an import error or a missing name - assert that a symbol exists first if needed).'. devloop/README.md porting section: one bullet right after '- Handing a ticket over:'. The acceptance cases: tests_devloop/test_agents_quota.py, a new class VerifierNegativeChecks(unittest.TestCase) placed between class MarkExplained and class AgentChains.",
+  "test_plan": "No verifier: the implementer writes the acceptance cases, runs them once before editing the two files to see them fail, then makes them pass. In tests_devloop/test_agents_quota.py, class VerifierNegativeChecks(unittest.TestCase) between MarkExplained and AgentChains: (1) read devloop/prompts/verifier.md raw, take the text between '\\n2. ' and '\\n3. ', normalize it with ' '.join(s.split()), assert the sentence of acceptance 1 is in it and that its index is below the index of 'A script checks this before your cases are used'; (2) take devloop/README.md's '## Porting from project wrappers' section (up to the next '\\n## '), split it on '\\n- ', find the one index i of the bullet starting 'Handing a ticket over:', assert bullet i+1 starts with 'Vacuous negative checks:' and contains 'devloop/prompts/verifier.md' and 'negative check', and bullet i+2 starts with 'Long waits:'. Run: python3 \"$AC_HOME/devloop/run_tests.py\" test_agents_quota.VerifierNegativeChecks test_agents_quota.MarkExplained test_machine.T143Acceptance.test_item9_agent_prompts_say_run_tests_only_with_the_command test_issuer.T166Acceptance.test_a5_verifier_step_one_keeps_helpers_inside_the_mark_class test_handoff.T177Acceptance.test_item8_docs test_auto_handoff.T179Acceptance.test_item7_readme test_leftover_trees.T197Acceptance.test_7_readme test_accounts.T187Acceptance.test_7_readme_porting_bullet test_accounts.T189Acceptance.test_9_readme test_agents_quota.T180Acceptance.test_item9_readme test_agents_quota.T181Acceptance.test_item9_porting_bullet_last test_no_project_names",
+  "notes": "Group new-g1: the only open group of the request (g30 landed while this was opened, main 47ddd96). Read on main 47ddd96: README cases pin the porting order around this spot ('Long waits:' is followed by 'Leftover worktree folders:', test_leftover_trees.T197Acceptance.test_7_readme; 'Rotating accounts:', 'Accounts and priorities (rotate.sh):', 'Holding releases:' are adjacent; 'agy (agy.sh):', 'API-key Claude', 'Delegating bulk reading:' are the last three), so the new bullet goes between 'Handing a ticket over:' and 'Long waits:', a gap no case spans. The reporting project keeps this rule in its own memory/role/verifier.md today (issue #24); its incident: a firefox variant whose only check was that a menu is hidden passed on a base without the menu, three rounds in a row. Test ids for run_tests.py are module ids relative to the unittest roots (test_x or test_x.Class), never tests_devloop.test_x. Loop cases strip every DEVLOOP_* key from self.env in setUp (and from os.environ, under a mock.patch.dict started in setUp, when a case builds Config or an Issuer in-process); otherwise a run from inside an agent exercises the inherited path. Do not name the project that reported the issue, or any path under a home directory, in code, tests or comments (tests/test_no_project_names.py).",
+  "acceptance": [
+    "devloop/prompts/verifier.md, step 2 of '## How to work' (the text from the line starting '2. Run your cases here' up to the line starting '3. Commit the cases'), contains this sentence, placed after '(not by an import error or a missing name - assert that a symbol exists first if needed).' and before 'A script checks this before your cases are used' (line breaks and indentation in the file count as single spaces): 'A negative check (hidden, absent, not shown, does not happen) also passes on code that lacks the feature, so on its own it tests nothing: anchor it on a positive check in the same subtest that the thing is there (present, shown, happens), and give every variant that runs (each engine, each parameter) an assertion that fails on the code before the ticket.'",
+    "The rest of verifier.md is unchanged: the text right after 'Run them with: {test_cmd}' still starts with 'Run tests only with that command' (test_machine.T143Acceptance.test_item9_agent_prompts_say_run_tests_only_with_the_command reads it), and step 1 is unchanged (test_agents_quota.MarkExplained and test_issuer.T166Acceptance.test_a5_verifier_step_one_keeps_helpers_inside_the_mark_class read it).",
+    "devloop/README.md '## Porting from project wrappers' gets one bullet starting '- Vacuous negative checks:' placed immediately after the bullet starting '- Handing a ticket over:' (so the bullet after it still starts '- Long waits:'), saying that a project that keeps such a rule in its own verifier memory or prompt rules (for example an entry in its memory/role/verifier.md that a negative check must be anchored on a positive one, or that every engine variant needs an assertion that fails before the change) can drop it, because devloop/prompts/verifier.md now gives it to every verifier, with no devloop.* key. Every other bullet keeps its place.",
+    "The new sentence and bullet name no project and no path under a home directory."
+  ],
+  "needs_verifier": false,
+  "complexity": "simple",
+  "token_estimate": 400000,
+  "token_basis": "one prompt sentence, one README bullet, one small test class of two cases; no verifier. Calibrated on landed no-verifier simple tickets #169 (0.32M) and #173 (0.32M).",
+  "vision": "VISION '目的與成功指標': '一次就過測試的比例' up: a verifier writing per-engine or per-parameter variants learns before the red check that a negative check alone passes on the base; in the reporting project such a variant cost a ticket 3 rounds, a stuck page and 7 held groups (issue #24).",
+  "removes": "none: one prompt sentence and one porting bullet; no gate is added, and the reporting project can drop its own copy of the rule from its verifier memory",
+  "id": "201",
+  "state": "ready",
+  "round": 0,
+  "created": "2026-11-29T03:56:45Z",
+  "request": "Issue #24 (from tabby_pool, 2026-11-28; read it in full on GitHub sai99claw/agent-control). A verifier's browser case had a firefox variant with only a negative check (\"#hdMenu is hidden\"), vacuously true on a base that lacks #hdMenu; the red check correctly said it already passes before the change; the verifier kept the same variant three rounds, the ticket went stuck and held 7 groups.\n1. Verifier prompt (devloop/prompts/verifier.md): a negative check (hidden / absent / not shown / does not happen) is vacuously green on a base that lacks the feature; anchor it on a positive presence check in the same subtest, and every variant that runs (each engine, each parameter) must have an assertion that fails on base. Keep it generic (no project names).\n2. When the red check says a case already passes before the change, the feedback to the verifier quotes the passing subtest id and, when the test interface reports them, the assertions or the test body lines that ran in it (not only the id). Use what result.json and the run log already carry; do not require a new field from projects.\n3. The same red-check failure on the same case id in two consecutive verifier rounds is not a product problem: it goes to the opener as a revise of the test plan (the existing revise path) instead of burning the next round, and those rounds do not count against the worker.\n\nGeneral rule for these tickets (decision D-105, user: \"A 是一個通用方案 要留給T porting 的地方 介面要乾淨\"): agent-control is a generic tool. Nothing project-specific (account names, paths under a home, model names, thresholds) is hard-coded in A: such values come from the project config (board/config.json devloop.*) with documented defaults. Each feature documents its config shape in devloop/README.md, and a section \"Porting from project wrappers\" says how a project that does this today in its own scripts (e.g. tabby_pool board/agents/rotate.sh, agy.sh, claude-api/claude) switches to the A feature. Interfaces are small and stable: one config key per concept, CLI commands with --reason/--by like the existing ones.\n\nvision: a verifier that keeps writing a case that cannot fail on base is stopped by devloop and the plan is fixed, instead of burning rounds and blocking later groups.\nremoves: nothing.\n",
+  "feedback": [],
+  "cases": null,
+  "history": [
+    {
+      "at": "2026-11-29T03:56:45Z",
+      "event": "opened"
+    }
+  ],
+  "cost": [
+    {
+      "role": "creator",
+      "model": "opus",
+      "effort": "xhigh",
+      "command": "claude",
+      "round": null,
+      "seconds": 379.15,
+      "at": "2026-11-29T03:56:42Z",
+      "outcome": "tickets",
+      "run_dir": "/home/user/agent-control-devloop/runs/creator/2026-11-29T033125Z-a1",
+      "input_tokens": 51,
+      "output_tokens": 37866,
+      "cache_read_tokens": 5170958,
+      "cache_write_tokens": 83193,
+      "usd": 2.4571904500000006,
+      "session_id": "4068b988-ad40-46bd-b5a0-a21ee8bb9ac8",
+      "subagent_input_tokens": 0,
+      "subagent_output_tokens": 0,
+      "subagent_cache_read_tokens": 0,
+      "subagent_cache_write_tokens": 0,
+      "split_over": [
+        "201",
+        "202",
+        "203",
+        "204"
+      ]
+    }
+  ],
+  "group": "g31"
+}

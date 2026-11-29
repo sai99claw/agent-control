@@ -1,0 +1,63 @@
+{
+  "title": "A round whose only problem is the red check rejecting the verifier's cases does not count toward devloop.max_rounds",
+  "objective": "A round that failed only because the red check rejected the verifier's cases is a free round (its feedback event carries free \"red_check\"), so weak cases no longer use up the ticket's rounds.",
+  "outline": "ticket_issuer.py: Issuer._round's verifier branch where `wrong = self.red_check(ids)` adds 'verifier: ' + wrong to problems (about line 476 on main 47ddd96): set self._free = \"red_check\" there under acceptance 1's condition; free_rounds' dict and docstring; rounds_text; the module docstring (lines 3-11). README: the overview block's round bullet (lines 13-21). Do not edit Issuer.red_check itself (ticket new-2 rewrites its passing branch in parallel) or _fed_back.",
+  "test_plan": "Verifier writes class T<id>Acceptance(LoopCase) in tests_devloop/test_issuer.py, placed between class FreeRounds and class CaseDefinitionsGate; setUp strips every DEVLOOP_* key from self.env. (a) Acceptance 3 as a loop case: self.add(1); self.plan(verifier={\"1\": [\"weak\", \"error\", \"weak\", \"ok\"]}); res = self.controller(); the assertions as written. Today (measured on main 47ddd96 with this plan): #1 is stuck with reason 'rounds' at round 3 and no feedback event is free. (b) Acceptance 2: a unit case (ticket_issuer imported in-process) calling free_rounds and rounds_text on a deep copy of the fixture, with its two expected values (today: no 'red_check' key, and '3 real red, 1 free: ...'). (c) Acceptance 4's README half: the text between the first two lines of devloop/README.md that are exactly '```', whitespace-normalized, contains \"or whose only problem was the red check rejecting the verifier's cases\". Implementer: acceptance 5 (old cases), the module docstring, and in tests_devloop/test_issuer.py class RedCheckFreeUnits(LoopCase) placed between class HardBlockOwnChange and class T163Acceptance: a round whose worker also failed (plan worker {\"1\": [\"nothing\", \"ok\"]}, verifier {\"1\": [\"weak\", \"ok\"]}) is not free; an unmeasured red check ($AC_ROOT/.red-unmeasured = 'u', the branch in tests_devloop/fake_tests.py) still gives free 'unmeasured'. Run: python3 \"$AC_HOME/devloop/run_tests.py\" test_issuer.T<id>Acceptance test_issuer.RedCheckFreeUnits test_issuer.T100Acceptance test_issuer.BlockedCheckUnits test_issuer.FreeRounds test_issuer.RedCheck test_issuer.T166Acceptance test_unmeasured_red test_unmeasured_env_units test_unmeasured_env",
+  "notes": "Group new-g1 (one request with new-1, new-2, new-4); new-4 depends on this ticket (it keeps this rule for the rounds it sends to the opener). Builds on #199/#200 (landed on main 47ddd96): free_rounds already has 'unmeasured' and the red check sets self._free = 'unmeasured' inside red_check, before this ticket's rule runs, which is why an already-set reason stays. Measured on main 47ddd96 with the loop harness: plans verifier ['weak'] (every round) and ['weak', 'error', 'weak', 'ok'] both end stuck 'rounds' at round 3, '3 real red, 0 free', and the worker ran only in round 1 (its hand-in stood: the later rounds were the verifier's alone). The request asks that the rounds of a repeated red-check failure not count against the worker; every round whose only problem was the red check is such a round (the worker had nothing to fix), so the rule covers each of them, not only a repeat, and 2 x devloop.max_rounds still bounds the run. No decision restricts free rounds (DECISIONS rule 6 caps the worker's repair rounds at 3; these rounds are not repairs). Searched tests_devloop on main 47ddd96 for assertions on the free value of a round whose red check rejected the cases and on free_rounds results: acceptance 5 lists all of them. Test ids for run_tests.py are module ids relative to the unittest roots (test_x or test_x.Class), never tests_devloop.test_x. Loop cases strip every DEVLOOP_* key from self.env in setUp (and from os.environ, under a mock.patch.dict started in setUp, when a case builds Config or an Issuer in-process); otherwise a run from inside an agent exercises the inherited path. Do not name the project that reported the issue, or any path under a home directory, in code, tests or comments (tests/test_no_project_names.py).",
+  "acceptance": [
+    "In Issuer._round, when Issuer.red_check returns a rejection text and the round's problems list is still empty when that text is added (the worker's hand-in of this round or of an earlier round stood: no worker problem, no blocked text, no revise answer), the round ends with its usual feedback ('round <r>: verifier: <the red check's text>', unchanged) and is free: its 'feedback' history event carries \"free\": \"red_check\". When a free reason was already set earlier in the round it stays as it is (an unmeasured red check keeps \"unmeasured\"; \"agent_env\" and \"revision\" stay). A round with any other problem besides the red check's text is not free, as today.",
+    "ticket_issuer.free_rounds(t) returns the five keys \"merge\", \"revision\", \"agent_env\", \"unmeasured\" and \"red_check\", each counted by today's rule (feedback events of the current run, after the last 'round start' with round 1, whose free is that key and whose round <= t['round']); Issuer.go's gate subtracts all five, and the bound of 2 x devloop.max_rounds rounds in all is unchanged. ticket_issuer.rounds_text(t): real red = rounds minus the five, free = their sum, and after the unmeasured part (', <U> unmeasured red check' when U > 0) comes ', <R> red check rejection' when R > 0. For t = {\"round\": 4, \"feedback\": [\"round 4: last\"], \"history\": [{\"event\": \"round start\", \"round\": 1}, {\"event\": \"feedback\", \"round\": 1, \"free\": \"red_check\"}, {\"event\": \"feedback\", \"round\": 2, \"free\": \"unmeasured\"}, {\"event\": \"feedback\", \"round\": 3, \"free\": \"red_check\"}, {\"event\": \"feedback\", \"round\": 4}]}: free_rounds(t) == {\"merge\": 0, \"revision\": 0, \"agent_env\": 0, \"unmeasured\": 1, \"red_check\": 2} and rounds_text(t) == '4 rounds used and still not passing (1 real red, 3 free: 0 merge conflict, 0 revision, 1 unmeasured red check, 2 red check rejection); last feedback:\\nround 4: last'.",
+    "End to end (loop harness), default config (devloop.max_rounds 3), plan verifier {\"1\": [\"weak\", \"error\", \"weak\", \"ok\"]}, one ticket #1 with the default worker: the controller exits 0; #1 is landed with round 4; the (round, free) of its 'feedback' events are [(1, \"red_check\"), (2, \"red_check\"), (3, \"red_check\")]; its cost rows' (role, round) are [(\"worker\", 1), (\"verifier\", 1), (\"verifier\", 2), (\"verifier\", 3), (\"verifier\", 4)].",
+    "Docs: the ticket_issuer.py module docstring's list of free rounds and the round bullet of devloop/README.md's overview block (the code block at the top of the file) also name a round whose only problem was the red check rejecting the verifier's cases; in the README the words ', or whose only problem was the red check rejecting the verifier's cases' come right after '(the test interface could not run the cases)', keeping the block's line wrapping.",
+    "Old cases changed in place, nothing else in them: tests_devloop/test_issuer.py T100Acceptance.test_5_free_rounds_counts_free_feedback_events_since_the_last_round_one: each of its five expected dicts gains \"red_check\": 0; test_issuer.py BlockedCheckUnits.test_rounds_text_names_agent_environment_only_when_there_is_one: its free_rounds expected dict gains \"red_check\": 0 (its rounds_text strings stay); tests_devloop/test_unmeasured_red.py T199Acceptance.test_a3_free_rounds_counts_unmeasured: its expected dict gains \"red_check\": 0; tests_devloop/test_unmeasured_env_units.py UnmeasuredEnvLoop.test_a_broken_streak_lands: its expected frees [\"unmeasured\", None, \"unmeasured\"] become [\"unmeasured\", \"red_check\", \"unmeasured\"] (its round 2 is a red check that rejected the 'weak' cases with nothing else wrong; it still lands at round 4)."
+  ],
+  "needs_verifier": true,
+  "complexity": "simple",
+  "token_estimate": 1400000,
+  "token_basis": "about 8 changed lines in ticket_issuer.py, two doc places, 8 expected values in 4 old cases; three verifier cases (one ~2 s loop run of 4 rounds). Calibrated on #199 (the same change for unmeasured red checks, landed at 1.27M).",
+  "vision": "VISION '目的與成功指標': '每張票需要我介入幾次' and '等我處理的事積了多少' down: a ticket whose verifier needed several tries no longer ends 'stuck (rounds)' while its worker's hand-in stood (measured on main 47ddd96: three rejected red checks give 'stuck (rounds)', 3 real red, 0 free; the reporting project lost two tickets and held 7 groups this way).",
+  "removes": "none of devloop's gates: it removes the counting of rounds in which only the verifier's cases were rejected toward devloop.max_rounds (the worker had nothing to fix in them)",
+  "id": "203",
+  "state": "ready",
+  "round": 0,
+  "created": "2026-11-29T03:56:45Z",
+  "request": "Issue #24 (from tabby_pool, 2026-11-28; read it in full on GitHub sai99claw/agent-control). A verifier's browser case had a firefox variant with only a negative check (\"#hdMenu is hidden\"), vacuously true on a base that lacks #hdMenu; the red check correctly said it already passes before the change; the verifier kept the same variant three rounds, the ticket went stuck and held 7 groups.\n1. Verifier prompt (devloop/prompts/verifier.md): a negative check (hidden / absent / not shown / does not happen) is vacuously green on a base that lacks the feature; anchor it on a positive presence check in the same subtest, and every variant that runs (each engine, each parameter) must have an assertion that fails on base. Keep it generic (no project names).\n2. When the red check says a case already passes before the change, the feedback to the verifier quotes the passing subtest id and, when the test interface reports them, the assertions or the test body lines that ran in it (not only the id). Use what result.json and the run log already carry; do not require a new field from projects.\n3. The same red-check failure on the same case id in two consecutive verifier rounds is not a product problem: it goes to the opener as a revise of the test plan (the existing revise path) instead of burning the next round, and those rounds do not count against the worker.\n\nGeneral rule for these tickets (decision D-105, user: \"A 是一個通用方案 要留給T porting 的地方 介面要乾淨\"): agent-control is a generic tool. Nothing project-specific (account names, paths under a home, model names, thresholds) is hard-coded in A: such values come from the project config (board/config.json devloop.*) with documented defaults. Each feature documents its config shape in devloop/README.md, and a section \"Porting from project wrappers\" says how a project that does this today in its own scripts (e.g. tabby_pool board/agents/rotate.sh, agy.sh, claude-api/claude) switches to the A feature. Interfaces are small and stable: one config key per concept, CLI commands with --reason/--by like the existing ones.\n\nvision: a verifier that keeps writing a case that cannot fail on base is stopped by devloop and the plan is fixed, instead of burning rounds and blocking later groups.\nremoves: nothing.\n",
+  "feedback": [],
+  "cases": null,
+  "history": [
+    {
+      "at": "2026-11-29T03:56:45Z",
+      "event": "opened"
+    }
+  ],
+  "cost": [
+    {
+      "role": "creator",
+      "model": "opus",
+      "effort": "xhigh",
+      "command": "claude",
+      "round": null,
+      "seconds": 379.15,
+      "at": "2026-11-29T03:56:42Z",
+      "outcome": "tickets",
+      "run_dir": "/home/user/agent-control-devloop/runs/creator/2026-11-29T033125Z-a1",
+      "input_tokens": 49,
+      "output_tokens": 37863,
+      "cache_read_tokens": 5170957,
+      "cache_write_tokens": 83190,
+      "usd": 2.4571904500000006,
+      "session_id": "4068b988-ad40-46bd-b5a0-a21ee8bb9ac8",
+      "subagent_input_tokens": 0,
+      "subagent_output_tokens": 0,
+      "subagent_cache_read_tokens": 0,
+      "subagent_cache_write_tokens": 0,
+      "split_over": [
+        "201",
+        "202",
+        "203",
+        "204"
+      ]
+    }
+  ],
+  "group": "g31"
+}
