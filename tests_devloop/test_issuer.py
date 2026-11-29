@@ -1521,6 +1521,67 @@ class FreeRounds(LoopCase):
                          "conflict, 1 revision); last feedback:\nround 4: last")
 
 
+class T203Acceptance(LoopCase):
+    """#203: a round whose only problem is the red check rejecting the verifier's cases is free."""
+
+    def setUp(self):
+        super().setUp()
+        for k in [k for k in self.env if k.startswith("DEVLOOP_")]:
+            del self.env[k]
+
+    # ------------------------------------------------------------ acceptance 3: end to end
+    def test_a3_red_check_rejections_are_free_rounds_end_to_end(self):
+        self.add(1)
+        self.plan(verifier={"1": ["weak", "error", "weak", "ok"]})
+        res = self.controller()
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        t = self.snap().ticket("1")
+        self.assertEqual((t["state"], t["round"]), ("landed", 4),
+                         "stuck: %s" % (t.get("stuck") or {}).get("text"))
+        fed = [(h.get("round"), h.get("free")) for h in t["history"] if h["event"] == "feedback"]
+        self.assertEqual(fed, [(1, "red_check"), (2, "red_check"), (3, "red_check")])
+        roles = [(c["role"], c["round"]) for c in t["cost"]]
+        self.assertEqual(roles, [("worker", 1), ("verifier", 1), ("verifier", 2),
+                                 ("verifier", 3), ("verifier", 4)])
+
+    # ------------------------------------------------------------ acceptance 2: units
+    FIXTURE = {"round": 4, "feedback": ["round 4: last"],
+               "history": [{"event": "round start", "round": 1},
+                           {"event": "feedback", "round": 1, "free": "red_check"},
+                           {"event": "feedback", "round": 2, "free": "unmeasured"},
+                           {"event": "feedback", "round": 3, "free": "red_check"},
+                           {"event": "feedback", "round": 4}]}
+
+    def _issuer_module(self):
+        if LOOP not in sys.path:
+            sys.path.insert(0, LOOP)
+        import ticket_issuer
+        self.assertTrue(hasattr(ticket_issuer, "free_rounds"), "ticket_issuer.free_rounds is missing")
+        self.assertTrue(hasattr(ticket_issuer, "rounds_text"), "ticket_issuer.rounds_text is missing")
+        return ticket_issuer
+
+    def test_a2_free_rounds_counts_red_check(self):
+        ti = self._issuer_module()
+        self.assertEqual(ti.free_rounds(json.loads(json.dumps(self.FIXTURE))),
+                         {"merge": 0, "revision": 0, "agent_env": 0, "unmeasured": 1, "red_check": 2})
+
+    def test_a2_rounds_text_names_red_check_rejection(self):
+        ti = self._issuer_module()
+        self.assertEqual(ti.rounds_text(json.loads(json.dumps(self.FIXTURE))),
+                         "4 rounds used and still not passing (1 real red, 3 free: 0 merge conflict, "
+                         "0 revision, 1 unmeasured red check, 2 red check rejection); last feedback:\n"
+                         "round 4: last")
+
+    # ------------------------------------------------------------ acceptance 4: README half
+    def test_a4_readme_overview_names_red_check_rejection(self):
+        with open(os.path.join(LOOP, "README.md")) as fh:
+            lines = fh.read().split("\n")
+        fences = [i for i, line in enumerate(lines) if line == "```"]
+        self.assertGreaterEqual(len(fences), 2, "README has no overview code block")
+        block = " ".join(" ".join(lines[fences[0] + 1:fences[1]]).split())
+        self.assertIn("or whose only problem was the red check rejecting the verifier's cases", block)
+
+
 class CaseDefinitionsGate(LoopCase):
     """When the round-2 comparison of the cases' definitions runs and when it does not (#166 A8).
     The worker's round-1 commit adds a .py class named with the mark that the cases branch lacks,
