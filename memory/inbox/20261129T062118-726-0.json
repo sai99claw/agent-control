@@ -1,0 +1,7 @@
+{
+  "layer": "role",
+  "name": "worker",
+  "text": "When a ticket pins a new README bullet between two existing ones, grep the tests for both neighbours' names together: an older ticket's unit test may pin those two as adjacent, and the ticket's own list of pinned structures misses it.",
+  "source": "#211 r1 worker",
+  "at": "2026-11-29T06:21:18Z"
+}
