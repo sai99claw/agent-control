@@ -554,7 +554,7 @@ class T213Acceptance(LoopCase):
         heads = [b.split(":")[0] for b in bullets]
         self.assertIn("- Time limits", heads)
         i = heads.index("- Time limits")
-        self.assertEqual(heads[i - 1], "- Accounts that need a human")
+        self.assertEqual(heads[i - 1], "- Copied agent wrappers (new projects)")
         self.assertEqual(heads[i + 1], "- Changing a chain")
         b = bullets[i]
         for words in ("timeout 7200 claude", "devloop.agent_timeout_seconds", "devloop.issuer_timeout_seconds"):
