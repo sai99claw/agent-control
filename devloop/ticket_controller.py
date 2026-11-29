@@ -45,6 +45,12 @@ fix_retry, running jobs go on, landing and releases are not held. The live recor
 runs/live/hold-memory.json says so while it lasts, and a run without --forever whose work only
 waits for memory ends with the idle page's first line saying why.
 
+When agent-control's HEAD (the checkout its own code runs from) moves under a running controller
+(#227), no new issuer, regression, fixer, memory_keeper or release starts and no verified group
+lands; collecting ended jobs, groups, merges of main and pages go on. Once every job this
+controller started has ended, it releases controller.lock and replaces its process image with the
+new code (same pid and arguments); the sha it runs is in controller.lock's "ac_sha".
+
 Everything it knows is in the pool and in git, so a restart picks up where it was; issuers,
 regressions, fixers and release jobs run detached and are adopted by the next controller.
 
@@ -78,6 +84,7 @@ FIX_GROUP_LINE = ("Group: put the fix ticket into an open group of the chain (on
                   "tickets it does not conflict with; open a new group only when no open group fits, since "
                   "every group costs one full regression.")
 HOLD = "hold-memory"   # #145: the live record kept while memory is short
+RESTART = "restart"    # #227: run()'s result when agent-control moved and this controller's jobs ended
 GIB = 2 ** 30
 
 
@@ -232,8 +239,10 @@ def release_ask(gid, main, sha12):
 
 
 class Controller:
-    def __init__(self, cfg, pool):
+    def __init__(self, cfg, pool, ac_sha=None):
         self.cfg, self.pool = cfg, pool
+        self.ac_sha = ac_sha        # #227: agent-control's HEAD at start (None: unknown)
+        self.restart_to = None      # #227: agent-control's new HEAD once a restart began
         self.repo = Git(cfg.root)
         self.children = {}          # key -> Popen, for jobs this process started
         self.release_cmd = cfg.require_release()
@@ -252,6 +261,20 @@ class Controller:
         if avail is None or avail >= gib * GIB:
             return None
         return avail
+
+    def check_home(self):
+        """#227: begin the restart (once) when agent-control's HEAD moved from the sha recorded at
+        start; an unreadable HEAD or an unknown recorded sha never begins one."""
+        if self.restart_to is not None or self.ac_sha is None:
+            return
+        new = home_version.head(self.cfg.home)
+        if new is None or new == self.ac_sha:
+            return
+        self.restart_to = new
+        running = sum(1 for proc in self.children.values() if proc.poll() is None)
+        print("ticket_controller: agent-control moved from %s to %s: no new issuer or job starts; "
+              "restarting on the new code once the jobs this controller started have ended (%d running)"
+              % (self.ac_sha[:12], new[:12], running), file=sys.stderr)
 
     def memory_line(self, avail):
         return ("memory short: %.1f GiB available, below devloop.min_free_memory_gib %g: no new agent "
@@ -281,7 +304,10 @@ class Controller:
         while not self.stopping:
             busy = self.tick()
             self.remind()
-            if not busy and not forever:
+            if self.restart_to is not None:
+                if not self.children and not self.stopping:
+                    return RESTART             # #227: main() releases the lock and runs the new code
+            elif not busy and not forever:
                 self.report_idle()
                 return 0
             time.sleep(self.cfg.poll_seconds)
@@ -317,6 +343,7 @@ class Controller:
 
     def tick(self):
         self._chains_now = None
+        self.check_home()
         self.keep_hold_record()
         snap = self.pool.snapshot()
         self.finish_jobs(snap)
@@ -360,7 +387,8 @@ class Controller:
             if not job:
                 if g.get("state") == "landed" and g.get("release") == "pending":
                     self.release_lost(g["id"])  # stopped between landing and the job's start
-                elif g.get("state") == "landed" and g.get("release") == "held" and release_pause.paused(snap) is None:
+                elif (g.get("state") == "landed" and g.get("release") == "held" and release_pause.paused(snap) is None
+                      and self.restart_to is None):   # #227: the restarted controller resumes it
                     ids = [i for i in g.get("members") or []
                            if (snap.tickets.get(i) or {}).get("state") == "landed"
                            and (snap.tickets.get(i) or {}).get("group") == g["id"]]
@@ -418,6 +446,8 @@ class Controller:
                     continue                   # waits for `tickets.py rerun gN`
                 if self.memory_short() is not None:
                     continue                   # #145: no regression or fix round while memory is short
+                if self.restart_to is not None:
+                    continue                   # #227: nor while a restart on new code waits
                 if behind:
                     self.fix_main_moved(g)     # main conflicts with the branch: the fixer merges it
                     continue
@@ -634,6 +664,11 @@ class Controller:
             self.set_group(gid, "pr", "fix round %d waits: memory short (%.1f GiB available)" % (rnd, avail / GIB),
                            fix_retry=True, fix_report=report_path, fix_round=rnd - 1)
             return
+        if self.restart_to is not None:         # #227: the restarted controller starts it (fix_retry)
+            self.set_group(gid, "pr", "fix round %d waits: restart on agent-control %s"
+                           % (rnd, self.restart_to[:12]),
+                           fix_retry=True, fix_report=report_path, fix_round=rnd - 1)
+            return
         argv = ["python3", os.path.join(LOOP, "auto_fixer.py"), "--group", gid, "--report", report_path,
                 "--round", str(rnd)]
         self._start_job(gid, "fixer", argv, report_path, state="fixing", before="fix round %d" % rnd,
@@ -842,6 +877,8 @@ class Controller:
     # ------------------------------------------------------------ landing
 
     def land(self, g):
+        if self.restart_to is not None:
+            return                              # #227: stays verified; the restarted controller lands it
         gid, sha, main = g["id"], g.get("verified_sha"), self.cfg.main_branch
         before = set(self.pool.snapshot().inbox)    # pages written by this landing stay unread
         if self.all_cancelled(self.pool.snapshot(), g):
@@ -1273,7 +1310,7 @@ class Controller:
             self.children.pop("keeper", None)
             self._keeper_job(None)
         due = memory.due(snap)
-        if not due or self.memory_short() is not None:
+        if not due or self.memory_short() is not None or self.restart_to is not None:
             return False
         layer, name = due[0]
         argv = ["python3", os.path.join(LOOP, "memory_keeper.py"), "--layer", layer, "--name", name]
@@ -1296,6 +1333,8 @@ class Controller:
     def dispatch(self, snap):
         if self.adopt(snap):
             snap = self.pool.snapshot()
+        if self.restart_to is not None:
+            return 0                            # #227: no new issuer while a restart on new code waits
         running = sum(1 for t in snap.tickets.values() if t.get("state") == "running")
         room = self.cfg.max_parallel - running
         started = 0
@@ -1495,15 +1534,18 @@ class Controller:
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--forever", action="store_true", help="keep watching the pool")
+    argv = sys.argv[1:] if argv is None else list(argv)
     args = ap.parse_args(argv)
     try:
         cfg = Config()
         pool = pool_for(cfg)
-        lock = osx.PidLock(os.path.join(cfg.worktree_root, "controller.lock")).acquire()
+        ac_sha = home_version.head(cfg.home)    # #227: the agent-control commit this process runs
+        lock = osx.PidLock(os.path.join(cfg.worktree_root, "controller.lock")).acquire(
+            extra={"ac_sha": ac_sha})
     except osx.OSFailure as exc:
         print("ticket_controller: %s" % exc, file=sys.stderr)
         return 2
-    ctl = Controller(cfg, pool)
+    ctl = Controller(cfg, pool, ac_sha=ac_sha)
     line, warnings = home_version.check(cfg.home)
     print("ticket_controller: %s" % line, file=sys.stderr)
     for text, _fix in warnings:
@@ -1519,24 +1561,40 @@ def main(argv=None):
     signal.signal(signal.SIGTERM, on_signal)
     signal.signal(signal.SIGINT, on_signal)
     try:
-        return ctl.run(forever=args.forever)
+        rc = ctl.run(forever=args.forever)
     except Stop as exc:
         print("ticket_controller: stopped: %s" % exc, file=sys.stderr)
         return exc.code
     except osx.OSFailure as exc:
         print("ticket_controller: %s" % exc, file=sys.stderr)
-        try:
-            pool.report("decision", "controller", "the controller stopped: %s" % exc, **pages.ask(
-                "the controller stopped on an error: start it again once the cause is fixed?",
-                [pages.option("ack", "nothing runs until `actl run` is started again")],
-                "the error is outside every ticket and group"))
-        except osx.OSFailure:
-            pass
+        stopped_page(pool, exc)
         return 2
     finally:
         inflight.drop(cfg, HOLD)
         sampler.stop()
         lock.release()
+    if rc != RESTART:
+        return rc
+    sys.stdout.flush()
+    sys.stderr.flush()
+    try:
+        os.execv(sys.executable, [sys.executable, os.path.join(cfg.home, "devloop", "ticket_controller.py")] + argv)
+    except OSError as exc:
+        why = "cannot restart on agent-control %s: %s" % (ctl.restart_to[:12], exc)
+        print("ticket_controller: %s" % why, file=sys.stderr)
+        stopped_page(pool, why)
+    return 2
+
+
+def stopped_page(pool, why):
+    """The controller-stopped decision page (ref `controller`); a failed pool write is ignored."""
+    try:
+        pool.report("decision", "controller", "the controller stopped: %s" % why, **pages.ask(
+            "the controller stopped on an error: start it again once the cause is fixed?",
+            [pages.option("ack", "nothing runs until `actl run` is started again")],
+            "the error is outside every ticket and group"))
+    except osx.OSFailure:
+        pass
 
 
 if __name__ == "__main__":

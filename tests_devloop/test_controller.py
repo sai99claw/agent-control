@@ -2066,7 +2066,7 @@ class PidLockFlockUnits(unittest.TestCase):
     def test_controller_main_and_docs(self):
         with open(os.path.join(LOOP, "ticket_controller.py")) as fh:
             src = fh.read()
-        self.assertIn("osx.PidLock(os.path.join(cfg.worktree_root, \"controller.lock\")).acquire()", src)
+        self.assertIn("osx.PidLock(os.path.join(cfg.worktree_root, \"controller.lock\")).acquire(", src)   # #227: acquire(extra={"ac_sha": ...})
         self.assertIn("lock.release()", src)
         self.assertIn("flock", osx.PidLock.__doc__)
         self.assertIn("emptied", osx.PidLock.__doc__)

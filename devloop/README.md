@@ -105,6 +105,12 @@ one, `actl doctor: no findings` when there is none, and exits 1 when any row is 
   `warning: devloop.agents.<role>: the accounts entry <its patterns as JSON> selects no account in <registry folder>`
   (fix: `actl accounts list`); a role whose chain is left with no command gives instead one error
   row with devloop's text (`... selects no command ...`) and no warning for that role's entries.
+- Last, when devloop's settings load and the pool folder (devloop.pool) is a git repository
+  (has `.git`) whose real path is agent-control's folder or lies under it, and the pool has no
+  remote named devloop.pool_remote (null counts as none), one warning row:
+  `warning: the pool <pool> is inside agent-control's checkout <AC_HOME> and has no remote: a git clean -x in <AC_HOME> deletes it with its tickets and memory`
+  with the fix `give it a remote (git -C <pool> remote add <pool_remote or origin> <url>, then push), or set devloop.pool to a folder outside <AC_HOME>`.
+  The check writes nothing (no pool record).
 
 Doctor checks the PATH of the shell it runs in. A controller run by launchd or systemd has the PATH
 its unit gives it, so run doctor with that PATH to check what the controller will find. A missing
@@ -338,6 +344,8 @@ PATH: put first the folder of every agent command the project uses (`dirname "$(
 
 **Exits.** A stop by SIGTERM ends the controller with `exit 0` and neither manager starts it again. Any other exit is restarted after 300 s. A controller that stopped itself on an error (exit 2 or 3) wrote a page first, so a cause that persists writes one such page per restart until it is fixed or the service is stopped. `ExitTimeOut` / `TimeoutStopSec` 600 give the current tick time to finish before the manager forces it. A manually started controller is stopped by sending SIGTERM to the pid in `<worktrees>/controller.lock`. The lock is an exclusive flock on that file, held for as long as the controller runs; the file stays after the controller stops, emptied (0 bytes), so an empty file means no controller.
 
+**Pulling agent-control.** The controller records the agent-control commit it runs from (`git rev-parse HEAD` in the agent-control folder its code runs from, or null when that folder is not the top of a git checkout) as `ac_sha` in the stamp of `<worktrees>/controller.lock`, beside `pid`, `host`, `boot` and `started`. At the start of every tick it reads that HEAD again; when both readings are shas and differ (a `git pull`, a landing in agent-control itself), stderr gets one line, `ticket_controller: agent-control moved from <old sha12> to <new sha12>: no new issuer or job starts; restarting on the new code once the jobs this controller started have ended (<n> running)`, and no page is written. A HEAD that cannot be read never begins a restart. From then on no ticket is dispatched, no regression, fixer or memory keeper starts (a fix round that comes due is recorded with `fix_retry`, as while memory is short), a verified group is not landed (it stays verified) and a held release is not resumed; collecting ended jobs, the one run more of a release that exited 1, placing ready tickets into groups, closing open groups, merging main into waiting branches, pages and reminders go on. Jobs started by an earlier controller neither hold the restart nor are stopped. Once none of the jobs this controller started is running, it releases the lock (emptied) and replaces its process image with `<python> <agent-control>/devloop/ticket_controller.py` and the arguments it was started with: the same pid, cwd and environment, so a service manager sees no exit. The new code takes the lock again (with the new `ac_sha`), prints its start lines and lands what waited. A run without `--forever` restarts the same way instead of ending idle; a SIGTERM before the restart ends it as usual (exit 0). When the replace fails, the controller prints `ticket_controller: cannot restart on agent-control <new sha12>: <error>`, writes one decision page (ref `controller`, `the controller stopped: ...`) and exits 2. In agent-control's own project every landing and every commit to its main also moves the HEAD, so each one starts such a wait, during which nothing new is dispatched until this controller's issuers have ended.
+
 ## Project settings (`board/config.json`, key `devloop`)
 
 `release` is required (every project ships a release script; the controller only calls it, with
@@ -347,7 +355,7 @@ PATH: put first the folder of every agent command the project uses (`dirname "$(
 `remote` "origin" (null = do not push), `worktrees` (default `../<project>-devloop`),
 `agents.<role>` (the command that starts an agent; prompt on stdin),
 `memory` (D-088: the folder of the memory files; default `<pool>/memory`, a relative path is against the project root; see Memory).
-The default `pool` is named after the project folder, so two projects whose folders share a name would share it; the first devloop command records the project root in `<pool>/.git/devloop-root` and a command from another root refuses the pool, naming both roots; give one project its own `pool` (`devloop.pool`).
+The default `pool` is named after the project folder, so two projects whose folders share a name would share it; the first devloop command records the project root in `<pool>/.git/devloop-root` and a command from another root refuses the pool, naming both roots; give one project its own `pool` (`devloop.pool`). The default pool lies inside agent-control's checkout and is gitignored there, so `git clean -x` in agent-control deletes a pool that has no remote, with its tickets and memory; give the pool a remote or a folder outside agent-control (`actl doctor` warns).
 `accounts_dir` (#184: the accounts registry; null = `~/.agent-control/accounts`; an absolute path or one starting with `~/`, outside every repository; see Accounts and keys).
 Tests run through the project's existing test interface (`tests.preflight`, optional `tests.quick`, `tests.run`, `tests.full`; `scripts/testiface.py`).
 `hard_block.paths` / `patterns`: a ticket whose own change touches them stops before merging (what it merged in from main does not count). The opener's prompt lists them; a ticket whose outline, test_plan or acceptance matches a pattern is opened only with `hard_block_approval` (why it needs the user's approval at merge), which the created page shows; the main session records that approval with `tickets.py approve N --page P`, which lets exactly the listed change merge. The stop's page and the ticket's `stuck.hard_block` list each hit path and each matching added line (file, text, patterns) and the fingerprint of the ticket's own change (sha256 over its inspected paths, added and removed lines), which a replay onto a newer target (D-098) does not change.
@@ -1122,7 +1130,8 @@ change in the wrapper.
   and no stopping issuers by hand.
 - Knowing which agent-control runs: a project that compares its agent-control copy with origin by hand,
   or keeps a copy that is not a git checkout, uses a clone and these lines (`actl doctor`'s first line
-  and the controller's stderr lines) instead.
+  and the controller's stderr lines) instead. A project that restarts its controllers by hand or from a
+  script after pulling agent-control drops that, since a controller restarts itself once its jobs have ended.
 - Stopping test servers: a project whose test adapter starts servers (emulators, a dev server) in
   a session of their own, or cleans up leftover servers after a timeout in its own scripts, keeps
   them in the test command's process group and stops them on SIGTERM instead; the time it gets is

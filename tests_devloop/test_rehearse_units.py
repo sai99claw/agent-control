@@ -171,7 +171,7 @@ class RehearseUnits(LoopCase):
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertTrue(res.stdout.rstrip().endswith("actl doctor --rehearse: 2 environments passed"),
                         res.stdout)
-        slot = os.path.join(self.tmp, "wt", "slots", "slot-0")
+        slot = os.path.join(os.environ["AC_MACHINE_DIR"], "slots", "slot-0")
         calls = self.calls()
         self.assertEqual(len(calls), 4)
         for c in calls:
@@ -201,7 +201,7 @@ class RehearseUnits(LoopCase):
             os.environ.pop("DEVLOOP_SLOT", None)
             self.assertEqual(rehearse.main(self.proj), 0)
             self.assertNotIn("DEVLOOP_SLOT", os.environ)
-        fd = os.open(os.path.join(self.tmp, "wt", "slots", "slot-0"), os.O_RDWR)
+        fd = os.open(os.path.join(os.environ["AC_MACHINE_DIR"], "slots", "slot-0"), os.O_RDWR)
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)   # free again
         finally:
