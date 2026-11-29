@@ -553,13 +553,13 @@ which lies outside every repository so that no key or login file is ever committ
   `-c model_reasoning_effort="<E>"` right after `exec` (`max` becomes `xhigh`). Refusals are as
   the claude adapter's, with the add hint `actl accounts add codex <name> --kind login|api_key`.
 - agy: `devloop/adapters/agy --account agy/<name> [--model M] [--effort E] [--max-effort T]
-  [--chrome-shim PATH] <agy arguments>` reads the prompt from stdin and runs the agy CLI with the
-  prompt as its `-p` argument, `--output-format json`, `--dangerously-skip-permissions` and
+  [--chrome-shim PATH] <agy arguments>` reads the prompt from stdin and runs the agy CLI:
+  the prompt goes to agy as its -p argument, with `--output-format json`, `--dangerously-skip-permissions` and
   `--settings '{"enableTerminalSandbox": false}'` (the sandbox blocks loopback HTTP), plus
   `--add-dir $DEVLOOP_RUN_DIR`. HOME is the account's folder (one agy login per HOME; git still
   reads the real ~/.gitconfig), an api_key account's key goes into its `key_env` (else
   `GEMINI_API_KEY`, inferred), no other credential variable. agy encodes the effort in the model
-  id: the effort is folded into the model id only with `--max-effort` (`--model M --effort E
+  id: the effort is folded into the model id only with --max-effort (`--model M --effort E
   --max-effort T` runs model `M-<lower of E and T>`; without `--max-effort` the model is passed as
   written). `--chrome-shim P` writes `<account folder>/.agent-control-chrome-shim`, which runs P
   with `--use-mock-keychain`, and sets `CHROME_BIN` to it (the swapped HOME has no login keychain,
@@ -757,17 +757,18 @@ change in the wrapper.
   a controller restart, and restoring the saved command by hand later) runs
   `actl release pause --reason ...` instead, and `actl release resume` when the owner agrees;
   `actl tickets release gN` still releases one group now. No config key, no restart.
+- agy (agy.sh): a wrapper such as board/agents/agy.sh that swaps HOME to ~/.agy-accounts/<account>
+  is replaced by `actl accounts add agy <name> --kind login|api_key` and
+  [<agent-control>/devloop/adapters/agy, --account, agy/<name>, --model, <model>, --max-effort,
+  <top effort>] (`devloop/adapters/agy --account agy/<name> ...`):
+  move each login folder from ~/.agy-accounts/<account> to the account's folder (or log in again there),
+  and replace the wrapper's model table by --model with --max-effort
+  (the ticket's effort is folded into the model id up to that top); a Chrome mock-keychain shim
+  becomes `--chrome-shim <chrome>`.
 - API-key Claude (claude-api/claude): a wrapper that runs claude with a key drops the wrapper:
   `actl accounts add claude <name> --kind api_key`, put the key into the account's key file and use
   [<agent-control>/devloop/adapters/claude, --account, claude/<name>, <the usual claude arguments>]
   (`devloop/adapters/claude --account claude/<name> ...`) where the wrapper was (or an accounts entry, see '## Accounts and keys').
-- agy (agy.sh): a wrapper such as board/agents/agy.sh that swaps HOME to ~/.agy-accounts/<account>
-  is replaced by `actl accounts add agy <name> --kind login|api_key` and
-  [<agent-control>/devloop/adapters/agy, --account, agy/<name>, --model, <model>, --max-effort,
-  <top effort>] (`devloop/adapters/agy --account agy/<name> ...`): move each login folder from
-  ~/.agy-accounts/<account> to the account's folder (or log in again there), and replace the
-  wrapper's model table by --model with --max-effort (the ticket's effort is folded into the model
-  id up to that top); a Chrome mock-keychain shim becomes `--chrome-shim <chrome>`.
 - Delegating bulk reading: a project that does this in its own wrapper or prompt rules (adds the
   Agent tool to a claude command, sets CLAUDE_CODE_SUBAGENT_MODEL in a wrapper such as
   claude-api/claude, writes a "use a cheap subagent for reading" rule into its agent rules) lists
