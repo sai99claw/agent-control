@@ -19,6 +19,11 @@ as the chain configures it (a path stays a path): it parks only that command, ev
 until `actl tickets login-ok` removes the record. It replaces a quota record of the same key; a
 quota hit never replaces it, and a needs_login record of the same key stays as it is.
 
+An adapter command (`devloop/adapters/<cli> --account <cli>/<name> ...`, accounts.account_of) is
+keyed by its account id instead (#188): quota under "<id>" plus " <model>" ("claude/a1 opus"),
+needs_login and needs_human under "<id>" alone, so one account's quota, login or credit parks
+only that account, never another account of the same CLI.
+
 The lock is a separate file, <path>.lock (created when missing, never deleted or replaced): the
 data file is rewritten whole by replacing it (osx.write_json), and a flock on a replaced file would
 stop counting. LOCK_EX on it is held only while the data file is read and rewritten. A missing,
@@ -31,7 +36,7 @@ import os
 import sys
 import time
 
-from . import osx
+from . import accounts, osx
 
 ENV = "AC_COOLDOWN_FILE"
 FMT = "%Y-%m-%dT%H:%M:%SZ"
@@ -45,13 +50,24 @@ def path():
 
 
 def key(argv):
-    """Basename of argv[0], plus " <model>" when argv has a --model value."""
-    out = os.path.basename(argv[0])
+    """The account id of an adapter command, else the basename of argv[0]; plus " <model>" when
+    argv has a --model value."""
+    out = accounts.account_of(argv) or os.path.basename(argv[0])
     if "--model" in argv:
         i = argv.index("--model")
         if i + 1 < len(argv):
             out += " " + argv[i + 1]
     return out
+
+
+def login_key(argv):
+    """The key of argv's needs_login record: its account id, else its program's basename."""
+    return accounts.account_of(argv) or os.path.basename(argv[0])
+
+
+def human_key(argv):
+    """The key of argv's needs_human record: its account id, else argv[0] as configured."""
+    return accounts.account_of(argv) or argv[0]
 
 
 def epoch(ts):
@@ -63,13 +79,13 @@ def epoch(ts):
 
 
 def record_key(argv, rec):
-    """The key `rec` (a record blocking argv) is stored under: the program's basename for
-    needs_login, key(argv) for quota, else argv[0] as configured."""
+    """The key `rec` (a record blocking argv) is stored under: login_key for needs_login, key(argv)
+    for quota, else human_key."""
     if rec.get("state") == "needs_login":
-        return os.path.basename(argv[0])
+        return login_key(argv)
     if rec.get("state") == "quota":
         return key(argv)
-    return argv[0]
+    return human_key(argv)
 
 
 def part(command, state, until):
@@ -108,13 +124,13 @@ def _kept(rec, now):
 
 
 def blocking(argv, now):
-    """The record that keeps `argv` from starting at `now` (its program's needs_login record, else
-    its needs_human record under argv[0], else its own cooling record), or None."""
+    """The record that keeps `argv` from starting at `now` (its needs_login record under login_key,
+    else its needs_human record under human_key, else its own cooling record), or None."""
     recs = records()
-    login = recs.get(os.path.basename(argv[0]))
+    login = recs.get(login_key(argv))
     if login is not None and login.get("state") == "needs_login":
         return login
-    human = recs.get(argv[0])
+    human = recs.get(human_key(argv))
     if human is not None and human.get("state") == "needs_human":
         return human
     rec = recs.get(key(argv))
@@ -158,9 +174,9 @@ def record_quota(argv, until, text, project, role):
 
 
 def record_login(argv, text, project, role):
-    """Park argv's program (its basename) as needs_login. True when this call made the
-    transition (the program had no needs_login record before, read under the lock)."""
-    program = os.path.basename(argv[0])
+    """Park argv's program (login_key: its account id, else its basename) as needs_login. True when
+    this call made the transition (the program had no needs_login record before, read under the lock)."""
+    program = login_key(argv)
 
     def change(commands, now):
         old = commands.get(program)
@@ -173,9 +189,10 @@ def record_login(argv, text, project, role):
 
 
 def record_human(argv, text, project, role):
-    """Park argv[0] (as configured) as needs_human. True when this call made the transition (no
-    needs_human or needs_login record under that key before, read under the lock)."""
-    name = argv[0]
+    """Park human_key(argv) (its account id, else argv[0] as configured) as needs_human. True when
+    this call made the transition (no needs_human or needs_login record under that key before, read
+    under the lock)."""
+    name = human_key(argv)
 
     def change(commands, now):
         old = commands.get(name)
@@ -192,14 +209,14 @@ def human_names():
     return sorted(k for k, v in records().items() if v.get("state") == "needs_human")
 
 
-def clear_human(command):
-    """Remove, under the lock, every needs_human record whose key is `command` or has its basename.
-    True when it removed one."""
+def clear_human(command, exact=False):
+    """Remove, under the lock, every needs_human record whose key is `command` or (unless `exact`)
+    has its basename. True when it removed one."""
     base = os.path.basename(command)
 
     def change(commands, now):
         gone = [k for k, v in commands.items() if v.get("state") == "needs_human"
-                and (k == command or os.path.basename(k) == base)]
+                and (k == command or (not exact and os.path.basename(k) == base))]
         for k in gone:
             del commands[k]
         return bool(gone)

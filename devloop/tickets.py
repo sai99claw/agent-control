@@ -31,7 +31,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from core import agents, chain, memory  # noqa: E402
 from core import dag as dagmod  # noqa: E402
-from core import cooldown, osx, pages, release  # noqa: E402
+from core import accounts, cooldown, osx, pages, release  # noqa: E402
 from core.gitx import Git  # noqa: E402
 from core.config import Config, pool_for  # noqa: E402
 from core.pool import close_pages, event, frozen_reason, leave_group, shown_state  # noqa: E402
@@ -341,11 +341,14 @@ def cmd_release(pool, cfg, args):
 
 def cmd_login_ok(pool, args):
     """Clear the needs_login record of a program and its needs_human records (the machine-wide file
-    decides whether runs start), then ack this project's env pages about them."""
-    name = os.path.basename(args.command)
+    decides whether runs start), then ack this project's env pages about them. An account id
+    '<cli>/<name>' is the record key itself: only the records under exactly that key (#188)."""
+    cli, _, rest = args.command.partition("/")
+    account = cli in accounts.CLIS and bool(rest)
+    name = args.command if account else os.path.basename(args.command)
     by = args.by or "tickets login-ok"
     login = cooldown.clear_login(name)
-    human = cooldown.clear_human(args.command)
+    human = cooldown.clear_human(args.command, exact=account)
     if not (login or human):
         waiting = ", ".join(cooldown.login_names()) or "none"
         humans = cooldown.human_names()

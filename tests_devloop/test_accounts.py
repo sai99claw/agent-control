@@ -2200,6 +2200,171 @@ class AgyAdapterUnits(unittest.TestCase):
 
 # ---- per-account parks: unit tests ----
 
+class PerAccountParkUnits(LoopCase):
+    """#188's own pieces: account keys of every CLI's adapter, the naming helper, exact login-ok
+    clearing, page file names with '/', a quota park's Hand.cooling and a login park end to end."""
+
+    FAKE = r'''
+import json, os, sys
+tmp = %r
+conf = os.environ.get("CLAUDE_CONFIG_DIR", "")
+with open(os.path.join(tmp, "ran.txt"), "a") as fh:
+    fh.write(os.path.basename(conf) + "\n")
+sys.stdin.read()
+try:
+    with open(os.path.join(conf, "behave")) as fh:
+        mode = fh.read().split()[0]
+except (OSError, IndexError):
+    mode = "done"
+usage = {"input_tokens": 0, "output_tokens": 0, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0}
+if mode == "login":
+    print(json.dumps({"type": "result", "subtype": "success", "is_error": True,
+                      "result": "Not logged in · Please run /login", "session_id": "s1",
+                      "total_cost_usd": 0, "usage": usage}))
+    sys.exit(1)
+with open(os.environ["DEVLOOP_RESULT"], "w") as fh:
+    json.dump({"kind": "done"}, fh)
+print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": "ok",
+                  "session_id": "s1", "total_cost_usd": 0, "usage": usage}))
+'''
+
+    def setUp(self):
+        super().setUp()
+        patch = mock.patch.dict(os.environ)
+        patch.start()
+        self.addCleanup(patch.stop)
+        os.environ.pop("DEVLOOP_SLOT", None)
+        os.environ["AC_ROOT"] = self.proj
+        self.env.pop("DEVLOOP_TICKET", None)
+        self.env.pop("DEVLOOP_GROUP", None)
+        self.reg = os.path.join(self.tmp, "reg")
+        self.env["AC_ACCOUNTS_DIR"] = os.environ["AC_ACCOUNTS_DIR"] = self.reg
+        self.cool = os.path.join(self.tmp, "cooldown.json")
+        self.env["AC_COOLDOWN_FILE"] = os.environ["AC_COOLDOWN_FILE"] = self.cool
+        for name in ("a1", "a2"):
+            os.makedirs(os.path.join(self.reg, "claude", name))
+            with open(os.path.join(self.reg, "claude", name, "account.json"), "w") as fh:
+                json.dump({"cli": "claude", "kind": "login"}, fh)
+        self.fakebin = os.path.join(self.tmp, "fakebin")
+        os.makedirs(self.fakebin)
+        fake = os.path.join(self.fakebin, "claude")
+        with open(fake, "w") as fh:
+            fh.write("#!" + sys.executable + "\n" + self.FAKE % self.tmp)
+        os.chmod(fake, 0o755)
+        os.environ["PATH"] = self.env["PATH"] = os.pathsep.join([self.fakebin, self.env["PATH"]])
+
+    def cmd(self, cli, name, *rest):
+        return [os.path.join(LOOP, "adapters", cli), "--account", "%s/%s" % (cli, name)] + list(rest)
+
+    def write(self, recs):
+        osx.write_json(self.cool, {"version": 1, "commands": recs})
+
+    def test_keys_of_every_cli_and_of_other_commands(self):
+        from core import agents, cooldown
+        cases = [
+            (self.cmd("agy", "b2", "--model", "gem-x"), "agy/b2 gem-x", "agy/b2", "agy/b2", "agy/b2"),
+            (self.cmd("codex", "c1", "exec", "--model", "gpt-x"), "codex/c1 gpt-x", "codex/c1", "codex/c1",
+             "codex/c1"),
+            (self.cmd("claude", "a1", "-p"), "claude/a1", "claude/a1", "claude/a1", "claude/a1"),
+            # not adapter commands: today's keys
+            (["/opt/x/claude", "-p", "--model", "m"], "claude m", "claude", "/opt/x/claude", "claude"),
+            (["/opt/x/claude", "--account", "claude/a1", "-p"], "claude", "claude", "/opt/x/claude", "claude"),
+            ([self.cmd("claude", "a1")[0], "--account", "zz/a1"], "claude", "claude",
+             self.cmd("claude", "a1")[0], "claude"),
+        ]
+        for argv, key, login, human, name in cases:
+            self.assertEqual((cooldown.key(argv), cooldown.login_key(argv), cooldown.human_key(argv),
+                              agents.command_name(argv)), (key, login, human, name), argv)
+        self.assertEqual(agents.command_name(["/opt/x/claude", "-p"], True), "/opt/x/claude")
+        self.assertEqual(agents.command_name(self.cmd("claude", "a1"), True), "claude/a1")
+
+    def test_blocking_looks_under_the_account_only(self):
+        from core import cooldown
+        a1, a2 = self.cmd("claude", "a1", "-p", "--model", "m"), self.cmd("claude", "a2", "-p", "--model", "m")
+        later = time.strftime(cooldown.FMT, time.gmtime(time.time() + 3600))
+        self.write({"claude": {"state": "needs_login"}, a1[0]: {"state": "needs_human"},
+                    "claude m": {"state": "quota", "until": later}})
+        self.assertIsNone(cooldown.blocking(a1, time.time()))
+        self.write({"claude/a1": {"state": "needs_human"}, "claude/a2 m": {"state": "quota", "until": later}})
+        self.assertEqual(cooldown.blocking(a1, time.time())["state"], "needs_human")
+        self.assertEqual(cooldown.blocking(a2, time.time())["state"], "quota")
+        self.assertEqual(cooldown.record_key(a2, {"state": "quota"}), "claude/a2 m")
+        self.assertEqual(cooldown.held_part(a1, {"state": "needs_human"}),
+                         "claude/a1 needs a human (actl tickets login-ok claude/a1)")
+
+    def test_clear_human_exact_keeps_other_basenames(self):
+        from core import cooldown
+        self.write({"claude/a1": {"state": "needs_human"}, "/x/a1": {"state": "needs_human"}})
+        self.assertTrue(cooldown.clear_human("claude/a1", exact=True))
+        self.assertEqual(sorted(cooldown.records()), ["/x/a1"])
+        self.write({"claude/a1": {"state": "needs_human"}, "/x/a1": {"state": "needs_human"}})
+        self.assertTrue(cooldown.clear_human("a1"))
+        self.assertEqual(cooldown.records(), {})
+
+    def test_page_file_name_has_no_slash(self):
+        from core.pool import Pool
+        pool = Pool(os.path.join(self.tmp, "pool188"))
+        pool.init()
+        name = pool.report("env", "a/b/c", "x")
+        self.assertTrue(name.endswith("-env-a_b_c"), name)
+        self.assertTrue(os.path.isfile(os.path.join(self.tmp, "pool188", "inbox", name + ".json")))
+        self.assertEqual(pool.snapshot().inbox[name]["ref"], "a/b/c")
+
+    def start(self, chain, run):
+        from core import agents
+        from core.config import Config
+        with open(os.path.join(self.proj, "board", "config.json")) as fh:
+            ag = json.load(fh)["devloop"]["agents"]
+        self.config(agents=dict(ag, worker=chain, worker_simple=chain))
+        try:
+            return agents.start(Config(self.proj), "worker", "go", self.proj, os.path.join(self.tmp, run),
+                                30).finish()
+        except osx.OSFailure as exc:
+            self.fail(str(exc))
+
+    def test_quota_park_names_the_account_and_model(self):
+        from core import cooldown
+        until = time.time() + 3600
+        self.write({"claude/a1 m": {"state": "quota", "until": time.strftime(cooldown.FMT, time.gmtime(until)),
+                                    "text": "limit"}})
+        hand = self.start([self.cmd("claude", "a1", "-p", "--model", "m")], "q1")
+        self.assertEqual(hand.cooling["command"], "claude/a1 m")
+        self.assertEqual(hand.cooling["state"], "quota")
+        self.assertIn("(claude/a1 m until ", hand.why)
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "ran.txt")))
+
+    def test_login_park_end_to_end(self):
+        from core import cooldown
+        with open(os.path.join(self.reg, "claude", "a1", "behave"), "w") as fh:
+            fh.write("login\n")
+        chain = [self.cmd("claude", "a1", "-p", "--model", "m"), self.cmd("claude", "a2", "-p", "--model", "m")]
+        hand = self.start(chain, "l1")
+        self.assertEqual(hand.result, {"kind": "done"})
+        self.assertEqual(hand.cost["command"], "claude/a2")
+        self.assertEqual(hand.cost["fell_back_from"],
+                         [{"command": "claude/a1", "model": "m", "outcome": "needs login"}])
+        self.assertEqual({k: v["state"] for k, v in cooldown.records().items()}, {"claude/a1": "needs_login"})
+        pages = [r for r in self.snap().inbox.values() if r["ref"] == "login-claude/a1"]
+        self.assertEqual(len(pages), 1)
+        hand = self.start(chain, "l2")
+        self.assertEqual(hand.cost["fell_back_from"],
+                         [{"command": "claude/a1", "model": "m", "outcome": "needs login"}])
+        with open(os.path.join(self.tmp, "ran.txt")) as fh:
+            self.assertEqual(fh.read().split(), ["a1", "a2", "a2"])
+        # login-ok of the account id: only its own records go, its page is acked
+        self.write({"claude/a1": {"state": "needs_login"}, "a1": {"state": "needs_login"},
+                    "claude/a2": {"state": "needs_human"}})
+        res = self.run_py("tickets.py", "login-ok", "claude/a1")
+        self.assertEqual((res.returncode, res.stdout), (0, "claude/a1: login marked ok\n"), res.stderr)
+        self.assertEqual(sorted(cooldown.records()), ["a1", "claude/a2"])
+        page = [r for r in self.snap().inbox.values() if r["ref"] == "login-claude/a1"][0]
+        self.assertEqual((page["acked"], page.get("acked_by")), (True, "tickets login-ok"))
+        res = self.run_py("tickets.py", "login-ok", "claude/a1")
+        self.assertEqual(res.returncode, 2)
+        self.assertIn("claude/a2", res.stderr)
+        self.assertEqual(sorted(cooldown.records()), ["a1", "claude/a2"])
+
+
 # ---- account chains: acceptance ----
 
 # ---- account chains: unit tests ----

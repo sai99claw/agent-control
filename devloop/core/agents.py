@@ -35,6 +35,9 @@ needs a human: its command (argv[0] as configured) is parked machine-wide as nee
 "needs human", no quota record) until `actl tickets login-ok`, and the first such failure sends one
 env page "human-<basename>".
 
+An adapter command (accounts.account_of) is named and parked by its account id instead (#188):
+rows, the live record, fell_back_from, Hand.cooling and the pages "login-<id>" / "human-<id>".
+
 A caller that passes `handoff_after` (seconds; the issuer passes devloop.handoff_wait_minutes) does
 not wait on a parked chain whose earliest quota reset is further away than that or that has no
 quota record (needs_login / needs_human never reset): finish() raises LongWait instead.
@@ -92,7 +95,8 @@ class Hand:
         self.stopped = stopped   # finish()'s watch stopped the run
         # nothing ran, every command was parked: {"until": epoch, "text", "command": key,
         # "state": "quota" | "needs_login" | "needs_human"}; a login park has the program as
-        # command, a human park argv[0] as configured, both the record's text
+        # command, a human park argv[0] as configured (an adapter command: its account id), both
+        # the record's text
         self.cooling = cooling
 
     @property
@@ -192,6 +196,12 @@ def model_of(argv):
         if i + 1 < len(argv):
             return argv[i + 1]
     return os.path.basename(argv[0]) if argv else "unknown"
+
+
+def command_name(argv, configured=False):
+    """How devloop names a command: an adapter command's account id ('claude/a1', #188), else its
+    argv[0] as configured (`configured`) or that program's basename."""
+    return accounts.account_of(argv) or (argv[0] if configured else os.path.basename(argv[0]))
 
 
 def effort_of(argv):
@@ -369,7 +379,7 @@ class Pending:
             "role": self.chain_role or self.role, "ticket": self.ticket, "group": self.group,
             "round": self.round_no, "run_dir": self.run_dir,
             "log": self.log if state == "running" else None,
-            "command": os.path.basename(argv[0]) if argv else None,
+            "command": command_name(argv) if argv else None,
             "model": model_of(argv) if argv else None,
             "effort": effort_of(argv) if argv else None,
             "result": self.result_path, "since": osx.now(),
@@ -395,10 +405,10 @@ class Pending:
             rec = cooldown.blocking(argv, time.time())
             if rec is not None:
                 if rec.get("state") in ("needs_login", "needs_human"):
-                    self.tried.append({"command": argv[0], "model": model_of(argv),
+                    self.tried.append({"command": command_name(argv, True), "model": model_of(argv),
                                        "outcome": rec["state"].replace("_", " ")})
                 else:
-                    self.tried.append({"command": argv[0], "model": model_of(argv), "outcome": "cooling",
+                    self.tried.append({"command": command_name(argv, True), "model": model_of(argv), "outcome": "cooling",
                                        "until": rec["until"]})
                 parked.append((argv, rec))
                 continue
@@ -423,7 +433,7 @@ class Pending:
             except osx.CwdMissing:
                 raise
             except osx.OSFailure as exc:
-                self.tried.append({"command": argv[0], "model": model_of(argv), "outcome": "not found"})
+                self.tried.append({"command": command_name(argv, True), "model": model_of(argv), "outcome": "not found"})
                 last = exc
                 continue
             self.argv = argv
@@ -502,7 +512,7 @@ class Pending:
                 self._cool()
             if (parked or out_of_quota) and self.chain:
                 ran = (self.argv, self.log, self.attempt_started, len(self.tried))
-                self.tried.append({"command": self.argv[0], "model": model_of(self.argv),
+                self.tried.append({"command": command_name(self.argv, True), "model": model_of(self.argv),
                                    "outcome": parked or "out of quota"})
                 self.launch()
                 if self.proc is not None:
@@ -546,9 +556,9 @@ class Pending:
         argv, rec = parked[0]
         retry = getattr(self.cfg, "quota_retry_seconds", None) or 1800
         if rec.get("state") == "needs_human":
-            return {"until": now + retry, "text": rec.get("text") or "", "command": argv[0],
+            return {"until": now + retry, "text": rec.get("text") or "", "command": cooldown.human_key(argv),
                     "state": "needs_human"}, argv
-        return {"until": now + retry, "text": rec.get("text") or "", "command": os.path.basename(argv[0]),
+        return {"until": now + retry, "text": rec.get("text") or "", "command": cooldown.login_key(argv),
                 "state": "needs_login"}, argv
 
     def _all_parked(self, argvs, now):
@@ -615,7 +625,7 @@ class Pending:
     def _park_login(self):
         """A login failure parks its program machine-wide; the run that makes the transition sends
         the one env page (a page that cannot be written prints one line and the run goes on)."""
-        program = os.path.basename(self.argv[0])
+        program = cooldown.login_key(self.argv)
         text = login_line(cli_error(self.log)[0])
         if not cooldown.record_login(self.argv, text, getattr(self.cfg, "name", None),
                                      self.chain_role or self.role) or self.cfg is None:
@@ -631,14 +641,14 @@ class Pending:
     def _park_human(self):
         """A needs-human failure parks argv[0] (as configured) machine-wide; the run that makes the
         transition sends the one env page (a page that cannot be written prints one line)."""
-        name = self.argv[0]
+        name = cooldown.human_key(self.argv)
         text = human_line(cli_error(self.log)[0])
         if not cooldown.record_human(self.argv, text, getattr(self.cfg, "name", None),
                                      self.chain_role or self.role) or self.cfg is None:
             return
         from .config import pool_for
         try:
-            pool_for(self.cfg).report("env", "human-" + os.path.basename(name), (
+            pool_for(self.cfg).report("env", "human-" + command_name(self.argv), (
                 "%s needs a human\n%s\ndevloop skips %s in every project on this machine until you fix its "
                 "account (a credit balance that is too low: add credit) and run `actl tickets login-ok %s`")
                 % (name, text, name, name))
@@ -760,7 +770,7 @@ class Pending:
             else:
                 outcome = result.get("kind") or "hand-in"
         cost = {"role": self.role, "model": model_of(self.argv), "effort": effort_of(self.argv),
-                "command": os.path.basename(self.argv[0]), "round": self.round_no,
+                "command": command_name(self.argv), "round": self.round_no,
                 "seconds": self._seconds(), "at": osx.now(),
                 "outcome": outcome, "run_dir": self.run_dir}
         if self.tried:

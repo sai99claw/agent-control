@@ -132,7 +132,7 @@ def handoff_note(reason, r, runs, trees):
     for role, argv, model, state, log in runs:
         tail = logtail.tail(log, 20) if log else ""
         out.append("%s: %s, model %s, %s; last 20 lines of its log:" % (
-            role, os.path.basename(argv[0]) if argv else "(no command)", model or "(none)", state))
+            role, agents.command_name(argv) if argv else "(no command)", model or "(none)", state))
         out.append(tail if tail else "(no log)")
     for branch, sha in trees:
         out.append("%s: %s" % (branch, "WIP commit %s" % sha[:12] if sha else "nothing uncommitted"))

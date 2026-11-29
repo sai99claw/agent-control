@@ -480,7 +480,7 @@ def _open_tickets(cfg, pool, request, via, by, origin=None):
             return 1
         human = None
         if (hand.cost or {}).get("outcome") == "needs human":
-            name = hand.argv[0]
+            name = cooldown.human_key(hand.argv)
             human = (name, (cooldown.records().get(name) or {}).get("text")
                      or agents.human_line(agents.cli_error(hand.log)[0]))
         elif hand.cooling and hand.cooling.get("state") == "needs_human":

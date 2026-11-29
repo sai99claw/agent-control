@@ -183,7 +183,8 @@ class Pool:
             else:
                 extra["options"] = [{"action": o["action"], "note": o.get("note", ""),
                                      "consequence": o["consequence"]} for o in extra["options"]]
-        base = "%s-%s-%s" % (osx.now().replace(":", "").replace("-", ""), kind, ref)
+        # the file name has '_' for every '/' of the ref (an account id, #188); the row keeps the ref
+        base = "%s-%s-%s" % (osx.now().replace(":", "").replace("-", ""), kind, str(ref).replace("/", "_"))
         names = [base]
 
         def change(tx):
