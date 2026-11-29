@@ -1,0 +1,21 @@
+{
+  "kind": "decision",
+  "ref": "g33",
+  "text": "group g33: regression unmeasured - could not measure: testiface: unmeasured: timeout — built-in full ran longer than 3600s (tests.timeout_seconds.full); log /home/user/agent-control-devloop/runs/regression/int-g33/full/full.log. Fix the environment, then run `actl tickets rerun g33` (on the board: 環境修好了,重跑); a controller without --forever: run it again.",
+  "at": "2026-11-29T07:21:11Z",
+  "acked": false,
+  "question": "g33: the regression did not run (unmeasured): verify it again once the environment is fixed?",
+  "options": [
+    {
+      "action": "rerun",
+      "note": "",
+      "consequence": "the controller verifies g33 again (a --forever controller at its next tick); fix the environment first"
+    },
+    {
+      "action": "ack",
+      "note": "",
+      "consequence": "the page goes away; g33 stays paused until `actl tickets rerun g33`"
+    }
+  ],
+  "recommendation": "the regression measured nothing, so nothing is known to be wrong with g33's tickets"
+}
