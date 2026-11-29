@@ -735,3 +735,17 @@ Source: `sai99claw/tabby_pool` default branch, commit 7a5c0cfb (read 2026-10-21 
 - 實測：同一份 int/g33 在主線 worktree 跑 full 744s 跑完(只有 test_release_pause T190 一個紅);那個測試單獨重跑 15 次全綠，過去 25 次 regression 也都綠。
 - 推論：偶發卡死，不是 g33 的票造成的;可能跟測試把全域 `time.sleep` 換成忙迴圈有關(未證實)。
 - 已做:`actl tickets rerun g33`;開需求 50(scratchpad `a-request50.md`):shard 逾時先 faulthandler 印 stack、shard 自己的 stall 上限、修那個測試的 sleep patch。
+
+## 2026-11-29 晚：devloop 停用，主線直接做完 #24–#45(D-107)
+- devloop 已停(controller 沒在跑)。使用者要剩下的票和 issue 用一般 Claude Code 方式直接修，最後跑一次全套驗證(D-107 第 7 點)。
+- main = 55d545f(已推)。合進來的:g34–g36、#226 #227 #232、issue #31–#37 #39–#45、拿掉文件測試(D-111)。
+- 實測：全套 2471 個測試，1 個紅(test_issuer T138 test_3,單獨重跑 3/3 綠，高負載下的偶發)。
+- GitHub:#24–#37、#39–#45 已留言並關閉。開著的:#3(使用者說先不要)、#38(進行中頁與 DAG 那句「額度用完,到 …」還沒加倒數)。
+- 新裁示 D-107–D-113:記憶不設上限(D-108)、記憶不跨專案(D-109)、worker 可改壞掉的測試／fixer 不能改測試(D-110)、
+  文件不寫測試(D-111)、role 記憶放「這個角色在這個專案」(D-112)、`--model` 必填(D-113)。
+- 下一批(還沒做，直接改):角色卡第二版(scratchpad `role-cards-draft.md`,開題者沿用 creator,合成一份);
+  worker／fixer 規則照 D-110;記憶改放專案本地 repo、A 的 memory/ 當範本並整理;consolidator 層定義照 D-112;
+  `--model` 必填;#38 剩下的倒數。做完再跑一次全套。
+- 偶發測試(高負載):test_issuer T20 test_3、T138 test_3;test_release_pause T190 d;test_group_members T118 dispatch;
+  test_controller_restart T227 stamp。都是單獨跑會綠。
+- 測試會從這個 checkout 起 controller(#227 會因 HEAD 移動重啟),跑全套時不要 commit。
