@@ -35,9 +35,13 @@
     {
       "at": "2026-11-29T03:50:36Z",
       "event": "regression green"
+    },
+    {
+      "at": "2026-11-29T03:50:39Z",
+      "event": "code map refreshed, release record written"
     }
   ],
   "base": "4ac11d717dfa77fb3f5997058116e604aa7112b6",
   "last_regression": "green",
-  "verified_sha": "b05d85fc7d2ce3aba169bc35f70c879aecc18498"
+  "verified_sha": "47ddd961e78fa1d5c67b8ed5572f0414e4de6c38"
 }
