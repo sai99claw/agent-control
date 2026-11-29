@@ -112,16 +112,16 @@ class T100Acceptance(LoopCase):
         rs, fb = self.rs, self.fb
         cases = [
             ({"round": 3, "history": [rs(1), fb(1, "merge"), rs(2), fb(2, "revision"), rs(3), fb(3, None)]},
-             {"merge": 1, "revision": 1, "agent_env": 0}),
+             {"merge": 1, "revision": 1, "agent_env": 0, "unmeasured": 0}),
             ({"round": 1, "history": [rs(1), fb(1, "merge"), rs(2), fb(2, "merge"),
                                       {"event": "user decision: ready"}, rs(1), fb(1, "revision")]},
-             {"merge": 0, "revision": 1, "agent_env": 0}),
+             {"merge": 0, "revision": 1, "agent_env": 0, "unmeasured": 0}),
             ({"round": 0, "history": [rs(1), fb(1, "merge"), rs(2), fb(2, "merge"),
                                       {"event": "user decision: ready"}]},
-             {"merge": 0, "revision": 0, "agent_env": 0}),
+             {"merge": 0, "revision": 0, "agent_env": 0, "unmeasured": 0}),
             ({"round": 1, "history": [{"event": "round start"}, {"event": "feedback", "round": 1}]},
-             {"merge": 0, "revision": 0, "agent_env": 0}),
-            ({}, {"merge": 0, "revision": 0, "agent_env": 0}),
+             {"merge": 0, "revision": 0, "agent_env": 0, "unmeasured": 0}),
+            ({}, {"merge": 0, "revision": 0, "agent_env": 0, "unmeasured": 0}),
         ]
         for t, want in cases:
             with self.subTest(t=t):
@@ -3398,7 +3398,7 @@ class BlockedCheckUnits(unittest.TestCase):
                 {"event": "feedback", "round": 2, "free": "merge"},
                 {"event": "feedback", "round": 3}]
         t = {"round": 3, "feedback": ["round 3: last"], "history": hist}
-        self.assertEqual(ticket_issuer.free_rounds(t), {"merge": 1, "revision": 0, "agent_env": 1})
+        self.assertEqual(ticket_issuer.free_rounds(t), {"merge": 1, "revision": 0, "agent_env": 1, "unmeasured": 0})
         self.assertEqual(ticket_issuer.rounds_text(t),
                          "3 rounds used and still not passing (1 real red, 2 free: 1 merge "
                          "conflict, 0 revision, 1 agent environment); last feedback:\nround 3: last")

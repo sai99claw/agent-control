@@ -5,7 +5,8 @@ Started only by ticket_controller. Per round (at most devloop.max_rounds rounds 
 free - a round that ended on a merge conflict with the group (at step 6, or replaying the
 ticket's own commits at round start in step 0), on a revision that changed the round's work (the
 ticket's brief or its cases, made while the round ran), or on a blocked worker whose failing ids
-passed when devloop ran them is free - and at most 2 x max_rounds rounds in all; whole run at most
+passed when devloop ran them, or on a red check that ended unmeasured (the test interface could
+not run the cases) is free - and at most 2 x max_rounds rounds in all; whole run at most
 devloop.issuer_timeout_seconds (time waiting for a machine slot or for a usage limit to reset
 not counted)):
 
@@ -223,13 +224,13 @@ def revised_since_round_start(t):
 
 
 def free_rounds(t):
-    """{"merge": M, "revision": V, "agent_env": A}: the free 'feedback' events of the ticket's
+    """{"merge": M, "revision": V, "agent_env": A, "unmeasured": U}: the free 'feedback' events of the ticket's
     current run (after the last 'round start' with round 1) whose round is <= t['round']."""
     hist = t.get("history") or []
     starts = [i for i, h in enumerate(hist) if h.get("event") == "round start" and h.get("round") == 1]
     hist = hist[starts[-1]:] if starts else hist
     r = int(t.get("round") or 0)
-    out = {"merge": 0, "revision": 0, "agent_env": 0}
+    out = {"merge": 0, "revision": 0, "agent_env": 0, "unmeasured": 0}
     for h in hist:
         if (h.get("event") == "feedback" and h.get("free") in out
                 and int(h.get("round") or 0) <= r):
@@ -811,6 +812,7 @@ class Issuer:
         if out.status == testrun.ENV:
             raise Stuck("env", out.summary())
         if out.status == testrun.UNMEASURED:
+            self._free = "unmeasured"
             return "the cases could not be run on the code before the change (%s)" % out.detail
         mine = [r for r in out.rows if mark in str(r.get("id"))]
         if not mine:
@@ -1145,10 +1147,11 @@ class Issuer:
 def rounds_text(t):
     """The 'rounds' stuck text: rounds used, split into real reds and free rounds, last feedback."""
     r, free = int(t.get("round") or 0), free_rounds(t)
-    m, v, a = free["merge"], free["revision"], free["agent_env"]
+    m, v, a, u = free["merge"], free["revision"], free["agent_env"], free["unmeasured"]
     return ("%d rounds used and still not passing (%d real red, %d free: %d merge conflict, "
-            "%d revision%s); last feedback:\n%s" % (
-                r, r - m - v - a, m + v + a, m, v, ", %d agent environment" % a if a else "",
+            "%d revision%s%s); last feedback:\n%s" % (
+                r, r - m - v - a - u, m + v + a + u, m, v, ", %d agent environment" % a if a else "",
+                ", %d unmeasured red check" % u if u else "",
                 "\n".join((t.get("feedback") or [])[-1:])))
 
 

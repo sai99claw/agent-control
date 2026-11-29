@@ -16,7 +16,8 @@ ticket_issuer.py
   merge conflict with the group (also a conflict replaying the ticket's own commits at round
   start), on a revision that changed the round's work (the brief or the cases, made while the
   round ran: the round's agents are stopped and the round ends), or on a blocked worker
-  whose failing ids passed when devloop ran them (agent environment) does not count, at most
+  whose failing ids passed when devloop ran them (agent environment), or on a red check that ended unmeasured (the test interface could not run
+  the cases) does not count, at most
   2 x max_rounds rounds in all)
   worker or verifier thinks the ticket is wrong -> it hands in kind revise with its reason; the
     issuer runs the opener's revision itself (ticket_creator.revise, the issuer's environment)
@@ -798,6 +799,10 @@ change in the wrapper.
   a controller restart, and restoring the saved command by hand later) runs
   `actl release pause --reason ...` instead, and `actl release resume` when the owner agrees;
   `actl tickets release gN` still releases one group now. No config key, no restart.
+- Unmeasured red checks: a project whose own test wrapper turns a run that could not measure (rc 2, a
+  timeout, no valid result.json) into a red or a green, or whose main session retries tickets that ran
+  out of rounds that way, lets rc 2 through instead: devloop does not count such a red check as a
+  round and keeps its text in the feedback.
 - agy (agy.sh): a wrapper such as board/agents/agy.sh that swaps HOME to ~/.agy-accounts/<account>
   is replaced by `actl accounts add agy <name> --kind login|api_key` and
   [<agent-control>/devloop/adapters/agy, --account, agy/<name>, --model, <model>, --max-effort,
