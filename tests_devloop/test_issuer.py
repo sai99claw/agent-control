@@ -1468,6 +1468,163 @@ class ReviseHandIn(LoopCase):
         self.assertEqual(issuer.interrupted_costs(), [{"role": "creator", "outcome": "interrupted"}])
 
 
+class T204Acceptance(LoopCase):
+    """#204: the same red-check rejection in devloop.max_same_red_checks rounds in a row goes to the
+    opener as a revision of the test plan (source "red check")."""
+
+    CASE = "case_1.T1Acceptance.test_it"
+    H = ("the red check rejected the same case(s) for the same reason in the last %d round(s) "
+         "(devloop.max_same_red_checks)")
+
+    def setUp(self):
+        super().setUp()
+        for k in [k for k in self.env if k.startswith("DEVLOOP_")]:
+            del self.env[k]
+        clean = {k: v for k, v in os.environ.items() if not k.startswith("DEVLOOP_")}
+        patcher = mock.patch.dict(os.environ, clean, clear=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    # ------------------------------------------------------------ helpers
+    def runs_dir(self):
+        return os.path.join(self.tmp, "wt", "runs", "1")
+
+    def revise_dirs(self):
+        if not os.path.isdir(self.runs_dir()):
+            return []
+        return sorted(d for d in os.listdir(self.runs_dir()) if d.startswith("revise-"))
+
+    def revise_sources(self):
+        out = []
+        for d in self.revise_dirs():
+            meta = os.path.join(self.runs_dir(), d, "revise.json")
+            out.append(osx.read_json(meta).get("source") if os.path.exists(meta) else None)
+        return out
+
+    def counter(self, role):
+        path = os.path.join(self.tmp, "plan", "count-%s-1" % role)
+        if not os.path.exists(path):
+            return None
+        with open(path) as fh:
+            return fh.read()
+
+    @staticmethod
+    def of(t, name):
+        return [h for h in t.get("history") or [] if h.get("event") == name]
+
+    def run_one(self):
+        self.add(1)
+        res = self.controller()
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        return self.snap().ticket("1")
+
+    # ------------------------------------------------------------ (a) acceptance 6
+    def test_a_two_same_rejections_send_the_test_plan_to_the_opener_and_it_revises(self):
+        self.plan(verifier={"1": ["weak", "weak", "ok"]}, creator={"1": ["revised"]})
+        t = self.run_one()
+        self.assertEqual((t["state"], t["round"]), ("landed", 3),
+                         "stuck: %s" % (t.get("stuck") or {}).get("text"))
+        fed = [(h.get("round"), h.get("free"), h.get("red_check")) for h in self.of(t, "feedback")]
+        self.assertEqual(fed, [(1, "red_check", {"kind": "passes", "ids": [self.CASE]}),
+                               (2, "revision", {"kind": "passes", "ids": [self.CASE], "opener": "revised"})])
+        rev = self.of(t, "revised")
+        self.assertEqual(len(rev), 1, t.get("history"))
+        self.assertEqual(rev[0].get("source"), "red check", rev[0])
+        self.assertIs(rev[0].get("cases_wrong"), True, rev[0])
+        dirs = self.revise_dirs()
+        self.assertEqual(len(dirs), 1, dirs)
+        self.assertEqual(self.revise_sources(), ["red check"])
+        with open(os.path.join(self.runs_dir(), dirs[0], "prompt.md")) as fh:
+            prompt = fh.read()
+        for words in ("devloop's red check ran the verifier's cases on the code before the change",
+                      "the note is the verifier's next feedback", "devloop.max_same_red_checks",
+                      "these cases already pass before the change", self.CASE):
+            self.assertIn(words, prompt)
+        self.assertEqual((self.counter("verifier"), self.counter("creator")), ("3", "1"))
+
+    # ------------------------------------------------------------ (b) acceptance 7
+    def test_b_with_one_the_first_rejection_goes_to_the_opener_and_it_keeps_the_ticket(self):
+        self.config(max_same_red_checks=1)
+        self.plan(verifier={"1": ["weak", "ok"]}, creator={"1": ["unchanged"]})
+        t = self.run_one()
+        self.assertEqual((t["state"], t["round"]), ("landed", 2),
+                         "stuck: %s" % (t.get("stuck") or {}).get("text"))
+        fed = self.of(t, "feedback")
+        self.assertEqual(len(fed), 1, fed)
+        self.assertEqual((fed[0].get("round"), fed[0].get("free"), fed[0].get("red_check")),
+                         (1, "red_check", {"kind": "passes", "ids": [self.CASE], "opener": "unchanged"}))
+        log = git(self.pool_path, "log", "--format=%H", "--grep", "#1: round 1 feedback")
+        self.assertTrue(log.split(), "no '#1: round 1 feedback' commit")
+        old = json.loads(git(self.pool_path, "show", "%s:tickets/1.json" % log.split()[0]))
+        entry = old["feedback"][-1]
+        self.assertTrue(entry.startswith("round 1: verifier: these cases already pass before the change"), entry)
+        self.assertTrue(entry.endswith("\n" + self.H % 1 + "; the opener kept the ticket as written: "
+                                       "the ticket stands: item 2 is possible"), entry)
+        self.assertEqual(self.revise_sources(), ["red check"])
+        roles = [(c["role"], c["round"]) for c in t["cost"] if c.get("role") != "creator"]
+        self.assertEqual(roles, [("worker", 1), ("verifier", 1), ("verifier", 2)])
+
+    # ------------------------------------------------------------ (c) acceptance 8
+    def test_c_an_opener_question_stops_the_ticket_with_one_decision_page(self):
+        self.plan(verifier={"1": ["weak"]}, creator={"1": ["question"]})
+        t = self.run_one()
+        self.assertEqual((t["state"], (t.get("stuck") or {}).get("reason"), t["round"]),
+                         ("stuck", "decision", 2), (t.get("stuck") or {}).get("text"))
+        self.assertEqual(t["stuck"]["text"],
+                         self.H % 2 + " and the opener asked the main session: B2B or B2C?")
+        pages_ = [row for row in self.snap().inbox.values()
+                  if row.get("ref") == "1" and row.get("kind") == "decision"]
+        self.assertEqual(len(pages_), 1, pages_)
+        self.assertTrue(pages_[0]["text"].startswith("#1 needs your decision (raised by the red check)"),
+                        pages_[0]["text"])
+        fed = [(h.get("round"), h.get("free")) for h in self.of(t, "feedback")]
+        self.assertEqual(fed, [(1, "red_check")])
+
+    # ------------------------------------------------------------ (d) acceptance 1
+    def test_d_config_default_and_validation(self):
+        from core.config import Config
+        self.assertEqual(Config(self.proj).values.get("max_same_red_checks"), 2)
+        self.config(max_same_red_checks=3)
+        self.assertEqual(Config(self.proj).values.get("max_same_red_checks"), 3)
+        for v in (0, -1, True, "2", 1.5, None):
+            with self.subTest(value=v):
+                self.config(max_same_red_checks=v)
+                with self.assertRaises(osx.OSFailure, msg="accepted %r" % (v,)) as cm:
+                    Config(self.proj)
+                self.assertIn("devloop.max_same_red_checks", str(cm.exception))
+
+    # ------------------------------------------------------------ (e) acceptance 9
+    @staticmethod
+    def section(text, head):
+        parts = re.split(r"(?m)^## ", text)
+        found = [p for p in parts if p.startswith(head)]
+        return found[0] if found else ""
+
+    def test_e_readme_paragraph_and_porting_bullet(self):
+        with open(os.path.join(LOOP, "README.md")) as fh:
+            text = fh.read()
+        settings = self.section(text, "Project settings")
+        self.assertTrue(settings, "no '## Project settings' section")
+        paras = [p.strip() for p in re.split(r"\n\s*\n", settings)]
+        idx = [i for i, p in enumerate(paras) if p.startswith("`devloop.max_unmeasured_red_checks`")]
+        self.assertEqual(len(idx), 1, "no max_unmeasured_red_checks paragraph")
+        self.assertLess(idx[0] + 1, len(paras))
+        nxt = paras[idx[0] + 1]
+        self.assertTrue(nxt.startswith("`devloop.max_same_red_checks` (default `2`, a whole number >= 1)"), nxt[:200])
+        flat = " ".join(nxt.split())
+        self.assertIn("`red check`", flat)
+        self.assertIn("devloop.max_rounds", flat)
+        porting = self.section(text, "Porting from project wrappers")
+        self.assertTrue(porting, "no '## Porting from project wrappers' section")
+        bullets = [b.strip() for b in porting.split("\n- ")]
+        idx = [i for i, b in enumerate(bullets) if b.startswith("Unmeasured red checks:")]
+        self.assertEqual(len(idx), 1, "no 'Unmeasured red checks:' bullet")
+        self.assertLess(idx[0] + 2, len(bullets), "no bullets after 'Unmeasured red checks:'")
+        self.assertTrue(bullets[idx[0] + 1].startswith("Repeated red-check rejections:"), bullets[idx[0] + 1][:120])
+        self.assertIn("devloop.max_same_red_checks", bullets[idx[0] + 1])
+        self.assertTrue(bullets[idx[0] + 2].startswith("agy (agy.sh):"), bullets[idx[0] + 2][:120])
+
+
 class FreeRounds(LoopCase):
     """Rounds that ended on a merge conflict with the group or a cases_wrong revision are free."""
 
