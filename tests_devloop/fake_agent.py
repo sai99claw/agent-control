@@ -4,6 +4,7 @@ ticket comes from the plan file in $FAKE_PLAN: {"worker": {"7": ["wrong", "ok"]}
 the last action repeats. No plan entry = the role's default ("ok" / "pass" / "fix" / "tickets").
 $FAKE_INTERVALS: append "agent <role> <ticket> <start> <end>" there on exit. $FAKE_HOLD: seconds to
 sleep before working. Action "slow": hold 4 s more, then behave as "ok".
+Action "gated": wait for the file named by $FAKE_GATE (at most 120 s), then behave as "ok".
 Worker action "revise_overrun": what "revise" does (run ticket_creator.py --revise, write revise.out),
 then sleep 60 s without handing in, so the worker hits its timeout. Creator action "revised_hold":
 the same hand-in as "revised", then sleep 20 s before exiting (#11)."""
@@ -52,6 +53,11 @@ def hand(obj):
 
 if action == "sleep":
     time.sleep(60)
+if action == "gated":   # #227: wait until the file named by $FAKE_GATE exists (at most 120 s), then as "ok"
+    gate_deadline = time.time() + 120
+    while not os.path.exists(os.environ["FAKE_GATE"]) and time.time() < gate_deadline:
+        time.sleep(0.1)
+    action = "ok"
 if action == "quota":
     # $FAKE_QUOTA_TEXT: the CLI's quota message instead of the default one (#31)
     print(os.environ.get("FAKE_QUOTA_TEXT") or "Error: Claude usage limit reached. Your limit will reset at 5pm.")
