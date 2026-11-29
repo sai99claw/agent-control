@@ -69,6 +69,22 @@
       "at": "2026-11-29T01:36:04Z",
       "event": "round start",
       "round": 2
+    },
+    {
+      "at": "2026-11-29T01:36:06Z",
+      "event": "rebased",
+      "branch": "t/188-cases",
+      "onto": "int/g28",
+      "base": "d88b9df812633872fcf28cd637ca86a255bad379",
+      "replayed": 1
+    },
+    {
+      "at": "2026-11-29T01:36:06Z",
+      "event": "rebased",
+      "branch": "t/188",
+      "onto": "int/g28",
+      "base": "d88b9df812633872fcf28cd637ca86a255bad379",
+      "replayed": 1
     }
   ],
   "cost": [
@@ -171,7 +187,7 @@
   },
   "claimed_at": "2026-11-29T01:24:15Z",
   "branch_base": {
-    "t/188-cases": "a08bf2b860f19c65358c030b7cee88cf3b261a69",
-    "t/188": "a08bf2b860f19c65358c030b7cee88cf3b261a69"
+    "t/188-cases": "d88b9df812633872fcf28cd637ca86a255bad379",
+    "t/188": "d88b9df812633872fcf28cd637ca86a255bad379"
   }
 }
