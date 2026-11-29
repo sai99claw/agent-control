@@ -1,7 +1,7 @@
 {
   "id": "g33",
   "branch": "int/g33",
-  "state": "open",
+  "state": "pr",
   "members": [
     "208",
     "209",
@@ -55,6 +55,10 @@
     {
       "at": "2026-11-29T06:20:31Z",
       "event": "main moved to e9d0aed7afb4: merged it into int/g33"
+    },
+    {
+      "at": "2026-11-29T06:20:33Z",
+      "event": "all tickets merged or stuck: PR ready"
     }
   ],
   "base": "2a4f44e6510059e7e266ef19d100d5003019793e",
