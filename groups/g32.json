@@ -1,7 +1,7 @@
 {
   "id": "g32",
   "branch": "int/g32",
-  "state": "open",
+  "state": "pr",
   "members": [
     "205",
     "206",
@@ -22,6 +22,10 @@
     {
       "at": "2026-11-29T04:31:36Z",
       "event": "main moved to 2a4f44e65100: merged it into int/g32"
+    },
+    {
+      "at": "2026-11-29T04:34:14Z",
+      "event": "all tickets merged or stuck: PR ready"
     }
   ],
   "base": "bb06b6112918fcd34d613412f3cdd250a98c9f2c",
