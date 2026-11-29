@@ -11,6 +11,13 @@ names (quota_reset) or devloop.quota_retry_seconds, then starts the chain again 
 command (D-091). A ticket may ask for a reasoning effort (D-047); it replaces the
 command's own `--effort`.
 
+A chain entry may be a tier {"rotate": [command, ...]} (#180): each chain start (agents.start with
+first 0, and every start of the chain again after a wait) takes one step on every tier of two or
+more members (core/rotation.py) and tries that tier's members from the stepped one on, wrapping
+around; the fall-through rules above apply to that order. Pending.index stays the position in the
+configured chain (Config.agent_chain); a start with first > 0 tries the configured order and takes
+no step.
+
 A quota message with a readable reset cools the command machine-wide (core/cooldown.py): every
 chain start skips a cooling command (fell_back_from outcome "cooling"). When every command left
 is cooling, a caller with `on_quota` waits for the earliest reset (hook "wait" with row None when
@@ -20,7 +27,17 @@ A run that ends with no hand-in, not timed out and a non-zero exit code, whose C
 a LOGIN_SIGNS phrase, is a login failure (checked before quota): its program is parked machine-wide
 as needs_login (fell_back_from / cost outcome "needs login") until `actl tickets login-ok`, and the
 first such failure sends one env page "login-<program>". A chain whose every command is parked
-(needs_login or cooling) waits like a cooling one, re-reading the file every devloop.poll_seconds.
+(needs_login, needs_human or cooling) waits like a cooling one, re-reading the file every
+devloop.poll_seconds.
+
+A run that fails the same way with a HUMAN_SIGNS phrase instead (checked after login, before quota)
+needs a human: its command (argv[0] as configured) is parked machine-wide as needs_human (outcome
+"needs human", no quota record) until `actl tickets login-ok`, and the first such failure sends one
+env page "human-<basename>".
+
+A caller that passes `handoff_after` (seconds; the issuer passes devloop.handoff_wait_minutes) does
+not wait on a parked chain whose earliest quota reset is further away than that or that has no
+quota record (needs_login / needs_human never reset): finish() raises LongWait instead.
 
 Cost (D-045, D-084): every run records role, model, effort, seconds, tokens (input, output, cache
 read, cache write), dollars, session id, outcome and run dir. A run that was stopped (timeout)
@@ -45,17 +62,18 @@ import subprocess
 import sys
 import time
 
-from . import cooldown, inflight, osx, slots
+from . import cooldown, inflight, osx, rotation, slots
 
 PROMPTS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "prompts")
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
-QUOTA_SIGNS = ("usage limit", "rate limit", "quota", "credit balance", "limit reached",
-               "out of credits", "too many requests")
+QUOTA_SIGNS = ("usage limit", "rate limit", "quota", "limit reached",
+               "out of credits", "too many requests", "resource exhausted")
 LOGIN_SIGNS = ("not logged in", "please run /login", "run /login", "claude auth login", "login expired",
                "oauth token has expired", "oauth token revoked", "oauth access token is invalid",
                "invalid api key", "invalid auth token", "failed to authenticate", "authentication required",
                "sign in again", "log in again", "reached its time limit", "refresh token has expired",
                "no codex credentials", "run codex login")
+HUMAN_SIGNS = ("credit balance is too low", "credit balance too low")
 
 
 # Roles that start without a machine slot (issue #7): the opener (also when revising) and memory
@@ -66,13 +84,15 @@ NO_SLOT_ROLES = ("creator", "consolidator", "consolidator_peer")
 class Hand:
     """What came back from one agent run."""
 
-    def __init__(self, role, result, rc, timed_out, log, cost, why=None, cooling=None, stopped=False):
+    def __init__(self, role, result, rc, timed_out, log, cost, why=None, cooling=None, stopped=False,
+                 argv=None):
         self.role, self.result, self.rc, self.timed_out = role, result, rc, timed_out
+        self.argv = argv         # the command that ran, as configured (None when nothing ran)
         self.log, self.cost, self.why = log, cost, why
         self.stopped = stopped   # finish()'s watch stopped the run
         # nothing ran, every command was parked: {"until": epoch, "text", "command": key,
-        # "state": "quota" | "needs_login"}; a login park has the program as command and the
-        # record's text
+        # "state": "quota" | "needs_login" | "needs_human"}; a login park has the program as
+        # command, a human park argv[0] as configured, both the record's text
         self.cooling = cooling
 
     @property
@@ -165,8 +185,22 @@ _model = model_of   # older name, still imported in places
 
 # ---------------------------------------------------------------- running
 
+def chain_order(cfg, role, effort, first=0):
+    """One chain start's commands: [(index in cfg.agent_chain(role), argv with `effort`)] in the order
+    to try them. With first 0 every tier of two or more members takes one step (core/rotation.py) and
+    its members come from the stepped one on, wrapping around; with first > 0 the configured
+    commands from that index, no step."""
+    out, base = [], 0
+    for e, members in enumerate(cfg.agent_entries(role)):
+        n = len(members)
+        s = rotation.step(cfg, "%s/%d" % (role, e), n) if first == 0 and n >= 2 else 0
+        out.extend((base + j, with_effort(members[j], effort)) for j in list(range(s, n)) + list(range(s)))
+        base += n
+    return out[first:]
+
+
 def start(cfg, role, prompt, cwd, run_dir, timeout, extra_env=None, effort=None, round_no=None,
-          chain_role=None, on_quota=None, first=0, before_spawn=None):
+          chain_role=None, on_quota=None, first=0, before_spawn=None, wait_check=None, handoff_after=None):
     """Start an agent without waiting. Returns a Pending. `chain_role` picks the commands when
     they differ from the role's (a simple ticket's worker uses "worker_simple"). `first` starts
     the chain at that index; a quota wait then restarts from that command too.
@@ -179,17 +213,27 @@ def start(cfg, role, prompt, cwd, run_dir, timeout, extra_env=None, effort=None,
     reset of the cooling commands and text that record's text.
 
     `before_spawn()`: when given, called right before every command start of the chain (the
-    first, each fall-through, each restart after a quota wait); what it raises leaves launch()."""
+    first, each fall-through, each restart after a quota wait); what it raises leaves launch().
+
+    `wait_check()`: when given, called on every devloop.poll_seconds poll while the run waits for a
+    quota reset or for a parked chain (a plain quota sleep is cut into slices of at most
+    poll_seconds); what it raises leaves finish().
+
+    `handoff_after`: when given (seconds), a parked wait (every command of the chain has a
+    cooldown record) whose earliest quota reset is more than that away, or that has no quota
+    record, is not waited: finish() raises LongWait (on_quota is not called; stop() then returns
+    None)."""
     osx.makedirs(run_dir)
     result_path = os.path.join(run_dir, "result.json")
     osx.atomic_write(os.path.join(run_dir, "prompt.md"), prompt)
     env = cfg.env(DEVLOOP_ROLE=role, DEVLOOP_RUN_DIR=run_dir, DEVLOOP_RESULT=result_path,
                   **(extra_env or {}))
-    chain = [with_effort(argv, effort) for argv in cfg.agent_chain(chain_role or role)][first:]
+    order = chain_order(cfg, chain_role or role, effort, first)
     extra = extra_env or {}
-    p = Pending(role, chain, prompt, cwd, env, run_dir, result_path, timeout, round_no, cfg,
+    p = Pending(role, [argv for _, argv in order], prompt, cwd, env, run_dir, result_path, timeout, round_no, cfg,
                 on_quota=on_quota, chain_role=chain_role, ticket=extra.get("DEVLOOP_TICKET"),
-                group=extra.get("DEVLOOP_GROUP"), first=first, before_spawn=before_spawn)
+                group=extra.get("DEVLOOP_GROUP"), first=first, before_spawn=before_spawn, effort=effort,
+                wait_check=wait_check, handoff_after=handoff_after, indexes=[i for i, _ in order])
     p.launch()
     return p
 
@@ -204,18 +248,40 @@ class Interrupted(Exception):
     """Raised by a script's SIGTERM/SIGINT handler."""
 
 
+class LongWait(Exception):
+    """A parked wait longer than the caller's handoff_after (or one that never ends): `row` (the
+    cost row of the run that ended just before, or None when nothing ran), `until` (the earliest
+    quota reset as an epoch, or None), `parked` ([{"command": record key, "state", "until": stamp
+    or None}] in chain order) and `role` (the chain role)."""
+
+    def __init__(self, row, until, parked, role):
+        super().__init__("every %s command is parked" % role)
+        self.row, self.until, self.parked, self.role = row, until, parked, role
+
+
 class Pending:
     def __init__(self, role, chain, prompt, cwd, env, run_dir, result_path, timeout, round_no, cfg=None,
-                 on_quota=None, chain_role=None, ticket=None, group=None, first=0, before_spawn=None):
+                 on_quota=None, chain_role=None, ticket=None, group=None, first=0, before_spawn=None,
+                 effort=None, wait_check=None, handoff_after=None, indexes=None):
         self.role, self.chain, self.prompt, self.cwd, self.env = role, chain, prompt, cwd, env
         self.run_dir, self.result_path, self.timeout, self.round_no = run_dir, result_path, timeout, round_no
         self.cfg = cfg
         self.on_quota = on_quota
         self.before_spawn = before_spawn
+        self.wait_check = wait_check
+        self.handoff_after = handoff_after
+        self.until = None        # the epoch the current quota / parked wait ends (set by the waits)
         self.full_chain = list(chain)
+        self.effort = effort     # applied to the chain read again after a wait (_current_chain)
         # index, in the role's whole chain, of the command running now (its hand-in is the one
         # finish() collects); the chain given here starts at index `first`
         self.first = first
+        # `indexes`: each chain command's index in the configured chain (a rotated tier, #180);
+        # None = the chain is the configured one from `first` on
+        self.indexes = indexes
+        # the configured commands (configured order, from first) the run last started from
+        self.configured = list(chain) if indexes is None else \
+            [argv for _, argv in sorted(zip(indexes, chain), key=lambda c: c[0])]
         self.index = None
         self.popped = 0
         self.started = time.time()
@@ -298,8 +364,9 @@ class Pending:
             self.popped += 1
             rec = cooldown.blocking(argv, time.time())
             if rec is not None:
-                if rec.get("state") == "needs_login":
-                    self.tried.append({"command": argv[0], "model": model_of(argv), "outcome": "needs login"})
+                if rec.get("state") in ("needs_login", "needs_human"):
+                    self.tried.append({"command": argv[0], "model": model_of(argv),
+                                       "outcome": rec["state"].replace("_", " ")})
                 else:
                     self.tried.append({"command": argv[0], "model": model_of(argv), "outcome": "cooling",
                                        "until": rec["until"]})
@@ -324,7 +391,7 @@ class Pending:
                 last = exc
                 continue
             self.argv = argv
-            self.index = self.first + self.popped - 1
+            self.index = self.first + self.popped - 1 if self.indexes is None else self.indexes[self.popped - 1]
             return
         if parked:
             self.parked = [argv for argv, _ in parked]
@@ -362,6 +429,9 @@ class Pending:
                     if self.cooling["state"] == "needs_login":
                         why = "every command of %s is parked: %s needs a new login" % (
                             self.chain_role or self.role, self.cooling["command"])
+                    elif self.cooling["state"] == "needs_human":
+                        why = "every command of %s is parked: %s needs a human" % (
+                            self.chain_role or self.role, self.cooling["command"])
                     else:
                         why = "every command of %s is cooling after a quota hit (%s until %s)" % (
                             self.chain_role or self.role, self.cooling["command"],
@@ -385,27 +455,31 @@ class Pending:
             if result is not None and not isinstance(result, dict):
                 result = None
             login = result is None and not timed_out and _says_login(self.log, rc)
-            out_of_quota = result is None and not timed_out and not login and _says_quota(self.log)
+            human = result is None and not timed_out and not login and _says_human(self.log, rc)
+            out_of_quota = result is None and not timed_out and not login and not human and _says_quota(self.log)
+            parked = "needs login" if login else "needs human" if human else None
             if login:
                 self._park_login()
+            if human:
+                self._park_human()
             if out_of_quota:
                 self._cool()
-            if (login or out_of_quota) and self.chain:
+            if (parked or out_of_quota) and self.chain:
                 ran = (self.argv, self.log, self.attempt_started, len(self.tried))
                 self.tried.append({"command": self.argv[0], "model": model_of(self.argv),
-                                   "outcome": "needs login" if login else "out of quota"})
+                                   "outcome": parked or "out of quota"})
                 self.launch()
                 if self.proc is not None:
                     continue
                 # every command left is parked: the run that said quota or login is the one that ends
                 self.argv, self.log, self.attempt_started, n = ran
                 del self.tried[n:]
-            if (login or out_of_quota) and self.on_quota is not None:
-                self._wait_for_quota(login)
+            if (parked or out_of_quota) and self.on_quota is not None:
+                self._wait_for_quota(parked)
                 continue
             self._release()
-            cost = self._cost(result, rc, timed_out, out_of_quota, outcome="needs login" if login else None)
-            return Hand(self.role, result, rc, timed_out, self.log, cost)
+            cost = self._cost(result, rc, timed_out, out_of_quota, outcome=parked)
+            return Hand(self.role, result, rc, timed_out, self.log, cost, argv=self.argv)
 
     def _wait_watched(self, left, watch, interval):
         """osx.wait in slices with watch() between them: (rc, timed_out), or (None, False) when
@@ -425,16 +499,19 @@ class Pending:
 
     def _park_of(self, parked, now):
         """(the Hand's cooling dict, the argv it names) for [(argv, record)] that are all parked:
-        the earliest cooling record, else the first needs_login program in chain order with the
-        quota_retry_seconds horizon."""
+        the earliest cooling record, else the first needs_login program or needs_human command in
+        chain order with the quota_retry_seconds horizon."""
         cool = [(cooldown.epoch(rec["until"]), rec, argv) for argv, rec in parked
-                if rec.get("state") != "needs_login"]
+                if rec.get("state") == "quota"]
         if cool:
             until, rec, argv = min(cool, key=lambda c: c[0])
             return {"until": until, "text": rec.get("text") or "", "command": cooldown.key(argv),
                     "state": "quota"}, argv
         argv, rec = parked[0]
         retry = getattr(self.cfg, "quota_retry_seconds", None) or 1800
+        if rec.get("state") == "needs_human":
+            return {"until": now + retry, "text": rec.get("text") or "", "command": argv[0],
+                    "state": "needs_human"}, argv
         return {"until": now + retry, "text": rec.get("text") or "", "command": os.path.basename(argv[0]),
                 "state": "needs_login"}, argv
 
@@ -448,7 +525,8 @@ class Pending:
     def _wait_parked(self, row, argvs):
         """Every command of `argvs` is parked: hand `row` (or None) to the caller and wait with no
         slot held, re-reading the file every devloop.poll_seconds, until one of them is no longer
-        parked or the horizon passes; then start the whole chain again."""
+        parked, the horizon passes or board/config.json gives the role another chain; then start the
+        whole chain again."""
         self._release()
         self.proc = None
         now = time.time()
@@ -457,23 +535,46 @@ class Pending:
             park, argv = self.cooling, self.cooling_argv
             until = now
         else:
+            self._long_wait(row, recs, now)
             park, argv = self._park_of(recs, now)
             until = park["until"]
         text = park["text"] if park else ""
         if park and park["state"] == "needs_login":
             text = "%s needs a new login (actl tickets login-ok %s)" % (park["command"], park["command"])
+        elif park and park["state"] == "needs_human":
+            text = "%s needs a human (actl tickets login-ok %s)" % (park["command"], park["command"])
         self._live("quota", osx.stamp(), argv, until=until)
         self.on_quota("wait", row=row, until=until, text=text)
         self.sleeping = True     # from here on the row is the caller's: stop() returns None
+        self.until = until
         began = time.time()
         poll = getattr(self.cfg, "poll_seconds", None) or 10
         while True:
             now = time.time()
             if now >= until or self._all_parked(argvs, now) is None:
                 break
+            if self._current_chain(say=False) != self.configured:   # board/config.json changed the chain
+                break
+            if self.wait_check is not None:
+                self.wait_check()
             time.sleep(min(poll, until - now))
         self.waited += time.time() - began
         self._restart()
+
+    def _long_wait(self, row, recs, now):
+        """Raise LongWait when handoff_after is set and the parked `recs` ([(argv, record)]) have no
+        quota record or their earliest reset is more than handoff_after away."""
+        if self.handoff_after is None:
+            return
+        resets = [cooldown.epoch(rec["until"]) for _, rec in recs if rec.get("state") == "quota"]
+        until = min(resets) if resets else None
+        if until is not None and until - now <= self.handoff_after:
+            return
+        self.sleeping = True     # the row goes with the LongWait: stop() returns None
+        self.until = until
+        raise LongWait(row, until, [{"command": cooldown.record_key(argv, rec), "state": rec.get("state"),
+                                     "until": rec.get("until")} for argv, rec in recs],
+                       self.chain_role or self.role)
 
     def _park_login(self):
         """A login failure parks its program machine-wide; the run that makes the transition sends
@@ -491,6 +592,23 @@ class Pending:
         except Exception as exc:
             print("agents: cannot write the login page for %s (%s)" % (program, exc), file=sys.stderr)
 
+    def _park_human(self):
+        """A needs-human failure parks argv[0] (as configured) machine-wide; the run that makes the
+        transition sends the one env page (a page that cannot be written prints one line)."""
+        name = self.argv[0]
+        text = human_line(cli_error(self.log)[0])
+        if not cooldown.record_human(self.argv, text, getattr(self.cfg, "name", None),
+                                     self.chain_role or self.role) or self.cfg is None:
+            return
+        from .config import pool_for
+        try:
+            pool_for(self.cfg).report("env", "human-" + os.path.basename(name), (
+                "%s needs a human\n%s\ndevloop skips %s in every project on this machine until you fix its "
+                "account (a credit balance that is too low: add credit) and run `actl tickets login-ok %s`")
+                % (name, text, name, name))
+        except Exception as exc:
+            print("agents: cannot write the needs-human page for %s (%s)" % (name, exc), file=sys.stderr)
+
     def _cool(self):
         """An out-of-quota run whose message names a reset cools its command machine-wide."""
         text, at = cli_error(self.log)
@@ -501,13 +619,13 @@ class Pending:
         cooldown.record_quota(self.argv, now + quota_wait(text, at, now, retry), _excerpt(text),
                               getattr(self.cfg, "name", None), self.chain_role or self.role)
 
-    def _wait_for_quota(self, login=False):
+    def _wait_for_quota(self, parked=None):
         """The last command said quota or login (or every one after it is parked): hand the row to
         the caller; when every command of the chain is parked, wait as _wait_parked; else sleep
         until the reset (or the earliest end of a cooling command of the chain) with no slot held,
         then start the whole chain again with a fresh clock (D-091)."""
         self._release()
-        row = self._cost(None, None, False, True, outcome="needs login" if login else "quota")
+        row = self._cost(None, None, False, True, outcome=parked or "quota")
         now = time.time()
         if self._all_parked(self.full_chain, now) is not None:
             self._wait_parked(row, self.full_chain)
@@ -518,7 +636,7 @@ class Pending:
         own = cooldown.key(self.argv)
         for argv in self.full_chain:
             rec = cooldown.blocking(argv, now) if cooldown.key(argv) != own else None
-            if rec is not None and rec.get("state") != "needs_login":
+            if rec is not None and rec.get("state") == "quota":
                 until = min(until, cooldown.epoch(rec["until"]))
         self.proc = None
         self._live("quota", osx.stamp(), self.argv, until=until)
@@ -527,16 +645,31 @@ class Pending:
 
     def _sleep_and_restart(self, until):
         """Sleep until `until` with no slot held, then start the whole chain again with a fresh
-        clock; the sleep is added to self.waited."""
+        clock; the sleep is added to self.waited. It sleeps in slices of at most
+        devloop.poll_seconds with wait_check() before each."""
         self.sleeping = True     # from here on the row is the caller's: stop() returns None
+        self.until = until
         began = time.time()
-        time.sleep(max(0.0, until - began))
+        poll = getattr(self.cfg, "poll_seconds", None) or 10
+        while True:
+            rest = until - time.time()
+            if rest <= 0:
+                break
+            if self.wait_check is not None:
+                self.wait_check()
+            time.sleep(min(poll, rest))
         self.waited += time.time() - began
         self._restart()
 
     def _restart(self):
-        """After a wait: hook "over", then the whole chain again with a fresh clock."""
+        """After a wait: hook "over", then the whole chain (as board/config.json gives it now)
+        again with a fresh clock."""
         self.on_quota("over")
+        order = self._current_order()
+        if order is not None:
+            self.indexes = [i for i, _ in order]
+            self.full_chain = [argv for _, argv in order]
+            self.configured = [argv for _, argv in sorted(order, key=lambda c: c[0])]
         self.chain = list(self.full_chain)
         self.popped = 0
         self.tried = []
@@ -544,6 +677,35 @@ class Pending:
         self.waited_before = self.waited
         self.launch()
         self.sleeping = False
+
+    def _current_chain(self, say=True):
+        """The role's configured commands as board/config.json gives them now, with this run's effort,
+        from index self.first (the last command when the chain is now shorter); self.configured when
+        there is no cfg or the config cannot be read (then one line on stderr when `say`)."""
+        order = self._current_order(say, step=False)
+        return list(self.configured) if order is None else [argv for _, argv in order]
+
+    def _current_order(self, say=True, step=True):
+        """chain_order of the role as board/config.json gives it now (this run's effort, from
+        self.first clipped to the last command; `step` False = configured order, no step); None
+        when there is no cfg or the config cannot be read (then one line on stderr when `say`)."""
+        root = getattr(self.cfg, "root", None)
+        if root is None:
+            return None
+        from .config import Config
+        role = self.chain_role or self.role
+        try:
+            cfg = Config(root)
+            first = min(self.first, len(cfg.agent_chain(role)) - 1)
+            if not step:
+                chain = [with_effort(argv, self.effort) for argv in cfg.agent_chain(role)]
+                return list(enumerate(chain))[first:]
+            return chain_order(cfg, role, self.effort, first)
+        except osx.OSFailure as exc:
+            if say:
+                print("agents: cannot re-read the %s chain, keeping the one this run has (%s)" % (role, exc),
+                      file=sys.stderr)
+            return None
 
     def _seconds(self):
         """Wall time since start; a run stopped within a tenth of a second keeps more digits
@@ -651,6 +813,22 @@ def _says_login(log, rc):
     return any(sign in low for sign in LOGIN_SIGNS)
 
 
+def _says_human(log, rc):
+    """A run with a non-zero exit code whose CLI error text holds a HUMAN_SIGNS phrase."""
+    if not rc:
+        return False
+    low = cli_error(log)[0].lower()
+    return any(sign in low for sign in HUMAN_SIGNS)
+
+
+def human_line(text, limit=200):
+    """The first line of `text` that holds a HUMAN_SIGNS phrase, at most `limit` characters."""
+    for line in text.splitlines():
+        if any(sign in line.lower() for sign in HUMAN_SIGNS):
+            return line.strip()[:limit]
+    return text.strip()[:limit]
+
+
 def login_line(text, limit=200):
     """The first line of `text` that holds a LOGIN_SIGNS phrase, at most `limit` characters."""
     for line in text.splitlines():
@@ -678,9 +856,9 @@ def _excerpt(text, limit=200):
 _UNITS = {"d": 86400, "day": 86400, "days": 86400, "h": 3600, "hr": 3600, "hrs": 3600, "hour": 3600, "hours": 3600,
           "m": 60, "min": 60, "mins": 60, "minute": 60, "minutes": 60}
 _CLOCK = re.compile(r"\breset(?:s)?\s+(?:at\s+)?(\d{1,2})(?::(\d{2}))?(?:\s*(am|pm)\b)?", re.I)
-_SPAN = re.compile(r"\breset(?:s)?\s+in\s+((?:\d+\s*(?:hours?|hrs?|h|minutes?|mins?|m)\b[\s,]*(?:and\s+)?)+)",
+_SPAN = re.compile(r"\breset(?:s)?\s+in\s+((?:\d+\s*(?:days?|d|hours?|hrs?|h|minutes?|mins?|m)(?![a-z])[\s,]*(?:and\s+)?)+)",
                    re.I)
-_SPAN_PART = re.compile(r"(\d+)\s*(days?|d|hours?|hrs?|h|minutes?|mins?|m)\b", re.I)
+_SPAN_PART = re.compile(r"(\d+)\s*(days?|d|hours?|hrs?|h|minutes?|mins?|m)(?![a-z])", re.I)
 _TRY_SPAN = re.compile(r"\btry again in\s+((?:\d+\s*(?:days?|d|hours?|hrs?|h|minutes?|mins?|m)\b[\s,]*(?:and\s+)?)+)",
                        re.I)
 _MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
@@ -705,7 +883,8 @@ def quota_reset(text, at):
 
     Read: a time of day ("resets 3pm", "resets 3:30pm", "resets at 15:00", "will reset at 5pm"),
     local time, the next one after `at` (one at most GRACE s before `at` is today's); a duration
-    ("resets in 2h 30m", "resets in 1 hour"); codex's "try again at Nov 11th, 2026 2:23 AM" (the
+    ("resets in 2h 30m", "resets in 1 hour", "Resets in 2h14m", "resets in 1d2h3m"; a trailing
+    seconds part is ignored); codex's "try again at Nov 11th, 2026 2:23 AM" (the
     year is optional: without it the next such moment, by the same GRACE rule), "try again at
     2:23 AM" (a time of day) and "try again in 2 days 3 hours 5 minutes"; or an epoch ("... limit reached|1762473600"). The
     last match in the text wins."""

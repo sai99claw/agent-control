@@ -14,8 +14,9 @@
     python3 devloop/tickets.py ack <page>|--all
     python3 devloop/tickets.py lessons --layer role --name worker --file OLD.md   # old notes -> lessons
     python3 devloop/tickets.py release g1 [--again] [--by NAME] [--page P]  # re-run a landed group's failed release
-    python3 devloop/tickets.py login-ok agy.sh [--by NAME]   # after a new login: clear its needs_login mark, ack its page
+    python3 devloop/tickets.py login-ok agy.sh [--by NAME]   # after a new login or a fixed account: clear its needs_login / needs_human marks, ack its pages
     python3 devloop/tickets.py approve 203 --page P --reason "..." [--by NAME]   # let the change a hard_block page listed merge
+    python3 devloop/tickets.py handoff 203 [--reason R] [--by NAME]   # a running ticket: its issuer stops at a check point, work kept, back to ready
 
 Opening tickets is ticket_creator.py; moving them is ticket_controller.py.
 """
@@ -339,15 +340,24 @@ def cmd_release(pool, cfg, args):
 
 
 def cmd_login_ok(pool, args):
-    """Clear the needs_login record of a program (the machine-wide file decides whether runs start),
-    then ack this project's env pages about it."""
+    """Clear the needs_login record of a program and its needs_human records (the machine-wide file
+    decides whether runs start), then ack this project's env pages about them."""
     name = os.path.basename(args.command)
     by = args.by or "tickets login-ok"
-    if not cooldown.clear_login(name):
+    login = cooldown.clear_login(name)
+    human = cooldown.clear_human(args.command)
+    if not (login or human):
         waiting = ", ".join(cooldown.login_names()) or "none"
-        print("tickets: %s is not waiting for a login (waiting for a login: %s)" % (name, waiting), file=sys.stderr)
+        humans = cooldown.human_names()
+        if humans:
+            print("tickets: %s is not waiting for a login or a human (waiting for a login: %s; needs a human: %s)"
+                  % (name, waiting, ", ".join(humans)), file=sys.stderr)
+        else:
+            print("tickets: %s is not waiting for a login (waiting for a login: %s)" % (name, waiting),
+                  file=sys.stderr)
         return 2
-    pool.update(lambda tx: close_pages(tx, "login-" + name, by), "%s: login marked ok" % name)
+    pool.update(lambda tx: close_pages(tx, "login-" + name, by) + close_pages(tx, "human-" + name, by),
+                "%s: login marked ok" % name)
     print("%s: login marked ok" % name)
     return 0
 
@@ -397,6 +407,32 @@ def cmd_approve(pool, args):
     print("#%s approved: its change as page %s listed it may merge; it is ready" % (ident, page))
     if not t.get("group"):
         print("#%s has no group: place it with actl dag move %s --to gK|new" % (ident, ident))
+    return 0
+
+
+def cmd_handoff(pool, args):
+    """Ask the issuer of running ticket N to hand it off (ticket_issuer.Issuer.hand_off): one
+    'handoff' request mark and one event, every check inside the one pool write."""
+    ident, reason, by = args.id, args.reason or "", args.by
+
+    def change(tx):
+        if not _is_ticket_id(ident):
+            raise osx.OSFailure("handoff is for a ticket N, not for %s" % ident)
+        t = tx.data.tickets.get(str(ident))
+        if t is None:
+            raise osx.OSFailure("no ticket %s in the pool" % ident)
+        if t.get("state") != "running":
+            raise osx.OSFailure("#%s is %s, not running; only a running ticket is handed off"
+                                % (ident, shown_state(t.get("state"))))
+        if t.get("handoff"):
+            raise osx.OSFailure("#%s already has a handoff request (at %s)" % (ident, t["handoff"].get("at")))
+        t["handoff"] = dict({"at": osx.now(), "reason": reason}, **({"by": by} if by else {}))
+        event(t, "handoff requested", reason=reason, **({"by": by} if by else {}))
+        tx.put_ticket(t)
+        return t
+    t = pool.update(change, "#%s: handoff requested (main)" % ident)
+    print("#%s: handoff requested; its issuer (run %s) hands it off at its next check point and exits 4"
+          % (ident, t.get("run")))
     return 0
 
 
@@ -451,6 +487,10 @@ def main(argv=None):
     p.add_argument("--page", required=True)
     p.add_argument("--reason", required=True)
     p.add_argument("--by", default="user")
+    p = sub.add_parser("handoff")
+    p.add_argument("id")
+    p.add_argument("--reason", default="")
+    p.add_argument("--by", default=None)
     args = ap.parse_args(argv)
     try:
         cfg = Config()
@@ -480,6 +520,8 @@ def main(argv=None):
             return cmd_login_ok(pool, args)
         if args.cmd == "approve":
             return cmd_approve(pool, args)
+        if args.cmd == "handoff":
+            return cmd_handoff(pool, args)
         if args.cmd == "wait":
             return cmd_wait(pool, args, cfg.poll_seconds)
         return {"list": cmd_list, "show": cmd_show, "inbox": cmd_inbox, "ack": cmd_ack, "lessons": cmd_lessons,

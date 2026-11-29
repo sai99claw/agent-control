@@ -478,6 +478,27 @@ def _open_tickets(cfg, pool, request, via, by, origin=None):
                             "the opener could not run because %s needs a new login" % program))
             print(text)
             return 1
+        human = None
+        if (hand.cost or {}).get("outcome") == "needs human":
+            name = hand.argv[0]
+            human = (name, (cooldown.records().get(name) or {}).get("text")
+                     or agents.human_line(agents.cli_error(hand.log)[0]))
+        elif hand.cooling and hand.cooling.get("state") == "needs_human":
+            human = (hand.cooling["command"], hand.cooling["text"])
+        if human:
+            name, said = human
+            text = ("the opener could not run: %s needs a human; nothing was opened:\n%s\nfix its account (a credit "
+                    "balance that is too low: add credit), run `actl tickets login-ok %s`, then send the request "
+                    "again with `actl new --request`" % (name, said, name))
+            pool.report("decision", "request", text, request=request[:2000],
+                        cost=[hand.cost] if hand.cost else [], **pages.ask(
+                            "the opener needs a human: send the request again after fixing its account?",
+                            [pages.option("ack", "nothing was opened; fix the account of %s, run `actl tickets "
+                                                 "login-ok %s`, then send the request again with `actl new "
+                                                 "--request`" % (name, name))],
+                            "the opener could not run because %s needs a human" % name))
+            print(text)
+            return 1
         if hand.cooling or(hand.cost or {}).get("outcome") == "out of quota":
             if hand.cooling:      # nothing ran: the opener's commands are cooling machine-wide
                 excerpt, reset = hand.cooling["text"], hand.cooling["until"]

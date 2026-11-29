@@ -38,13 +38,14 @@ group complete (= one PR, a local mark) -> regression.py (preflight + quick, if 
 | `python3 devloop/tickets.py init` | once per project: create the pool |
 | `python3 devloop/tickets.py lessons --layer L --name N --file F` | queue every bullet line of F as a lesson for that memory file (a project's own older memory) |
 | `python3 devloop/ticket_creator.py --request "..."` | the user wants something; `--revise N --from user --decision D [--page P] [--by NAME]` is the user's answer (`--from main` is the main session answering for the user, D-094: same `--decision` effects, `by` defaults to `main-session`; `--decision` anywhere else is refused with exit 2), recorded first as a 'user answer' event (decision, text, by, page) and refused for a running ticket |
-| `python3 devloop/ticket_controller.py` | run until nothing is left (`--forever` keeps watching); a run that ends idle with tickets or groups left undone writes one idle page (ref `controller`, the same lines on stderr) saying what each waits for; an open group held by stuck members gets `<gid> waits for the decision on #<N>[, #<M>]` (D-097); after a group's own line, each group that waits on an earlier one gets `<gid> waits for <gM> to land (place <k> in the chain)`; a controller started without devloop.notify prints one stderr line at start (`devloop.notify is not set`) |
+| `python3 devloop/ticket_controller.py` | run until nothing is left (`--forever` keeps watching); a run that ends idle with tickets or groups left undone writes one idle page (ref `controller`, the same lines on stderr) saying what each waits for; an open group held by stuck members gets `<gid> waits for the decision on #<N>[, #<M>]` (D-097); after a group's own line, each group that waits on an earlier one gets `<gid> waits for <gM> to land (place <k> in the chain)`; a ready ticket whose `parked` mark (`{"role", "since", "until", "text"}`) names a role every command of which is parked in the cooldown file is not started and takes no `max_parallel` place until one command of that chain (board/config.json, read again each tick) is free, the start dropping the mark; its line is `#<N> ready, held until a <role> command is free: <part>; <part>` (one part per command: `<cooldown key> until <stamp>`, `<basename> needs a login (actl tickets login-ok <basename>)`, or `<argv0> needs a human (actl tickets login-ok <argv0>)`), and it keeps a run without `--forever` going only while one of its quota records cools to a reset; a controller started without devloop.notify prints one stderr line at start (`devloop.notify is not set`) |
 | `python3 devloop/tickets.py inbox` / `ack P [--by NAME]` | pages: created, landed, decision, env, cancelled, idle; `--by` sets acked_by and, for a page whose ref is a ticket or group, writes a 'page acknowledged' event on it (`ack --all --by NAME` only sets acked_by); a page with options also prints its question, each option with the command it runs, and the recommendation |
 | `python3 devloop/tickets.py wait [--timeout S] [--kind K,...]` | block until a page arrives that was not in the inbox at its start (new = not there then, not acked, kind listed in `--kind`), print it as inbox does, exit 0; exit 1 after `--timeout S` with no new page; exit 2 for a bad kind, a timeout <= 0 or no pool |
-| `python3 devloop/tickets.py login-ok <command> [--by NAME]` | after logging in again: remove the machine-wide needs_login record of `<command>` (matched by basename; every other record stays) and ack this project's unread env pages with ref `login-<command>` (acked_by `--by`, default `tickets login-ok`); prints `<command>: login marked ok`. Runs waiting on that record start again within `poll_seconds` + 5 s. Exit 2 with nothing written when `<command>` has no needs_login record |
+| `python3 devloop/tickets.py login-ok <command> [--by NAME]` | after logging in again: remove the machine-wide needs_login record of `<command>` (matched by basename; every other record stays) and ack this project's unread env pages with ref `login-<command>` (acked_by `--by`, default `tickets login-ok`); prints `<command>: login marked ok`. Runs waiting on that record start again within `poll_seconds` + 5 s. It also removes every needs_human record whose key is `<command>` or has its basename, and acks the pages with ref `human-<command>`. Exit 2 with nothing written when `<command>` has neither record |
 | `python3 devloop/tickets.py list` / `show N` | state of tickets and groups; a merged ticket shows as 功能完成 and a landed one as 驗證完成, while the pool keeps merged / landed |
 | `python3 devloop/tickets.py ready N [--by NAME] [--page P]` | after deciding on a stuck ticket (one without an open group must then be placed with `actl dag move`) |
 | `python3 devloop/tickets.py approve N --page P --reason "..." [--by NAME]` | only for a ticket stopped on hard_block, and only with N's current hard_block page (the page's fingerprint equals `stuck.hard_block`'s; else exit 2 and nothing is written): records the user's approval on the ticket (`approval`: by, at, reason, page, and the page's paths, lines and fingerprint) with one `hard_block approved` event, acks the pages, and makes the ready transition `ready N` makes (an ungrouped ticket is then placed with `actl dag move N --to gK|new`); the first round after it starts no worker and merges the change as it is, while the hard_block check lets it through only when its hits and fingerprint are equal to the approved ones, else it stops again with a fresh page saying the approval no longer matches (D-103). Main session only: the board has no approve button. A ticket stopped before hit lists existed has none on its page: ready it once so it stops again with one, then approve that page |
+| `python3 devloop/tickets.py handoff N [--reason R] [--by NAME]` | only for a running ticket without a pending request (else exit 2 and nothing is written): writes the request `handoff` (at, reason, by) with one `handoff requested` event; N's issuer hands the ticket off at its next check point (its work kept as a WIP commit, a handoff note in its feedback, back to ready with the round not counted, exit 4) and the next dispatch starts it on the chain board/config.json has then. The printed line names the issuer's run stamp |
 | `python3 devloop/tickets.py ready gN` `[--note "..."] [--by NAME] [--page P] [--via main|web]` | a stuck group whose branch and merged tickets are still there: verify it again (fix rounds back to 0); the `--note` is stored on the group and every later fixer of it gets it as the user's ruling (`--via web` marks a note sent from the board: the fixer gets it cleaned and wrapped behind the injection check, like web text for the opener); `--by` names who gave the answer on the events and `--page` acks that page in the same write |
 | `python3 devloop/tickets.py cancel N --why ... [--by NAME] [--page P]` | drop a ticket |
 | `python3 devloop/tickets.py release gN [--again] [--by NAME] [--page P]` | re-run a landed group's failed release once (`--again` also when it was ok); the outcome is a page; refused (exit 2, one line naming the pid) while the group's release job still runs, and its write removes the group's job; `--by` is stored on the 'release re-run' event and `--page` acks that page in the same write (a refused re-run writes nothing) |
@@ -245,6 +246,14 @@ of the page file) added to the environment. Nothing waits for it: its output is 
 phone push with ntfy.sh: `"notify": "curl -s -H \"Title: $DEVLOOP_PAGE_KIND $DEVLOOP_PAGE_SUBJECT\" -d \"$DEVLOOP_PAGE_TEXT\" ntfy.sh/my-topic"`.
 In the shell command itself (before JSON escaping) read the variables quoted, as in `curl -s -d "$DEVLOOP_PAGE_TEXT" ntfy.sh/my-topic`.
 
+`devloop.handoff_wait_minutes` (default `30`, a number of minutes > 0; `null` = off: issuers wait
+as before): when every command of an agent's chain is parked and the earliest reset is more than
+that many minutes away, or never comes (only `needs_login` / `needs_human` records), the issuer does
+not wait: it hands its ticket off by itself as `actl tickets handoff` does (work kept as a WIP
+commit, the round not counted, event `handed off` with `auto` true) and marks it `parked`, so the
+controller holds it `ready` until a command of that chain is free. A park that needs a login or a
+human also writes one `env` page. Only issuers hand off; auto_fixer and memory_keeper keep waiting.
+
 `devloop.notify_remind_hours` (default `2`, a number of hours > 0; `null` = no reminders) and
 `devloop.notify_remind_max` (default `3`): while a controller runs, every unread `decision` or `env`
 page is pushed again through `devloop.notify` once that many hours have passed since its last push
@@ -359,6 +368,23 @@ slot or machine and records `stopped by <signal> during <stage>` as an unmeasure
 regression that could not record it is named on the unmeasured page by pid, exit code or signal,
 with the last line of its log (`runs/regression/<gid>/regression.log`).
 
+A running ticket is handed off with `tickets.py handoff N`: the command writes a `handoff` request
+into the ticket and its issuer acts on it at a check point - right after a round starts (its
+`round start` event written), right before every agent command starts, and every
+devloop.poll_seconds while an agent runs or waits for a quota reset or a parked chain; during a
+test run, the opener's revision run or a git step it acts at the next check point. It stops only
+its own agent runs of the round (a running one gets an `interrupted` cost row, one waiting for a
+reset no second row), aborts a merge, rebase, cherry-pick or revert in progress in t<N> and
+t<N>-cases and commits whatever is left uncommitted there (`git add -A`, as devloop:
+`devloop: handoff of #N in round R (work in progress)`). Then one pool write leaves the ticket
+ready with the round not counted, a `handed off` event (round, reason, by, wip: branch -> sha)
+and a note in its feedback (`round R: handed off: ...`: the reason, each agent run's role,
+command, model, running or waiting, the last 20 lines of its log, and each worktree's WIP commit
+or `nothing uncommitted`), which the next worker's prompt shows; the issuer exits 4. A request
+never outlives its run: merged, stuck, interrupted and the controller's release of an orphaned
+ticket drop it. Known limit: an issuer started before this feature landed never reads the
+request; compare the run stamp the command prints with the issuer's start.
+
 `devloop.worktree_setup` (D-091 item 10; default null = nothing runs; otherwise a non-empty shell
 command): run with `sh -c` right after devloop creates a worktree for a ticket (`t<id>`), its cases
 (`t<id>-cases`), a red check (`red-t<id>`), a regression (`regression-<branch>`), a fixer
@@ -468,11 +494,14 @@ Defaults come from `DEFAULT_AGENTS` in `devloop/core/config.py` (override per pr
   `exec --json` log its error and turn.failed events (and error items); for any other log its
   tail; `agents.cli_error`). When the last command of the chain says quota, the issuer
   waits for the reset read from the CLI's message ("resets 3pm", "resets 3:30pm", "resets at
-  15:00", "will reset at 5pm" as local time; "resets in 2h 30m" / "in 45m" / "in 1 hour";
+  15:00", "will reset at 5pm" as local time; "resets in 2h 30m" / "in 45m" / "in 1 hour" / "in 1d2h3m", also joined without spaces: "RESOURCE_EXHAUSTED: ... Resets in 2h14m."
+  (a trailing seconds part is ignored; the sign `resource exhausted` counts as out of quota);
   codex's "try again at Nov 11th, 2026 2:23 AM" (year optional), "try again at 2:23 AM" and
   "try again in 2 days 3 hours 5 minutes"; "... limit reached|<epoch>"; the last one in the message wins; a minute is added) or, when none
   is readable, `devloop.quota_retry_seconds` (default 1800), then runs the chain again from its
-  first command. The wait costs no round, no feedback entry and no issuer time
+  first command. The chain started again after a wait is the chain as board/config.json gives it
+  at that moment (read again, with the run's effort, from the run's first index), and a parked wait
+  ends as soon as that chain changes. The wait costs no round, no feedback entry and no issuer time
   (`issuer_timeout_seconds` moves by it) and holds no machine slot; the ticket stays running with
   a `waiting` mark and the board shows 額度用完. auto_fixer and memory_keeper wait the same way:
   auto_fixer's fixer keeps the group `fixing` in the same fix round (cost row `quota` and a
@@ -484,6 +513,20 @@ Defaults come from `DEFAULT_AGENTS` in `devloop/core/config.py` (override per pr
   `worker_simple` (tickets with `complexity: simple`) sonnet medium, creator opus xhigh,
   consolidator fable then opus. To try `agy` for workers, put it first in the worker chain, e.g.
   `"worker": [["agy", "...", "high"], ["claude", "-p", "--model", "opus", "--effort", "medium", ...]]`.
+  A chain entry may also be a tier `{"rotate": [command, ...]}` (#180), e.g. `"worker": [{"rotate":
+  [["acct1.sh"], ["acct2.sh"]]}, ["claude", ...]]`: its members take turns per chain start. A counter
+  per chain role and entry (`<chain role>/<entry index>`, worker_simple counting apart from worker)
+  in `<worktrees>/rotation.json` (under a flock on `rotation.json.lock`, shared by every devloop
+  process of the project) makes each chain start (and each start of the chain again after a wait)
+  begin the tier at the member after the one the previous start began it with, then try the rest
+  of the tier in configured order, wrapping around. A member out of quota or parked (needing a
+  login or a human, or cooling in the cooldown file, where it is skipped without being started), or
+  not installed, passes the same prompt to the next member; a tier that is fully out moves to the next entry, and the entries keep the
+  chain's order (only members of one tier take turns). The cost row and live record name the
+  member that ran. Members must differ in program name or `--model`: two members with one cooldown
+  key (program basename plus `--model`) are refused, since one quota record would skip both. A
+  restart from a later index (`first` > 0, e.g. the issuer's next command after a block) tries the
+  configured order and does not turn the counter.
 - Quota cooldown (machine-wide): a run out of quota whose CLI message has a readable reset writes
   its command into `~/.agent-control/cooldown.json` (or `$AC_COOLDOWN_FILE`; devloop passes the
   resolved path to every agent and test run; a flock on the `.lock` file beside it guards each
@@ -510,6 +553,26 @@ Defaults come from `DEFAULT_AGENTS` in `devloop/core/config.py` (override per pr
   `quota_retry_seconds` at most, then it looks again) and starts again as soon as one command is
   free; the opener does not wait: it ends with a decision page `request` telling you to log in and
   run `actl tickets login-ok <program>`.
+- Needs a human (machine-wide): a run that fails the same way (no hand-in, not timed out, non-zero
+  exit) with one of `agents.HUMAN_SIGNS` ("credit balance is too low", "credit balance too low")
+  in its CLI error text is a needs-human failure, checked after login and before quota (it writes
+  no quota record). The command is parked as `needs_human`: written into the cooldown file as
+  `{"state": "needs_human", "since", "text", "project", "role"}` (no `until`) under its key, the
+  command as configured
+  (argv[0] as the chain writes it: a path stays a path, not its basename), so two wrappers with
+  one basename are parked apart. Every chain start of every role and project skips it (cost row
+  and `fell_back_from` outcome `needs human`); the failure that parks it sends one env page
+  `human-<program>`; a chain whose every command is parked waits as for a login, and the opener
+  ends with a decision page `request`. `actl tickets login-ok <command>` removes the record once
+  the account has credit again.
+- Handoff instead of a long wait: when every command of an issuer's agent chain is parked and the
+  earliest quota reset is more than `devloop.handoff_wait_minutes` away (or there is no quota
+  record: a login or human park never resets), `finish()` raises `agents.LongWait` instead of
+  waiting and the issuer hands the ticket off by itself: reason `every <role> command is parked:
+  <parts>` (the parts as the controller's held line writes them), the mark `parked` = `{"role",
+  "since", "until", "text"}` in the same write, and, when a part needs a login or a human, one env
+  page `#N was handed off: ...` (acked `superseded` when N is dispatched again). A wait within the
+  threshold, a plain quota sleep (no readable reset), the fixer and the memory keeper wait as before.
 - A ticket may carry `effort` (low … max); it replaces the worker command's `--effort`.
 - The verifier names every acceptance case `T<id>Acceptance`: the mark must appear in each case's id as the test interface reports it in
   result.json (Python unittest: a class of that name; other runners: the test or file name); the
@@ -571,6 +634,40 @@ Defaults come from `DEFAULT_AGENTS` in `devloop/core/config.py` (override per pr
   the shares of one split run as one run.
 - `unlimited_tokens: true`: memory consolidation becomes a two-model discussion (draft, review by
   `consolidator_peer`, one more draft if asked), kept in the pool under `memory/discussions/` (not in the memory folder).
+
+## Porting from project wrappers
+
+A project that does any of this in its own agent wrappers today (e.g. board/agents/rotate.sh,
+agy.sh or claude-api/claude) drops that part and uses devloop's. Each bullet says what devloop
+does, which board/config.json devloop.* key holds the project's values, if any, and what to
+change in the wrapper.
+
+- Quota and reset texts: devloop reads them itself (no devloop.* key). In the wrapper, let the CLI's
+  own error through (print it, exit non-zero, write no hand-in) instead of judging quota in the
+  wrapper; devloop reads the texts the agents bullet lists ("RESOURCE_EXHAUSTED", "Resets in
+  2h14m", ...); a wrapper that rewrites its output as codex-style JSON events puts the CLI's error
+  into an `error` event (agents.cli_error reads only the error events of such a log).
+- Accounts that need a human: configure each account's wrapper by its own path in the chain (e.g.
+  `claude-api/claude` rather than a bare `claude`): a needs_human park is keyed by the command as
+  configured, so two wrappers with one basename are parked apart (quota cooldowns stay keyed by
+  basename and `--model`). In the wrapper, let the CLI's credit error ("Credit balance is too
+  low") through and exit non-zero; once the account is fixed, run `actl tickets login-ok <command>`.
+- Changing a chain: edit board/config.json devloop.agents; every waiting run (issuer, fixer,
+  memory keeper) picks the new chain up at its next restart or poll, with no controller restart
+  and no stopping issuers by hand.
+- Handing a ticket over: `actl tickets handoff N [--reason R]` replaces stopping an issuer by hand
+  to move a ticket to another agent: change the chain in board/config.json, then hand the ticket
+  off; its work is kept as a WIP commit and the next run starts on the new chain with the note.
+- Long waits: `devloop.handoff_wait_minutes` replaces a wrapper's own "stop and switch when the
+  reset is far" logic: drop it from the wrapper and put the project's threshold (in minutes) in that
+  key; an issuer whose chain is parked longer than that hands its ticket off and the controller
+  starts it again once a command is free.
+- Rotating accounts: a wrapper that picks the account itself (e.g. board/agents/rotate.sh) is
+  replaced by one command per account, each with its own program name (e.g. acct1.sh and acct2.sh
+  that exec the CLI with that account's login or key, carrying the CLI's own --model and --effort
+  flags), listed as one tier `{"rotate": [["acct1.sh"], ["acct2.sh"]]}` in devloop.agents.<role>.
+  Accounts of one priority form a tier, and tiers and plain commands in priority order form the
+  chain; cost rows then name each account's command.
 
 ## Memory
 

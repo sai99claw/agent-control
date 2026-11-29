@@ -692,3 +692,8 @@ Source: `sai99claw/tabby_pool` default branch, commit 7a5c0cfb (read 2026-10-21 
 ## 2026-11-28 第二階段先不開(使用者選 B)
 - 使用者選「先讓 T 用一兩天第一階段，再開始第二階段」(原話:「B」)。給 T 的更新已交給使用者轉交(第一階段內容、D-103 核准、issue #17、落地 commit 的 Release trailer)。
 - 下一步:等 T 回報(GitHub issue)。使用者說開始，才開第二階段 7.1–7.7 的票(D-102 的限制照舊)。
+
+## 2026-11-28 D-105:issue #18 #19 #21 #22 開票(g26–g28)
+- 開了 #174–#192 三組:g26 額度辨識/人工 parking/handoff/輪替;g27 委派讀檔、子代理 token、發版暫停;g28 帳號資料夾與 claude/codex/agy 轉接器(多帳號、優先度)。
+- g26 已落地並發版(main 64d8c8b)。g27、g28 由 controller(`actl run --forever`,detached)繼續跑。
+- 全部落地後：關 issue #18 #19 #21 #22(#22 第 2 點已由 #142 修),再給 T 寫更新(帳號、轉接器、porting、handoff、發版暫停)。

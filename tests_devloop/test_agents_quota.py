@@ -102,6 +102,462 @@ class AgentChains(LoopCase):
             agents.with_effort(["claude"], "huge")
 
 
+class T180Acceptance(LoopCase):
+    """#180: a chain entry {"rotate": [...]} makes a role's chain starts take turns over its members.
+    Expected values come from the ticket's acceptance items 1-9 (configured order, the step rule),
+    not from the code."""
+
+    FMT = "%Y-%m-%dT%H:%M:%SZ"
+    QUOTA = 'echo "Error: usage limit reached"\nexit 1\n'
+
+    def setUp(self):
+        super().setUp()
+        patch = mock.patch.dict(os.environ)
+        patch.start()
+        self.addCleanup(patch.stop)
+        os.environ.pop("DEVLOOP_SLOT", None)
+        os.environ["AC_ROOT"] = self.proj
+        self.env.pop("DEVLOOP_TICKET", None)
+        self.env.pop("DEVLOOP_GROUP", None)
+        self.cool = os.environ["AC_COOLDOWN_FILE"]
+        self.rot = os.path.join(self.tmp, "wt", "rotation.json")
+        self.starts = 0
+
+    # ---------------------------------------------------------------- helpers
+
+    def ready(self):
+        from core.config import Config
+        self.assertTrue(hasattr(Config, "agent_entries"), "Config has no agent_entries")
+
+    def member(self, name, body):
+        d = os.path.join(self.tmp, "bin")
+        os.makedirs(d, exist_ok=True)
+        path = os.path.join(d, name + ".sh")
+        with open(path, "w") as fh:
+            fh.write("#!/bin/sh\ncat > %s\n%s" % (os.path.join(self.tmp, name + ".prompt"), body))
+        os.chmod(path, 0o755)
+        return path
+
+    def done(self, name, live=False):
+        pre = ("cat %s > %s\n" % (os.path.join(self.tmp, "wt", "runs", "live", "agent-*.json"),
+                                  os.path.join(self.tmp, name + ".live"))) if live else ""
+        return self.member(name, pre + 'printf \'{"kind": "done"}\' > "$DEVLOOP_RESULT"\n')
+
+    def quota(self, name):
+        return self.member(name, self.QUOTA)
+
+    def boom(self, name):
+        return self.member(name, "echo boom\nexit 1\n")
+
+    def quota_once(self, name):
+        calls = os.path.join(self.tmp, name + ".calls")
+        return self.member(name, 'n=$(cat %s 2>/dev/null || echo 0); echo $((n+1)) > %s\n'
+                                 'if [ "$n" -lt 1 ]; then\n%sfi\n'
+                                 'printf \'{"kind": "done"}\' > "$DEVLOOP_RESULT"\n'
+                           % (calls, calls, self.QUOTA))
+
+    def ran(self, name):
+        return os.path.exists(os.path.join(self.tmp, name + ".prompt"))
+
+    def prompt_of(self, name):
+        with open(os.path.join(self.tmp, name + ".prompt")) as fh:
+            return fh.read()
+
+    def agents_cfg(self):
+        with open(os.path.join(self.proj, "board", "config.json")) as fh:
+            return json.load(fh)["devloop"]["agents"]
+
+    def set_agents(self, **roles):
+        self.config(agents=dict(self.agents_cfg(), **roles))
+
+    def stamp(self, epoch):
+        return time.strftime(self.FMT, time.gmtime(epoch))
+
+    def write_cool(self, commands):
+        osx.write_json(self.cool, {"version": 1, "commands": commands})
+
+    def tiers(self):
+        self.assertTrue(os.path.isfile(self.rot), "no rotation.json at %s" % self.rot)
+        with open(self.rot) as fh:
+            return json.load(fh).get("tiers")
+
+    def begin(self, prompt="go", **kw):
+        from core import agents
+        from core.config import Config
+        self.starts += 1
+        run_dir = os.path.join(self.tmp, "run-%d" % self.starts)
+        try:
+            p = agents.start(Config(self.proj), "worker", prompt, self.proj, run_dir, 30, **kw)
+        except osx.OSFailure as exc:
+            self.fail(str(exc))
+        self.addCleanup(p.stop)
+        return p
+
+    def go(self, prompt="go", **kw):
+        p = self.begin(prompt, **kw)
+        try:
+            return p, p.finish()
+        except osx.OSFailure as exc:
+            self.fail(str(exc))
+
+    def finish_in_thread(self, p):
+        import threading
+        out = {}
+
+        def run():
+            try:
+                out["hand"] = p.finish()
+            except Exception as exc:   # surfaced by the assertions
+                out["error"] = repr(exc)
+        th = threading.Thread(target=run, daemon=True)
+        th.start()
+        return th, out
+
+    def cfg_with(self, **roles):
+        from core.config import Config
+        self.set_agents(**roles)
+        return Config(self.proj)
+
+    def message(self, fn, role):
+        try:
+            fn(role)
+        except osx.OSFailure as exc:
+            return str(exc)
+        self.fail("%s(%r) raised nothing" % (fn.__name__, role))
+
+    # ---------------------------------------------------------------- item 1
+
+    def test_item1_shapes(self):
+        self.ready()
+        tier = {"rotate": [["m1.sh"], ["m2.sh", "--model", "x"]]}
+        cfg = self.cfg_with(worker=[["a.sh"], tier])
+        self.assertEqual(cfg.agent_entries("worker"), [[["a.sh"]], [["m1.sh"], ["m2.sh", "--model", "x"]]])
+        self.assertEqual(cfg.agent_chain("worker"), [["a.sh"], ["m1.sh"], ["m2.sh", "--model", "x"]])
+        self.assertEqual(cfg.agent("worker"), ["a.sh"])
+        cfg = self.cfg_with(worker=["a.sh"])
+        self.assertEqual(cfg.agent_entries("worker"), [[["a.sh"]]])
+        self.assertEqual(cfg.agent_chain("worker"), [["a.sh"]])
+        self.assertEqual(cfg.agent("worker"), ["a.sh"])
+        cfg = self.cfg_with(worker=[["a.sh"], ["b.sh"]])
+        self.assertEqual(cfg.agent_entries("worker"), [[["a.sh"]], [["b.sh"]]])
+        self.assertEqual(cfg.agent_chain("worker"), [["a.sh"], ["b.sh"]])
+        for empty in ([], None):
+            cfg = self.cfg_with(worker=[["a.sh"], tier], worker_simple=empty)
+            self.assertEqual(cfg.agent_entries("worker_simple"),
+                             [[["a.sh"]], [["m1.sh"], ["m2.sh", "--model", "x"]]], empty)
+            self.assertEqual(cfg.agent_chain("worker_simple"),
+                             [["a.sh"], ["m1.sh"], ["m2.sh", "--model", "x"]], empty)
+
+    # ---------------------------------------------------------------- item 2
+
+    def test_item2_validation_messages(self):
+        self.ready()
+        head = "board/config.json devloop.agents."
+        top = (" must be a command (a list of strings) or a chain (a list of commands and "
+               "{\"rotate\": [command, ...]} tiers), not ")
+        entry = " must be a command (a list of strings) or a tier {\"rotate\": [command, ...]}, not "
+        cases = [
+            ({"worker": {"rotate": [["m1.sh"]]}}, "worker",
+             head + "worker" + top + json.dumps({"rotate": [["m1.sh"]]})),
+            ({"worker": []}, "worker", head + "worker" + top + "[]"),
+            ({"worker": "claude"}, "worker", head + "worker" + top + '"claude"'),
+            ({"worker": [], "worker_simple": None}, "worker_simple", head + "worker" + top + "[]"),
+            ({"worker": [["a.sh"], 5]}, "worker", head + "worker[1]" + entry + "5"),
+            ({"worker": [["a.sh"], {"rotate": [["m1.sh"]], "x": 1}]}, "worker",
+             head + "worker[1]" + entry + json.dumps({"rotate": [["m1.sh"]], "x": 1})),
+            ({"worker": [["a.sh", 3]]}, "worker", head + "worker[0]" + entry + '["a.sh", 3]'),
+            ({"worker": [["a.sh"], []]}, "worker", head + "worker[1]" + entry + "[]"),
+            ({"worker": [{"rotate": []}]}, "worker",
+             head + "worker[0].rotate must be a non-empty list of commands, not []"),
+            ({"worker": [{"rotate": [["m1.sh"], "m2.sh"]}]}, "worker",
+             head + "worker[0].rotate[1] must be a command (a list of strings), not \"m2.sh\""),
+            ({"worker": [{"rotate": [["m1.sh"], {"rotate": [["m2.sh"]]}]}]}, "worker",
+             head + "worker[0].rotate[1] must be a command (a list of strings), not "
+             + json.dumps({"rotate": [["m2.sh"]]})),
+            ({"worker": [{"rotate": [["m1.sh", "--model", "x"], ["m2.sh"],
+                                     ["other/m1.sh", "--model", "x", "--effort", "low"]]}]}, "worker",
+             "board/config.json devloop.agents.worker[0].rotate[0] and rotate[2] share the cooldown key "
+             "\"m1.sh x\" (one quota record skips both); give each member its own program name or --model"),
+            # the earliest invalid entry wins over a later one
+            ({"worker": [["a.sh"], {"rotate": []}, 5]}, "worker",
+             head + "worker[1].rotate must be a non-empty list of commands, not []"),
+        ]
+        for roles, role, text in cases:
+            cfg = self.cfg_with(**roles)
+            self.assertEqual(self.message(cfg.agent_entries, role), text, (roles, "agent_entries"))
+            self.assertEqual(self.message(cfg.agent_chain, role), text, (roles, "agent_chain"))
+        # a role with no value
+        from core.config import Config
+        cfg = Config(self.proj)
+        self.assertEqual(self.message(cfg.agent_entries, "nosuch"), head + "nosuch" + top + "null")
+        # one basename with different --model values is accepted
+        ok = [{"rotate": [["m.sh", "--model", "x"], ["m.sh", "--model", "y"]]}]
+        cfg = self.cfg_with(worker=ok)
+        self.assertEqual(cfg.agent_entries("worker"), [[["m.sh", "--model", "x"], ["m.sh", "--model", "y"]]])
+        # Config(root) itself does not check agents
+        self.set_agents(worker=[{"rotate": []}])
+        Config(self.proj)
+
+    # ---------------------------------------------------------------- item 3
+
+    def test_item3_a_recorded_last_steps_on(self):
+        self.ready()
+        d = [self.done("d%d" % i) for i in (1, 2, 3)]
+        self.set_agents(worker=[{"rotate": [[x] for x in d]}])
+        osx.makedirs(os.path.dirname(self.rot))
+        osx.write_json(self.rot, {"version": 1, "tiers": {"worker/0": {"last": 4}}})
+        _, hand = self.go()
+        self.assertEqual(hand.result, {"kind": "done"})
+        self.assertEqual(hand.cost["command"], "d3.sh")
+        self.assertFalse(self.ran("d1") or self.ran("d2"))
+        self.assertEqual(self.tiers()["worker/0"], {"last": 2})
+
+    def test_item3_a_broken_file_starts_at_the_first_member(self):
+        self.ready()
+        d = [self.done("d%d" % i) for i in (1, 2, 3)]
+        self.set_agents(worker=[{"rotate": [[x] for x in d]}])
+        osx.makedirs(os.path.dirname(self.rot))
+        with open(self.rot, "w") as fh:
+            fh.write("not json")
+        _, hand = self.go()
+        self.assertEqual(hand.cost["command"], "d1.sh")
+        self.assertEqual(self.tiers()["worker/0"], {"last": 0})
+
+    def test_item3_other_keys_are_kept_and_simple_counts_apart(self):
+        self.ready()
+        d = [self.done("d1"), self.done("d2")]
+        self.set_agents(worker=[{"rotate": [[x] for x in d]}], worker_simple=None)
+        osx.makedirs(os.path.dirname(self.rot))
+        osx.write_json(self.rot, {"version": 1, "tiers": {"other/3": {"last": 7}}})
+        _, hand = self.go(chain_role="worker_simple")
+        self.assertEqual(hand.cost["command"], "d1.sh")
+        tiers = self.tiers()
+        self.assertEqual(tiers.get("worker_simple/0"), {"last": 0}, tiers)
+        self.assertNotIn("worker/0", tiers)
+        self.assertEqual(tiers.get("other/3"), {"last": 7})
+        with open(self.rot) as fh:
+            self.assertEqual(json.load(fh).get("version"), 1)
+
+    def test_item3_no_tier_of_two_creates_no_file(self):
+        self.ready()
+        d1 = self.done("d1")
+        self.set_agents(worker=[{"rotate": [[d1]]}])
+        _, hand = self.go()
+        self.assertEqual(hand.result, {"kind": "done"})
+        self.assertEqual(hand.cost["command"], "d1.sh")
+        self.assertFalse(os.path.exists(self.rot))
+        self.assertFalse(os.path.exists(self.rot + ".lock"))
+
+    # ---------------------------------------------------------------- item 4
+
+    def test_item4_a_fully_out_tier_moves_on_and_the_next_start_turns(self):
+        self.ready()
+        q1, q2, d = self.quota("q1"), self.quota("q2"), self.done("d")
+        self.set_agents(worker=[{"rotate": [[q1], [q2]]}, [d]])
+        fb1 = {"command": q1, "model": "q1.sh", "outcome": "out of quota"}
+        fb2 = {"command": q2, "model": "q2.sh", "outcome": "out of quota"}
+        _, hand = self.go("go-1")
+        self.assertEqual(hand.result, {"kind": "done"})
+        self.assertEqual(hand.cost["command"], "d.sh")
+        self.assertEqual(hand.cost.get("fell_back_from"), [fb1, fb2])
+        for name in ("q1", "q2", "d"):
+            self.assertEqual(self.prompt_of(name), "go-1", name)
+        _, hand = self.go("go-2")
+        self.assertEqual(hand.result, {"kind": "done"})
+        self.assertEqual(hand.cost.get("fell_back_from"), [fb2, fb1])
+        for name in ("q1", "q2", "d"):
+            self.assertEqual(self.prompt_of(name), "go-2", name)
+
+    def test_item4_a_cooling_member_is_skipped(self):
+        self.ready()
+        c1, d2 = self.done("c1"), self.done("d2")
+        now = time.time()
+        until = self.stamp(now + 600)
+        self.write_cool({"c1.sh": {"state": "quota", "until": until, "since": self.stamp(now), "text": "x",
+                                   "project": "p", "role": "worker"}})
+        self.set_agents(worker=[{"rotate": [[c1], [d2]]}])
+        _, hand = self.go()
+        self.assertEqual(hand.result, {"kind": "done"})
+        self.assertEqual(hand.cost["command"], "d2.sh")
+        self.assertEqual(hand.cost["fell_back_from"][0],
+                         {"command": c1, "model": "c1.sh", "outcome": "cooling", "until": until})
+        self.assertFalse(self.ran("c1"), "the cooling member ran")
+        self.assertEqual(self.tiers()["worker/0"], {"last": 0})
+
+    def test_item4_another_failure_ends_the_run(self):
+        self.ready()
+        n1, d2 = self.boom("n1"), self.done("d2")
+        self.set_agents(worker=[{"rotate": [[n1], [d2]]}])
+        _, hand = self.go()
+        self.assertIsNone(hand.result)
+        self.assertEqual(hand.rc, 1)
+        self.assertTrue(self.ran("n1"))
+        self.assertFalse(self.ran("d2"), "the run fell through after a plain failure")
+
+    # ---------------------------------------------------------------- item 5
+
+    def test_item5_records_name_the_member_that_ran(self):
+        self.ready()
+        from core import agents
+        d1, d2 = self.done("d1", live=True), self.done("d2", live=True)
+        self.set_agents(worker=[{"rotate": [[d1], [d2]]}])
+        for name, argv in (("d1", [d1]), ("d2", [d2])):
+            _, hand = self.go()
+            self.assertEqual(hand.result, {"kind": "done"})
+            self.assertEqual(hand.cost["command"], name + ".sh")
+            self.assertEqual(hand.cost["model"], agents.model_of(argv))
+            self.assertEqual(hand.cost["model"], name + ".sh")
+            self.assertEqual(hand.cost.get("effort"), agents.effort_of(argv))
+            with open(os.path.join(self.tmp, name + ".live")) as fh:
+                live = json.load(fh)
+            self.assertEqual((live.get("command"), live.get("model")), (name + ".sh", name + ".sh"))
+
+    # ---------------------------------------------------------------- item 6
+
+    def test_item6_index_stays_the_configured_position(self):
+        self.ready()
+        a, d1, d2 = self.quota("a"), self.done("d1"), self.done("d2")
+        self.set_agents(worker=[[a], {"rotate": [[d1], [d2]]}])
+        for name, index, last in (("d1", 1, 0), ("d2", 2, 1)):
+            p, hand = self.go()
+            self.assertEqual(hand.result, {"kind": "done"})
+            self.assertEqual(hand.cost["command"], name + ".sh")
+            self.assertEqual(p.index, index)
+            self.assertEqual(self.tiers().get("worker/1"), {"last": last})
+
+    def test_item6_first_takes_no_step(self):
+        self.ready()
+        d = [self.done("d%d" % i) for i in (1, 2, 3)]
+        self.set_agents(worker=[{"rotate": [[x] for x in d]}])
+        for first, name, index, last in ((0, "d1", 0, 0), (0, "d2", 1, 1), (1, "d2", 1, 1), (0, "d3", 2, 2)):
+            p, hand = self.go(first=first)
+            self.assertEqual(hand.cost["command"], name + ".sh", first)
+            self.assertEqual(p.index, index, first)
+            self.assertEqual(self.tiers()["worker/0"], {"last": last}, first)
+
+    # ---------------------------------------------------------------- item 7
+
+    def test_item7_a_quota_sleep_restart_takes_a_step(self):
+        self.ready()
+        q1, q2 = self.quota_once("q1"), self.quota("q2")
+        self.config(quota_retry_seconds=2)
+        self.set_agents(worker=[{"rotate": [[q1], [q2]]}])
+        calls = []
+
+        def hook(phase, row=None, until=None, text=None):
+            calls.append(phase)
+        p = self.begin(on_quota=hook)
+        th, out = self.finish_in_thread(p)
+        th.join(30)
+        self.assertFalse(th.is_alive(), "the run did not finish within 30 s (%s)" % calls)
+        self.assertNotIn("error", out)
+        hand = out["hand"]
+        self.assertEqual(hand.result, {"kind": "done"})
+        self.assertEqual(hand.cost["command"], "q1.sh")
+        self.assertEqual(calls, ["wait", "over"])
+        self.assertEqual(hand.cost.get("fell_back_from"),
+                         [{"command": q2, "model": "q2.sh", "outcome": "out of quota"}])
+        self.assertEqual(self.tiers()["worker/0"], {"last": 1})
+
+    def test_item7_a_parked_wait_restart_takes_a_step(self):
+        self.ready()
+        p1, p2 = self.done("p1"), self.done("p2")
+        now = self.stamp(time.time())
+        self.write_cool({n: {"state": "needs_login", "since": now, "text": "x", "project": "p", "role": "worker"}
+                         for n in ("p1.sh", "p2.sh")})
+        self.addCleanup(self.write_cool, {})
+        self.config(quota_retry_seconds=600)
+        self.set_agents(worker=[{"rotate": [[p1], [p2]]}])
+        osx.makedirs(os.path.dirname(self.rot))
+        osx.write_json(self.rot, {"version": 1, "tiers": {"worker/0": {"last": 0}}})
+        calls = []
+
+        def hook(phase, row=None, until=None, text=None):
+            calls.append(phase)
+        p = self.begin(on_quota=hook)
+        th, out = self.finish_in_thread(p)
+        time.sleep(2)
+        self.assertNotIn("error", out)
+        self.assertEqual(calls, ["wait"])
+        self.assertEqual(self.tiers()["worker/0"], {"last": 1})
+        self.assertFalse(self.ran("p1") or self.ran("p2"), "a parked member ran")
+        self.assertTrue(th.is_alive(), "the parked wait ended")
+        self.write_cool({})
+        th.join(0.2 + 5)
+        self.assertFalse(th.is_alive(), "the run did not finish within poll_seconds + 5 s of the clear")
+        self.assertNotIn("error", out)
+        hand = out["hand"]
+        self.assertEqual(hand.result, {"kind": "done"})
+        self.assertEqual(hand.cost["command"], "p1.sh")
+        self.assertEqual(calls, ["wait", "over"])
+        self.assertEqual(self.tiers()["worker/0"], {"last": 0})
+        self.assertFalse(self.ran("p2"), "P2 ran")
+
+    # ---------------------------------------------------------------- item 8
+
+    def test_item8_tickets_take_turns_through_the_loop(self):
+        self.ready()
+        fake = os.path.join(HERE, "fake_agent.py")
+        ws = []
+        for name in ("w1", "w2"):
+            path = os.path.join(self.tmp, "bin", name + ".sh")
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w") as fh:
+                fh.write("#!/bin/sh\nexec python3 %s\n" % fake)
+            os.chmod(path, 0o755)
+            ws.append([path])
+        chain = [{"rotate": ws}]
+        self.set_agents(worker=chain, worker_simple=chain)
+        self.add(1, needs_verifier=False)
+        self.add(2, needs_verifier=False)
+        try:
+            res = self.controller()
+        except subprocess.TimeoutExpired:
+            self.fail("the controller did not end")
+        self.assertEqual(res.returncode, 0, res.stderr[-2000:])
+        commands = set()
+        for ident in ("1", "2"):
+            t = self.snap().ticket(ident)
+            self.assertEqual(t["state"], "landed", (ident, t.get("stuck")))
+            rows = [c for c in t.get("cost") or [] if c.get("role") == "worker"]
+            self.assertEqual(len(rows), 1, (ident, rows))
+            commands.add(rows[0]["command"])
+        self.assertEqual(commands, {"w1.sh", "w2.sh"})
+        self.assertEqual(self.tiers()["worker_simple/0"], {"last": 1})
+
+    # ---------------------------------------------------------------- item 9
+
+    def test_item9_readme(self):
+        self.ready()
+        with open(os.path.join(HOME, "devloop", "README.md")) as fh:
+            text = fh.read()
+        sections = {s.split("\n", 1)[0].strip(): s for s in text.split("\n## ")[1:]}
+        agents_s = sections.get("Agents, models and tests (D-084)")
+        self.assertIsNotNone(agents_s, "no section '## Agents, models and tests (D-084)'")
+        bullets = agents_s.split("\n- ")[1:]
+        self.assertTrue(bullets[0].startswith("`agents.<role>` is one command"), bullets[0][:80])
+        self.assertTrue(bullets[1].startswith("Quota cooldown"), bullets[1][:80])
+        self.assertTrue(bullets[2].startswith("Expired login"), bullets[2][:80])
+        first = " ".join(bullets[0].split())
+        for word in ('{"rotate": [', "<worktrees>/rotation.json", "cooldown key"):
+            self.assertIn(word, first)
+        low = first.lower()
+        for pat in (r"\bturns?\b", r"chain start|start of (the|a|its) chain", r"counter", r"chain role", r"entr(y|ies)",
+                    r"same prompt", r"next member", r"next entry", r"order", r"program name", r"--model"):
+            self.assertRegex(low, pat)
+        porting = sections.get("Porting from project wrappers")
+        self.assertIsNotNone(porting, "no section '## Porting from project wrappers'")
+        pb = [b for b in porting.split("\n- ")[1:] if b.startswith("Rotating accounts:")]
+        self.assertEqual(len(pb), 1, "no single '- Rotating accounts:' bullet")
+        self.assertTrue(porting.split("\n- ")[-1].startswith("Rotating accounts:"),
+                        "the '- Rotating accounts:' bullet is not last")
+        b = " ".join(pb[0].split())
+        for word in ("rotate.sh", '"rotate"', "acct1.sh", "acct2.sh", "--model", "--effort", "tier",
+                     "priority", "chain", "cost row"):
+            self.assertIn(word, b)
+        self.assertRegex(b.lower(), r"one command (per|for each) account")
+
+
 class T133Acceptance(LoopCase):
     """#133: a ticket worktree that vanished before an agent command starts is made again from its
     branch, or the ticket is stuck (env) with 'worktree missing: <path>'."""
@@ -928,7 +1384,7 @@ class QuotaWaitUnits(LoopCase):
         git(self.proj, "branch", "int/g1", "main")
 
     def test_sigterm_during_the_wait_releases_the_ticket_with_one_quota_row(self):
-        self.config(quota_retry_seconds=600)
+        self.config(quota_retry_seconds=600, handoff_wait_minutes=None)
         self.running_ticket()
         self.plan(worker={"1": ["quota"]})
         proc = subprocess.Popen(["python3", os.path.join(LOOP, "ticket_issuer.py"), "--id", "1",
@@ -1010,6 +1466,114 @@ class QuotaResetCodexUnits(unittest.TestCase):
         self.assertEqual(agents.quota_reset("try again in 1 day, 2 hours and 3 minutes", self.AT),
                          self.AT + 86400 + 7200 + 180)
         self.assertEqual(agents.quota_reset("try again in 3d", self.AT), self.AT + 3 * 86400)
+
+
+class T174Acceptance(LoopCase):
+    """#174: agy's 'RESOURCE_EXHAUSTED: ... Resets in 2h14m.' is quota with its reset. Expected values
+    are the ticket's acceptance items 1-4 and the durations' arithmetic, not the code."""
+
+    AT = time.mktime((2026, 11, 7, 14, 0, 0, 0, 0, -1))
+    AGY_TEXT = "RESOURCE_EXHAUSTED: You have exhausted your capacity on this model. Resets in 2h14m."
+    AGY_PLAIN = "RESOURCE_EXHAUSTED: You have exhausted your capacity on this model."
+    OLD_SIGNS = ("usage limit", "rate limit", "quota", "limit reached",
+                 "out of credits", "too many requests")
+    FMT = "%Y-%m-%dT%H:%M:%SZ"
+
+    def setUp(self):
+        super().setUp()
+        patch = mock.patch.dict(os.environ)
+        patch.start()
+        self.addCleanup(patch.stop)
+        os.environ.pop("DEVLOOP_SLOT", None)
+        os.environ.pop("DEVLOOP_TICKET", None)
+        os.environ.pop("DEVLOOP_GROUP", None)
+        os.environ["AC_ROOT"] = self.proj
+        for k in ("DEVLOOP_TICKET", "DEVLOOP_GROUP", "DEVLOOP_SLOT"):
+            self.env.pop(k, None)
+        self.cool = os.environ["AC_COOLDOWN_FILE"]
+
+    def script(self, folder, lines):
+        d = os.path.join(self.tmp, folder)
+        os.makedirs(d, exist_ok=True)
+        path = os.path.join(d, "agy.sh")
+        with open(path, "w") as fh:
+            fh.write("#!/bin/sh\n" + "\n".join(lines) + "\n")
+        os.chmod(path, 0o755)
+        return path
+
+    def agents_cfg(self):
+        with open(os.path.join(self.proj, "board", "config.json")) as fh:
+            return json.load(fh)["devloop"]["agents"]
+
+    def test_item1_compact_durations_after_resets_in(self):
+        from core import agents
+        self.assertEqual(agents.quota_reset(self.AGY_TEXT, self.AT), self.AT + 2 * 3600 + 14 * 60)
+        self.assertEqual(agents.quota_reset("Resets in 1d2h3m", self.AT), self.AT + 86400 + 2 * 3600 + 3 * 60)
+        self.assertEqual(agents.quota_reset("resets in 2h14m30s", self.AT), self.AT + 2 * 3600 + 14 * 60)
+
+    def test_item2_resource_exhausted_is_a_quota_sign(self):
+        from core import agents
+        signs = tuple(agents.QUOTA_SIGNS)
+        self.assertEqual(signs[:len(self.OLD_SIGNS)], self.OLD_SIGNS, "the earlier entries changed")
+        self.assertTrue(signs[len(self.OLD_SIGNS):len(self.OLD_SIGNS) + 1] == ("resource exhausted",),
+                        "'resource exhausted' is not the entry added after the earlier ones")
+        path = os.path.join(self.tmp, "plain.log")
+        with open(path, "w") as fh:
+            fh.write("starting agy\nreading prompt\nsending request\n" + self.AGY_PLAIN + "\n")
+        self.assertTrue(agents._says_quota(path), "a RESOURCE_EXHAUSTED tail is not read as quota")
+
+    def test_item3_chain_falls_through_and_cools_agy_until_its_reset(self):
+        from core import agents
+        from core.config import Config
+        said = os.path.join(self.tmp, "agy-said.txt")
+        with open(said, "w") as fh:
+            fh.write(self.AGY_TEXT + "\n")
+        agy = self.script("bin", ["cat >/dev/null", "cat %s" % said, "exit 1"])
+        b = ["sh", "-c", "cat >/dev/null; echo '{\"kind\": \"done\"}' > \"$DEVLOOP_RESULT\""]
+        chain = [[agy], b]
+        self.config(agents=dict(self.agents_cfg(), worker=chain, worker_simple=chain))
+        run = os.path.join(self.tmp, "run")
+        hand = agents.start(Config(self.proj), "worker", "go", self.proj, run, 30).finish()
+        self.assertEqual(hand.kind, "done", "B's hand-in was not returned")
+        tried = (hand.cost or {}).get("fell_back_from") or [None]
+        self.assertTrue(tried[0] == {"command": agy, "model": "agy.sh", "outcome": "out of quota"},
+                        "fell_back_from[0] is not A as out of quota: %r" % (tried[0],))
+        self.assertTrue(os.path.isfile(self.cool), "no cooldown file was written at $AC_COOLDOWN_FILE")
+        with open(self.cool) as fh:
+            rec = (json.load(fh).get("commands") or {}).get("agy.sh")
+        self.assertIsNotNone(rec, "no cooldown record under 'agy.sh'")
+        self.assertEqual(rec.get("state"), "quota")
+        until = calendar.timegm(time.strptime(rec["until"], self.FMT))
+        expect = os.path.getmtime(os.path.join(run, "agent-1.log")) + 8040 + 60
+        self.assertLessEqual(abs(until - expect), 5, (rec["until"], expect))
+
+    def test_item4_readme_names_the_form_and_the_porting_section(self):
+        with open(os.path.join(LOOP, "README.md")) as fh:
+            parts = fh.read().split("\n## ")
+        heads = [p.split("\n", 1)[0].strip() for p in parts]
+        self.assertIn("Agents, models and tests (D-084)", heads)
+        i = heads.index("Agents, models and tests (D-084)")
+        agents_body = parts[i].split("\n", 1)[1]
+        bullets = re.split(r"\n(?=- )", "\n" + agents_body.strip())
+        bullets = [b.strip() for b in bullets if b.strip().startswith("- ")]
+        self.assertTrue(bullets[0].startswith("- `agents.<role>` is one command"), bullets[0][:80])
+        first = re.sub(r"\s+", " ", bullets[0])
+        self.assertIn("RESOURCE_EXHAUSTED", first)
+        self.assertIn("Resets in 2h14m", first)
+        self.assertTrue(heads[i + 1:i + 3] == ["Porting from project wrappers", "Memory"],
+                        "the sections after the agents section are %r" % heads[i + 1:i + 3])
+        body = parts[i + 1].split("\n", 1)[1].strip()
+        paras = body.split("\n\n")
+        intro = re.sub(r"\s+", " ", paras[0])
+        self.assertFalse(intro.startswith("- "), "the section does not open with a paragraph")
+        for word in ("board/agents/rotate.sh", "agy.sh", "claude-api/claude", "board/config.json", "devloop."):
+            self.assertIn(word, intro)
+        items = [b.strip() for b in re.split(r"\n(?=- )", "\n" + "\n\n".join(paras[1:])) if b.strip().startswith("- ")]
+        self.assertTrue(items and items[0].startswith("- Quota and reset texts:"),
+                        "the section's first bullet is not '- Quota and reset texts:'")
+        quota = re.sub(r"\s+", " ", items[0])
+        for word in ("non-zero", "hand-in", "`error`", "agents.cli_error"):
+            self.assertIn(word, quota)
 
 
 class CliErrorUnits(unittest.TestCase):
@@ -1119,6 +1683,25 @@ class CliErrorUnits(unittest.TestCase):
         for phrase in ("--output-format json", "`is_error` is true", "never when it is false",
                        "exec --json", "turn.failed", "any other log its\n  tail"):
             self.assertIn(phrase, section)
+
+
+class CompactSpanUnits(unittest.TestCase):
+    AT = time.mktime((2026, 11, 7, 14, 0, 0, 0, 0, -1))
+
+    def test_compact_spellings(self):
+        from core import agents
+        for text, secs in (("Resets in 2H14M.", 8040), ("resets in 1d2h3m", 93780),
+                           ("resets in 3 days 2h", 266400), ("resets in 2h14m30s", 8040),
+                           ("resets in 2hours", 7200)):
+            self.assertEqual(agents.quota_reset(text, self.AT), self.AT + secs, text)
+
+    def test_word_after_unit_reads_nothing(self):
+        from core import agents
+        self.assertIsNone(agents.quota_reset("resets in 5 months", self.AT))
+
+    def test_resource_exhausted_is_last_sign(self):
+        from core import agents
+        self.assertEqual(agents.QUOTA_SIGNS[-1], "resource exhausted")
 
 
 class UnderscoredQuotaUnits(LoopCase):
@@ -1562,6 +2145,197 @@ class AgentEnv(LoopCase):
         self.assertEqual([k for k in PARENT_SESSION if k in env], [])
         self.assertEqual(env["DEVLOOP_ROLE"], "worker")
 
+
+class RotationUnits(LoopCase):
+    """#180 implementer's tests: core/rotation.py, Config.agent_entries on further shapes and
+    agents.chain_order."""
+
+    class Cfg:
+        def __init__(self, root):
+            self.worktree_root = root
+
+    def setUp(self):
+        super().setUp()
+        self.wt = os.path.join(self.tmp, "rot")
+        self.cfg = self.Cfg(self.wt)
+        self.file = os.path.join(self.wt, "rotation.json")
+
+    def write(self, data):
+        os.makedirs(self.wt, exist_ok=True)
+        with open(self.file, "w") as fh:
+            fh.write(data if isinstance(data, str) else json.dumps(data))
+
+    def tiers(self):
+        with open(self.file) as fh:
+            return json.load(fh)["tiers"]
+
+    def test_steps_from_a_missing_file_wrap_around(self):
+        from core import rotation
+        self.assertEqual([rotation.step(self.cfg, "worker/0", 3) for _ in range(4)], [0, 1, 2, 0])
+        self.assertEqual(self.tiers(), {"worker/0": {"last": 0}})
+        self.assertTrue(os.path.exists(self.file + ".lock"))
+
+    def test_a_broken_or_wrong_shape_file_counts_as_no_record(self):
+        from core import rotation
+        for data in ("not json", [], {"version": 2, "tiers": {"worker/0": {"last": 0}}},
+                     {"version": 1, "tiers": []}, {"version": 1, "tiers": {"worker/0": {"last": "1"}}},
+                     {"version": 1, "tiers": {"worker/0": 1}}, {"version": 1, "tiers": {"worker/0": {"last": True}}}):
+            with self.subTest(data=data):
+                self.write(data)
+                self.assertEqual(rotation.step(self.cfg, "worker/0", 3), 0)
+                self.assertEqual(self.tiers()["worker/0"], {"last": 0})
+
+    def test_size_change_and_other_keys_kept(self):
+        from core import rotation
+        self.write({"version": 1, "tiers": {"worker/0": {"last": 3}, "fixer/2": {"last": 1}}})
+        self.assertEqual(rotation.step(self.cfg, "worker/0", 2), 0)     # (3 + 1) % 2
+        self.assertEqual(self.tiers(), {"worker/0": {"last": 0}, "fixer/2": {"last": 1}})
+
+    def test_a_failed_write_prints_one_line_and_returns_the_step(self):
+        from core import rotation
+        self.write({"version": 1, "tiers": {"worker/0": {"last": 0}}})
+        err = io.StringIO()
+        with mock.patch.object(osx, "write_json", side_effect=osx.OSFailure("disk full")), \
+                mock.patch.object(sys, "stderr", err):
+            self.assertEqual(rotation.step(self.cfg, "worker/0", 3), 1)
+        lines = err.getvalue().splitlines()
+        self.assertEqual(len(lines), 1, lines)
+        self.assertTrue(lines[0].startswith("rotation: cannot record "), lines)
+        self.assertEqual(self.tiers(), {"worker/0": {"last": 0}})
+
+    def test_concurrent_processes_get_consecutive_members(self):
+        script = ("import sys; sys.path.insert(0, %r)\n"
+                  "from core import rotation\n"
+                  "class C: worktree_root = %r\n"
+                  "print(rotation.step(C, 'worker/0', 4))\n") % (LOOP, self.wt)
+        procs = [subprocess.Popen([sys.executable, "-c", script], stdout=subprocess.PIPE, text=True)
+                 for _ in range(8)]
+        got = sorted(int(p.communicate(timeout=60)[0]) for p in procs)
+        self.assertEqual(got, [0, 0, 1, 1, 2, 2, 3, 3])
+
+    def set_worker(self, worker, simple=None):
+        from core.config import Config
+        with open(os.path.join(self.proj, "board", "config.json")) as fh:
+            agents_cfg = json.load(fh)["devloop"]["agents"]
+        self.config(agents=dict(agents_cfg, worker=worker, worker_simple=simple))
+        return Config(self.proj)
+
+    def test_parser_further_shapes(self):
+        cfg = self.set_worker([{"rotate": [["m1.sh"]]}, ["b.sh"], {"rotate": [["m1.sh", "--model", "x"], ["m1.sh"]]}])
+        self.assertEqual(cfg.agent_entries("worker"),
+                         [[["m1.sh"]], [["b.sh"]], [["m1.sh", "--model", "x"], ["m1.sh"]]])
+        self.assertEqual(cfg.agent_entries("worker_simple"), cfg.agent_entries("worker"))
+        cfg = self.set_worker([5, {"rotate": []}])        # (b) before (c)
+        with self.assertRaises(osx.OSFailure) as ctx:
+            cfg.agent_entries("worker_simple")
+        self.assertIn("devloop.agents.worker[0] must be", str(ctx.exception))
+        cfg = self.set_worker([{"rotate": [["a.sh"], "x"]}, {"rotate": []}])   # the earliest entry's fault wins
+        with self.assertRaises(osx.OSFailure) as ctx:
+            cfg.agent_chain("worker")
+        self.assertIn("worker[0].rotate[1] must be", str(ctx.exception))
+        cfg = self.set_worker([{"rotate": [["a.sh"]]}], simple=[{"rotate": [["a.sh"], ["b/a.sh"]]}])
+        with self.assertRaises(osx.OSFailure) as ctx:
+            cfg.agent_chain("worker_simple")
+        self.assertIn("devloop.agents.worker_simple[0].rotate[0] and rotate[1] share the cooldown key \"a.sh\"",
+                      str(ctx.exception))
+
+    def test_chain_order(self):
+        from core import agents
+        cfg = self.set_worker([["a.sh"], {"rotate": [["m1.sh"], ["m2.sh"], ["claude", "--effort", "x"]]},
+                               {"rotate": [["z.sh"]]}])
+        path = os.path.join(cfg.worktree_root, "rotation.json")
+        self.assertEqual(agents.chain_order(cfg, "worker", "low", 2),
+                         [(2, ["m2.sh"]), (3, ["claude", "--effort", "low"]), (4, ["z.sh"])])
+        self.assertFalse(os.path.exists(path))
+        agents.chain_order(cfg, "worker", None)
+        self.assertEqual([i for i, _ in agents.chain_order(cfg, "worker", None)], [0, 2, 3, 1, 4])
+        with open(path) as fh:
+            self.assertEqual(json.load(fh)["tiers"], {"worker/1": {"last": 1}})
+        agents.chain_order(cfg, "worker_simple", None)
+        with open(path) as fh:
+            self.assertEqual(json.load(fh)["tiers"], {"worker/1": {"last": 1}, "worker_simple/1": {"last": 0}})
+
+    def test_a_plain_chain_creates_no_file_and_index_counts_as_before(self):
+        from core import agents
+        cfg = self.set_worker([["sh", "-c", "cat >/dev/null; exit 1"],
+                               ["sh", "-c", "cat >/dev/null; echo '{\"kind\": \"done\"}' > \"$DEVLOOP_RESULT\""]])
+        env = dict(self.env)
+        with mock.patch.dict(os.environ, env, clear=False):
+            os.environ.pop("DEVLOOP_SLOT", None)
+            os.environ["AC_ROOT"] = self.proj
+            p = agents.start(cfg, "worker", "go", self.proj, os.path.join(self.tmp, "run"), 30)
+            p.finish()
+        self.assertEqual(p.index, 0)
+        self.assertEqual(p.indexes, [0, 1])
+        self.assertFalse(os.path.exists(os.path.join(cfg.worktree_root, "rotation.json")))
+        bare = agents.Pending("worker", [["a"], ["b"]], "go", self.proj, {}, self.tmp, "r", 30, None, first=2)
+        self.assertIsNone(bare.indexes)
+        self.assertEqual(bare.configured, [["a"], ["b"]])
+
+    def member(self, name, quota=False):
+        path = os.path.join(self.tmp, "bin", name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tail = 'echo "Error: usage limit reached"; exit 1\n' if quota else \
+            'printf \'{"kind": "done"}\' > "$DEVLOOP_RESULT"\n'
+        with open(path, "w") as fh:
+            fh.write("#!/bin/sh\ncat > %s.prompt\n%s" % (os.path.join(self.tmp, name), tail))
+        os.chmod(path, 0o755)
+        return [path]
+
+    def starts(self, cfg, firsts, **kw):
+        from core import agents
+        out = []
+        with mock.patch.dict(os.environ):
+            os.environ.pop("DEVLOOP_SLOT", None)
+            os.environ["AC_ROOT"] = self.proj
+            for n, first in enumerate(firsts):
+                p = agents.start(cfg, "worker", "go-%d" % n, self.proj, os.path.join(self.tmp, "run%d" % n), 30,
+                                 first=first, **kw)
+                hand = p.finish()
+                out.append((p.index, hand.cost["command"], p.configured))
+        return out
+
+    def test_starts_rotate_and_index_stays_configured(self):
+        a, d1, d2 = self.member("a.sh", quota=True), self.member("d1.sh"), self.member("d2.sh")
+        cfg = self.set_worker([a, {"rotate": [d1, d2]}])
+        got = self.starts(cfg, [0, 0, 1, 2])
+        self.assertEqual([g[:2] for g in got], [(1, "d1.sh"), (2, "d2.sh"), (1, "d1.sh"), (2, "d2.sh")])
+        self.assertEqual(got[1][2], [a, d1, d2])
+        with open(os.path.join(cfg.worktree_root, "rotation.json")) as fh:
+            self.assertEqual(json.load(fh)["tiers"], {"worker/1": {"last": 1}})
+
+    def test_a_parked_wait_restarts_with_one_more_step(self):
+        from core import agents, cooldown
+        import threading
+        p1, p2 = self.member("p1.sh"), self.member("p2.sh")
+        cfg = self.set_worker([{"rotate": [p1, p2]}])
+        self.config(quota_retry_seconds=600, poll_seconds=0.2)
+        from core.config import Config
+        cfg = Config(self.proj)
+        cdf = os.path.join(self.tmp, "cooldown.json")
+        rec = {"state": "needs_login", "since": "2026-01-01T00:00:00Z", "text": "x", "project": "p", "role": "worker"}
+        osx.write_json(cdf, {"version": 1, "commands": {"p1.sh": rec, "p2.sh": rec}})
+        self.addCleanup(osx.write_json, cdf, {"version": 1, "commands": {}})
+        phases = []
+        with mock.patch.dict(os.environ, {cooldown.ENV: cdf, "AC_ROOT": self.proj}):
+            os.environ.pop("DEVLOOP_SLOT", None)
+            p = agents.start(cfg, "worker", "go", self.proj, os.path.join(self.tmp, "run"), 30,
+                             on_quota=lambda phase, **kw: phases.append(phase))
+            out = []
+            th = threading.Thread(target=lambda: out.append(p.finish()), daemon=True)
+            th.start()
+            time.sleep(1)
+            with open(os.path.join(cfg.worktree_root, "rotation.json")) as fh:
+                self.assertEqual(json.load(fh)["tiers"], {"worker/0": {"last": 0}})
+            self.assertEqual(phases, ["wait"])
+            osx.write_json(cdf, {"version": 1, "commands": {}})
+            th.join(10)
+        self.assertFalse(th.is_alive())
+        self.assertEqual(out[0].cost["command"], "p2.sh")
+        self.assertEqual(p.index, 1)
+        self.assertEqual(phases, ["wait", "over"])
+        with open(os.path.join(cfg.worktree_root, "rotation.json")) as fh:
+            self.assertEqual(json.load(fh)["tiers"], {"worker/0": {"last": 1}})
 
 
 class CooldownUnits(LoopCase):
@@ -2408,8 +3182,8 @@ class SubagentUsageUnits(LoopCase):
         self.assertEqual(board.tokens(a), board.tokens(b))
         self.assertEqual(board.ticket_tokens(a), board.ticket_tokens(b))
         self.assertEqual(board.cache_written(a), board.cache_written(b))
-        self.assertEqual(board._measure_cells([plain]), board._measure_cells([full]))
         for m, _ in board.TOKEN_MEASURES:
+            self.assertEqual(board.cell([plain], m), board.cell([full], m))
             self.assertEqual(board.measure_sum([plain], m), board.measure_sum([full], m))
         ta, tb = agents.total([plain]), agents.total([full])
         for k in ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "usd"):
@@ -2442,6 +3216,518 @@ class LoginOkUnits(LoopCase):
         self.assertFalse(cooldown.clear_login("other"))
         self.assertTrue(cooldown.clear_login("agy.sh"))
         self.assertEqual(cooldown.login_names(), [])
+
+
+class T175Acceptance(LoopCase):
+    """#175: a CLI that says its credit balance is too low parks exactly that command (argv[0] as
+    configured) machine-wide as needs_human until `actl tickets login-ok`. Expected values come
+    from the ticket's acceptance items 1-9, not from the code."""
+
+    FMT = "%Y-%m-%dT%H:%M:%SZ"
+    CREDIT = "Credit balance is too low"
+    NEEDS = "needs human"
+    PARKED = "needs_human"
+    OLD_QUOTA = ("usage limit", "rate limit", "quota", "limit reached", "out of credits",
+                 "too many requests", "resource exhausted")
+
+    def setUp(self):
+        super().setUp()
+        patch = mock.patch.dict(os.environ)
+        patch.start()
+        self.addCleanup(patch.stop)
+        for k in ("DEVLOOP_TICKET", "DEVLOOP_GROUP", "DEVLOOP_SLOT"):
+            os.environ.pop(k, None)
+            self.env.pop(k, None)
+        os.environ["AC_ROOT"] = self.proj
+        self.bare = os.path.join(self.tmp, "bare")
+        os.makedirs(self.bare)
+        os.environ["PATH"] = self.bare + os.pathsep + self.env["PATH"]
+        self.env["PATH"] = os.environ["PATH"]
+        self.cool = os.environ["AC_COOLDOWN_FILE"]
+        self.api = self.credit_cmd(os.path.join(self.tmp, "api", "claude"), self.CREDIT)
+        self.sub = self.hand_in_cmd(os.path.join(self.tmp, "sub", "claude"))
+
+    # ---------------------------------------------------------------- helpers
+
+    def need(self):
+        from core import agents
+        self.assertTrue(hasattr(agents, "HUMAN_SIGNS"), "agents.HUMAN_SIGNS does not exist")
+
+    def write_exe(self, path, lines):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as fh:
+            fh.write("#!/bin/sh\n" + "\n".join(lines) + "\n")
+        os.chmod(path, 0o755)
+        return path
+
+    def result_line(self, text):
+        return json.dumps({"type": "result", "subtype": "success", "is_error": True, "result": text,
+                           "total_cost_usd": 0, "session_id": "s1",
+                           "usage": {"input_tokens": 0, "output_tokens": 0, "cache_read_input_tokens": 0,
+                                     "cache_creation_input_tokens": 0}})
+
+    def credit_cmd(self, path, text, before=()):
+        """An executable that reads stdin, (runs `before`), prints one claude error result and exits 1;
+        it counts its runs in <path>.count."""
+        said = path + ".json"
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(said, "w") as fh:
+            fh.write(self.result_line(text) + "\n")
+        count = path + ".count"
+        return self.write_exe(path, ["cat >/dev/null",
+                                     'n=$(cat %s 2>/dev/null || echo 0); echo $((n+1)) > %s' % (count, count)]
+                              + list(before) + ["cat %s" % said, "exit 1"])
+
+    def hand_in_cmd(self, path):
+        count = path + ".count"
+        return self.write_exe(path, ["cat >/dev/null",
+                                     'n=$(cat %s 2>/dev/null || echo 0); echo $((n+1)) > %s' % (count, count),
+                                     "echo '{\"kind\": \"done\"}' > \"$DEVLOOP_RESULT\""])
+
+    def runs(self, path):
+        try:
+            with open(path + ".count") as fh:
+                return int(fh.read().strip())
+        except FileNotFoundError:
+            return 0
+
+    def stamp(self, epoch):
+        return time.strftime(self.FMT, time.gmtime(epoch))
+
+    def human(self, text="x", project="other", role="creator"):
+        return {"state": self.PARKED, "since": self.stamp(time.time()), "text": text,
+                "project": project, "role": role}
+
+    def login(self, text="x"):
+        return {"state": "needs_login", "since": self.stamp(time.time()), "text": text,
+                "project": "other", "role": "worker"}
+
+    def quota(self, until, text="q"):
+        return {"state": "quota", "until": self.stamp(until), "since": self.stamp(time.time()),
+                "text": text, "project": "other", "role": "worker"}
+
+    def write(self, commands, path=None):
+        osx.write_json(path or self.cool, {"version": 1, "commands": commands})
+
+    def commands(self):
+        if not os.path.isfile(self.cool):
+            return {}
+        with open(self.cool) as fh:
+            return json.load(fh).get("commands") or {}
+
+    def raw(self):
+        with open(self.cool, "rb") as fh:
+            return fh.read()
+
+    def agents_cfg(self):
+        with open(os.path.join(self.proj, "board", "config.json")) as fh:
+            return json.load(fh)["devloop"]["agents"]
+
+    def chain(self, role, *argvs, **devloop):
+        self.config(agents=dict(self.agents_cfg(), **{role: [list(a) for a in argvs]}), **devloop)
+
+    def run_worker(self, *argvs, name="run"):
+        from core import agents
+        from core.config import Config
+        self.chain("worker", *argvs)
+        return agents.start(Config(self.proj), "worker", "go", self.proj, os.path.join(self.tmp, name), 30).finish()
+
+    def pages_of(self, kind, ref):
+        return [r for r in self.snap().inbox.values() if r.get("kind") == kind and r.get("ref") == ref]
+
+    def inbox(self):
+        return {k: dict(v) for k, v in self.snap().inbox.items()}
+
+    def env_text(self, argv0, text):
+        return ("%s needs a human\n%s\ndevloop skips %s in every project on this machine until you fix its "
+                "account (a credit balance that is too low: add credit) and run `actl tickets login-ok %s`"
+                % (argv0, text, argv0, argv0))
+
+    def opener_text(self, argv0, text):
+        return ("the opener could not run: %s needs a human; nothing was opened:\n%s\nfix its account (a credit "
+                "balance that is too low: add credit), run `actl tickets login-ok %s`, then send the request "
+                "again with `actl new --request`" % (argv0, text, argv0))
+
+    def start_waiting(self, *argvs, retry=600, poll=1):
+        """agents.start of a worker chain with an on_quota hook in a daemon thread; returns
+        (pending, thread, calls, seen, waited, out)."""
+        import threading
+        from core import agents
+        from core.config import Config
+        self.chain("worker", *argvs, quota_retry_seconds=retry, poll_seconds=poll)
+        self.addCleanup(self.write, {})       # an old-code wait ends when the file empties
+        calls, seen, waited, out = [], {}, threading.Event(), {}
+
+        def hook(phase, row=None, until=None, text=None):
+            calls.append(phase)
+            if phase == "wait" and not waited.is_set():
+                seen.update(row=row, until=until, text=text, at=time.time())
+                waited.set()
+        p = agents.start(Config(self.proj), "worker", "go", self.proj, os.path.join(self.tmp, "run"), 30,
+                         on_quota=hook)
+        self.addCleanup(p.stop)
+
+        def go():
+            try:
+                out["hand"] = p.finish()
+            except Exception as exc:   # surfaced by the assertions
+                out["error"] = repr(exc)
+        th = threading.Thread(target=go, daemon=True)
+        th.start()
+        deadline = time.time() + 10
+        while time.time() < deadline and th.is_alive() and not waited.is_set():
+            waited.wait(0.05)
+        return p, th, calls, seen, waited, out
+
+    # ---------------------------------------------------------------- item 1
+
+    def test_item1_human_signs_and_quota_signs(self):
+        from core import agents
+        self.need()
+        self.assertEqual(agents.HUMAN_SIGNS, ("credit balance is too low", "credit balance too low"))
+        self.assertNotIn("credit balance", agents.QUOTA_SIGNS)
+        self.assertEqual(tuple(agents.QUOTA_SIGNS), self.OLD_QUOTA)
+
+    # ---------------------------------------------------------------- item 2
+
+    def test_item2_a_credit_failure_is_needs_human_and_falls_through(self):
+        self.need()
+        hand = self.run_worker([self.api], [self.sub])
+        self.assertEqual(hand.kind, "done")
+        tried = (hand.cost or {}).get("fell_back_from") or [{}]
+        self.assertEqual((tried[0].get("command"), tried[0].get("outcome")), (self.api, self.NEEDS))
+        self.assertEqual(self.runs(self.sub), 1)
+        # the last command of the chain: the cost row's outcome (lowercase phrase, other wording too)
+        other = self.credit_cmd(os.path.join(self.tmp, "low", "acct1"), "Error: your CREDIT BALANCE TOO LOW today")
+        hand = self.run_worker([other], name="run2")
+        self.assertEqual((hand.cost or {}).get("outcome"), self.NEEDS)
+        self.assertNotEqual(hand.kind, "done")
+
+    def test_item2_order_login_then_human_then_quota(self):
+        self.need()
+        both = self.credit_cmd(os.path.join(self.tmp, "both", "acct1"),
+                               "Not logged in · Please run /login. Credit balance is too low")
+        hand = self.run_worker([both], [self.sub])
+        tried = (hand.cost or {}).get("fell_back_from") or [{}]
+        self.assertEqual(tried[0].get("outcome"), "needs login")
+        recs = self.commands()
+        self.assertEqual((recs.get("acct1") or {}).get("state"), "needs_login")
+        self.assertNotIn(both, recs)
+        self.write({})
+        for i, text in enumerate(("Credit balance is too low (usage limit reached)",
+                                  "Credit balance is too low (usage limit reached) resets in 2h")):
+            q = self.credit_cmd(os.path.join(self.tmp, "q%d" % i, "acct2"), text)
+            hand = self.run_worker([q], [self.sub], name="runq%d" % i)
+            tried = (hand.cost or {}).get("fell_back_from") or [{}]
+            self.assertEqual(tried[0].get("outcome"), self.NEEDS, text)
+            recs = self.commands()
+            self.assertEqual([k for k, v in recs.items() if v.get("state") == "quota"], [], text)
+            self.assertEqual((recs.get(q) or {}).get("state"), self.PARKED, text)
+
+    # ---------------------------------------------------------------- item 3
+
+    def test_item3_the_record_under_argv0_as_configured(self):
+        self.need()
+        line = "Your credit balance is too low to access the API; " + "y" * 300
+        long_ = self.credit_cmd(os.path.join(self.tmp, "api", "agy.sh"), "API Error: 400\n" + line + "\nmore")
+        started = time.time()
+        self.run_worker([long_], [self.sub])
+        rec = self.commands().get(long_)
+        self.assertIsNotNone(rec, "no record under argv[0] as configured: %s" % self.commands())
+        self.assertNotIn("agy.sh", self.commands())
+        self.assertEqual(rec.get("state"), self.PARKED)
+        self.assertNotIn("until", rec)
+        self.assertEqual(rec.get("text"), line[:200])
+        self.assertEqual((rec.get("project"), rec.get("role")), ("proj", "worker"))
+        since = calendar.timegm(time.strptime(rec["since"], self.FMT))
+        self.assertTrue(started - 2 <= since <= time.time() + 2, rec["since"])
+        # a bare program name stays bare
+        bare = self.credit_cmd(os.path.join(self.bare, "acct1"), self.CREDIT)
+        self.assertTrue(os.path.isfile(bare))
+        self.run_worker(["acct1"], [self.sub], name="run2")
+        self.assertEqual((self.commands().get("acct1") or {}).get("state"), self.PARKED)
+        self.assertNotIn(bare, self.commands())
+
+    def test_item3_the_record_survives_rewrites_and_beats_quota(self):
+        from core import cooldown
+        self.need()
+        self.write({"acct1": self.human("kept"), self.api: self.human("kept2")})
+        kept = self.commands()
+        cooldown.record_quota(["acct9", "--model", "m"], time.time() + 3600, "q", "p", "worker")
+        cooldown.record_login(["acct8"], "Not logged in", "p", "worker")
+        cooldown.clear_login("acct8")
+        cooldown.record_quota(["acct1"], time.time() + 3600, "q", "p", "worker")   # same key
+        recs = self.commands()
+        self.assertEqual(recs.get("acct1"), kept["acct1"], "a quota record replaced the needs_human one")
+        self.assertEqual(recs.get(self.api), kept[self.api])
+        self.assertEqual((recs.get("acct9 m") or {}).get("state"), "quota")
+
+    def test_item3_it_replaces_a_quota_record_and_keeps_a_login_one(self):
+        self.need()
+        # the quota record of the same (bare) key arrives while the command runs
+        prepared = os.path.join(self.tmp, "prepared-quota.json")
+        self.write({"acct1": self.quota(time.time() + 3600)}, prepared)
+        self.credit_cmd(os.path.join(self.bare, "acct1"), self.CREDIT,
+                        before=['cp %s "$AC_COOLDOWN_FILE"' % prepared])
+        self.run_worker(["acct1"], [self.sub])
+        rec = self.commands().get("acct1") or {}
+        self.assertEqual(rec.get("state"), self.PARKED, rec)
+        self.assertNotIn("until", rec)
+        # a needs_login record of the same key stays as it is
+        prepared = os.path.join(self.tmp, "prepared-login.json")
+        self.write({"acct2": self.login("Not logged in")}, prepared)
+        with open(prepared) as fh:
+            login = json.load(fh)["commands"]["acct2"]
+        self.write({})
+        self.credit_cmd(os.path.join(self.bare, "acct2"), self.CREDIT,
+                        before=['cp %s "$AC_COOLDOWN_FILE"' % prepared])
+        self.run_worker(["acct2"], [self.sub], name="run2")
+        self.assertEqual(self.commands().get("acct2"), login)
+        self.assertEqual(self.pages_of("env", "human-acct2"), [])
+
+    # ---------------------------------------------------------------- item 4
+
+    def test_item4_a_parked_argv0_is_skipped_another_path_runs(self):
+        self.need()
+        self.write({self.api: self.human(project="other", role="creator")})
+        hand = self.run_worker([self.api], [self.sub])
+        self.assertEqual(self.runs(self.api), 0, "the parked command was started")
+        self.assertEqual(hand.kind, "done")
+        tried = (hand.cost or {}).get("fell_back_from") or [{}]
+        self.assertEqual((tried[0].get("command"), tried[0].get("outcome")), (self.api, self.NEEDS))
+        # same basename, another argv[0]: starts and runs
+        hand = self.run_worker([self.sub], name="run2")
+        self.assertEqual(hand.kind, "done")
+        self.assertEqual(self.runs(self.sub), 2)
+        self.assertEqual((hand.cost or {}).get("fell_back_from") or [], [])
+
+    # ---------------------------------------------------------------- item 5
+
+    def test_item5_one_env_page_from_the_failure_that_writes(self):
+        self.need()
+        self.run_worker([self.api], [self.sub])
+        got = self.pages_of("env", "human-claude")
+        self.assertEqual(len(got), 1, [(r.get("kind"), r.get("ref")) for r in self.snap().inbox.values()])
+        self.assertEqual(got[0].get("text"), self.env_text(self.api, self.CREDIT))
+        self.run_worker([self.api], [self.sub], name="run2")          # a skip
+        self.assertEqual(self.runs(self.api), 1)
+        # a later failure that finds its record already written (a parallel run wrote it)
+        race = os.path.join(self.tmp, "race", "claude")
+        prepared = os.path.join(self.tmp, "prepared.json")
+        self.write({self.api: self.human(), race: self.human()}, prepared)
+        self.credit_cmd(race, self.CREDIT, before=['cp %s "$AC_COOLDOWN_FILE"' % prepared])
+        self.run_worker([race], [self.sub], name="run3")
+        self.assertEqual(self.runs(race), 1)
+        self.assertEqual(len(self.pages_of("env", "human-claude")), 1)
+
+    # ---------------------------------------------------------------- item 6
+
+    def test_item6_a_human_parked_chain_waits_and_starts_after_login_ok(self):
+        self.need()
+        ok = self.hand_in_cmd(os.path.join(self.tmp, "ok", "claude"))
+        self.write({ok: self.human()})
+        p, th, calls, seen, waited, out = self.start_waiting([ok], retry=600, poll=1)
+        self.assertTrue(waited.is_set(), (calls, out.get("error")))
+        self.assertIsNone(seen["row"])
+        self.assertLessEqual(abs(seen["until"] - (seen["at"] + 600)), 3, seen)
+        self.assertEqual(seen["text"], "%s needs a human (actl tickets login-ok %s)" % (ok, ok))
+        self.assertEqual(self.runs(ok), 0, "the parked command was started")
+        began = time.time()
+        res = self.run_py("tickets.py", "login-ok", ok)
+        self.assertEqual(res.returncode, 0, res.stderr[-2000:])
+        th.join(max(0.1, 1 + 5 - (time.time() - began)))
+        self.assertFalse(th.is_alive(), "the wait did not end within poll_seconds + 5 s of the record going")
+        self.assertEqual(calls, ["wait", "over"])
+        self.assertEqual(out["hand"].kind, "done")
+        self.assertEqual(self.runs(ok), 1)
+
+    def test_item6_text_names_the_first_parked_in_chain_order(self):
+        self.need()
+        a = self.hand_in_cmd(os.path.join(self.tmp, "a", "agy.sh"))
+        b = self.hand_in_cmd(os.path.join(self.tmp, "b", "acct1"))
+        self.write({a: self.human(), "acct1": self.login()})
+        p, th, calls, seen, waited, out = self.start_waiting([a], [b])
+        self.assertTrue(waited.is_set(), (calls, out.get("error")))
+        self.assertEqual(seen["text"], "%s needs a human (actl tickets login-ok %s)" % (a, a))
+        self.write({})
+        th.join(5)
+        self.assertFalse(th.is_alive())
+        self.assertEqual((self.runs(a), self.runs(b)), (1, 0))
+
+    def test_item6_login_first_keeps_todays_text(self):
+        self.need()
+        a = self.hand_in_cmd(os.path.join(self.tmp, "a", "acct1"))
+        b = self.hand_in_cmd(os.path.join(self.tmp, "b", "agy.sh"))
+        self.write({"acct1": self.login(), b: self.human()})
+        p, th, calls, seen, waited, out = self.start_waiting([a], [b])
+        self.assertTrue(waited.is_set(), (calls, out.get("error")))
+        self.assertEqual(seen["text"], "acct1 needs a new login (actl tickets login-ok acct1)")
+        self.write({})
+        th.join(5)
+        self.assertFalse(th.is_alive())
+
+    def test_item6_with_a_cooling_command_until_is_the_earliest(self):
+        self.need()
+        a = self.hand_in_cmd(os.path.join(self.tmp, "a", "agy.sh"))
+        b = self.hand_in_cmd(os.path.join(self.tmp, "b", "acct3"))
+        c = self.hand_in_cmd(os.path.join(self.tmp, "c", "acct4"))
+        early, late = int(time.time()) + 900, int(time.time()) + 1200
+        self.write({a: self.human(), "acct3 m": self.quota(late), "acct4 m": self.quota(early)})
+        p, th, calls, seen, waited, out = self.start_waiting([a], [b, "--model", "m"], [c, "--model", "m"])
+        self.assertTrue(waited.is_set(), (calls, out.get("error")))
+        self.assertEqual(seen["until"], early)
+        self.assertEqual(self.runs(a) + self.runs(b) + self.runs(c), 0)
+        self.write({})
+        th.join(5)
+        self.assertFalse(th.is_alive())
+
+    # ---------------------------------------------------------------- item 7
+
+    def opener(self, *argvs):
+        for k in [k for k in self.env if k.startswith("DEVLOOP_")]:
+            del self.env[k]
+        self.chain("creator", *argvs)
+        try:
+            res = self.run_py("ticket_creator.py", "--request", "x", timeout=120)
+        except subprocess.TimeoutExpired:
+            self.fail("the opener did not end")
+        rows = list(self.snap().inbox.values())
+        asks = [r for r in rows if r.get("kind") == "decision" and r.get("ref") == "request"]
+        return res, asks, rows
+
+    def check_opener(self, res, asks, rows, argv0, text):
+        self.assertEqual(res.returncode, 1, (res.stdout[-1000:], res.stderr[-1000:]))
+        self.assertEqual(len(asks), 1, [(r.get("kind"), r.get("ref")) for r in rows])
+        self.assertEqual(asks[0].get("text"), self.opener_text(argv0, text))
+        self.assertEqual([o.get("action") for o in asks[0].get("options") or []], ["ack"])
+
+    def test_item7_the_opener_run_fails_needs_human(self):
+        self.need()
+        res, asks, rows = self.opener([self.api])
+        self.check_opener(res, asks, rows, self.api, self.CREDIT)
+        self.assertEqual(len(self.pages_of("env", "human-claude")), 1)
+
+    def test_item7_the_opener_with_every_command_parked(self):
+        self.need()
+        b = self.hand_in_cmd(os.path.join(self.tmp, "b", "acct1"))
+        self.write({self.api: self.human("Your credit balance is too low (acct)"), "acct1": self.login()})
+        res, asks, rows = self.opener([self.api], [b])
+        self.check_opener(res, asks, rows, self.api, "Your credit balance is too low (acct)")
+        self.assertEqual(self.runs(self.api) + self.runs(b), 0)
+
+    def test_item7_a_parked_opener_beside_a_cooling_one_keeps_the_quota_page(self):
+        self.need()
+        b = self.hand_in_cmd(os.path.join(self.tmp, "b", "acct1"))
+        said = "Claude AI usage limit reached|1900000000"
+        self.write({self.api: self.human("Your credit balance is too low (acct)"),
+                    "acct1 m": dict(self.quota(0, said), until="2030-03-17T17:46:40Z")})
+        res, asks, rows = self.opener([self.api], [b, "--model", "m"])
+        self.assertEqual(res.returncode, 1, (res.stdout[-1000:], res.stderr[-1000:]))
+        self.assertEqual(self.runs(self.api) + self.runs(b), 0, "a parked or cooling opener command ran")
+        self.assertEqual(len(asks), 1, [(r.get("kind"), r.get("ref")) for r in rows])
+        self.assertEqual(asks[0].get("text"),
+                         "the opener is out of quota; nothing was opened:\n%s\nthe limit resets at "
+                         "2030-03-17T17:46:40Z: send the request again after that time with "
+                         "`actl new --request`" % said)
+
+    # ---------------------------------------------------------------- item 8
+
+    def test_item8_login_ok_clears_by_key_or_basename_and_acks(self):
+        self.need()
+        agy = os.path.join(self.tmp, "api", "agy.sh")
+        quota = self.quota(time.time() + 3600)
+        self.write({self.api: self.human(), self.sub: self.human(), "claude": self.login(),
+                    agy: self.human(), "claude opus": quota})
+        keep = self.commands()
+        human = self.pool.report("env", "human-claude", "h")
+        login = self.pool.report("env", "login-claude", "l")
+        other = self.pool.report("env", "human-agy.sh", "o")
+        res = self.run_py("tickets.py", "login-ok", self.api, "--by", "tester")
+        self.assertEqual(res.returncode, 0, res.stderr[-2000:])
+        self.assertIn("claude: login marked ok", res.stdout)
+        self.assertEqual(self.commands(), {agy: keep[agy], "claude opus": keep["claude opus"]})
+        rows = self.snap().inbox
+        for page in (human, login):
+            self.assertIs(rows[page].get("acked"), True, rows[page])
+            self.assertEqual(rows[page].get("acked_by"), "tester")
+        self.assertFalse(rows[other].get("acked"))
+
+    def test_item8_a_bare_name_clears_a_path_key_default_by(self):
+        self.need()
+        self.write({self.api: self.human()})
+        page = self.pool.report("env", "human-claude", "h")
+        res = self.run_py("tickets.py", "login-ok", "claude")
+        self.assertEqual(res.returncode, 0, res.stderr[-2000:])
+        self.assertIn("claude: login marked ok", res.stdout)
+        self.assertEqual(self.commands(), {})
+        row = self.snap().inbox[page]
+        self.assertIs(row.get("acked"), True)
+        self.assertEqual(row.get("acked_by"), "tickets login-ok")
+
+    def test_item8_refusals_write_nothing(self):
+        self.need()
+        agy = os.path.join(self.tmp, "api", "agy.sh")
+        zed = os.path.join(self.tmp, "z", "acct5")
+        self.write({zed: self.human(), agy: self.human(), "acct1": self.login(),
+                    "claude opus": self.quota(time.time() + 3600)})
+        page = self.pool.report("env", "human-nosuch", "p")
+        before, pages_before = self.raw(), self.inbox()
+        res = self.run_py("tickets.py", "login-ok", "nosuch")
+        self.assertEqual(res.returncode, 2, (res.stdout, res.stderr[-2000:]))
+        self.assertIn("tickets: nosuch is not waiting for a login or a human (waiting for a login: acct1; "
+                      "needs a human: %s)" % ", ".join(sorted([zed, agy])), res.stderr)
+        self.assertEqual(self.raw(), before)
+        self.assertEqual(self.inbox(), pages_before)
+        self.assertFalse(self.snap().inbox[page].get("acked"))
+        # no needs_human record: today's line
+        self.write({"claude opus": self.quota(time.time() + 3600)})
+        before, pages_before = self.raw(), self.inbox()
+        res = self.run_py("tickets.py", "login-ok", "nosuch")
+        self.assertEqual(res.returncode, 2, (res.stdout, res.stderr[-2000:]))
+        self.assertIn("tickets: nosuch is not waiting for a login (waiting for a login: none)", res.stderr)
+        self.assertNotIn("or a human", res.stderr)
+        self.assertEqual(self.raw(), before)
+        self.assertEqual(self.inbox(), pages_before)
+
+    # ---------------------------------------------------------------- item 9
+
+    def readme_sections(self):
+        with open(os.path.join(LOOP, "README.md")) as fh:
+            parts = fh.read().split("\n## ")
+        return {p.split("\n", 1)[0].strip(): p for p in parts}
+
+    def test_item9_agents_bullet(self):
+        sec = self.readme_sections().get("Agents, models and tests (D-084)")
+        self.assertIsNotNone(sec)
+        bullets = sec.split("\n- ")
+        self.assertTrue(bullets[3].startswith("Expired login"), bullets[3][:60])
+        self.assertTrue(len(bullets) > 4 and bullets[4].startswith("Needs a human (machine-wide)"),
+                        "no 'Needs a human (machine-wide)' bullet right after '- Expired login'")
+        b = bullets[4]
+        for want in ("credit balance is too low", "`needs_human`", "`human-<program>`",
+                     "`actl tickets login-ok <command>`", "as configured", "basename"):
+            self.assertIn(want, b)
+
+    def test_item9_main_session_row(self):
+        sec = self.readme_sections().get("What the main session runs")
+        self.assertIsNotNone(sec)
+        rows = [r for r in sec.splitlines() if r.startswith("| `")]
+        start = "| `python3 devloop/tickets.py login-ok <command> [--by NAME]`"
+        idx = [i for i, r in enumerate(rows) if r.startswith(start)]
+        self.assertEqual(len(idx), 1)
+        i = idx[0]
+        self.assertTrue(rows[i - 1].startswith("| `python3 devloop/tickets.py wait"), rows[i - 1][:60])
+        self.assertTrue(rows[i + 1].startswith("| `python3 devloop/tickets.py list`"), rows[i + 1][:60])
+        self.assertIn("needs_human", rows[i])
+
+    def test_item9_porting_bullet(self):
+        sec = self.readme_sections().get("Porting from project wrappers")
+        self.assertIsNotNone(sec)
+        hits = [b for b in sec.split("\n- ") if b.startswith("Accounts that need a human:")]
+        self.assertEqual(len(hits), 1, "no '- Accounts that need a human:' bullet")
+        b = hits[0]
+        for want in ("own path", "basename", "--model", "credit", "non-zero", "`actl tickets login-ok <command>`"):
+            self.assertIn(want, b)
 
 
 class WorktreeRemakeUnits(LoopCase):
@@ -2599,6 +3885,158 @@ class MissingProgramKeepsText(unittest.TestCase):
                     "cannot start no-such-program-132: not found ("), str(ctx.exception))
 
 
+
+class NeedsHumanUnits(LoopCase):
+    """needs_human records and the needs-human failure (implementer's tests of #175)."""
+
+    CREDIT = {"type": "result", "subtype": "success", "is_error": True, "result": "Credit balance is too low",
+              "total_cost_usd": 0, "session_id": "s1",
+              "usage": {"input_tokens": 0, "output_tokens": 0, "cache_read_input_tokens": 0,
+                        "cache_creation_input_tokens": 0}}
+
+    def setUp(self):
+        super().setUp()
+        patch = mock.patch.dict(os.environ)
+        patch.start()
+        self.addCleanup(patch.stop)
+        os.environ.pop("DEVLOOP_SLOT", None)
+        os.environ["AC_ROOT"] = self.proj
+        self.env.pop("DEVLOOP_TICKET", None)
+        self.env.pop("DEVLOOP_GROUP", None)
+        self.cool = os.environ["AC_COOLDOWN_FILE"]
+
+    def wrapper(self, folder, said):
+        d = os.path.join(self.tmp, folder)
+        os.makedirs(d, exist_ok=True)
+        out = os.path.join(d, "said.json")
+        with open(out, "w") as fh:
+            fh.write(json.dumps(dict(self.CREDIT, result=said)) + "\n")
+        path = os.path.join(d, "claude")
+        with open(path, "w") as fh:
+            fh.write("#!/bin/sh\ncat >/dev/null\ncat %s\nexit 1\n" % out)
+        os.chmod(path, 0o755)
+        return path
+
+    def records(self):
+        with open(self.cool) as fh:
+            return json.load(fh)["commands"]
+
+    def test_record_human_transitions_and_blocking(self):
+        from core import cooldown
+        a, b = os.path.join(self.tmp, "api", "claude"), os.path.join(self.tmp, "sub", "claude")
+        now = time.time()
+        cooldown.record_quota(["agy.sh"], now + 600, "q", "p", "worker")     # bare: same key as the park
+        self.assertTrue(cooldown.record_human(["agy.sh"], "Credit balance is too low", "p", "worker"))
+        self.assertFalse(cooldown.record_human(["agy.sh"], "again", "p", "worker"))
+        cooldown.record_quota(["agy.sh"], now + 600, "q", "p", "worker")
+        rec = self.records()["agy.sh"]
+        self.assertEqual((rec["state"], rec["text"]), ("needs_human", "Credit balance is too low"))
+        self.assertNotIn("until", rec)
+        self.assertTrue(cooldown.record_human([a], "Credit balance too low", "p", "worker"))
+        self.assertEqual(cooldown.blocking([a, "--model", "opus"], now)["state"], "needs_human")
+        self.assertIsNone(cooldown.blocking([b], now))
+        cooldown.record_quota([b], now + 600, "q", "p", "worker")   # a rewrite keeps the human records
+        self.assertEqual(cooldown.blocking([b], now)["state"], "quota")
+        self.assertIn(a, self.records())
+        cooldown.record_login(["claude"], "Not logged in", "p", "worker")
+        self.assertFalse(cooldown.record_human(["claude"], "x", "p", "worker"))
+        self.assertEqual(self.records()["claude"]["state"], "needs_login")
+        self.assertEqual(cooldown.human_names(), sorted([a, "agy.sh"]))
+        self.assertTrue(cooldown.clear_human(os.path.join("elsewhere", "claude")))
+        self.assertEqual(cooldown.human_names(), ["agy.sh"])
+        self.assertFalse(cooldown.clear_human(a))
+        self.assertEqual(self.records()["claude"]["state"], "needs_login")
+
+    def test_human_line_and_signs(self):
+        from core import agents
+        self.assertEqual(agents.human_line("one\nOops: Credit balance is too low  \nthree"),
+                         "Oops: Credit balance is too low")
+        self.assertNotIn("credit balance", agents.QUOTA_SIGNS)
+
+    def test_failure_parks_by_path_pages_once_and_falls_through(self):
+        from core import agents
+        from core.config import Config
+        api = self.wrapper("api", "Credit balance is too low (usage limit reached)")
+        mark = os.path.join(self.tmp, "ran")
+        done = ["sh", "-c", "cat >/dev/null; touch %s; echo '{\"kind\": \"done\"}' > \"$DEVLOOP_RESULT\"" % mark]
+        with open(os.path.join(self.proj, "board", "config.json")) as fh:
+            chains = json.load(fh)["devloop"]["agents"]
+        self.config(agents=dict(chains, worker=[[api], done]))
+        for n in (1, 2):
+            hand = agents.start(Config(self.proj), "worker", "go", self.proj,
+                                os.path.join(self.tmp, "run%d" % n), 30).finish()
+            self.assertEqual(hand.kind, "done")
+            self.assertEqual(hand.cost["fell_back_from"][0]["outcome"], "needs human")
+        recs = self.records()
+        self.assertEqual(list(recs), [api])
+        self.assertEqual(recs[api]["text"], "Credit balance is too low (usage limit reached)")
+        pages_ = [r for r in self.snap().inbox.values() if r.get("ref") == "human-claude"]
+        self.assertEqual(len(pages_), 1)
+        self.assertTrue(pages_[0]["text"].startswith("%s needs a human\n" % api))
+
+    def test_parked_chain_waits_with_the_human_text_and_resumes(self):
+        import threading
+        from core import agents, cooldown
+        from core.config import Config
+        api = os.path.join(self.tmp, "api", "claude")
+        os.makedirs(os.path.dirname(api))
+        with open(api, "w") as fh:
+            fh.write("#!/bin/sh\ncat >/dev/null\necho '{\"kind\": \"done\"}' > \"$DEVLOOP_RESULT\"\n")
+        os.chmod(api, 0o755)
+        cooldown.record_human([api], "Credit balance is too low", "p", "worker")
+        self.addCleanup(lambda: osx.write_json(self.cool, {"version": 1, "commands": {}}))
+        with open(os.path.join(self.proj, "board", "config.json")) as fh:
+            chains = json.load(fh)["devloop"]["agents"]
+        self.config(agents=dict(chains, worker=[[api]]), poll_seconds=1)
+        calls, out = [], {}
+
+        def hook(phase, row=None, until=None, text=None):
+            calls.append((phase, row, until, text))
+
+        def go():
+            out["hand"] = agents.start(Config(self.proj), "worker", "go", self.proj,
+                                       os.path.join(self.tmp, "run"), 30, on_quota=hook).finish()
+        began = time.time()
+        th = threading.Thread(target=go, daemon=True)
+        th.start()
+        deadline = time.time() + 10
+        while not calls and time.time() < deadline:
+            time.sleep(0.05)
+        self.assertTrue(calls, "no wait was handed to on_quota")
+        phase, row, until, text = calls[0]
+        self.assertEqual((phase, row), ("wait", None))
+        self.assertEqual(text, "%s needs a human (actl tickets login-ok %s)" % (api, api))
+        self.assertAlmostEqual(until, began + 1800, delta=10)
+        self.assertTrue(cooldown.clear_human(api))
+        th.join(10)
+        self.assertFalse(th.is_alive())
+        self.assertEqual(out["hand"].kind, "done")
+
+    def test_opener_writes_the_human_decision_page(self):
+        api = self.wrapper("api", "Credit balance is too low")
+        with open(os.path.join(self.proj, "board", "config.json")) as fh:
+            chains = json.load(fh)["devloop"]["agents"]
+        self.config(agents=dict(chains, creator=[[api]]))
+        for _ in (1, 2):         # the failing run, then the chain parked by its record
+            res = self.run_py("ticket_creator.py", "--request", "x")
+            self.assertEqual(res.returncode, 1, res.stderr[-2000:])
+        rows = [r for r in self.snap().inbox.values() if r.get("kind") == "decision" and r.get("ref") == "request"]
+        self.assertEqual(len(rows), 2)
+        for r in rows:
+            self.assertTrue(r["text"].startswith("the opener could not run: %s needs a human; nothing was opened:\n"
+                                                 "Credit balance is too low\n" % api), r["text"])
+
+    def test_login_ok_refusal_names_human_records(self):
+        from core import cooldown
+        cooldown.record_human([os.path.join(self.tmp, "api", "claude")], "Credit balance is too low", "p", "w")
+        res = self.run_py("tickets.py", "login-ok", "other")
+        self.assertEqual(res.returncode, 2)
+        self.assertIn("is not waiting for a login or a human (waiting for a login: none; needs a human: %s)"
+                      % os.path.join(self.tmp, "api", "claude"), res.stderr)
+        res = self.run_py("tickets.py", "login-ok", "claude")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(self.records(), {})
+
 class T151Acceptance(LoopCase):
     """#151: `tickets.py login-ok <command>` removes the program's machine-wide needs_login record
     and acks its env page, so a run waiting on it resumes. Expected values come from the ticket's
@@ -2688,7 +4126,8 @@ class T151Acceptance(LoopCase):
         os.chmod(ok, 0o755)
         with open(os.path.join(self.proj, "board", "config.json")) as fh:
             agents_cfg = json.load(fh)["devloop"]["agents"]
-        self.config(quota_retry_seconds=600, agents=dict(agents_cfg, worker=[[ok]], worker_simple=[[ok]]))
+        self.config(quota_retry_seconds=600, agents=dict(agents_cfg, worker=[[ok]], worker_simple=[[ok]]),
+                    handoff_wait_minutes=None)
         self.write({"agy.sh": self.parked})
         self.add(1, needs_verifier=False)
         proc = subprocess.Popen(["python3", os.path.join(LOOP, "ticket_controller.py")], cwd=self.proj,
@@ -2740,6 +4179,212 @@ class T151Acceptance(LoopCase):
         self.assertEqual(words.index("login-ok"), words.index("release") + 1, actl[0])
         doc = read("devloop", "tickets.py").split('"""')[1]
         self.assertIn("login-ok", doc)
+
+
+class T176Acceptance(LoopCase):
+    """#176: a run waiting for a quota reset or a parked chain starts again on its role's chain as
+    board/config.json gives it at that moment, and a parked wait ends as soon as that chain changes.
+    Expected values come from the ticket's acceptance items 1, 2, 3 and 6, not from the code."""
+
+    FMT = "%Y-%m-%dT%H:%M:%SZ"
+
+    def setUp(self):
+        super().setUp()
+        patch = mock.patch.dict(os.environ)
+        patch.start()
+        self.addCleanup(patch.stop)
+        for k in ("DEVLOOP_TICKET", "DEVLOOP_GROUP", "DEVLOOP_SLOT"):
+            os.environ.pop(k, None)
+            self.env.pop(k, None)
+        os.environ["AC_ROOT"] = self.proj
+        self.cool = os.environ["AC_COOLDOWN_FILE"]
+
+    # ---------------------------------------------------------------- helpers
+
+    def script(self, folder, name, lines):
+        d = os.path.join(self.tmp, folder)
+        os.makedirs(d, exist_ok=True)
+        path = os.path.join(d, name)
+        with open(path, "w") as fh:
+            fh.write("#!/bin/sh\n" + "\n".join(lines) + "\n")
+        os.chmod(path, 0o755)
+        return path
+
+    def agents_cfg(self):
+        with open(os.path.join(self.proj, "board", "config.json")) as fh:
+            return json.load(fh)["devloop"]["agents"]
+
+    def stamp(self, epoch):
+        return time.strftime(self.FMT, time.gmtime(epoch))
+
+    def write_cool(self, commands):
+        osx.write_json(self.cool, {"version": 1, "commands": commands})
+
+    def finish_in_thread(self, p):
+        import threading
+        out = {}
+
+        def go():
+            try:
+                out["hand"] = p.finish()
+            except Exception as exc:   # surfaced by the assertions
+                out["error"] = repr(exc)
+        th = threading.Thread(target=go, daemon=True)
+        th.start()
+        return th, out
+
+    # ---------------------------------------------------------------- item 1
+
+    def test_item1_a_quota_sleep_restarts_on_the_chain_config_gives_then(self):
+        from core import agents
+        from core.config import Config
+        count = os.path.join(self.tmp, "a-count")
+        # A says quota on its first run; a second run (only the old code makes one) hands in
+        a = ["sh", "-c", 'cat >/dev/null; n=$(cat %s 2>/dev/null || echo 0); echo $((n+1)) > %s; '
+             'if [ "$n" -lt 1 ]; then echo "Error: usage limit reached"; exit 1; fi; '
+             'echo \'{"kind": "done", "by": "A"}\' > "$DEVLOOP_RESULT"' % (count, count)]
+        args = os.path.join(self.tmp, "b-args")
+        b_path = self.script("b", "b-agent.sh", ["cat >/dev/null", 'printf "%%s\\n" "$@" > %s' % args,
+                                                 'echo \'{"kind": "done", "by": "B"}\' > "$DEVLOOP_RESULT"'])
+        base = self.agents_cfg()
+        self.config(quota_retry_seconds=2, agents=dict(base, worker=[a]))
+        calls = []
+
+        def hook(phase, row=None, until=None, text=None):
+            calls.append(phase)
+            if phase == "wait" and calls.count("wait") == 1:
+                self.config(agents=dict(base, worker=[[b_path, "--effort", "low"]]))
+        p = agents.start(Config(self.proj), "worker", "go", self.proj, os.path.join(self.tmp, "run"), 30,
+                         effort="high", on_quota=hook)
+        self.addCleanup(p.stop)
+        th, out = self.finish_in_thread(p)
+        th.join(30)
+        self.assertFalse(th.is_alive(), "the run did not finish within 30 s (%s)" % calls)
+        self.assertNotIn("error", out)
+        hand = out["hand"]
+        self.assertEqual(calls[:2], ["wait", "over"])
+        self.assertEqual(hand.result, {"kind": "done", "by": "B"}, "finish() did not return B's hand-in")
+        self.assertEqual(hand.cost["command"], "b-agent.sh")
+        with open(count) as fh:
+            self.assertEqual(fh.read().strip(), "1", "A ran again after the wait")
+        self.assertTrue(os.path.exists(args), "B did not run")
+        with open(args) as fh:
+            self.assertEqual(fh.read().split(), ["--effort", "high"])
+
+    # ---------------------------------------------------------------- item 2
+
+    def test_item2_a_parked_wait_ends_when_the_chain_changes(self):
+        from core import agents
+        from core.config import Config
+        p_ran = os.path.join(self.tmp, "p-ran")
+        p_path = self.script("p", "agy.sh", ["cat >/dev/null", "touch %s" % p_ran,
+                                             'echo \'{"kind": "done", "by": "P"}\' > "$DEVLOOP_RESULT"'])
+        b_ran = os.path.join(self.tmp, "b-ran")
+        b_path = self.script("b", "b-agent.sh", ["cat >/dev/null", "touch %s" % b_ran,
+                                                 'echo \'{"kind": "done", "by": "B"}\' > "$DEVLOOP_RESULT"'])
+        self.write_cool({"agy.sh": {"state": "needs_login", "since": self.stamp(time.time()), "text": "x",
+                                    "project": "other", "role": "worker"}})
+        base = self.agents_cfg()
+        self.config(quota_retry_seconds=600, agents=dict(base, worker=[[p_path]]))
+        calls, seen = [], {}
+
+        def hook(phase, row=None, until=None, text=None):
+            calls.append(phase)
+            if phase == "wait" and "at" not in seen:
+                seen["at"] = time.time()
+                self.config(agents=dict(base, worker=[[b_path]]))
+        p = agents.start(Config(self.proj), "worker", "go", self.proj, os.path.join(self.tmp, "run"), 30,
+                         on_quota=hook)
+        self.addCleanup(p.stop)
+        # the old code keeps waiting on the park: free it so that run ends
+        self.addCleanup(self.write_cool, {})
+        th, out = self.finish_in_thread(p)
+        deadline = time.time() + 10
+        while time.time() < deadline and "at" not in seen and th.is_alive():
+            time.sleep(0.05)
+        self.assertIn("at", seen, ("the hook was not called with 'wait'", calls, out.get("error")))
+        th.join(max(0.0, seen["at"] + 5 - time.time()))
+        self.assertFalse(th.is_alive(), "the parked wait did not end within 5 s of the chain change")
+        self.assertNotIn("error", out)
+        self.assertEqual(calls, ["wait", "over"])
+        self.assertEqual(out["hand"].result, {"kind": "done", "by": "B"})
+        self.assertTrue(os.path.exists(b_ran))
+        self.assertFalse(os.path.exists(p_ran), "the parked command P ran")
+
+    # ---------------------------------------------------------------- item 3
+
+    def test_item3_an_adopted_issuer_lands_on_the_changed_chain(self):
+        agy = self.script("bin", "agy.sh", ['exec %s "$@"' % " ".join(AGENT)])
+        now = time.time()
+        self.write_cool({"agy.sh": {"state": "quota", "until": self.stamp(now + 1200), "since": self.stamp(now),
+                                    "text": "x", "project": "p", "role": "worker"}})
+        # the old code leaves the issuer waiting on the record: free it so the issuer ends
+        self.addCleanup(self.write_cool, {})
+        base = self.agents_cfg()
+        self.config(agents=dict(base, worker=[[agy]], worker_simple=[[agy]]))
+        self.add(1, needs_verifier=False)
+        proc = subprocess.Popen(["python3", os.path.join(LOOP, "ticket_controller.py")], cwd=self.proj,
+                                env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.addCleanup(lambda: proc.poll() is None and proc.send_signal(signal.SIGTERM))
+        t = {}
+        deadline = time.time() + 30
+        while time.time() < deadline:
+            t = self.snap().ticket("1")
+            if t.get("waiting") or proc.poll() is not None:
+                break
+            time.sleep(0.2)
+        self.assertTrue(t.get("waiting"), (t.get("state"), proc.poll()))
+        proc.send_signal(signal.SIGTERM)
+        try:
+            proc.communicate(timeout=60)
+        except subprocess.TimeoutExpired:
+            self.fail("the controller did not stop within 60 s of SIGTERM")
+        t = self.snap().ticket("1")
+        self.assertNotEqual(t.get("state"), "landed")
+        self.assertTrue(t.get("waiting"), "the issuer stopped waiting when its controller was stopped")
+        nxt = AGENT + ["--model", "next"]
+        self.config(agents=dict(self.agents_cfg(), worker=[nxt], worker_simple=[nxt]))
+        try:
+            res = self.controller(timeout=60)
+        except subprocess.TimeoutExpired:
+            self.fail("ticket 1 did not land within 60 s of the new controller's start")
+        self.assertEqual(res.returncode, 0, res.stderr[-2000:])
+        self.assertEqual(self.state(1), "landed")
+        done = [c for c in self.snap().ticket("1").get("cost") or []
+                if c.get("role") == "worker" and c.get("outcome") == "done"]
+        self.assertTrue(done, self.snap().ticket("1").get("cost"))
+        self.assertEqual(done[-1].get("model"), "next")
+
+    # ---------------------------------------------------------------- item 6
+
+    def test_item6_readme_says_the_chain_is_read_again(self):
+        with open(os.path.join(HOME, "devloop", "README.md")) as fh:
+            text = fh.read()
+
+        def section(title):
+            m = re.search(r"^## %s\n(.*?)(?=^## |\Z)" % re.escape(title), text, re.S | re.M)
+            self.assertIsNotNone(m, "no section %r" % title)
+            return m.group(1)
+
+        def bullets(body):
+            return [b.strip() for b in re.split(r"^- ", body, flags=re.M)[1:]]
+        agents_b = bullets(section("Agents, models and tests (D-084)"))
+        self.assertTrue(agents_b[0].startswith("`agents.<role>` is one command"), agents_b[0][:80])
+        self.assertTrue(agents_b[1].startswith("Quota cooldown"), agents_b[1][:80])
+        self.assertTrue(agents_b[2].startswith("Expired login"), agents_b[2][:80])
+        first = " ".join(agents_b[0].split())
+        self.assertTrue("at that moment" in first, "the first bullet does not say the chain is read at that moment")
+        self.assertTrue("board/config.json" in first, "the first bullet does not name board/config.json")
+        self.assertRegex(first, r"parked wait[^.]*\bends?\b[^.]*chang",
+                         "the first bullet does not say a parked wait ends when the chain changes")
+        porting = section("Porting from project wrappers")
+        change = [b for b in bullets(porting) if b.startswith("Changing a chain:")]
+        self.assertEqual(len(change), 1, "no single '- Changing a chain:' bullet in the porting section")
+        bullet = " ".join(change[0].split())
+        for word in ("board/config.json", "devloop.agents", "issuer", "fixer", "memory keeper",
+                     "restart", "poll"):
+            self.assertIn(word, bullet)
+        self.assertRegex(bullet, r"\bno controller restart|without (a )?(restarting the )?controller")
 
 
 class LoginUnits(LoopCase):
@@ -3053,6 +4698,103 @@ class LoginUnits(LoopCase):
             time.sleep(0.02)
         self.assertFalse(osx.alive(proc.pid))
         self.assertEqual(proc.wait(timeout=10), 3)
+
+
+class ChainRereadUnits(LoopCase):
+    """Pending._current_chain: the chain read again after a wait (implementer's tests of #176)."""
+
+    def setUp(self):
+        super().setUp()
+        patch = mock.patch.dict(os.environ)
+        patch.start()
+        self.addCleanup(patch.stop)
+        os.environ.pop("DEVLOOP_SLOT", None)
+        os.environ["AC_ROOT"] = self.proj
+        self.env.pop("DEVLOOP_TICKET", None)
+        self.env.pop("DEVLOOP_GROUP", None)
+
+    cfg = QuotaWaitUnits.cfg
+    counted = QuotaWaitUnits.counted
+
+    def args_to(self, name):
+        """A command that writes its arguments to tmp/<name> and hands in."""
+        return ["sh", "-c", 'cat >/dev/null; echo "$@" > %s; echo \'{"kind": "done"}\' > "$DEVLOOP_RESULT"'
+                % os.path.join(self.tmp, name), name, "--effort", "low"]
+
+    def set_worker(self, worker):
+        with open(os.path.join(self.proj, "board", "config.json")) as fh:
+            agents_cfg = json.load(fh)["devloop"]["agents"]
+        self.config(agents=dict(agents_cfg, worker=worker), quota_retry_seconds=1)
+
+    def read(self, name):
+        with open(os.path.join(self.tmp, name)) as fh:
+            return fh.read().split()
+
+    def test_the_restart_reads_the_chain_with_effort_from_first_clipped(self):
+        from core import agents
+        b = self.args_to("b")
+
+        def hook(phase, **kw):
+            if phase == "wait":
+                self.set_worker([b])
+        p = agents.start(self.cfg([self.args_to("c0"), self.counted(1)], quota_retry_seconds=1), "worker",
+                         "go", self.proj, os.path.join(self.tmp, "run"), 30, effort="high", first=1,
+                         on_quota=hook)
+        hand = p.finish()
+        self.assertEqual(hand.cost["outcome"], "done")
+        self.assertEqual(p.full_chain, [agents.with_effort(b, "high")])
+        self.assertEqual(self.read("b"), ["--effort", "high"])
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "c0")))
+
+    def test_a_longer_new_chain_starts_at_the_first_index(self):
+        from core import agents
+        c0, c1 = self.args_to("c0"), self.args_to("c1")
+
+        def hook(phase, **kw):
+            if phase == "wait":
+                self.set_worker([c0, c1])
+        p = agents.start(self.cfg([self.args_to("x"), self.counted(1)], quota_retry_seconds=1), "worker",
+                         "go", self.proj, os.path.join(self.tmp, "run"), 30, first=1, on_quota=hook)
+        p.finish()
+        self.assertEqual(p.full_chain, [c1])
+        self.assertTrue(os.path.exists(os.path.join(self.tmp, "c1")))
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "c0")))
+
+    def keeps_the_chain(self, breaks):
+        """`breaks()` makes the config unreadable inside the wait: the run keeps its chain and
+        prints one line."""
+        from core import agents
+        a = self.counted(1)
+        cfg = self.cfg(a, quota_retry_seconds=1)
+
+        def hook(phase, **kw):
+            if phase == "wait":
+                breaks()
+        err = io.StringIO()
+        with mock.patch.object(sys, "stderr", err):
+            p = agents.start(cfg, "worker", "go", self.proj, os.path.join(self.tmp, "run"), 30, on_quota=hook)
+            hand = p.finish()
+        self.assertEqual(hand.cost["outcome"], "done")
+        self.assertEqual(p.full_chain, [a])
+        lines = [ln for ln in err.getvalue().splitlines() if ln.startswith("agents: cannot re-read the ")]
+        self.assertEqual(len(lines), 1, err.getvalue())
+
+    def test_invalid_json_keeps_the_chain_with_one_line(self):
+        def breaks():
+            with open(os.path.join(self.proj, "board", "config.json"), "w") as fh:
+                fh.write("{")
+        self.keeps_the_chain(breaks)
+
+    def test_a_chain_that_is_not_a_command_keeps_the_chain_with_one_line(self):
+        self.keeps_the_chain(lambda: self.set_worker("not a command"))
+
+    def test_without_a_cfg_the_chain_is_kept(self):
+        from core import agents
+        p = agents.Pending("worker", [["sh", "-c", "true"]], "go", self.proj, dict(os.environ),
+                           os.path.join(self.tmp, "run"), os.path.join(self.tmp, "run", "result.json"), 30, None)
+        self.set_worker([["other"]])
+        self.assertEqual(p._current_chain(), [["sh", "-c", "true"]])
+        self.assertIsNone(p.effort)
 
 
 class ChainStartUnits(LoopCase):
