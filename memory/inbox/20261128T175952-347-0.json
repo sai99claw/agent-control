@@ -1,7 +1,0 @@
-{
-  "layer": "project",
-  "name": "project",
-  "text": "Every machine-wide park (quota cooldown, needs_login) is keyed by the program's basename; a project's wrapper may keep a CLI's basename on purpose so devloop treats it as that CLI (an API-key claude named claude), and then shares every basename-keyed park with the real CLI. A new park kind must choose its key against the wrappers the requesting project actually configures.",
-  "source": "request (opener)",
-  "at": "2026-11-28T17:59:52Z"
-}

@@ -1,7 +1,0 @@
-{
-  "layer": "project",
-  "name": "project",
-  "text": "Pool.report builds the page file name from the ref, so a ref holding '/' writes the page into a subfolder of inbox/ and Pool.snapshot().inbox never shows it (measured 2026-11-28); any new page ref built from a name must have no '/' in the file name.",
-  "source": "request (opener)",
-  "at": "2026-11-28T19:03:03Z"
-}

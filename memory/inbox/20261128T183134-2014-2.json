@@ -1,7 +1,0 @@
-{
-  "layer": "project",
-  "name": "project",
-  "text": "claude -p's result 'usage' can cover only the last turn (a background subagent makes the main thread resume in a new turn), while 'modelUsage' and 'total_cost_usd' cover the whole session and every model; the transcript is ~/.claude/projects/<cwd, non-alphanumerics as '-'>/<session>.jsonl for the main thread and <session>/subagents/agent-<id>.jsonl per subagent; CLAUDE_CODE_SUBAGENT_MODEL sets a subagent's model when the Agent call names none (measured, claude 2.1.332).",
-  "source": "request (opener)",
-  "at": "2026-11-28T18:31:34Z"
-}

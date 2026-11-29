@@ -1,7 +1,0 @@
-{
-  "layer": "project",
-  "name": "project",
-  "text": "run_tests.py ids are module paths relative to the unittest roots in board/config.json (e.g. test_controller.T172Acceptance), not tests_devloop.test_controller...; the package-prefixed id fails with ImportError.",
-  "source": "#172 r1 verifier",
-  "at": "2026-11-28T13:11:02Z"
-}
