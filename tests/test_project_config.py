@@ -445,11 +445,23 @@ class T214Acceptance(ConfigSandbox):
     def _starting(lines, prefix):
         return [i for i, line in enumerate(lines) if line.startswith(prefix)]
 
+    FIX = "  -> fix: "
+
+    @classmethod
+    def _text(cls, line):
+        """A row is one line; the part before '  -> fix: ' is its text."""
+        return line.split(cls.FIX, 1)[0]
+
+    @classmethod
+    def _fix(cls, line):
+        return line.split(cls.FIX, 1)[1] if cls.FIX in line else ""
+
     def _assert_one_row_with_fix(self, done, lines, prefix):
         hits = self._starting(lines, prefix)
         self.assertEqual(len(hits), 1, "want one row %r in\n%s%s" % (prefix, done.stdout, done.stderr))
-        nxt = lines[hits[0] + 1] if hits[0] + 1 < len(lines) else ""
-        self.assertTrue(nxt.startswith("  -> fix: "), "row %r has no fix line:\n%s" % (prefix, done.stdout))
+        row = lines[hits[0]]
+        self.assertTrue(self._fix(row).strip(), "row %r has no fix on its line:\n%s" % (prefix, done.stdout))
+        return row
 
     def test_item2_missing_absent_and_non_executable_programs(self):
         os.makedirs(os.path.join(self.repo, "board", "agents"), exist_ok=True)
@@ -481,8 +493,10 @@ class T214Acceptance(ConfigSandbox):
                               "verifier": [["agent-control-no-such-cli"]]})
         done, lines = self._doctor()
         hits = [line for line in lines if "agent-control-no-such-cli" in line]
-        self.assertEqual(hits, ["error: agent command agent-control-no-such-cli is not on PATH "
-                                "(devloop.agents: creator, verifier, fixer)"], done.stdout)
+        self.assertEqual([self._text(line) for line in hits],
+                         ["error: agent command agent-control-no-such-cli is not on PATH "
+                          "(devloop.agents: creator, verifier, fixer)"], done.stdout)
+        self.assertTrue(self._fix(hits[0]).strip(), "no fix on the row's line:\n%s" % done.stdout)
         self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
 
     def test_item3_adapter_account_without_its_cli(self):
@@ -518,9 +532,8 @@ class T214Acceptance(ConfigSandbox):
         row = lines[hits[0]]
         self.assertTrue(row.startswith("warning: devloop.agents.worker: the accounts entry "
                                        '["agy/*"] selects no account in '), row)
-        self.assertIn(os.path.basename(registry), row)
-        nxt = lines[hits[0] + 1] if hits[0] + 1 < len(lines) else ""
-        self.assertTrue(nxt.startswith("  -> fix: ") and "actl accounts list" in nxt, done.stdout)
+        self.assertIn(os.path.basename(registry), self._text(row))
+        self.assertIn("actl accounts list", self._fix(row), "fix on the row's line: %r" % row)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
 
     def test_item4_chain_left_empty_is_one_error_and_no_warning(self):
@@ -539,18 +552,15 @@ class T214Acceptance(ConfigSandbox):
         self._devloop(notify=5, agents={"worker": [["agent-control-no-such-cli", "-p"]]})
         done, lines = self._doctor()
         self.assertEqual(
-            [line for line in lines if line == "warning: devloop.agents not checked: fix the errors above first"],
+            [self._text(line) for line in lines if "devloop.agents not checked" in line],
             ["warning: devloop.agents not checked: fix the errors above first"], done.stdout)
-        self.assertEqual([line for line in lines if "devloop.agents not checked" in line and
-                          line != "warning: devloop.agents not checked: fix the errors above first"],
-                         [], done.stdout)
         self.assertEqual([line for line in lines if "agent-control-no-such-cli" in line], [], done.stdout)
         self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
 
     def test_item6_devloop_settings_that_do_not_load(self):
         self._devloop(machine_slots=0, agents={"worker": [["agent-control-no-such-cli", "-p"]]})
         done, lines = self._doctor()
-        rows = [line for line in lines if "devloop.machine_slots" in line and not line.startswith("  ")]
+        rows = [line for line in lines if "devloop.machine_slots" in line]
         self.assertEqual(len(rows), 1, done.stdout + done.stderr)
         self.assertTrue(rows[0].startswith("error: "), rows[0])
         self.assertEqual([line for line in lines if "agent-control-no-such-cli" in line], [], done.stdout)
