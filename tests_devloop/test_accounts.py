@@ -1039,6 +1039,31 @@ class ClaudeAdapterUnits(unittest.TestCase):
         self.assertEqual(env["OTHER"], "o")
         self.assertNotIn("ANTHROPIC_API_KEY", env)
 
+    def test_cost_reads_the_transcript_from_the_configured_registry(self):
+        # no AC_ACCOUNTS_DIR anywhere: the registry is the one cfg.accounts_dir names
+        from types import SimpleNamespace
+        from core import agents
+        account = self._account("a1", {"cli": "claude", "kind": "login"})
+        cwd = os.path.join(self.tmp, "proj")
+        os.makedirs(cwd)
+        folder = os.path.join(account["dir"], "projects", re.sub(r"[^A-Za-z0-9]", "-", cwd))
+        os.makedirs(folder)
+        with open(os.path.join(folder, "sess-u1.jsonl"), "w") as fh:
+            fh.write(json.dumps({"type": "assistant", "message": {"id": "m1", "usage": {
+                "input_tokens": 41, "output_tokens": 5, "cache_read_input_tokens": 0,
+                "cache_creation_input_tokens": 0}}}) + "\n")
+        cfg = SimpleNamespace(accounts_dir=os.path.join(self.tmp, "reg"), prices=None)
+        with mock.patch.dict(os.environ):
+            os.environ.pop(self.acc.ENV, None)
+            p = agents.Pending("worker", [], "go", cwd, {}, self.tmp, "r", 30, None, cfg)
+            p.argv = [os.path.join(self.acc.adapters_dir(), "claude"), "--account", "claude/a1", "-p"]
+            p.log = os.path.join(self.tmp, "agent-1.log")
+            open(p.log, "w").close()
+            p.attempt_started = time.time() - 10
+            row = p._cost(None, 1, False, False, outcome="interrupted")
+        self.assertEqual(row.get("input_tokens"), 41, row)
+        self.assertEqual(row.get("session_id"), "sess-u1", row)
+
 
 # ---- codex adapter: acceptance ----
 

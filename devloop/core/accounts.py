@@ -246,12 +246,12 @@ def adapter_env(account, environ):
     return env
 
 
-def claude_config_dir(argv):
-    """The account folder of a claude login account's adapter command, else None."""
+def claude_config_dir(argv, registry):
+    """The account folder in registry of a claude login account's adapter command, else None."""
     aid = account_of(argv)
     if aid is None or not aid.startswith("claude/"):
         return None
-    account = load(registry_dir(), "claude", aid.split("/", 1)[1])
+    account = load(registry, "claude", aid.split("/", 1)[1])
     if account["problem"] is not None or account["kind"] != "login":
         return None
     return account["dir"]

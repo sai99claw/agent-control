@@ -768,7 +768,8 @@ class Pending:
         prices = getattr(self.cfg, "prices", None) if self.cfg is not None else None
         usage = usage_from_log(self.log, (prices or {}).get(cost["model"]))
         if os.path.basename(self.argv[0]) == "claude":
-            config_dir = accounts.claude_config_dir(self.argv)
+            registry = self.env.get(accounts.ENV) or accounts.registry_dir(self.cfg)
+            config_dir = accounts.claude_config_dir(self.argv, os.path.abspath(registry))
             if usage.get("input_tokens") is None:
                 usage = usage_from_transcript(self.cwd, self.attempt_started, config_dir) or usage
             if not usage.get("from_transcript"):

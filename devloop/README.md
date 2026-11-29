@@ -737,7 +737,7 @@ change in the wrapper.
 - API-key Claude (claude-api/claude): a wrapper that runs claude with a key drops the wrapper:
   `actl accounts add claude <name> --kind api_key`, put the key into the account's key file and use
   [<agent-control>/devloop/adapters/claude, --account, claude/<name>, <the usual claude arguments>]
-  where the wrapper was (or an accounts entry, see '## Accounts and keys').
+  (`devloop/adapters/claude --account claude/<name> ...`) where the wrapper was (or an accounts entry, see '## Accounts and keys').
 - Delegating bulk reading: a project that does this in its own wrapper or prompt rules (adds the
   Agent tool to a claude command, sets CLAUDE_CODE_SUBAGENT_MODEL in a wrapper such as
   claude-api/claude, writes a "use a cheap subagent for reading" rule into its agent rules) lists
