@@ -1,0 +1,7 @@
+{
+  "layer": "role",
+  "name": "creator",
+  "text": "Before pinning a README element's position ('right after bullet X'), grep tests_devloop/ for X: an earlier ticket's acceptance case may already pin what follows X.",
+  "source": "#188 revise (opener)",
+  "at": "2026-11-29T01:35:53Z"
+}
