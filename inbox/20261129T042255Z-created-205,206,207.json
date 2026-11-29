@@ -1,0 +1,7 @@
+{
+  "kind": "created",
+  "ref": "205,206,207",
+  "text": "opened #205 devloop/README.md gets a test interface section that states the rules an adapter's ids must follow; #206 `tests.adapter: \"junit\"` makes testiface's built-in run and full a junit adapter configured by `tests.junit`; #207 On a timeout, scripts/testiface.py sends SIGTERM to the test command's process group and SIGKILL only after tests.timeout_grace_seconds",
+  "at": "2026-11-29T04:22:56Z",
+  "acked": false
+}
