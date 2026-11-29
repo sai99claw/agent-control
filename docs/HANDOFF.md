@@ -729,3 +729,9 @@ Source: `sai99claw/tabby_pool` default branch, commit 7a5c0cfb (read 2026-10-21 
 - g30(#197–#200,issue #25 #26)、g31(#201–#204,#24)、g32(#205–#207,#28)落地並發版。g32 沒被 hard_block 擋：實測它的 diff 沒有新增命中樣式的行(沿用既有送訊號函式)。
 - 需求 43–48 已開成 #197–#220(g33–g35 在排)。container 又重啟一次:controller 重起(pid 823,a-run37.log),需求 49(多 project 共用)重送。
   重啟時 controller 為 g32 起的 flaky 案例開題者(live 紀錄 opener-10979)被中斷，要看 controller 會不會重開。
+
+## 2026-11-29 g33 regression unmeasured(主線)
+- 實測：g33 的 full regression 跑到 3600s 被砍(unmeasured)。61 個 shard 有 60 個在 06:33 前跑完;shard-15(test_pages)在 06:28 停在 `T123Acceptance.test_item11_ack_inbox_wait_and_refusals_after_a_close`,之後沒有輸出。
+- 實測：同一份 int/g33 在主線 worktree 跑 full 744s 跑完(只有 test_release_pause T190 一個紅);那個測試單獨重跑 15 次全綠，過去 25 次 regression 也都綠。
+- 推論：偶發卡死，不是 g33 的票造成的;可能跟測試把全域 `time.sleep` 換成忙迴圈有關(未證實)。
+- 已做:`actl tickets rerun g33`;開需求 50(scratchpad `a-request50.md`):shard 逾時先 faulthandler 印 stack、shard 自己的 stall 上限、修那個測試的 sleep patch。
