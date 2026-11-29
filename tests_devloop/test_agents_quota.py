@@ -2129,6 +2129,276 @@ class QuotaWaitFixerKeeper(LoopCase):
             self.assertIn(word, rows[0])
 
 
+class T181Acceptance(LoopCase):
+    """#181: roles in devloop.delegate_reading are told (and, for claude, enabled) to hand bulk
+    reading to a subagent on devloop.delegate_model (verifier's cases for items 1-6, 8 and 9)."""
+
+    LINE = ("Bulk reading: hand broad reading, searching and file sweeps to a subagent on the cheaper "
+            "model %s and keep only its conclusion; do the judging and the edits yourself.")
+
+    def setUp(self):
+        super().setUp()
+        patch = mock.patch.dict(os.environ)
+        patch.start()
+        self.addCleanup(patch.stop)
+        os.environ.pop("DEVLOOP_SLOT", None)
+        os.environ["AC_ROOT"] = self.proj
+        os.environ.pop("CLAUDE_CODE_SUBAGENT_MODEL", None)
+        self.env.pop("DEVLOOP_TICKET", None)
+        self.env.pop("DEVLOOP_GROUP", None)
+
+    # ------------------------------------------------------------ helpers
+
+    def cfg(self, chain, **devloop):
+        from core.config import Config
+        with open(os.path.join(self.proj, "board", "config.json")) as fh:
+            agents_cfg = json.load(fh)["devloop"]["agents"]
+        self.config(agents=dict(agents_cfg, worker=chain, worker_simple=chain), **devloop)
+        return Config(self.proj)
+
+    def fixture(self, sub, name, quota_runs=0):
+        """An executable <tmp>/<sub>/<name> that records {argv, env, stdin} to calls.jsonl beside it
+        and hands in, or prints a quota text and exits 1 for its first `quota_runs` runs."""
+        folder = os.path.join(self.tmp, sub)
+        os.makedirs(folder, exist_ok=True)
+        path = os.path.join(folder, name)
+        with open(path, "w") as fh:
+            fh.write("#!/usr/bin/env python3\n"
+                     "import json, os, sys\n"
+                     "here = os.path.dirname(os.path.abspath(__file__))\n"
+                     "stdin = sys.stdin.read()\n"
+                     "calls = os.path.join(here, 'calls.jsonl')\n"
+                     "n = 0\n"
+                     "if os.path.exists(calls):\n"
+                     "    with open(calls) as fh:\n"
+                     "        n = len(fh.readlines())\n"
+                     "with open(calls, 'a') as fh:\n"
+                     "    fh.write(json.dumps({'argv': sys.argv[1:], "
+                     "'env': os.environ.get('CLAUDE_CODE_SUBAGENT_MODEL'), 'stdin': stdin}) + '\\n')\n"
+                     "if n < %d:\n"
+                     "    print('Error: usage limit reached')\n"
+                     "    sys.exit(1)\n"
+                     "with open(os.environ['DEVLOOP_RESULT'], 'w') as fh:\n"
+                     "    json.dump({'kind': 'done'}, fh)\n" % quota_runs)
+        os.chmod(path, 0o755)
+        return path
+
+    def calls(self, exe):
+        path = os.path.join(os.path.dirname(exe), "calls.jsonl")
+        if not os.path.exists(path):
+            return []
+        with open(path) as fh:
+            return [json.loads(line) for line in fh if line.strip()]
+
+    def start(self, cfg, **kw):
+        from core import agents
+        run_dir = os.path.join(self.tmp, "run-%d" % len(glob.glob(os.path.join(self.tmp, "run-*"))))
+        p = agents.start(cfg, "worker", kw.pop("prompt", "go"), self.proj, run_dir, 30, **kw)
+        hand = p.finish()
+        return p, hand, run_dir
+
+    def need_keys(self, cfg):
+        self.assertIsNotNone(getattr(cfg, "delegate_reading", None), "Config has no delegate_reading")
+        self.assertIsNotNone(getattr(cfg, "delegate_model", None), "Config has no delegate_model")
+
+    # ------------------------------------------------------------ item 1
+
+    def test_item1_defaults(self):
+        from core import config as config_mod
+        self.assertEqual(config_mod.DEFAULTS.get("delegate_reading", "missing"), [])
+        self.assertEqual(config_mod.DEFAULTS.get("delegate_model", "missing"), "haiku")
+        cfg = config_mod.Config(self.proj)
+        self.assertEqual(getattr(cfg, "delegate_reading", None), [])
+        self.assertEqual(getattr(cfg, "delegate_model", None), "haiku")
+
+    def test_item1_delegate_reading_validation(self):
+        from core.config import Config
+        for bad in ("worker", {"worker": True}, ["writer"], [3], [""], None):
+            with self.subTest(bad=bad):
+                self.config(delegate_reading=bad)
+                with self.assertRaises(osx.OSFailure) as cm:
+                    Config(self.proj)
+                self.assertIn("devloop.delegate_reading", str(cm.exception))
+                self.assertIn("worker_simple", str(cm.exception))
+        for good in ([], ["worker", "creator"]):
+            with self.subTest(good=good):
+                self.config(delegate_reading=good)
+                self.assertEqual(getattr(Config(self.proj), "delegate_reading", None), good)
+
+    def test_item1_delegate_model_validation(self):
+        from core.config import Config
+        for bad in ("", 3, None, ["haiku"]):
+            with self.subTest(bad=bad):
+                self.config(delegate_model=bad)
+                with self.assertRaises(osx.OSFailure) as cm:
+                    Config(self.proj)
+                self.assertIn("devloop.delegate_model", str(cm.exception))
+        for good in ("sonnet", "claude-haiku-5-5"):
+            with self.subTest(good=good):
+                self.config(delegate_model=good)
+                self.assertEqual(getattr(Config(self.proj), "delegate_model", None), good)
+
+    # ------------------------------------------------------------ items 2 and 3
+
+    def test_item3_prompt_line_on_disk_and_stdin(self):
+        stdin_file = os.path.join(self.tmp, "stdin.txt")
+        chain = [["sh", "-c", "cat > %s; echo '{\"kind\": \"done\"}' > \"$DEVLOOP_RESULT\"" % stdin_file]]
+        cfg = self.cfg(chain, delegate_reading=["worker"], delegate_model="fixture-cheap")
+        self.need_keys(cfg)
+        _, hand, run_dir = self.start(cfg)
+        self.assertEqual(hand.kind, "done")
+        want = "go\n\n" + self.LINE % "fixture-cheap" + "\n"
+        with open(os.path.join(run_dir, "prompt.md")) as fh:
+            self.assertEqual(fh.read(), want)
+        with open(stdin_file) as fh:
+            self.assertEqual(fh.read(), want)
+
+    def test_item3_trailing_newlines_removed_and_default_model(self):
+        stdin_file = os.path.join(self.tmp, "stdin.txt")
+        chain = [["sh", "-c", "cat > %s; echo '{\"kind\": \"done\"}' > \"$DEVLOOP_RESULT\"" % stdin_file]]
+        cfg = self.cfg(chain, delegate_reading=["worker"])
+        self.need_keys(cfg)
+        _, hand, run_dir = self.start(cfg, prompt="do it\n\n\n")
+        want = "do it\n\n" + self.LINE % "haiku" + "\n"
+        with open(os.path.join(run_dir, "prompt.md")) as fh:
+            self.assertEqual(fh.read(), want)
+        with open(stdin_file) as fh:
+            self.assertEqual(fh.read(), want)
+
+    def test_item2_chain_role_worker_simple_delegates(self):
+        exe = self.fixture("ws", "agent.sh")
+        for listed in (["worker"], ["worker_simple"]):
+            with self.subTest(listed=listed):
+                cfg = self.cfg([[exe]], delegate_reading=listed, delegate_model="fixture-cheap")
+                self.need_keys(cfg)
+                _, hand, run_dir = self.start(cfg, chain_role="worker_simple")
+                self.assertEqual(hand.kind, "done")
+                want = "go\n\n" + self.LINE % "fixture-cheap" + "\n"
+                with open(os.path.join(run_dir, "prompt.md")) as fh:
+                    self.assertEqual(fh.read(), want)
+                self.assertEqual(self.calls(exe)[-1]["stdin"], want)
+
+    # ------------------------------------------------------------ item 4
+
+    def test_item4_claude_commands_get_agent_and_the_variable(self):
+        cases = [
+            (["-p", "--model", "opus", "--allowedTools", "Read", "Bash", "--output-format", "json"],
+             ["-p", "--model", "opus", "--allowedTools", "Agent", "Read", "Bash", "--output-format", "json"]),
+            (["-p"], ["-p", "--allowedTools", "Agent"]),
+            (["-p", "--allowed-tools", "Read"], ["-p", "--allowed-tools", "Agent", "Read"]),
+            (["-p", "--allowedTools", "Read,Agent"], ["-p", "--allowedTools", "Read,Agent"]),
+        ]
+        for i, (args, want) in enumerate(cases):
+            with self.subTest(args=args):
+                exe = self.fixture("c4-%d/bin" % i, "claude")
+                cfg = self.cfg([[exe] + args], delegate_reading=["worker"], delegate_model="fixture-cheap")
+                self.need_keys(cfg)
+                p, hand, _ = self.start(cfg)
+                self.assertEqual(hand.kind, "done")
+                got = self.calls(exe)
+                self.assertEqual(len(got), 1)
+                self.assertEqual(got[0]["argv"], want)
+                self.assertEqual(got[0]["env"], "fixture-cheap")
+                self.assertEqual(p.argv[1:], got[0]["argv"])
+                if i == 0:
+                    self.assertEqual(hand.cost.get("command"), "claude")
+                    self.assertEqual(hand.cost.get("model"), "opus")
+                    self.assertIn("effort", hand.cost)
+                    self.assertIsNone(hand.cost["effort"])
+
+    # ------------------------------------------------------------ item 5
+
+    def test_item5_other_programs_get_only_the_line(self):
+        exe = self.fixture("c5/bin", "agent.sh")
+        cfg = self.cfg([[exe, "--model", "m"]], delegate_reading=["worker"], delegate_model="fixture-cheap")
+        self.need_keys(cfg)
+        _, hand, _ = self.start(cfg)
+        self.assertEqual(hand.kind, "done")
+        got = self.calls(exe)
+        self.assertEqual(len(got), 1)
+        self.assertEqual(got[0]["argv"], ["--model", "m"])
+        self.assertIsNone(got[0]["env"])
+        self.assertTrue(got[0]["stdin"].endswith("\n\n" + self.LINE % "fixture-cheap" + "\n"), got[0]["stdin"])
+
+    # ------------------------------------------------------------ item 6
+
+    def test_item6_fall_through_gets_agent_too(self):
+        a = self.fixture("a", "claude", quota_runs=99)
+        b = self.fixture("b", "claude")
+        cfg = self.cfg([[a, "-p"], [b, "-p"]], delegate_reading=["worker"], delegate_model="fixture-cheap")
+        self.need_keys(cfg)
+        _, hand, _ = self.start(cfg)
+        self.assertEqual(hand.kind, "done")
+        for exe in (a, b):
+            got = self.calls(exe)
+            self.assertEqual(len(got), 1, exe)
+            self.assertEqual(got[0]["argv"], ["-p", "--allowedTools", "Agent"], exe)
+            self.assertEqual(got[0]["env"], "fixture-cheap", exe)
+
+    def test_item6_restart_after_quota_wait_gets_agent_too(self):
+        c = self.fixture("c", "claude", quota_runs=1)
+        cfg = self.cfg([[c, "-p"]], delegate_reading=["worker"], delegate_model="fixture-cheap",
+                       quota_retry_seconds=1)
+        self.need_keys(cfg)
+        began = time.time()
+        _, hand, _ = self.start(cfg, on_quota=lambda *a, **kw: None)
+        if time.time() - began > 25:
+            self.fail("the quota wait did not end")
+        self.assertEqual(hand.kind, "done")
+        got = self.calls(c)
+        self.assertEqual(len(got), 2)
+        for call in got:
+            self.assertEqual(call["argv"], ["-p", "--allowedTools", "Agent"])
+            self.assertEqual(call["env"], "fixture-cheap")
+
+    # ------------------------------------------------------------ item 8
+
+    def test_item8_creator_prompt_ends_with_the_line(self):
+        for k in [k for k in self.env if k.startswith("DEVLOOP_")]:
+            del self.env[k]
+        self.env.pop("CLAUDE_CODE_SUBAGENT_MODEL", None)
+        self.config(delegate_reading=["creator"])
+        try:
+            res = self.run_py("ticket_creator.py", "--request", "delegate probe", timeout=120)
+        except subprocess.TimeoutExpired:
+            self.fail("ticket_creator.py did not end in 120 s")
+        prompts = glob.glob(os.path.join(self.tmp, "wt", "runs", "creator", "*", "prompt.md"))
+        self.assertTrue(prompts, res.stdout + res.stderr)
+        newest = max(prompts, key=lambda p: (os.path.getmtime(p), p))
+        with open(newest) as fh:
+            text = fh.read()
+        self.assertTrue(text.endswith("\n\n" + self.LINE % "haiku" + "\n"), text[-400:])
+
+    # ------------------------------------------------------------ item 9
+
+    def readme_sections(self):
+        with open(os.path.join(LOOP, "README.md")) as fh:
+            text = fh.read()
+        out = {}
+        for part in re.split(r"^## ", text, flags=re.M)[1:]:
+            out[part.split("\n", 1)[0].strip()] = part
+        return out
+
+    def test_item9_settings_paragraph(self):
+        sec = self.readme_sections()["Project settings (`board/config.json`, key `devloop`)"]
+        paras = [" ".join(p.split()) for p in re.split(r"\n\s*\n", sec)]
+        hits = [p for p in paras if p.startswith("`devloop.delegate_reading` (default `[]`")]
+        self.assertEqual(len(hits), 1, "one paragraph starting '`devloop.delegate_reading` (default `[]`'")
+        para = hits[0]
+        for want in ("worker_simple", "`devloop.delegate_model`", "haiku", "Agent", "--allowedTools",
+                     "CLAUDE_CODE_SUBAGENT_MODEL", "--tools", "--disallowedTools",
+                     " ".join((self.LINE % "<model>").split())):
+            self.assertIn(want, para)
+
+    def test_item9_porting_bullet_last(self):
+        sec = self.readme_sections()["Porting from project wrappers"]
+        last = " ".join(sec.split("\n- ")[-1].split())
+        self.assertTrue(last.startswith("Delegating bulk reading:"), last[:200])
+        for want in ("Agent", "CLAUDE_CODE_SUBAGENT_MODEL", "claude-api/claude", "devloop.delegate_reading",
+                     "devloop.delegate_model", "codex"):
+            self.assertIn(want, last)
+
+
 class AgentEnv(LoopCase):
     def test_agents_do_not_inherit_the_parent_claude_session(self):
         from core.config import Config, PARENT_SESSION
