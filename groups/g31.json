@@ -1,7 +1,7 @@
 {
   "id": "g31",
   "branch": "int/g31",
-  "state": "open",
+  "state": "pr",
   "members": [
     "201",
     "202",
@@ -19,6 +19,10 @@
     {
       "at": "2026-11-29T03:56:47Z",
       "event": "branch int/g31 made from main 47ddd961e78f"
+    },
+    {
+      "at": "2026-11-29T04:05:03Z",
+      "event": "all tickets merged or stuck: PR ready"
     }
   ],
   "base": "47ddd961e78fa1d5c67b8ed5572f0414e4de6c38"
