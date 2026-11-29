@@ -22,7 +22,7 @@
   "vision": "目的與成功指標「讓 AI 實作更有效率、token 用得更有效」; metric 每張落地票的 token 與時間 ↓ (in dollars): bulk reading of a listed role moves to a model several times cheaper per token (haiku vs opus list prices; inferred). How much is not measured: no devloop run has used a subagent yet (253 logs, spawned 0); new-2 and new-3 make the share measurable per role.",
   "removes": "none: the request states 'removes: nothing'; the setting is off by default (delegate_reading []), and for a porting project it replaces the wrapper's own Agent-tool and subagent-model flags and its prompt rule.",
   "id": "181",
-  "state": "merged",
+  "state": "landed",
   "round": 2,
   "created": "2026-11-28T18:31:36Z",
   "request": "Source: GitHub issue sai99claw/agent-control#18 part 2 (from tabby_pool).\n\nGeneral rule for these tickets (decision D-105, user: \"A 是一個通用方案 要留給T porting 的地方 介面要乾淨\"): agent-control is a generic tool. Nothing project-specific (account names, paths under a home, model names, thresholds) is hard-coded in A: such values come from the project config (board/config.json devloop.*) with documented defaults. Each feature documents its config shape in devloop/README.md, and a section \"Porting from project wrappers\" says how a project that does this today in its own scripts (e.g. tabby_pool board/agents/rotate.sh, agy.sh, claude-api/claude) switches to the A feature. Interfaces are small and stable: one config key per concept, CLI commands with --reason/--by like the existing ones.\n\nCheap models for bulk reading. A devloop-level setting per role (e.g. `devloop.delegate_reading`: a list of roles)\nadds one guidance line to that role's prompt: hand broad reading, searching and file sweeps to a cheaper model (a\nsubagent) and keep only its conclusion; do the judging and the edits yourself. For the claude CLI devloop also makes\nthe Agent tool available to that run (where devloop builds claude's flags); for other CLIs only the prompt line is\nadded. The subagent model is configurable (documented default), not hard-coded. Token rows show the subagent share\nwhen the CLI's usage output reports it (claude transcript); when a CLI does not report it, the row says unknown, not 0.\n\nvision: agents spend expensive tokens on judging and edits, not on bulk reading.\nremoves: nothing.\n",
@@ -105,6 +105,11 @@
       "at": "2026-11-29T00:10:01Z",
       "event": "merged",
       "target": "int/g29"
+    },
+    {
+      "at": "2026-11-29T01:08:49Z",
+      "event": "landed",
+      "group": "g29"
     }
   ],
   "cost": [
@@ -240,5 +245,16 @@
   "branch_base": {
     "t/181-cases": "2902af1aa4327ef652c2859d53ac8e65d1231c19",
     "t/181": "2902af1aa4327ef652c2859d53ac8e65d1231c19"
+  },
+  "landed_sha": "2c0cc6353fd335b57b6081654a291126a5c76d1f",
+  "cost_total": {
+    "input_tokens": 190,
+    "output_tokens": 75681,
+    "cache_read_tokens": 8210738,
+    "cache_write_tokens": 386142,
+    "usd": 6.2456260000000015,
+    "seconds": 1205.4666666666665,
+    "runs": 7,
+    "unknown_runs": 0
   }
 }
