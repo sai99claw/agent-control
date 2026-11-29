@@ -3524,6 +3524,91 @@ class ProjectRulesHome(unittest.TestCase):
             self.assertIn(word, sec.replace("Project memory", "project memory"))
 
 
+class DelegateUnits(LoopCase):
+    """with_delegate, and runs that do not delegate (implementer's tests of #181)."""
+
+    def setUp(self):
+        super().setUp()
+        patch = mock.patch.dict(os.environ)
+        patch.start()
+        self.addCleanup(patch.stop)
+        os.environ.pop("DEVLOOP_SLOT", None)
+        os.environ.pop("CLAUDE_CODE_SUBAGENT_MODEL", None)
+        os.environ["AC_ROOT"] = self.proj
+        self.env.pop("DEVLOOP_TICKET", None)
+        self.env.pop("DEVLOOP_GROUP", None)
+
+    def test_with_delegate(self):
+        from core import agents
+        e = {"CLAUDE_CODE_SUBAGENT_MODEL": "m"}
+        cases = [
+            (["/x/claude", "-p"], "m", (["/x/claude", "-p", "--allowedTools", "Agent"], e)),
+            (["/x/claude", "--allowedTools", "Read", "Bash", "-p"], "m",
+             (["/x/claude", "--allowedTools", "Agent", "Read", "Bash", "-p"], e)),
+            (["/x/claude", "--allowed-tools", "Read"], "m", (["/x/claude", "--allowed-tools", "Agent", "Read"], e)),
+            (["/x/claude", "--allowedTools", "Read,Agent"], "m", (["/x/claude", "--allowedTools", "Read,Agent"], e)),
+            (["/x/claude", "--allowedTools", "Read Agent(Explore)"], "m",
+             (["/x/claude", "--allowedTools", "Read Agent(Explore)"], e)),
+            (["/x/claude", "--allowedTools", "Read", "-p", "Agent"], "m",
+             (["/x/claude", "--allowedTools", "Agent", "Read", "-p", "Agent"], e)),
+            (["/x/claude", "--allowedTools=Read"], "m", (["/x/claude", "--allowedTools=Read", "--allowedTools", "Agent"], e)),
+            (["/x/agent.sh", "--model", "m"], "m", (["/x/agent.sh", "--model", "m"], {})),
+            (["/x/claude", "-p"], None, (["/x/claude", "-p"], {})),
+        ]
+        for argv, model, want in cases:
+            with self.subTest(argv=argv, model=model):
+                self.assertEqual(agents.with_delegate(argv, model), want)
+
+    def recorder(self, name):
+        path = os.path.join(self.tmp, name, "claude")
+        os.makedirs(os.path.dirname(path))
+        with open(path, "w") as fh:
+            fh.write("#!/usr/bin/env python3\nimport json, os, sys\nstdin = sys.stdin.read()\n"
+                     "open(os.path.join(os.path.dirname(__file__), 'calls'), 'a').write(json.dumps("
+                     "{'argv': sys.argv[1:], 'env': os.environ.get('CLAUDE_CODE_SUBAGENT_MODEL'), "
+                     "'stdin': stdin}) + '\\n')\n"
+                     "open(os.environ['DEVLOOP_RESULT'], 'w').write('{\"kind\": \"done\"}')\n")
+        os.chmod(path, 0o755)
+        return path
+
+    def calls(self, name):
+        with open(os.path.join(self.tmp, name, "calls")) as fh:
+            return [json.loads(line) for line in fh]
+
+    def test_runs_that_do_not_delegate(self):
+        from core import agents
+        from core.config import Config
+        cmd = self.recorder("bin")
+        with open(os.path.join(self.proj, "board", "config.json")) as fh:
+            agents_cfg = json.load(fh)["devloop"]["agents"]
+        chain = [[cmd, "-p", "--allowedTools", "Read"]]
+        for n, (listed, role, chain_role) in enumerate([
+                ([], "worker", None), (["worker_simple"], "worker", None), (["creator"], "worker", "worker_simple"),
+                (["fixer"], "worker", None)]):
+            with self.subTest(listed=listed, role=role, chain_role=chain_role):
+                self.config(agents=dict(agents_cfg, worker=chain, worker_simple=chain), delegate_reading=listed,
+                            delegate_model="fixture-cheap")
+                run_dir = os.path.join(self.tmp, "run%d" % n)
+                hand = agents.start(Config(self.proj), role, "go\n", self.proj, run_dir, 30,
+                                    chain_role=chain_role).finish()
+                self.assertEqual(hand.result, {"kind": "done"})
+                self.assertEqual(self.calls("bin")[-1], {"argv": ["-p", "--allowedTools", "Read"], "env": None,
+                                                         "stdin": "go\n"})
+                with open(os.path.join(run_dir, "prompt.md")) as fh:
+                    self.assertEqual(fh.read(), "go\n")
+
+    def test_a_pending_without_cfg_never_delegates(self):
+        from core import agents
+        cmd = self.recorder("bin")
+        run_dir = os.path.join(self.tmp, "run")
+        os.makedirs(run_dir)
+        p = agents.Pending("worker", [[cmd, "-p"]], "go", self.proj, dict(self.env, DEVLOOP_RESULT=os.path.join(
+            run_dir, "result.json")), run_dir, os.path.join(run_dir, "result.json"), 30, None)
+        p.launch()
+        p.finish()
+        self.assertEqual(self.calls("bin"), [{"argv": ["-p"], "env": None, "stdin": "go"}])
+
+
 class MissingProgramKeepsText(unittest.TestCase):
     """A missing program in an existing cwd keeps 'cannot start X: not found' (implementer's tests of #132)."""
 

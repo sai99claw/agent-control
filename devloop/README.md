@@ -421,6 +421,20 @@ of cached input (codex counts cached input inside input), `cache_read_tokens` th
 (null) when there is no table or no entry for the model. A claude row keeps the CLI's own
 `total_cost_usd`. A malformed table makes the config fail with a text containing `devloop.prices`.
 
+`devloop.delegate_reading` (default `[]`): role names (consolidator, consolidator_peer, creator,
+fixer, reviewer, verifier, worker, worker_simple) whose agent runs hand bulk reading to a subagent;
+a run delegates when its role or its chain role is listed, so `worker` covers simple tickets'
+`worker_simple` runs too. `devloop.delegate_model` (default `"haiku"`, a claude model alias: a
+project whose delegating roles run another CLI names that CLI's cheap model there) is the
+subagent's model. A delegating run's prompt ends with a blank line and the line `Bulk reading: hand
+broad reading, searching and file sweeps to a subagent on the cheaper model <model> and keep only
+its conclusion; do the judging and the edits yourself.` Each claude command of such a run also gets
+`Agent` in its `--allowedTools` (inserted after the flag, or `--allowedTools Agent` appended when
+the command has none) and `CLAUDE_CODE_SUBAGENT_MODEL=<model>` in its environment; other CLIs get
+only the line. A command's own `--tools` or `--disallowedTools` are left as written. Anything else
+(not a list of those names, an empty or non-string model) makes the config fail with a text
+containing the key.
+
 ## Machine slots
 
 `machine_slots` (default null = no limit) caps the heavy runs on the machine at N, across every
@@ -660,6 +674,12 @@ change in the wrapper.
   flags), listed as one tier `{"rotate": [["acct1.sh"], ["acct2.sh"]]}` in devloop.agents.<role>.
   Accounts of one priority form a tier, and tiers and plain commands in priority order form the
   chain; cost rows then name each account's command.
+- Delegating bulk reading: a project that does this in its own wrapper or prompt rules (adds the
+  Agent tool to a claude command, sets CLAUDE_CODE_SUBAGENT_MODEL in a wrapper such as
+  claude-api/claude, writes a "use a cheap subagent for reading" rule into its agent rules) lists
+  those roles in devloop.delegate_reading, puts the model in devloop.delegate_model and drops its
+  own copy; a chain that mixes CLIs (codex first, claude as fallback) needs nothing more: the line
+  reaches every command and only the claude one gets the flag and the variable.
 
 ## Memory
 

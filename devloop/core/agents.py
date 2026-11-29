@@ -162,6 +162,29 @@ def with_effort(argv, effort):
     return argv
 
 
+DELEGATE_LINE = ("Bulk reading: hand broad reading, searching and file sweeps to a subagent on the cheaper "
+                 "model {model} and keep only its conclusion; do the judging and the edits yourself.")
+
+
+def with_delegate(argv, model):
+    """(argv, extra env) to start `argv` with in a run that delegates bulk reading to `model` (#181):
+    a claude command gets the Agent tool in --allowedTools and CLAUDE_CODE_SUBAGENT_MODEL; any other
+    command, or model None, is started as configured."""
+    argv = list(argv)
+    if model is None or os.path.basename(argv[0]) != "claude":
+        return argv, {}
+    env = {"CLAUDE_CODE_SUBAGENT_MODEL": model}
+    for i, item in enumerate(argv):
+        if item in ("--allowedTools", "--allowed-tools"):
+            for value in argv[i + 1:]:
+                if value.startswith("-"):
+                    break
+                if any(t == "Agent" or t.startswith("Agent(") for t in re.split(r"[,\s]+", value)):
+                    return argv, env
+            return argv[:i + 1] + ["Agent"] + argv[i + 1:], env
+    return argv + ["--allowedTools", "Agent"], env
+
+
 def model_of(argv):
     argv = argv or []
     if "--model" in argv:
@@ -225,6 +248,10 @@ def start(cfg, role, prompt, cwd, run_dir, timeout, extra_env=None, effort=None,
     None)."""
     osx.makedirs(run_dir)
     result_path = os.path.join(run_dir, "result.json")
+    delegate = None
+    if role in getattr(cfg, "delegate_reading", []) or chain_role in getattr(cfg, "delegate_reading", []):
+        delegate = cfg.delegate_model
+        prompt = prompt.rstrip("\n") + "\n\n" + DELEGATE_LINE.format(model=delegate) + "\n"
     osx.atomic_write(os.path.join(run_dir, "prompt.md"), prompt)
     env = cfg.env(DEVLOOP_ROLE=role, DEVLOOP_RUN_DIR=run_dir, DEVLOOP_RESULT=result_path,
                   **(extra_env or {}))
@@ -233,7 +260,8 @@ def start(cfg, role, prompt, cwd, run_dir, timeout, extra_env=None, effort=None,
     p = Pending(role, [argv for _, argv in order], prompt, cwd, env, run_dir, result_path, timeout, round_no, cfg,
                 on_quota=on_quota, chain_role=chain_role, ticket=extra.get("DEVLOOP_TICKET"),
                 group=extra.get("DEVLOOP_GROUP"), first=first, before_spawn=before_spawn, effort=effort,
-                wait_check=wait_check, handoff_after=handoff_after, indexes=[i for i, _ in order])
+                wait_check=wait_check, handoff_after=handoff_after, indexes=[i for i, _ in order],
+                delegate=delegate)
     p.launch()
     return p
 
@@ -262,7 +290,7 @@ class LongWait(Exception):
 class Pending:
     def __init__(self, role, chain, prompt, cwd, env, run_dir, result_path, timeout, round_no, cfg=None,
                  on_quota=None, chain_role=None, ticket=None, group=None, first=0, before_spawn=None,
-                 effort=None, wait_check=None, handoff_after=None, indexes=None):
+                 effort=None, wait_check=None, handoff_after=None, indexes=None, delegate=None):
         self.role, self.chain, self.prompt, self.cwd, self.env = role, chain, prompt, cwd, env
         self.run_dir, self.result_path, self.timeout, self.round_no = run_dir, result_path, timeout, round_no
         self.cfg = cfg
@@ -279,6 +307,8 @@ class Pending:
         # `indexes`: each chain command's index in the configured chain (a rotated tier, #180);
         # None = the chain is the configured one from `first` on
         self.indexes = indexes
+        # the subagent model of a run that delegates bulk reading (#181), applied per start; None = no
+        self.delegate = delegate
         # the configured commands (configured order, from first) the run last started from
         self.configured = list(chain) if indexes is None else \
             [argv for _, argv in sorted(zip(indexes, chain), key=lambda c: c[0])]
@@ -381,9 +411,10 @@ class Pending:
             self.logs += 1
             self.log = os.path.join(self.run_dir, "agent-%d.log" % self.logs)
             self.attempt_started = time.time()
+            argv, more = with_delegate(argv, self.delegate)
             try:
-                self.proc = osx.spawn(argv, cwd=self.cwd, env=env, log_path=self.log,
-                                      stdin_text=self.prompt)
+                self.proc = osx.spawn(argv, cwd=self.cwd, env=dict(env, **more) if more else env,
+                                      log_path=self.log, stdin_text=self.prompt)
             except osx.CwdMissing:
                 raise
             except osx.OSFailure as exc:

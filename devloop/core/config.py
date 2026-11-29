@@ -79,6 +79,8 @@ DEFAULTS = {
                                      # no new agent or regression; null = off
     "prices": None,                  # model name -> {"input", "cached_input", "output"} US dollars per
                                      # million tokens, for codex cost rows; null/{} = dollars unknown
+    "delegate_reading": [],          # #181: roles whose runs hand bulk reading to a subagent on delegate_model
+    "delegate_model": "haiku",       # #181: the subagent's model (claude: CLAUDE_CODE_SUBAGENT_MODEL)
     "agents": DEFAULT_AGENTS,
 }
 
@@ -168,6 +170,15 @@ class Config:
         if isinstance(retry, bool) or not isinstance(retry, int) or retry < 1:
             raise osx.OSFailure("board/config.json devloop.quota_retry_seconds must be a whole number "
                                 ">= 1, not %r" % (retry,))
+        names = sorted(DEFAULT_AGENTS)
+        roles = self.values.get("delegate_reading")
+        if not (isinstance(roles, list) and all(isinstance(r, str) and r in names for r in roles)):
+            raise osx.OSFailure("board/config.json devloop.delegate_reading must be a list of role names "
+                                "(%s), not %r" % (", ".join(names), roles))
+        model = self.values.get("delegate_model")
+        if not (isinstance(model, str) and model):
+            raise osx.OSFailure("board/config.json devloop.delegate_model must be a model name (a "
+                                "non-empty string), not %r" % (model,))
         hb = raw.get("hard_block") or {}
         self.hard_paths = list(hb.get("paths") or [])
         self.hard_patterns = list(hb.get("patterns") or [])
