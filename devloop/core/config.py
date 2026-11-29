@@ -67,6 +67,8 @@ DEFAULTS = {
     "worktree_setup": None,          # D-091 item 10: shell command run in every new worktree devloop
                                      # makes (cwd = the worktree, AC_ROOT = the project); null = nothing
     "base_tests": None,              # D-073 ①: ids of the ~1 minute base set; default tests.unittest.base
+    "rehearse_ids": None,            # #216: actl doctor --rehearse's layers, {layer name: one test id};
+                                     # null = one layer `base` (the base ids)
     "index_path": "CODE-MAP.md",     # D-038 / D-084: generated code index, refreshed at landing; null = off
     "required_fields": {},           # extra ticket fields the opener must fill: {"name": "what to write"}
     "unlimited_tokens": False,       # D-084 Q1: when true, memory consolidation is a two-model discussion
@@ -124,6 +126,11 @@ class Config:
         if setup is not None and not (isinstance(setup, str) and setup):
             raise osx.OSFailure("board/config.json devloop.worktree_setup must be null or a shell "
                                 "command (a non-empty string), not %r" % (setup,))
+        rehearse = self.values.get("rehearse_ids")
+        if rehearse is not None and not (isinstance(rehearse, dict) and rehearse and all(
+                isinstance(k, str) and k and isinstance(v, str) and v for k, v in rehearse.items())):
+            raise osx.OSFailure("board/config.json devloop.rehearse_ids must be null or a non-empty object "
+                                "of layer name -> one test id (both non-empty strings), not %r" % (rehearse,))
         notify = self.values.get("notify")
         if notify is not None and not (isinstance(notify, str) and notify):
             raise osx.OSFailure("board/config.json devloop.notify must be null or a shell "

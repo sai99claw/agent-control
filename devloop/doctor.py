@@ -2,10 +2,12 @@
 """actl doctor: what keeps this project from running, one row per finding (#214).
 
     python3 devloop/doctor.py        # root = $AC_ROOT, else the main repository of the cwd
+    python3 devloop/doctor.py --rehearse   # then the rehearsal (devloop/core/rehearse.py, #216)
 
 Prints the rows of `scripts/project_config.py doctor`, then one row per devloop.agents command
 that cannot start on this machine (checked against this shell's PATH), in the same form; rc 1
-when any row is an error. Rows are (severity, text, fix or None).
+when any row is an error. Rows are (severity, text, fix or None). With --rehearse the rehearsal
+follows the rows: rc 2 when it cannot start, else 1 when it or a row failed, else 0.
 """
 
 import json
@@ -17,7 +19,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.join(os.path.dirname(HERE), "scripts")]
 
 import project_config  # noqa: E402
-from core import accounts, config, home_version, osx  # noqa: E402
+from core import accounts, config, home_version, osx, rehearse  # noqa: E402
 
 ROLES = ("creator", "worker", "worker_simple", "verifier", "reviewer", "fixer", "consolidator",
          "consolidator_peer")
@@ -89,8 +91,8 @@ def agent_rows(root, rows, path):
 
 
 def main(argv):
-    if argv:
-        sys.stderr.write("usage: actl doctor\n")
+    if argv not in ([], ["--rehearse"]):
+        sys.stderr.write("usage: actl doctor [--rehearse]\n")
         return 2
     try:
         root = os.path.abspath(os.environ.get("AC_ROOT") or config.project_root())
@@ -101,7 +103,12 @@ def main(argv):
     print(line)
     rows = project_config.doctor_rows(root)
     rows = [("warning", text, fix) for text, fix in warnings] + rows
-    return project_config.print_rows(rows + agent_rows(root, rows, os.environ.get("PATH", "")))
+    code = project_config.print_rows(rows + agent_rows(root, rows, os.environ.get("PATH", "")))
+    if not argv:
+        return code
+    sys.stdout.flush()
+    rehearsed = rehearse.main(root)
+    return rehearsed if rehearsed == 2 else max(code, rehearsed)
 
 
 if __name__ == "__main__":
