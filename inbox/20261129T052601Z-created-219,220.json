@@ -1,0 +1,7 @@
+{
+  "kind": "created",
+  "ref": "219,220",
+  "text": "opened #219 `actl init` writes a starter devloop.agents of accounts entries from the accounts registry into a new board/config.json, and `actl init --print-agents` prints it without writing; #220 An opener whose whole chain ran out of quota names the earliest reset among its commands, from the other commands' cooldown records too, not only the last command's message",
+  "at": "2026-11-29T05:26:01Z",
+  "acked": false
+}
