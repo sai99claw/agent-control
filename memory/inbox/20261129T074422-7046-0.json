@@ -1,0 +1,7 @@
+{
+  "layer": "role",
+  "name": "creator",
+  "text": "When a ticket changes what a counter or cache is keyed by, check every old case that changes the keyed thing partway through (a member added, removed or reordered). Under the new key the counter starts over, so allow those expectations to change. Don't write 'no other assertion changes'.",
+  "source": "#225 revise (opener)",
+  "at": "2026-11-29T07:44:21Z"
+}
