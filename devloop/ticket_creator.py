@@ -305,7 +305,9 @@ def group_problems(result, snap):
     return out
 
 
-SPLIT_INTS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens")
+SPLIT_INTS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens",
+              "subagent_input_tokens", "subagent_output_tokens", "subagent_cache_read_tokens",
+              "subagent_cache_write_tokens")
 SPLIT_FLOATS = ("usd", "seconds")
 
 
