@@ -1,7 +1,7 @@
 {
   "id": "g30",
   "branch": "int/g30",
-  "state": "verified",
+  "state": "landed",
   "members": [
     "197",
     "198",
@@ -39,9 +39,16 @@
     {
       "at": "2026-11-29T03:50:39Z",
       "event": "code map refreshed, release record written"
+    },
+    {
+      "at": "2026-11-29T03:50:43Z",
+      "event": "landed"
     }
   ],
   "base": "4ac11d717dfa77fb3f5997058116e604aa7112b6",
   "last_regression": "green",
-  "verified_sha": "47ddd961e78fa1d5c67b8ed5572f0414e4de6c38"
+  "verified_sha": "47ddd961e78fa1d5c67b8ed5572f0414e4de6c38",
+  "landed_sha": "47ddd961e78fa1d5c67b8ed5572f0414e4de6c38",
+  "release": "pending",
+  "release_log": "/home/user/agent-control-devloop/runs/release/g30.log"
 }
