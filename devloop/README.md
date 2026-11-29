@@ -964,6 +964,12 @@ change in the wrapper.
   configured, so two wrappers with one basename are parked apart (quota cooldowns stay keyed by
   basename and `--model`). In the wrapper, let the CLI's credit error ("Credit balance is too
   low") through and exit non-zero; once the account is fixed, run `actl tickets login-ok <command>`.
+- Rehearsing agent environments: a project that checks by hand that its tests pass under each
+  account's HOME, or that a wrapper swapping HOME breaks locks and browser caches under ~, runs
+  `actl doctor --rehearse` (see '## Rehearsal'). Wrappers that are not adapter commands (a project's
+  own agy.sh) are rehearsed only in the plain environment, never started (one that calls the real CLI
+  by its absolute path would start a paid run with an empty prompt): port them to accounts entries
+  (see '- agy (agy.sh):') so the rehearsal runs their tests under the account's environment.
 - Changing a chain: edit board/config.json devloop.agents; every waiting run (issuer, fixer,
   memory keeper) picks the new chain up at its next restart or poll, with no controller restart
   and no stopping issuers by hand.
@@ -1024,12 +1030,6 @@ change in the wrapper.
   and replace the wrapper's model table by --model with --max-effort
   (the ticket's effort is folded into the model id up to that top); a Chrome mock-keychain shim
   becomes `--chrome-shim <chrome>`.
-- Rehearsing agent environments: a project that checks by hand that its tests pass under each
-  account's HOME, or that a wrapper swapping HOME breaks locks and browser caches under ~, runs
-  `actl doctor --rehearse` (see '## Rehearsal'). Wrappers that are not adapter commands (a project's
-  own agy.sh) are rehearsed only in the plain environment, never started (one that calls the real CLI
-  by its absolute path would start a paid run with an empty prompt): port them to accounts entries
-  (see '- agy (agy.sh):') so the rehearsal runs their tests under the account's environment.
 - API-key Claude (claude-api/claude): a wrapper that runs claude with a key drops the wrapper:
   `actl accounts add claude <name> --kind api_key`, put the key into the account's key file and use
   [<agent-control>/devloop/adapters/claude, --account, claude/<name>, <the usual claude arguments>]
