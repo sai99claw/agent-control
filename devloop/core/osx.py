@@ -8,6 +8,7 @@ Works on Linux and macOS with the Python 3.8+ standard library.
 import errno
 import fcntl
 import json
+import locale
 import os
 import platform
 import signal
@@ -92,15 +93,22 @@ def run(argv, cwd=None, env=None, timeout=None, stdin_text=None, check=False, wh
 
 
 def spawn(argv, cwd=None, env=None, log_path=None, stdin_text=None):
-    """Start a detached child (own session) whose output goes to `log_path`. Returns Popen."""
+    """Start a detached child (own session) whose output goes to `log_path`. Returns Popen.
+
+    `stdin_text` is written to an anonymous file (next to the log when there is one, else in
+    the temp dir) that becomes the child's stdin, so a child that never reads cannot block the
+    parent the way a full pipe would (issue #34). The file is unlinked before the child starts
+    and the parent's fd is closed after Popen: it is gone once the child closes its stdin.
+    """
+    stdin = subprocess.DEVNULL if stdin_text is None else _stdin_file(stdin_text, log_path)
     try:
         log = open(log_path, "a") if log_path else subprocess.DEVNULL
     except OSError as exc:
+        _close(stdin)
         raise OSFailure(explain(exc, "cannot open log %s" % log_path))
     try:
         proc = subprocess.Popen(
-            argv, cwd=cwd, env=env, text=True,
-            stdin=subprocess.PIPE if stdin_text is not None else subprocess.DEVNULL,
+            argv, cwd=cwd, env=env, text=True, stdin=stdin,
             stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
     except OSError as exc:
         raise _cwd_gone(cwd) or OSFailure(
@@ -108,13 +116,30 @@ def spawn(argv, cwd=None, env=None, log_path=None, stdin_text=None):
     finally:
         if log_path and log is not subprocess.DEVNULL:
             log.close()
-    if stdin_text is not None:
-        try:
-            proc.stdin.write(stdin_text)
-            proc.stdin.close()
-        except (BrokenPipeError, OSError):
-            pass
+        _close(stdin)
     return proc
+
+
+def _stdin_file(text, log_path):
+    """An unlinked file holding `text` (locale encoding, as a text-mode pipe would use),
+    positioned at its start."""
+    folder = os.path.dirname(os.path.abspath(log_path)) if log_path else None
+    try:
+        fh = tempfile.TemporaryFile(dir=folder, prefix=".stdin-")
+    except OSError as exc:
+        raise OSFailure(explain(exc, "cannot create stdin file in %s" % (folder or "temp dir")))
+    try:
+        fh.write(text.encode(locale.getpreferredencoding(False)))
+        fh.seek(0)
+    except OSError as exc:
+        fh.close()
+        raise OSFailure(explain(exc, "cannot write stdin file"))
+    return fh
+
+
+def _close(stdin):
+    if stdin is not subprocess.DEVNULL:
+        stdin.close()
 
 
 def wait(proc, timeout):
