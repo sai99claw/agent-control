@@ -1081,6 +1081,37 @@ The consolidator runs in the pool, not in the project, so it does not load them.
 it only as a path and read it when their work touches it. So a rule that must never be broken goes
 in CLAUDE.md / AGENTS.md, and a file that must never change goes in `hard_block.paths`.
 
+## Release contract
+
+Every project sets `devloop.release` (`actl run` refuses to start without it; `actl doctor` reports it missing). devloop runs it with `sh -c` once per landed group, after main moved to the group's landing commit, with the working directory a throwaway detached checkout of that commit, which devloop removes afterwards. The landing commit carries the `Release:` and `Tickets:` trailers.
+
+### Environment
+
+- `DEVLOOP_RELEASE_SHA`: the landing commit; `DEVLOOP_GROUP`: the group id; `DEVLOOP_TICKETS`: the tickets the group landed; `DEVLOOP_REMOTE`: the project's `devloop.remote`.
+- `DEVLOOP_RELEASE_DIR` = `<worktrees>/runs/release/<group>/`: created before the command and never emptied by devloop; the place for anything the release must keep, because the checkout is removed.
+- `DEVLOOP_SLOT` / `DEVLOOP_MACHINE`: set with `devloop.machine_slots`.
+- Limit: `devloop.release_timeout_seconds` (default 3600).
+- Kept output: `<worktrees>/runs/release/<group>.log` (stdout and stderr), replaced by each run.
+
+### Stage lines
+
+Print a line `devloop-stage: <text>` (at the start of the line) before each step. The board's live release row shows the last one as its step. A failed release's page says `last step: <text>` of the last such line, or `last step: (none printed)` when there is none, followed by the last 15 lines of the log.
+
+### Exit codes
+
+- `0 released`: the landed page is written.
+- `1 a product check failed`: it failed before anything reached prod, so prod is untouched. At landing devloop has the opener open one fix ticket (none while such a ticket is still open) and then runs the release once more on the same sha.
+- `86 the environment` is broken: one decision page, no fix ticket and no run more.
+- Any other code and a timeout count as 86.
+
+<!-- release contract: deployed -->
+
+### Running it again
+
+devloop never rolls back. It runs a release again by itself only in the rc 1 case above. `actl tickets release gN` runs it once more by hand (`--again` after a success). `actl release pause` and `actl release resume` hold and resume releases.
+
+<!-- release contract: checkout -->
+
 ## Contracts
 
 - **Pool**: every write is pull → change → commit → push; a rejected push re-reads and applies the
@@ -1096,7 +1127,7 @@ in CLAUDE.md / AGENTS.md, and a file that must never change goes in `hard_block.
 - **Release exit codes**: 0 released · 1 the product failed a check (at landing: one fix ticket from
   the opener, then one rerun on the same sha, issue #1) · 86 the environment (one decision page). Any
   other code and a timeout count as 86: one decision page, no ticket, no rerun. `tickets.py release gN`
-  always runs once.
+  always runs once. Whole contract: the Release contract section.
 - **Release record**: devloop writes it for every project on the commit main lands on: the code map
   commit (subject `devloop: code map for group <gid>`) or, when the code map did not change or no
   `index_path` is set, a commit with the same tree as the verified sha

@@ -1107,6 +1107,53 @@ class T171Acceptance(LoopCase):
             self.fail("not within 10 s: the release command's process was stopped")
 
 
+class ReleaseContractReadme(unittest.TestCase):
+    def _readme(self):
+        with open(os.path.join(HOME, 'devloop', 'README.md')) as f:
+            return f.read()
+
+    def _section(self):
+        text = self._readme()
+        lines = text.split('\n')
+        self.assertEqual(lines.count('## Release contract'), 1)
+        i = lines.index('## Release contract')
+        self.assertLess(lines.index('## Project rules for agents'), i)
+        j = next(k for k in range(i + 1, len(lines)) if lines[k].startswith('## '))
+        self.assertEqual(lines[j], '## Contracts')
+        return lines[i:j]
+
+    def test_section_text(self):
+        sec = '\n'.join(self._section())
+        for lit in ('devloop.release', 'sh -c', 'DEVLOOP_RELEASE_SHA', 'DEVLOOP_GROUP', 'DEVLOOP_TICKETS',
+                    'DEVLOOP_REMOTE', 'DEVLOOP_RELEASE_DIR', 'DEVLOOP_SLOT', 'DEVLOOP_MACHINE',
+                    'release_timeout_seconds', 'runs/release/<group>.log', 'devloop-stage: <text>',
+                    'last step: (none printed)', 'actl tickets release gN', 'actl release pause'):
+            self.assertIn(lit, sec)
+
+    def test_subheadings_in_order_and_exit_codes(self):
+        sec = self._section()
+        pos = [sec.index(h) for h in ('### Environment', '### Stage lines', '### Exit codes', '### Running it again')]
+        self.assertEqual(pos, sorted(pos))
+        body = []
+        for line in sec[pos[2] + 1:]:
+            if line.startswith('### ') or line.startswith('<!--'):
+                break
+            body.append(line)
+        body = '\n'.join(body)
+        for lit in ('0 released', '1 a product check failed', 'prod is untouched', '86 the environment', 'timeout'):
+            self.assertIn(lit, body)
+
+    def test_contracts_bullet_and_template_point_here(self):
+        text = self._readme()
+        bullet = next(b for b in text.split('\n- ') if b.startswith('**Release exit codes**:'))
+        for lit in ('Release contract', '0 released', '1 the product failed a check', '86 the environment', 'count as 86'):
+            self.assertIn(lit, ' '.join(bullet.split()))
+        with open(os.path.join(HOME, 'templates', 'project-CLAUDE.md')) as f:
+            line = next(l for l in f if l.startswith('- Release:'))
+        self.assertIn('DEVLOOP_RELEASE_DIR', line)
+        self.assertIn('Release contract', line)
+
+
 class ReleaseTimeoutSetting(LoopCase):
     def test_release_timeout_defaults_to_3600_and_can_be_set(self):
         from core.config import Config
