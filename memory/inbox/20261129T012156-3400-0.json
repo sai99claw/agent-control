@@ -1,0 +1,7 @@
+{
+  "layer": "role",
+  "name": "reviewer",
+  "text": "When controller-side code finds again a path that the agent got through its environment (registry, config folder), check that it uses the same source the agent's env was built from (cfg or the run's env), not the controller's os.environ. Tests that put the variable in os.environ hide the mismatch.",
+  "source": "#185 r1 reviewer",
+  "at": "2026-11-29T01:21:56Z"
+}
