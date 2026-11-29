@@ -30,7 +30,8 @@
   "created": "2026-11-29T05:25:58Z",
   "request": "Issue #30 (from brain-dump via tabby_pool, 2026-11-29; read it in full on GitHub sai99claw/agent-control). A new project copied tabby_pool's board/agents wrappers wholesale; its quota page said \"the reset time could not be read\" because the copied rotate.sh dropped the member's own message that carried the time.\n1. New projects use A's adapters, not copies of another project's wrappers: `actl init` (or `doctor init`, whichever creates board/config.json) and the README's getting-started text say so, and offer a starter devloop.agents block built from `actl accounts list` (accounts entries by priority, per role), printed for the user to paste or written only into a new config; never overwrite an existing agents block.\n2. When every member of a tier (rotate or accounts level) is out of quota, the run's output and the quota page name the earliest reset among the members, and devloop schedules the retry from it (the existing cooldown records), instead of \"could not be read\" when any member gave a time.\n\nGeneral rule for these tickets (decision D-105, user: \"A 是一個通用方案 要留給T porting 的地方 介面要乾淨\"): agent-control is a generic tool. Nothing project-specific (account names, paths under a home, model names, thresholds) is hard-coded in A: such values come from the project config (board/config.json devloop.*) with documented defaults. Each feature documents its config shape in devloop/README.md, and a section \"Porting from project wrappers\" says how a project that does this today in its own scripts (e.g. tabby_pool board/agents/rotate.sh, agy.sh, claude-api/claude) switches to the A feature. Interfaces are small and stable: one config key per concept, CLI commands with --reason/--by like the existing ones.\n\nvision: a new project starts on A's accounts and adapters in minutes, and a fully used tier still says when it comes back.\nremoves: nothing.\n",
   "feedback": [
-    "round 1: verifier cases: 1 failing:\n- test_project_config.T219Acceptance.test_item_5_print_agents_writes_nothing AssertionError "
+    "round 1: verifier cases: 1 failing:\n- test_project_config.T219Acceptance.test_item_5_print_agents_writes_nothing AssertionError ",
+    "round 2: the ticket was revised during this round and the revision threw out the verifier's cases (cases_wrong); the verifier writes them again next round and the worker works on the revised ticket"
   ],
   "cases": null,
   "group": "g34",
@@ -85,6 +86,12 @@
       ],
       "cases_wrong": true,
       "run": "revise-2026-11-29T063550Z"
+    },
+    {
+      "at": "2026-11-29T06:36:51Z",
+      "event": "feedback",
+      "round": 2,
+      "free": "revision"
     }
   ],
   "cost": [
@@ -192,6 +199,27 @@
       "cache_write_tokens": 29056,
       "usd": 0.3987224,
       "session_id": "4d4bef5d-08f1-49ed-ab7d-1549b6ff6e9e",
+      "subagent_input_tokens": 0,
+      "subagent_output_tokens": 0,
+      "subagent_cache_read_tokens": 0,
+      "subagent_cache_write_tokens": 0
+    },
+    {
+      "role": "worker",
+      "model": "opus",
+      "effort": "medium",
+      "command": "claude",
+      "round": 2,
+      "seconds": 55.6,
+      "at": "2026-11-29T06:35:49Z",
+      "outcome": "revise",
+      "run_dir": "/home/user/agent-control-devloop/runs/219/r2-worker",
+      "input_tokens": 20,
+      "output_tokens": 3274,
+      "cache_read_tokens": 601789,
+      "cache_write_tokens": 37503,
+      "usd": 0.4859417999999999,
+      "session_id": "cd0ed079-b2c2-4962-823c-60b569039fe8",
       "subagent_input_tokens": 0,
       "subagent_output_tokens": 0,
       "subagent_cache_read_tokens": 0,
