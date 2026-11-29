@@ -671,6 +671,15 @@ which lies outside every repository so that no key or login file is ever committ
   Chrome program's absolute path). An entry that selects nothing adds nothing; a chain left with
   no command is an error. The registry is read at every chain start, so an account added, disabled
   or given another priority counts from the next chain start.
+- Starting a project (`actl init`): a new project's board/config.json gets a starter devloop.agents:
+  one key per role of devloop's default chains (`DEFAULT_AGENTS` in devloop/core/config.py), each a
+  list of one accounts entry per command of that role's default chain, in chain order, with
+  `"accounts"` = the ids of the registry's enabled accounts without a problem in (priority, id) order,
+  `"model": {"claude": <the default command's --model>}` and `"effort"` = its `--effort`. With no such
+  account nothing is written and init says how to add one. `actl init --print-agents` prints the
+  same block for the project's registry and writes nothing; an existing board/config.json is never changed
+  (`actl init` refuses it). The block names explicit ids because the registry is shared by every project
+  on the machine; patterns such as `"claude/*"` in place of the ids pick up accounts added later.
 - `actl accounts list` prints `registry: <folder>` and one line per account,
   `<id> | <kind> | priority <P> | enabled|disabled | <readiness> | <state>`: readiness is
   `logged in: yes|no` or `key: yes` / `key: no (<what to fix>)`; state is `needs login`,
@@ -894,6 +903,11 @@ change in the wrapper.
   configured, so two wrappers with one basename are parked apart (quota cooldowns stay keyed by
   basename and `--model`). In the wrapper, let the CLI's credit error ("Credit balance is too
   low") through and exit non-zero; once the account is fixed, run `actl tickets login-ok <command>`.
+- Copied agent wrappers (new projects): a new project copies no agent wrapper scripts (rotate.sh,
+  agy.sh, claude-api/claude) and no config paths from another project. Add its accounts with
+  `actl accounts add`, then `actl init` writes devloop.agents from them (or, for an existing
+  board/config.json, `actl init --print-agents` prints a block to paste); every account runs through
+  `devloop/adapters/<cli>` of this clone.
 - Changing a chain: edit board/config.json devloop.agents; every waiting run (issuer, fixer,
   memory keeper) picks the new chain up at its next restart or poll, with no controller restart
   and no stopping issuers by hand.

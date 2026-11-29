@@ -38,6 +38,26 @@ DEFAULT_AGENTS = {
     "consolidator_peer": [claude("opus", "medium", edit=False)],
 }
 
+
+def starter_agents(registry):
+    """`actl init`'s starter devloop.agents (#219): per role of DEFAULT_AGENTS, one accounts entry per
+    default command, naming the registry's usable accounts in (priority, id) order with that command's
+    claude model and effort; None when the registry has no usable account."""
+    ids = [a["id"] for a in accounts.select(registry, ["*"])]
+    if not ids:
+        return None
+    block = {}
+    for role, chain in DEFAULT_AGENTS.items():
+        block[role] = []
+        for argv in chain:
+            entry = {"accounts": list(ids)}
+            if "--model" in argv:
+                entry["model"] = {"claude": agents_mod.model_of(argv)}
+            if agents_mod.effort_of(argv) is not None:
+                entry["effort"] = agents_mod.effort_of(argv)
+            block[role].append(entry)
+    return block
+
 DEFAULTS = {
     "pool": None,                    # default <AC_HOME>/pools/<project name>
     "pool_branch": "main",

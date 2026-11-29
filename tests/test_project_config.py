@@ -361,7 +361,7 @@ class A5DogfoodAndInit(ConfigSandbox):
         fresh = os.path.join(self.home, "fresh")
         os.makedirs(fresh)
         self.git("init", "-q", cwd=fresh)
-        env = {"AC_ROOT": ""}
+        env = {"AC_ROOT": "", "AC_ACCOUNTS_DIR": os.path.join(self.home, "no-registry")}
         done = self.actl("-C", fresh, "init", cwd=self.home, **env)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         path = os.path.join(fresh, "board", "config.json")
@@ -496,6 +496,74 @@ class T125RepairKeys(ConfigSandbox):
             own = rows.get("repair." + key, project_config.NO_DEFAULT)
             got = own if own is not project_config.NO_DEFAULT else parent.get(key)
             self.assertEqual(got, want, "repair.%s default" % key)
+
+
+class T219StarterUnits(ConfigSandbox):
+    """#219: core.config.starter_agents builds init's devloop.agents from the registry; init's
+    argument parsing takes only [<root>] [--print-agents]."""
+
+    def registry(self, rows):
+        reg = os.path.join(self.home, "reg")
+        for ident, text in rows.items():
+            os.makedirs(os.path.join(reg, ident))
+            with open(os.path.join(reg, ident, "account.json"), "w", encoding="utf-8") as handle:
+                handle.write(text)
+        return reg
+
+    def starter(self, reg):
+        sys.path.insert(0, os.path.join(ROOT, "devloop"))
+        from core import config
+        return config.starter_agents(reg)
+
+    def test_missing_or_empty_registry_gives_no_block(self):
+        self.assertIsNone(self.starter(os.path.join(self.home, "absent")))
+        os.makedirs(os.path.join(self.home, "empty", "claude"))
+        self.assertIsNone(self.starter(os.path.join(self.home, "empty")))
+
+    def test_ids_in_priority_then_id_order_across_clis(self):
+        reg = self.registry({
+            "codex/b": json.dumps({"cli": "codex", "kind": "login", "priority": 1}),
+            "claude/z": json.dumps({"cli": "claude", "kind": "login", "priority": 1}),
+            "agy/a": json.dumps({"cli": "agy", "kind": "login", "priority": 30}),
+            "claude/m": json.dumps({"cli": "claude", "kind": "login"}),
+            "agy/off": json.dumps({"cli": "agy", "kind": "login", "enabled": False}),
+            "claude/bad": "not json",
+        })
+        block = self.starter(reg)
+        for entries in block.values():
+            for entry in entries:
+                self.assertEqual(entry["accounts"], ["claude/z", "codex/b", "claude/m", "agy/a"])
+
+    def test_one_entry_per_default_command(self):
+        reg = self.registry({"claude/a": json.dumps({"cli": "claude", "kind": "login"})})
+        block = self.starter(reg)
+        self.assertEqual(list(block), ["creator", "worker", "worker_simple", "verifier", "reviewer",
+                                       "fixer", "consolidator", "consolidator_peer"])
+        self.assertEqual([len(v) for v in block.values()], [1, 1, 1, 1, 1, 1, 2, 1])
+        self.assertEqual(block["consolidator"],
+                         [{"accounts": ["claude/a"], "model": {"claude": "fable"}, "effort": "medium"},
+                          {"accounts": ["claude/a"], "model": {"claude": "opus"}, "effort": "medium"}])
+        self.assertEqual(list(block["creator"][0]), ["accounts", "model", "effort"])
+
+    def run_config(self, *args):
+        return subprocess.run([sys.executable, self.script("scripts/project_config.py"), *args],
+                              env=self.env(AC_ACCOUNTS_DIR=os.path.join(self.home, "none")),
+                              capture_output=True, text=True, timeout=TIMEOUT)
+
+    def test_init_refuses_other_arguments(self):
+        usage = "usage: project_config.py {check|doctor|migrate} [<root>] | init [<root>] [--print-agents]\n"
+        fresh = os.path.join(self.home, "fresh")
+        os.makedirs(fresh)
+        for args in (("init", fresh, "--bogus"), ("init", fresh, "--print-agents", "x"),
+                     ("check", fresh, "--print-agents"), ("doctor", self.repo, "x"),
+                     ("migrate", self.repo, "--print-agents")):
+            done = self.run_config(*args)
+            self.assertEqual((done.returncode, done.stderr), (2, usage), args)
+        self.assertFalse(os.path.exists(os.path.join(fresh, "board")))
+        done = self.actl("-C", fresh, "init", "--bogus", cwd=self.home, AC_ROOT="",
+                         AC_ACCOUNTS_DIR=os.path.join(self.home, "none"))
+        self.assertEqual((done.returncode, done.stderr), (2, usage))
+        self.assertFalse(os.path.exists(os.path.join(fresh, "board")))
 
 
 if __name__ == "__main__":

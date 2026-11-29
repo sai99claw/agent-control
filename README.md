@@ -74,6 +74,7 @@ controller ── 把能一起測的票放進同一條整合分支(預設一組�
 ```sh
 git clone https://github.com/sai99claw/agent-control.git ../agent-control   # 放在你的專案旁邊
 export PATH="$PWD/../agent-control/bin:$PATH"
+actl accounts add <cli> <name> --kind login|api_key   # 登記這台機器的帳號(帳號庫跨專案共用)
 actl init            # 在你的專案寫 board/config.json:測試指令、發版指令、禁區
 actl doctor          # 檢查設定
 actl tickets init    # 建票庫(一個本機 git repo)
@@ -82,6 +83,8 @@ actl new --request "我要 X"     # 開題
 actl run --forever              # 一路做到合進 main
 actl tickets inbox              # 看等你的通知
 ```
+
+新專案的 agent 一律經 agent-control 的 `devloop/adapters/` 與帳號庫執行，不複製別的專案的 agent 包裝腳本或設定路徑:`actl init` 會從帳號庫寫入起始的 `devloop.agents`;已有 board/config.json 的專案用 `actl init --print-agents` 印出一段可貼上的區塊(什麼都不寫)。
 
 平常不用自己打這些：用 Claude Code 打開你的專案，跟主線說話就好。
 

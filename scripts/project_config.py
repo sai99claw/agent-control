@@ -4,7 +4,7 @@
     project_config.py check   [<root>]   # rc 0 / 2 — bin/actl runs it before every command
     project_config.py doctor  [<root>]   # one row per finding; rc 1 when any row is an error
     project_config.py migrate [<root>]   # MIGRATIONS up to CURRENT_VERSION; rc 0 / 2; idempotent
-    project_config.py init    [<root>]   # write a version-2 file of defaults; rc 2 when one exists
+    project_config.py init    [<root>] [--print-agents]   # write a version-2 file of defaults; rc 2 when one exists
 
 <root> defaults to `$AC_ROOT` (bin/actl exports it); with neither, rc 2.
 
@@ -29,6 +29,7 @@ import json
 import os
 import shlex
 import sys
+import types
 
 CURRENT_VERSION = 2
 CONFIG_REL = os.path.join("board", "config.json")
@@ -405,29 +406,80 @@ def defaults():
     return out
 
 
-def cmd_init(root):
-    path = config_path(root)
+def starter_block(root, path):
+    """(registry folder, devloop's starter devloop.agents or None) for the project at `root` (#219).
+    devloop's core is imported here only, so check / doctor / migrate import nothing new."""
+    sys.path.insert(0, os.path.join(AC_HOME, "devloop"))
+    from core import accounts, config
+    given = None
     if os.path.exists(path):
-        raise Refused("%s exists - actl init writes a new project only; see actl doctor" % path)
+        loop = load(root)[0].get("devloop")
+        given = loop.get("accounts_dir") if isinstance(loop, dict) else None
+    registry = accounts.registry_dir(types.SimpleNamespace(accounts_dir=given))
+    return registry, config.starter_agents(registry)
+
+
+def cmd_init(root, print_agents=False):
+    path = config_path(root)
+    if print_agents:
+        registry, block = starter_block(root, path)
+        if block is None:
+            raise Refused("no account in %s to build devloop.agents from: add one with actl accounts "
+                          "add <cli> <name> --kind login|api_key" % registry)
+        loop = load(root)[0].get("devloop") if os.path.exists(path) else None
+        sys.stdout.write(json.dumps(block, indent=2) + "\n")
+        if isinstance(loop, dict) and "agents" in loop:
+            sys.stderr.write("board/config.json already has devloop.agents: paste the parts you want "
+                             "(nothing was written)\n")
+        else:
+            sys.stderr.write("paste this block into board/config.json as devloop.agents (nothing was "
+                             "written)\n")
+        return 0
+    if os.path.exists(path):
+        raise Refused("%s exists - actl init writes a new project only; see actl doctor, or actl init "
+                      "--print-agents for a starter devloop.agents block to paste" % path)
+    registry, block = starter_block(root, path)
+    conf = defaults()
+    if block is not None:
+        conf["devloop"] = {"agents": block}
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "x", encoding="utf-8") as handle:
-        handle.write(json.dumps(defaults(), ensure_ascii=False, indent=2) + "\n")
+        handle.write(json.dumps(conf, ensure_ascii=False, indent=2) + "\n")
     print(path)
+    if block is not None:
+        print("devloop.agents: written for every role from the accounts in %s: %s (they run through "
+              "agent-control's adapters in %s; do not copy another project's agent wrappers)"
+              % (registry, ", ".join(block["worker"][0]["accounts"]),
+                 os.path.join(AC_HOME, "devloop", "adapters")))
+    else:
+        print("devloop.agents: not written: no account in %s; add accounts with actl accounts add "
+              "<cli> <name> --kind login|api_key, then run actl init --print-agents for a block to "
+              "paste (agents run through agent-control's adapters; do not copy another project's "
+              "agent wrappers)" % registry)
     return 0
 
 
 COMMANDS = {"check": cmd_check, "doctor": cmd_doctor, "migrate": cmd_migrate, "init": cmd_init}
 
 
+USAGE = "usage: project_config.py {check|doctor|migrate} [<root>] | init [<root>] [--print-agents]\n"
+
+
 def main(argv):
-    if len(argv) not in (1, 2) or argv[0] not in COMMANDS:
-        sys.stderr.write("usage: project_config.py {check|doctor|migrate|init} [<root>]\n")
+    rest = argv[1:]
+    print_agents = bool(argv) and argv[0] == "init" and rest[-1:] == ["--print-agents"]
+    if print_agents:
+        rest = rest[:-1]
+    if not argv or argv[0] not in COMMANDS or len(rest) > 1:
+        sys.stderr.write(USAGE)
         return 2
-    root = argv[1] if len(argv) == 2 else os.environ.get("AC_ROOT")
+    root = rest[0] if rest else os.environ.get("AC_ROOT")
     if not root:
         sys.stderr.write("project_config: no project root - pass <root> or set AC_ROOT\n")
         return 2
     try:
+        if argv[0] == "init":
+            return cmd_init(os.path.abspath(root), print_agents)
         return COMMANDS[argv[0]](os.path.abspath(root))
     except Refused as err:
         sys.stderr.write("project_config: %s\n" % err)
