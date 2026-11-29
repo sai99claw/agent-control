@@ -1,0 +1,7 @@
+{
+  "layer": "role",
+  "name": "creator",
+  "text": "When a test_plan asks for a stand-in test command, spell out the argv it receives through testiface (`sh -c '<cmd> \"$@\"' ac-test <ids>`: ids are sys.argv[1:] for `python3 <script>`); copying fake_tests.py's sys.argv[2:] without its 'run' word gives zero rows and an unmeasured run.",
+  "source": "#216 revise (opener)",
+  "at": "2026-11-29T07:02:22Z"
+}
