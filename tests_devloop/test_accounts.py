@@ -2058,13 +2058,18 @@ with open(os.path.join(%r, "chrome-got.json"), "w") as fh:
         sec = self.readme_sections().get("Porting from project wrappers")
         self.assertIsNotNone(sec, "no '## Porting from project wrappers'")
         bullets = sec.split("\n- ")
-        at = [i for i, b in enumerate(bullets) if b.startswith("Delegating bulk reading:")]
-        self.assertEqual(len(at), 1, "one '- Delegating bulk reading:' bullet")
+        at = [i for i, b in enumerate(bullets) if b.startswith("API-key Claude (claude-api/claude):")]
+        self.assertEqual(len(at), 1, "one '- API-key Claude (claude-api/claude):' bullet")
+        self.assertGreater(at[0], 1, "no bullet before the API-key Claude bullet")
         b = bullets[at[0] - 1]
         self.assertTrue(b.startswith("agy (agy.sh):"), b[:80])
         for s in ("agy.sh", ".agy-accounts", "actl accounts add agy", "devloop/adapters/agy", "--model",
                   "--max-effort"):
             self.assertIn(s, b, s)
+        # #185 and #181 keep their places: API-key Claude right before Delegating, Delegating last
+        self.assertEqual(at[0] + 2, len(bullets), "the API-key Claude bullet is not second to last")
+        self.assertTrue(bullets[-1].startswith("Delegating bulk reading:"), bullets[-1][:80])
+        self.assertEqual(sum(b.startswith("agy (agy.sh):") for b in bullets), 1, "one '- agy (agy.sh):' bullet")
 
 # ---- agy adapter: unit tests ----
 
