@@ -514,7 +514,38 @@ them when it gets SIGTERM.
   test when a name filter matches nothing (node:test with `--test-name-pattern`, measured on node
   22.23.5) must not have that row passed back for an id under the file.
 
-<!-- test interface: junit adapter -->
+### Built-in adapters (`tests.adapter`)
+
+`tests.adapter` picks the built-in `run` and `full` (a declared `tests.run` / `tests.full` wins
+over it; the other commands' built-ins do not depend on it). Any other value with `run` or `full`
+undeclared is refused (rc 2).
+
+- `unittest` is the default (absent or null too): its keys are `tests.unittest.roots`, `base`,
+  `map` and `serial`.
+- `junit` runs a test runner that writes junit XML. Its keys: `tests.junit.files` (required; glob
+  patterns relative to the code root, `**` recursive), `tests.junit.command` (required; a shell
+  string run once per test file with `AC_JUNIT_FILE`, the file relative to the code root, and
+  `AC_JUNIT_XML`, the absolute path of the report to write) and `tests.junit.report` (default
+  null; a path relative to the code root when the runner always writes its report there).
+- A junit row id is `<file>.<suite>...<name>`: the test file, the names of the enclosing suites
+  from the outermost in, and the test's name, e.g. `test/tree.test.mjs.Tree.adds a node`.
+- It follows the id rules above: an id belongs to the longest file it starts with; `run` reports
+  only the asked ids and ids nested under them; an asked id that did not run gets an `error` row
+  with that id; the file row (the runner's row for the file itself) is dropped unless the file was
+  asked.
+- The command runs once per file because node:test's junit report does not say which file a test
+  came from (measured on node 22.23.5), so a runner that starts a server per run pays that start
+  per file.
+- No name filter is passed: `run` runs whole files and keeps the asked rows. A project wanting a
+  filter, or a faster `full`, declares its own `tests.run` / `tests.full`.
+- `devloop.base_tests` takes ids of this form; a file id such as `test/smoke.test.mjs` runs the
+  whole file.
+
+node:test example (board/config.json):
+
+```json
+{"tests": {"adapter": "junit", "junit": {"files": ["test/**/*.test.mjs"], "command": "node --test --test-reporter=junit --test-reporter-destination=\"$AC_JUNIT_XML\" \"$AC_JUNIT_FILE\""}}}
+```
 
 ## Machine slots
 
@@ -831,6 +862,12 @@ change in the wrapper.
   wrapper; devloop reads the texts the agents bullet lists ("RESOURCE_EXHAUSTED", "Resets in
   2h14m", ...); a wrapper that rewrites its output as codex-style JSON events puts the CLI's error
   into an `error` event (agents.cli_error reads only the error events of such a log).
+- Test adapters (junit): a project that turns its runner's junit XML into result.json in its own
+  script (e.g. a scripts/ac-tests.py with a junit reporter) drops that script, sets
+  `tests.adapter` to "junit" and `tests.junit` (`files`, `command`, and `report` if its runner
+  writes to a fixed path), and removes its `tests.run` / `tests.full`. Its ids change to the
+  adapter's form (`<file>.<suite>...<name>`), so stored ids such as `devloop.base_tests` are
+  rewritten.
 - Accounts that need a human: configure each account's wrapper by its own path in the chain (e.g.
   `claude-api/claude` rather than a bare `claude`): a needs_human park is keyed by the command as
   configured, so two wrappers with one basename are parked apart (quota cooldowns stay keyed by
