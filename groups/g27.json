@@ -1,7 +1,7 @@
 {
   "id": "g27",
   "branch": "int/g27",
-  "state": "verified",
+  "state": "landed",
   "members": [
     "182",
     "183",
@@ -91,6 +91,10 @@
     {
       "at": "2026-11-29T00:47:09Z",
       "event": "code map refreshed, release record written"
+    },
+    {
+      "at": "2026-11-29T00:47:13Z",
+      "event": "landed"
     }
   ],
   "base": "93b50db628ff5acc320db5a3b7898f356f5054e3",
@@ -127,5 +131,8 @@
   ],
   "fix_end_sha": "474c9c7cea7291287d4aa0f43379c2fbdc6d1756",
   "last_regression": "green",
-  "verified_sha": "4b01a009e50a332c8e6577517036a298b19bafb1"
+  "verified_sha": "4b01a009e50a332c8e6577517036a298b19bafb1",
+  "landed_sha": "4b01a009e50a332c8e6577517036a298b19bafb1",
+  "release": "pending",
+  "release_log": "/home/user/agent-control-devloop/runs/release/g27.log"
 }
