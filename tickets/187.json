@@ -20,13 +20,11 @@
   "vision": "VISION '目的與成功指標': 每張票需要我介入幾次 and 等我處理的事積了多少 go down: a project lists its accounts with a priority in one known place instead of maintaining its own agent wrappers, whose account bugs needed the main session or the owner (issue #19: three issuers stopped by hand; the earlier project's #379 and #542: wrappers under a swapped HOME). Rough size: the account and wrapper interventions of issues #18/#19/#21 (several per week in that project, inferred from the issues) become config edits; this ticket replaces the earlier project's board/agents/agy.sh.",
   "removes": "none: D-105 item 4 adds the adapters and the request says it removes nothing in A; what goes away is in the porting project (its own agy.sh, claude-api/claude and the account picking of rotate.sh).",
   "id": "187",
-  "state": "running",
+  "state": "merged",
   "round": 2,
   "created": "2026-11-28T19:03:06Z",
   "request": "Source: GitHub issue sai99claw/agent-control#21 (from tabby_pool), agent adapters; widened by the user (D-105 item 4):\n\"A的轉接器 要包含 (agy Claude codex)(多帳號 多API) 要有明確的地方讓人 寫key 或是放登入黨 還有填優先度\".\n\nGeneral rule for these tickets (decision D-105, user: \"A 是一個通用方案 要留給T porting 的地方 介面要乾淨\"): agent-control is a generic tool. Nothing project-specific (account names, paths under a home, model names, thresholds) is hard-coded in A: such values come from the project config (board/config.json devloop.*) with documented defaults. Each feature documents its config shape in devloop/README.md, and a section \"Porting from project wrappers\" says how a project that does this today in its own scripts (e.g. tabby_pool board/agents/rotate.sh, agy.sh, claude-api/claude) switches to the A feature. Interfaces are small and stable: one config key per concept, CLI commands with --reason/--by like the existing ones.\n\nWanted: generic adapters in A for three CLIs, agy, claude and codex, each usable with several subscription logins\n(accounts) and several API keys, plus one clear, documented place where a person writes keys or puts login files, and\na priority for each account.\n\n1. One accounts registry, outside every repository (never committed), at a documented default path that the config can\n   override, e.g. ~/.agent-control/accounts/. Layout, one directory per account:\n   `<cli>/<name>/` with either a `key` file (an API key, mode 0600) or the CLI's login files (that directory is used as\n   the account's HOME / config dir: agy ~/.agy-accounts style, claude's config dir, codex's CODEX_HOME), and a small\n   `account.json` (cli, kind \"login\" or \"api_key\", priority, optional model defaults, enabled). `actl accounts list`\n   shows every account (cli, name, kind, priority, enabled, logged in / key present: yes/no, cooldown or needs-human\n   state) and never prints a key; `actl accounts add <cli> <name> --kind login|api_key [--priority P]` creates the\n   directory with the right modes and tells the person exactly which file to write or which login command to run\n   with which HOME. A key file with wrong permissions or empty is refused with a message saying how to fix it.\n2. Priority: a number per account (lower runs first). Accounts of the same priority within a role are one rotation\n   tier (they take turns; this is the same mechanism as the chain-tier ticket for issue #18: use it, do not build a\n   second one); when a whole priority level is out of quota or needs a human, the next level is used. A role's config\n   can say which CLIs/accounts it uses (e.g. devloop.agents.<role>: {\"accounts\": [\"agy/*\", \"claude/api-*\"], \"model\":\n   ..., \"effort\": ...}) as well as the existing explicit commands, which keep working.\n3. Per-CLI adapter behaviour (lessons from tabby_pool's wrappers):\n   - The real home comes from the user database (pwd module), never from $HOME, so an adapter called from inside an\n     agent already under a swapped HOME still finds the registry and ~/.gitconfig (GIT_CONFIG_GLOBAL = the real one).\n   - agy: HOME = the account dir; prompt only as an argument, --output-format json, success = rc 0 and\n     \"status\":\"SUCCESS\"; terminal sandbox off per run; optional Chrome shim adding --use-mock-keychain (the swapped HOME\n     has no login keychain; configurable, off by default); usage restated so cache reads count correctly in cost rows.\n   - claude: login accounts use their own config dir; api_key accounts put the key into ANTHROPIC_API_KEY and refuse to\n     run when it is missing (otherwise claude silently falls back to the subscription login); it stays recognised as the\n     claude CLI by devloop (effort flag, transcript usage).\n   - codex: login accounts use their own CODEX_HOME; api_key accounts pass the key the way codex reads it.\n   - What each adapter prints keeps quota (with its reset time), login expired and credit-too-low distinguishable, so\n     devloop's classification (the needs-human ticket for issue #19) sees them.\n4. Keys are never printed, ",
-  "feedback": [
-    "round 1: the ticket was revised during this round and the revision threw out the verifier's cases (cases_wrong); the verifier writes them again next round and the worker works on the revised ticket"
-  ],
+  "feedback": [],
   "cases": {
     "branch": "t/187-cases",
     "run": [
@@ -77,6 +75,11 @@
     {
       "at": "2026-11-29T01:35:02Z",
       "event": "cases ready"
+    },
+    {
+      "at": "2026-11-29T01:36:01Z",
+      "event": "merged",
+      "target": "int/g28"
     }
   ],
   "cost": [
@@ -167,16 +170,74 @@
       "subagent_output_tokens": 0,
       "subagent_cache_read_tokens": 0,
       "subagent_cache_write_tokens": 0
+    },
+    {
+      "role": "worker",
+      "model": "opus",
+      "effort": "medium",
+      "command": "claude",
+      "round": 2,
+      "seconds": 58.6,
+      "at": "2026-11-29T01:35:00Z",
+      "outcome": "done",
+      "run_dir": "/home/user/agent-control-devloop/runs/187/r2-worker",
+      "input_tokens": 22,
+      "output_tokens": 4903,
+      "cache_read_tokens": 642652,
+      "cache_write_tokens": 36373,
+      "usd": 0.5176624,
+      "session_id": "76563e55-bcc3-4cad-8717-7e25681df9eb",
+      "subagent_input_tokens": 0,
+      "subagent_output_tokens": 0,
+      "subagent_cache_read_tokens": 0,
+      "subagent_cache_write_tokens": 0
+    },
+    {
+      "role": "verifier",
+      "model": "opus",
+      "effort": "medium",
+      "command": "claude",
+      "round": 2,
+      "seconds": 58.5,
+      "at": "2026-11-29T01:35:00Z",
+      "outcome": "cases",
+      "run_dir": "/home/user/agent-control-devloop/runs/187/r2-verifier",
+      "input_tokens": 14,
+      "output_tokens": 3258,
+      "cache_read_tokens": 444831,
+      "cache_write_tokens": 47223,
+      "usd": 0.5319662000000001,
+      "session_id": "10cecf8e-bd83-4e66-b2a3-a757aa6c0be1",
+      "subagent_input_tokens": 0,
+      "subagent_output_tokens": 0,
+      "subagent_cache_read_tokens": 0,
+      "subagent_cache_write_tokens": 0
+    },
+    {
+      "role": "reviewer",
+      "model": "opus",
+      "effort": "medium",
+      "command": "claude",
+      "round": 2,
+      "seconds": 48.6,
+      "at": "2026-11-29T01:35:54Z",
+      "outcome": "review",
+      "run_dir": "/home/user/agent-control-devloop/runs/187/r2-reviewer",
+      "input_tokens": 22,
+      "output_tokens": 3195,
+      "cache_read_tokens": 655463,
+      "cache_write_tokens": 40667,
+      "usd": 0.5204166000000001,
+      "session_id": "34bc3550-9990-4241-af3b-652493596697",
+      "subagent_input_tokens": 0,
+      "subagent_output_tokens": 0,
+      "subagent_cache_read_tokens": 0,
+      "subagent_cache_write_tokens": 0
     }
   ],
   "group": "g28",
   "target": "int/g28",
-  "run": {
-    "pid": 17676,
-    "host": "vm",
-    "boot": "882b9794-1dbe-403f-9e22-1d536cd85665",
-    "started": "2026-11-29T01:26:51Z"
-  },
+  "run": null,
   "claimed_at": "2026-11-29T01:26:49Z",
   "branch_base": {
     "t/187-cases": "1dd15e7a49aa90e5124b72ed3a06eccfe3256a1e",
