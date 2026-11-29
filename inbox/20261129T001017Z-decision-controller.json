@@ -1,0 +1,16 @@
+{
+  "kind": "decision",
+  "ref": "controller",
+  "text": "the controller stopped: git fetch -q origin failed in /home/user/agent-control/pools/agent-control: fatal: expected flush after ref listing",
+  "at": "2026-11-29T00:10:18Z",
+  "acked": false,
+  "question": "the controller stopped on an error: start it again once the cause is fixed?",
+  "options": [
+    {
+      "action": "ack",
+      "note": "",
+      "consequence": "nothing runs until `actl run` is started again"
+    }
+  ],
+  "recommendation": "the error is outside every ticket and group"
+}
