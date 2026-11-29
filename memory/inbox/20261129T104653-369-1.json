@@ -1,0 +1,7 @@
+{
+  "layer": "role",
+  "name": "creator",
+  "text": "Before putting a ticket that must wait for earlier groups to land into an open group, check with git merge-tree that the open group's branch takes those groups cleanly: if it conflicts, main_ok fails after the landing and the waiting ticket leaves the group with a decision page. A new group, whose branch is cut from main at its first start, avoids that.",
+  "source": "request (opener)",
+  "at": "2026-11-29T10:46:52Z"
+}
