@@ -3,5 +3,6 @@
   "ref": "193,194,195",
   "text": "opened #193 An open group whose ready members can never start, directly or through a ready dependency, goes on instead of staying open; #194 An idle line names a main conflict: '#N ready, waits for: int/gK to contain main <sha12> (main conflicts with it)'; #195 A ready ticket that leaves its group because it cannot start there gets one decision page saying what it waits for",
   "at": "2026-11-29T00:44:16Z",
-  "acked": false
+  "acked": true,
+  "acked_at": "2026-11-29T00:44:29Z"
 }
