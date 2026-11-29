@@ -26,7 +26,9 @@
   "round": 1,
   "created": "2026-11-29T04:22:52Z",
   "request": "Issue #28 (from brain-dump via tabby_pool, 2026-11-29; read it in full on GitHub sai99claw/agent-control). A non-Python project (node:test + Playwright) had to write its own test-interface adapter (junit reporter to result.json schema 1, about 1 h), with three pitfalls.\n1. A built-in junit adapter: `tests.adapter: \"junit\"` (or the closest shape to the existing tests.* config, documented) with a command template and the junit XML path, mapping junit testcases to result.json schema 1. Ship it with tests and a node:test example in the docs.\n2. Docs (devloop/README.md test interface section): the id separator rule, what to do when file names contain \".\" (e.g. tree.test.ts), and that `run <ids>` must return only the requested ids (a name pattern that matches nothing must not report the file itself as one test; the junit adapter handles that case).\n3. On timeout, scripts/testiface.py sends SIGTERM to the test command's process group, waits a few seconds (documented, configurable with a default), then SIGKILL, so adapters can stop servers they started. Note: this touches process-killing code, which is in board/config.json hard_block patterns; that is expected, the ticket will stop for approval.\n\nGeneral rule for these tickets (decision D-105, user: \"A 是一個通用方案 要留給T porting 的地方 介面要乾淨\"): agent-control is a generic tool. Nothing project-specific (account names, paths under a home, model names, thresholds) is hard-coded in A: such values come from the project config (board/config.json devloop.*) with documented defaults. Each feature documents its config shape in devloop/README.md, and a section \"Porting from project wrappers\" says how a project that does this today in its own scripts (e.g. tabby_pool board/agents/rotate.sh, agy.sh, claude-api/claude) switches to the A feature. Interfaces are small and stable: one config key per concept, CLI commands with --reason/--by like the existing ones.\n\nvision: a project in any language plugs its tests into devloop without writing an adapter, and its test servers get a chance to shut down.\nremoves: nothing.\n",
-  "feedback": [],
+  "feedback": [
+    "round 1: review: scripts/testiface.py launch(): the timeout branch now calls `killed = stop_group(child, grace)` inside `except subprocess.TimeoutExpired:`, with the on_stop handlers still installed (they are restored only in the `finally`). A SIGTERM/SIGINT/SIGHUP to testiface during the grace (up to 60 s, which is new: before, the KILL plus wait took milliseconds) raises Stopped from on_stop inside stop_group's time.sleep. The sibling `except Stopped` cannot catch it, so it escapes launch() and main() as an uncaught exception. Reproduced on a scratch project (ignore.sh as tests.run, timeout_grace_seconds 10, AC_TEST_TIMEOUT=1, SIGTERM to testiface at 3 s): testiface exits rc 1 with a `Stopped: 15` traceback, writes no run.log, never sends SIGKILL, and leaves both fixture pids alive, orphaned in their own session. That breaks the module's contract that every 'could not answer' is rc 2, never 1 (rc 1 reads as a measured failure). It also breaks B6 ('a stop of testiface by SIGTERM, SIGINT or SIGHUP still gives the group STOP_GRACE and still writes `testiface: stopped by <SIGNAME>; ...`') for a stop that lands in the grace window this ticket adds. Callers reach this window: regression.py/osx.run stop testiface's group when the regression itself is stopped. Fix: in the timeout path, catch Stopped around stop_group (for example, record `stopped` and finish stopping the group or escalate to KILL, then log and exit 2 like the existing stop path), or ignore the stop signals for the duration of the grace. Add a unit case for it. Everything else checks out: B1-B5 verifier cases match the ticket, timeout_grace() matches B3, the log lines match B4, README B7/B8 are in place, the docstring meets B9, and no added line matches hard_block."
+  ],
   "cases": {
     "branch": "t/207-cases",
     "run": [
@@ -56,6 +58,11 @@
     {
       "at": "2026-11-29T04:29:46Z",
       "event": "cases ready"
+    },
+    {
+      "at": "2026-11-29T04:30:51Z",
+      "event": "feedback",
+      "round": 1
     }
   ],
   "cost": [
@@ -84,6 +91,69 @@
         "206",
         "207"
       ]
+    },
+    {
+      "role": "worker",
+      "model": "opus",
+      "effort": "medium",
+      "command": "claude",
+      "round": 1,
+      "seconds": 203.7,
+      "at": "2026-11-29T04:29:38Z",
+      "outcome": "done",
+      "run_dir": "/home/user/agent-control-devloop/runs/207/r1-worker",
+      "input_tokens": 38,
+      "output_tokens": 12303,
+      "cache_read_tokens": 1245445,
+      "cache_write_tokens": 46299,
+      "usd": 0.8656930000000002,
+      "session_id": "6f65fe34-4549-4d6b-93ed-96266ca8c955",
+      "subagent_input_tokens": 0,
+      "subagent_output_tokens": 0,
+      "subagent_cache_read_tokens": 0,
+      "subagent_cache_write_tokens": 0
+    },
+    {
+      "role": "verifier",
+      "model": "opus",
+      "effort": "medium",
+      "command": "claude",
+      "round": 1,
+      "seconds": 203.7,
+      "at": "2026-11-29T04:29:38Z",
+      "outcome": "cases",
+      "run_dir": "/home/user/agent-control-devloop/runs/207/r1-verifier",
+      "input_tokens": 22,
+      "output_tokens": 7526,
+      "cache_read_tokens": 626573,
+      "cache_write_tokens": 34858,
+      "usd": 0.5547866,
+      "session_id": "e366e539-a0a6-4e74-825f-0cdaa929737e",
+      "subagent_input_tokens": 0,
+      "subagent_output_tokens": 0,
+      "subagent_cache_read_tokens": 0,
+      "subagent_cache_write_tokens": 0
+    },
+    {
+      "role": "reviewer",
+      "model": "opus",
+      "effort": "medium",
+      "command": "claude",
+      "round": 1,
+      "seconds": 59.8,
+      "at": "2026-11-29T04:30:48Z",
+      "outcome": "review",
+      "run_dir": "/home/user/agent-control-devloop/runs/207/r1-reviewer",
+      "input_tokens": 16,
+      "output_tokens": 4676,
+      "cache_read_tokens": 441427,
+      "cache_write_tokens": 34612,
+      "usd": 0.4587654,
+      "session_id": "80220984-3605-400b-993a-1e9f872d277d",
+      "subagent_input_tokens": 0,
+      "subagent_output_tokens": 0,
+      "subagent_cache_read_tokens": 0,
+      "subagent_cache_write_tokens": 0
     }
   ],
   "group": "g32",
