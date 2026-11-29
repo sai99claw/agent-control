@@ -703,3 +703,5 @@ Source: `sai99claw/tabby_pool` default branch, commit 7a5c0cfb (read 2026-10-21 
   #191 依賴 #181(ready)被算成「還能起」,g27 一直 open。--forever 不發 idle 頁，兩小時沒有任何進度也沒有頁。
 - 處理(D-096 重排):`actl dag move 181 --to new`(→ g29)、`actl dag move 191 --to g29`。之後 g27 進 fixing(fixer 合 main),#181 在 g29 從新 main 起跑。
 - 已開修正需求(scratchpad a-request41.md):can_still_start 要遞移、open 組與 main 衝突時要有頁、idle 行寫出原因。
+- g27 落地並發版(#182 #183 #190 #192,main 4b01a00)。g29 現在是 #181 #191 與修卡死的 #193–#195;之後 g28。
+- 2026-11-29 controller 曾因 `git fetch origin`(票庫)一次性失敗停下(decision 頁),重試成功、已 ack 並重啟。
