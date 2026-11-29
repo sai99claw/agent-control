@@ -89,10 +89,14 @@
     {
       "at": "2026-11-29T07:48:37Z",
       "event": "regression green"
+    },
+    {
+      "at": "2026-11-29T07:48:40Z",
+      "event": "main took only no-reverify paths: merged without re-verifying"
     }
   ],
   "base": "2a4f44e6510059e7e266ef19d100d5003019793e",
   "main_tried": "e9d0aed7afb40f9ec776e81a50f13567e9ff2078",
   "last_regression": "green",
-  "verified_sha": "bf3f9522742830f703121b0d01e887fb474dd7c8"
+  "verified_sha": "1d7195456c374bbbe697c4c65dcd82b07757a11f"
 }
