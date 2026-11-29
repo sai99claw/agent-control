@@ -8,7 +8,8 @@
     "186",
     "187",
     "188",
-    "189"
+    "189",
+    "196"
   ],
   "fix_round": 0,
   "job": null,
@@ -29,6 +30,10 @@
     {
       "at": "2026-11-29T01:45:15Z",
       "event": "main moved to 77c5174f8587: merged it into int/g28"
+    },
+    {
+      "at": "2026-11-29T01:48:26Z",
+      "event": "member #196 added by the opener"
     }
   ],
   "base": "2c0cc6353fd335b57b6081654a291126a5c76d1f",

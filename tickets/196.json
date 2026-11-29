@@ -1,0 +1,59 @@
+{
+  "title": "CLAUDE.md tells the main session to check, before asking the user, whether the question covers up a problem (D-106)",
+  "objective": "The section 「怎麼做事」 of CLAUDE.md holds the D-106 rule as one bullet: before asking the user, the main session checks whether the question covers up a breakage, a stall or its own mistake, states that problem first, fixes what it can, and asks only for a real trade-off with the problem written into the question.",
+  "outline": "CLAUDE.md only. Insert the line from acceptance item 2 verbatim between the current lines 19 and 20 of main (after the line ending `看板沒有核准按鈕(D-103)。`, before the bullet starting `- 主線可以讀票後用 `actl dag` 重排`). Half-width `,` `:` `;` `()` and full-width `、` `。` `「」` follow the file's existing punctuation. Change no other line of CLAUDE.md, no code, no prompt under devloop/prompts, no README. The position is forced by existing tests, not taste: tests_devloop/test_controller.py T159Acceptance.test_item7_claude_md_has_the_restart_bullet requires exactly one bullet between the `- agent-control 自己也是一個專案` bullet and `## 不可違反的`, so the line cannot go at the end of the section; tests_devloop/test_dag_edit.py T141Acceptance.test_item8_claude_md requires the line right after the `actl dag move N --to gK|new` line to be the `把整組排到另一組後面` line, so it cannot go inside the dag bullet; test_controller IdleEndPieces.test_docs_name_the_idle_page and test_groups DagEditUnits.test_item8_docs count lines containing 頁的種類 (must stay 1) and test_pages T77Acceptance.test_docs_list_the_command counts lines containing 不輪詢 (must stay 1), so the new line contains neither word (the given text does not). Placing it right after the page-kinds bullet keeps it next to where the main session answers decision pages, which is where it turns a page into a question for the user.",
+  "test_plan": "No verifier and no new test: the request says no test is needed beyond what the project already has for CLAUDE.md, and the change is one line of the main session's contract with no product behaviour. The implementer checks acceptance 1 with `git diff --numstat <base>` and `git diff --name-only <base>`, acceptance 2 and 3 by printing the three lines around the insertion (e.g. `grep -n -A1 -B1 'D-106' CLAUDE.md`) and comparing them with the ticket text, and acceptance 4 by running the run_tests.py command given in acceptance 4 once. Measured while opening (main 77c5174, scratch worktree, a near-identical line at this exact position; it differed from the final text only in the words 因為, 推論原因 and 被掩蓋的, none of which any test reads): that command printed green.",
+  "notes": "Source: D-106 (user's words: 「主線的角色卡 把這事情加進去：問user之前看看想要問user的問題是否在嘗試掩蓋問題」), recorded by the main session in commit 77c5174 on main; the text in acceptance 2 is the request's wording with the file's half-width punctuation and with 「那個問題」 tightened to 「那個被掩蓋的問題」 as in D-106 point 2. Do not edit docs/DECISIONS.md or docs/VISION.md: both are hard_block paths and D-106 is already recorded, so any edit there stops the ticket before merge. The added line must avoid the hard_block patterns (os.kill, killpg, pkill, and the word kill followed by a space and a dash); the given text contains none of them. Group g28: it is the only open group and it takes new tickets; no branch of g28 (int/g28, t/184 to t/189 and t/189-cases) touches CLAUDE.md (measured with git diff --name-only main...<branch>), and the tests that read CLAUDE.md are the same on int/g28 as on main (measured with git grep), so joining it conflicts with nothing and costs no extra regression. A new group would cost one full regression for a one-line doc change. Measured while opening: the run_tests.py command of acceptance 4 is green on main plus the inserted line. Read, not measured: putting the line after the agent-control bullet would turn T159Acceptance.test_item7_claude_md_has_the_restart_bullet red (its bullet count would become 2).",
+  "acceptance": [
+    "Compared with the base branch, the branch changes only CLAUDE.md, and in it adds exactly one line and removes none (`git diff --numstat <base>` prints exactly one row: `1\\t0\\tCLAUDE.md`).",
+    "The added line is exactly this text, as one physical line with no continuation lines: - 問使用者之前,先看這個問題是不是在掩蓋問題:是不是因為某件事壞了、卡住、或主線自己做錯,卻用「要不要 X / 選 A 還是 B」把它包起來。是的話,先把問題本身講清楚(實測到什麼、推論原因是什麼、主線做錯了什麼),能自己修的先修;真的要使用者取捨才問,而且在問題裡寫出那個被掩蓋的問題(D-106)。",
+    "The added line sits inside the section that starts with the heading `## 怎麼做事`: the line directly above it is the existing line that ends with `看板沒有核准按鈕(D-103)。` (the last line of the page-kinds bullet), and the line directly below it is the existing line that starts with `- 主線可以讀票後用 `actl dag` 重排`.",
+    "These existing tests, which read CLAUDE.md, stay green on the branch when run with `python3 \"$AC_HOME/devloop/run_tests.py\" test_controller.T159Acceptance.test_item7_claude_md_has_the_restart_bullet test_controller.IdleEndPieces.test_docs_name_the_idle_page test_groups.DagEditUnits.test_item8_docs test_dag_edit.T141Acceptance.test_item8_claude_md test_pages.T77Acceptance.test_docs_list_the_command test_no_project_names test_project_config` from the ticket's worktree."
+  ],
+  "needs_verifier": false,
+  "complexity": "simple",
+  "token_estimate": 1200000,
+  "token_basis": "One file read (CLAUDE.md, 40 lines), one verbatim line insert, one run of seven test ids that takes a few minutes (measured green with the change applied), one commit. Calibration: landed simple tickets with a verifier recorded 2.5M-6.2M tokens with cache reads (median about 3.4M, from #159's notes; #159 itself recorded about 4.4M). This ticket has no verifier and no cases to write, so about a third of that.",
+  "vision": "docs/VISION.md 目的與成功指標: metric 每張票需要我介入幾次 (down), and with it 我花更少協調時間. A question that wraps a breakage or the main session's own mistake as 'X or Y?' costs the user at least one extra exchange to find out what actually went wrong, and sometimes a wrong choice; under this rule the fixable ones are fixed without asking and the rest are asked once with the problem stated. How often this happened is not measured (no record counts such questions); the gain per case is inferred at one avoided intervention.",
+  "removes": "none. Reason: the user ruled this rule in (D-106) without naming one to drop, and the request says it removes nothing. It adds no gate, check or step to the devloop pipeline; it is a self-check inside the main session's own conversation. CLAUDE.md has no existing rule about how the main session asks the user that it could replace or merge with.",
+  "id": "196",
+  "state": "ready",
+  "round": 0,
+  "created": "2026-11-29T01:48:26Z",
+  "request": "D-106 (user's words: 「主線的角色卡 把這事情加進去：問user之前看看想要問user的問題是否在嘗試掩蓋問題」).\n\nAdd one rule to CLAUDE.md (the main session's contract; it is the main session's role card since D-085 removed memory/role/). Put it as a bullet in the section 「怎麼做事」, in Chinese like the rest of the file, with this meaning (wording may be tightened, meaning kept):\n\n- 問使用者之前，先看這個問題是不是在掩蓋問題：是不是因為某件事壞了、卡住、或主線自己做錯，卻用「要不要 X / 選 A 還是 B」把它包起來。是的話，先把問題本身講清楚(實測到什麼、推論原因是什麼、主線做錯了什麼),能自己修的先修;真的要使用者取捨才問，而且問題裡寫出那個問題(D-106)。\n\nOnly CLAUDE.md changes. No code, no prompt for devloop agents (this rule is for the main session only; devloop agents do not read CLAUDE.md's main-session part).\nA test, if the project's doc tests check CLAUDE.md, keeps passing; no new test is needed beyond what the project already has for CLAUDE.md.\n\nvision: the main session tells the user what went wrong instead of hiding it behind a question.\nremoves: nothing.\n",
+  "feedback": [],
+  "cases": null,
+  "group": "g28",
+  "history": [
+    {
+      "at": "2026-11-29T01:48:26Z",
+      "event": "opened"
+    }
+  ],
+  "cost": [
+    {
+      "role": "creator",
+      "model": "opus",
+      "effort": "xhigh",
+      "command": "claude",
+      "round": null,
+      "seconds": 194.1,
+      "at": "2026-11-29T01:48:22Z",
+      "outcome": "tickets",
+      "run_dir": "/home/user/agent-control-devloop/runs/creator/2026-11-29T014508Z-a1",
+      "input_tokens": 42,
+      "output_tokens": 17801,
+      "cache_read_tokens": 1456210,
+      "cache_write_tokens": 57116,
+      "usd": 1.104358,
+      "session_id": "84ae4a6c-c028-4567-806b-e5ce14709eb5",
+      "subagent_input_tokens": 0,
+      "subagent_output_tokens": 0,
+      "subagent_cache_read_tokens": 0,
+      "subagent_cache_write_tokens": 0,
+      "split_over": [
+        "196"
+      ]
+    }
+  ]
+}
