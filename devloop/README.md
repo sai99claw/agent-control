@@ -649,14 +649,6 @@ which lies outside every repository so that no key or login file is ever committ
   `human-<program>`; a chain whose every command is parked waits as for a login, and the opener
   ends with a decision page `request`. `actl tickets login-ok <command>` removes the record once
   the account has credit again.
-- Per account: an adapter command (`devloop/adapters/<cli> --account <cli>/<name> ...`) is keyed,
-  named and paged by its account id, not by the adapter's path or the CLI's name: its quota record
-  is `<cli>/<name>` plus its `--model` (`claude/a1 opus`), its needs_login and needs_human records
-  are `<cli>/<name>` alone, and its cost row's and live record's `command`, its `fell_back_from`
-  entries, `Hand.cooling` and its pages (`login-claude/a1`, `human-claude/a1`) use the account id,
-  so one account's quota, login or credit never parks another account of the same CLI. Clear one
-  account with `actl tickets login-ok claude/a1`. A page file has `_` for each `/` of its ref (the
-  page's `ref` keeps the `/`).
 - Handoff instead of a long wait: when every command of an issuer's agent chain is parked and the
   earliest quota reset is more than `devloop.handoff_wait_minutes` away (or there is no quota
   record: a login or human park never resets), `finish()` raises `agents.LongWait` instead of
@@ -665,6 +657,14 @@ which lies outside every repository so that no key or login file is ever committ
   "since", "until", "text"}` in the same write, and, when a part needs a login or a human, one env
   page `#N was handed off: ...` (acked `superseded` when N is dispatched again). A wait within the
   threshold, a plain quota sleep (no readable reset), the fixer and the memory keeper wait as before.
+- Per account: an adapter command (`devloop/adapters/<cli> --account <cli>/<name> ...`) is keyed,
+  named and paged by its account id, not by the adapter's path or the CLI's name: its quota record
+  is `<cli>/<name>` plus its `--model` (`claude/a1 opus`), its needs_login and needs_human records
+  are `<cli>/<name>` alone, and its cost row's and live record's `command`, its `fell_back_from`
+  entries, `Hand.cooling` and its pages (`login-claude/a1`, `human-claude/a1`) use the account id,
+  so one account's quota, login or credit never parks another account of the same CLI. Clear one
+  account with `actl tickets login-ok claude/a1`. A page file has `_` for each `/` of its ref (the
+  page's `ref` keeps the `/`).
 - A ticket may carry `effort` (low … max); it replaces the worker command's `--effort`.
 - The verifier names every acceptance case `T<id>Acceptance`: the mark must appear in each case's id as the test interface reports it in
   result.json (Python unittest: a class of that name; other runners: the test or file name); the
