@@ -29,8 +29,12 @@
     {
       "at": "2026-11-29T00:03:57Z",
       "event": "main moved to 2902af1aa432: fast-forwarded int/g29 to it"
+    },
+    {
+      "at": "2026-11-29T00:31:51Z",
+      "event": "main moved to 466de8bb3581: merged it into int/g29"
     }
   ],
   "base": "9e0bd8c68737f86e77b634fec86b8de5c3fdba99",
-  "main_tried": "2902af1aa4327ef652c2859d53ac8e65d1231c19"
+  "main_tried": "466de8bb358121580a531bdf291cbb2c7f53e07d"
 }
