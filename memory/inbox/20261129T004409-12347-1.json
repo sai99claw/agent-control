@@ -1,0 +1,7 @@
+{
+  "layer": "role",
+  "name": "creator",
+  "text": "When a request offers 'either the system goes on by itself, or it pages', trace the going-on path to its end state under every run mode before choosing it: it can move the silent wait onto another object (here the tickets that left the group), and the chosen design must page that object.",
+  "source": "request (opener)",
+  "at": "2026-11-29T00:44:08Z"
+}

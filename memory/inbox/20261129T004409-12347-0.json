@@ -1,0 +1,7 @@
+{
+  "layer": "project",
+  "name": "project",
+  "text": "The idle page is written only by a run without --forever. Any rule that makes the controller leave a ticket or group waiting for the main session (a ticket taken out of its group, a group parked) must write a page of its own, or under --forever the wait is silent; check the end state of the fix itself, not only of the bug.",
+  "source": "request (opener)",
+  "at": "2026-11-29T00:44:08Z"
+}
