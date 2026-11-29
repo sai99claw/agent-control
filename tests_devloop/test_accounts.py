@@ -3110,10 +3110,10 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "re
         self.assertEqual(self.new_ran(), ["a1", "b1"])
         self.assertEqual(hand.cost.get("command"), "claude/b1", hand.cost)
         self.assertEqual(self.tier('["claude/a1 m", "claude/a2 m"]'), {"last": 0}, "a one-account level took a rotation step")
-        # a3 added: the tier [a1, a3] steps to (0 + 1) % 2 = 1
+        # a3 added: [a1, a3] is a new tier and begins with a1
         self.account("claude", "a3", priority=1)
         hand = self.start(5)
-        self.assertEqual(self.new_ran(), ["a3"])
+        self.assertEqual(self.new_ran(), ["a1", "a3"])
         self.assertEqual(hand.result, {"kind": "done"}, (hand.why, hand.cooling))
         self.assertEqual(hand.cost.get("command"), "claude/a3", hand.cost)
 
