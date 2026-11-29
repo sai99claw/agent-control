@@ -1,0 +1,64 @@
+{
+  "title": "test_pages item 11 replaces only tickets' own `time` and fails within 20 s if its in-process wait does not return",
+  "objective": "test_pages.T123Acceptance.test_item11_ack_inbox_wait_and_refusals_after_a_close can no longer deadlock on the pool lock, and it fails instead of hanging when its in-process tickets.cmd_wait does not return within 20 seconds.",
+  "outline": "tests_devloop/test_pages.py only: T123Acceptance.test_item11_ack_inbox_wait_and_refusals_after_a_close, the block from `# wait prints a new created page` to the end of the method; add threading and types to the module's imports. Sketch: real_sleep = time.sleep; wrote = []; def sleep(s): if not wrote: wrote.append(1); self.page(\"c2\", \"request\", kind=\"created\"); real_sleep(s). clock = types.SimpleNamespace(**vars(time)); clock.sleep = sleep; buf, got = io.StringIO(), []; with mock.patch.object(tickets, \"time\", clock), mock.patch(\"sys.stdout\", buf): waiter = threading.Thread(target=lambda: got.append(tickets.cmd_wait(self.pool, argparse.Namespace(kind=None, timeout=10), 0.01)), daemon=True); waiter.start(); waiter.join(20). Then assertFalse(waiter.is_alive(), \"tickets.cmd_wait did not return within 20 s\"), assertEqual(got, [0]), assertIn(\"c2\", buf.getvalue()).",
+  "test_plan": "No verifier: the change touches only tests_devloop/test_pages.py, so no case can be red before it; the red-before evidence is mutation M1, measured by the opener. The implementer runs once by hand on its branch, each with `AC_TEST_TIMEOUT=120 python3 \"$AC_HOME/devloop/run_tests.py\" test_pages.T123Acceptance.test_item11_ack_inbox_wait_and_refusals_after_a_close` from the tree, restoring each mutated file from a copy saved before the mutation (compare its hash, do not use git checkout on a file holding uncommitted work), and writes the exit code and seconds of each into its hand-in: M1 -> green; M2 (the fake never writes c2) -> red in about 10 s, got == [1]; M3 -> red within 30 s with item 3's message. Then item 7.",
+  "notes": "Cause (measured 2026-11-29 on main 44bca06): (1) subprocess.Popen.wait with a timeout polls with the global time module's sleep (CPython 3.13 subprocess._wait: `time.sleep(delay)`), and osx.run's communicate(timeout=...) ends in that wait. (2) tickets.time is the time module, so today's mock.patch.object(tickets.time, \"sleep\", sleep) replaces every caller's sleep in the process. (3) cmd_wait's first line, pool.snapshot(), holds the pool's flock while it waits for its git child; when that wait sleeps, the fake writes c2 through pool.update, which opens a second file on the same lock and blocks forever in flock (flock locks belong to open file descriptions, so the process blocks on itself). Evidence: M1 under run_tests with AC_TEST_TIMEOUT=60 ended `could not measure: ... timeout ... longer than 60s` (the test normally passes in a few seconds, and it did on the same tree without M1). A faulthandler probe at 20 s under M1 printed the stack test_item11 -> tickets.cmd_wait (`seen = set(pool.snapshot().inbox)`) -> Pool.snapshot -> Pool._sync_locked -> the test's sleep -> T123Acceptance.page -> Pool.update -> Pool._lock (fcntl.flock). A probe of cmd_wait with the same fake, recording whether the pool lock was held at the fake's first call instead of writing, found it held in 11 of 200 runs: today's test deadlocks in exactly those runs. Not chosen: an injected sleep parameter for tickets.cmd_wait (a product change made only for a test). tests_devloop/test_pool_git.py patches `time.sleep` with a bare Mock that writes nothing and cannot deadlock; it is left alone. The test stops no process; the general hard_block rule still applies to every added line (board/config.json hard_block.patterns). Test ids for run_tests.py are module ids (test_pages.T123Acceptance...), never package-qualified. Group g36: the one open group; none of its tickets (224-227) touches scripts/adapter-unittest.py, tests/test_adapter_unittest.py, tests_devloop/test_pages.py or the two README spots (226 edits '## Project settings', 227 '## Running the controller...' and the porting bullet 'Knowing which agent-control runs:'); joining saves the full regression a new group costs. This ticket is independent of the two adapter tickets of this hand-in.",
+  "acceptance": [
+    "Its cmd_wait part patches only the name `time` inside the tickets module, mock.patch.object(tickets, \"time\", stand_in), where stand_in carries the time module's attributes (e.g. types.SimpleNamespace(**vars(time))) with `sleep` set to the test's fake; the method patches no attribute of the time module itself: `grep -n 'tickets.time, \"sleep\"' tests_devloop/test_pages.py` prints nothing.",
+    "The fake sleep writes page c2 on its first call, as today, and otherwise sleeps the real requested seconds (real_sleep(s); cmd_wait's poll is 0.01 s) instead of real_sleep(0).",
+    "cmd_wait runs in a daemon thread with timeout=10 (was 30); the test joins it for at most 20 s, fails with the message `tickets.cmd_wait did not return within 20 s` while the thread is alive, and then asserts rc 0 and `c2` in the printed output as today.",
+    "Everything in the method before the comment `# wait prints a new created page` is unchanged, no other test changes, and the test is neither skipped nor disabled.",
+    "Mutation M1, measured by the opener: with `__import__(\"time\").sleep(0)` as the first statement of Pool._sync_locked in devloop/core/pool.py, today's test hangs. After the change the test passes under M1 (the implementer runs it once and reports the result).",
+    "Mutation M3: when the fake's first call blocks (threading.Event().wait() before it writes c2), the changed test fails within 30 s with item 3's message instead of hanging (the implementer, once, by hand).",
+    "run_tests.py test_pages passes, and test_item11 alone passes 5 times in a row."
+  ],
+  "needs_verifier": false,
+  "complexity": "simple",
+  "token_estimate": 900000,
+  "token_basis": "One test method (about 20 lines) in a file the implementer reads only around lines 417-450 and 843-886, three hand-run mutations of about 10-20 s each and two short suite runs. Calibrated on #212 (simple, est 0.9M / actual 1.1M).",
+  "vision": "VISION item 7 (the built-in regression) and the metric 'token and time per landed ticket': removes an intermittent deadlock that ended a whole regression as unmeasured (g33: 3600 s plus a manual rerun). Measured rate: the condition that deadlocks today's test held in 11 of 200 probe runs at load about 2 on 4 cores, and one of 41 recorded runs hung.",
+  "removes": "none: a test-only fix; it adds no gate or rule, so there is none to remove in exchange.",
+  "id": "231",
+  "state": "ready",
+  "round": 0,
+  "created": "2026-11-29T08:03:31Z",
+  "request": "A regression of g33 came back \"unmeasured: timeout after 3600s\" (tested, 2026-11-29): 60 of 61 shards finished by 06:33, but shard-15 (test_pages) stopped printing at 06:28 inside test_pages.T123Acceptance.test_item11_ack_inbox_wait_and_refusals_after_a_close and never ended; the adapter waited for it until the whole run's limit, so one hung test cost an hour and left nothing to diagnose (console.txt empty, no stack). The same test passed in 25 earlier regressions and 15 isolated reruns (tested), so the cause is an intermittent hang that nobody can see yet. Fix the visibility and the cost, and harden that test; do not skip or disable it.\n\n1. When a shard (or the in-process run) is stopped for its time limit, the adapter first makes the stuck test's Python stacks visible: run each shard with faulthandler enabled and a dump_traceback_later (or send SIGUSR1/SIGABRT handled by faulthandler) shortly before the shard's deadline, written into that shard's console.txt / run.log, and the merged full.log names the shard, its module, the last test that started, and where the stacks are.\n2. A shard has its own stall limit: when a shard's run.log has not grown for `tests.shard_stall_seconds` (documented default, e.g. 600; null = off), the adapter dumps its stacks (item 1), stops that shard, and reports its rows as an error naming the stalled test, while the other shards finish normally. The regression then is red (a real failure with a stack), not unmeasured, unless the stall is in environment setup the existing environment_suspect rules classify.\n3. test_pages.T123Acceptance.test_item11: its `cmd_wait` part patches the global `time.sleep` (tickets.time is the time module) and turns it into a busy loop that also writes a page from inside sleep; any other thread or helper that sleeps in that window (git timeouts, kill_tree waits) runs the page writer instead. Make the patch local to cmd_wait's poll (e.g. inject the sleep function, or patch only within tickets) so nothing else is affected, and give the in-process wait a short timeout that fails the test instead of hanging.\nGeneral rule for these tickets (decision D-105, user: \"A 是一個通用方案 要留給T porting 的地方 介面要乾淨\"): agent-control is a generic tool. Nothing project-specific (account names, paths under a home, model names, thresholds) is hard-coded in A: such values come from the project config (board/config.json devloop.*) with documented defaults. Each feature documents its config shape in devloop/README.md, and a section \"Porting from project wrappers\" says how a project that does this today in its own scripts (e.g. tabby_pool board/agents/rotate.sh, agy.sh, claude-api/claude) switches to the A feature. Interfaces are small and stable: one config key per concept, CLI commands with --reason/--by like the existing ones.\n\nvision: a hung test costs minutes, not the whole regression, and leaves its stack behind so the cause can be fixed.\nremoves: nothing.\n",
+  "feedback": [],
+  "cases": null,
+  "group": "g36",
+  "history": [
+    {
+      "at": "2026-11-29T08:03:31Z",
+      "event": "opened"
+    }
+  ],
+  "cost": [
+    {
+      "role": "creator",
+      "model": "opus",
+      "effort": "xhigh",
+      "command": "claude",
+      "round": null,
+      "seconds": 525.6,
+      "at": "2026-11-29T08:03:27Z",
+      "outcome": "tickets",
+      "run_dir": "/home/user/agent-control-devloop/runs/creator/2026-11-29T073710Z-a1",
+      "input_tokens": 52,
+      "output_tokens": 48017,
+      "cache_read_tokens": 4763853,
+      "cache_write_tokens": 94988,
+      "usd": 2.6732252666666674,
+      "session_id": "5d29102e-cb08-470d-83ec-f6aacb4fc9a1",
+      "subagent_input_tokens": 0,
+      "subagent_output_tokens": 0,
+      "subagent_cache_read_tokens": 0,
+      "subagent_cache_write_tokens": 0,
+      "split_over": [
+        "229",
+        "230",
+        "231"
+      ]
+    }
+  ]
+}
