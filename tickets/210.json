@@ -27,7 +27,12 @@
   "feedback": [
     "round 1: the ticket was revised during this round; the round was stopped and does not count, and the next round works on the revised ticket"
   ],
-  "cases": null,
+  "cases": {
+    "branch": "t/210-cases",
+    "run": [
+      "test_release.T210Acceptance"
+    ]
+  },
   "history": [
     {
       "at": "2026-11-29T04:38:14Z",
@@ -86,6 +91,10 @@
       "onto": "int/g33",
       "base": "731498fc8baa595ce6c86298a14459a3dfeabd15",
       "replayed": 1
+    },
+    {
+      "at": "2026-11-29T06:15:07Z",
+      "event": "cases ready"
     }
   ],
   "cost": [
