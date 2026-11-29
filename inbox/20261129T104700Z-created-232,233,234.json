@@ -1,0 +1,7 @@
+{
+  "kind": "created",
+  "ref": "232,233,234",
+  "text": "opened #232 README cases check a bullet's section and words, never which other ticket's bullet is next to it or where it stands in the list; #233 The opener's rules, the verifier's step 1 and the worker's step 1 say a documentation check never pins a bullet's neighbours or position in a shared list; #234 T180 item 5's member copies its run's live record only once the running record exists, by temp file and rename, and a guard case reads live records while they are rewritten",
+  "at": "2026-11-29T10:47:00Z",
+  "acked": false
+}
