@@ -471,6 +471,38 @@ only the line. A command's own `--tools` or `--disallowedTools` are left as writ
 (not a list of those names, an empty or non-string model) makes the config fail with a text
 containing the key.
 
+## Test interface (`tests.*`)
+
+devloop runs a project's tests only through `scripts/testiface.py`. Each command (`preflight`, an
+optional `quick`, `run <id>...`, `full`) is the shell string in `tests.<command>` (`tests.run`,
+`tests.full`, ...) or, when that key is null or absent, the built-in adapter's. Exit codes and the
+fields of `result.json` (schema 1) are those in the docstring of `scripts/testiface.py`.
+
+<!-- test interface: stopping -->
+
+### Ids
+
+- An id is an opaque string. `run <id>` must accept any one id alone.
+- Ids nest with `.`: `a.b` is nested under `a`, and `a` is the parent of `a.b`.
+- On `run`, testiface needs for every passed id a row whose id equals it, starts with it followed by
+  `.` (nested under it), or is a part of it that ends before one of its `.` (a parent). Every row
+  must be one of these for some passed id; otherwise the run is unmeasured (rc 2).
+- A passing parent row counts as the passed id's result, so a test that never ran looks green
+  (measured on main bb06b61: `testiface.py run 'test/tree.test.ts.Tree.adds a node'` whose
+  result.json has the single row `test/tree.test.ts` with status pass exits 0). Therefore an adapter
+  reports for each passed id rows equal to it or nested under it, and an `error` row with exactly
+  that id when its test did not run (as the unittest adapter does), never a passing row for the
+  file or suite above it.
+- When file names contain `.` (example `src/tree.test.ts`), an id such as
+  `src/tree.test.ts.Tree.adds a node` must not be split at its first `.`: it is split at the
+  longest known test file path that the id equals or continues with `.`.
+- `run <ids>` reports only the passed ids and ids nested under them: rows of other tests the runner
+  ran anyway (the rest of a file) are left out. A runner that reports the file itself as one passing
+  test when a name filter matches nothing (node:test with `--test-name-pattern`, measured on node
+  22.23.5) must not have that row passed back for an id under the file.
+
+<!-- test interface: junit adapter -->
+
 ## Machine slots
 
 `machine_slots` (default null = no limit) caps the heavy runs on the machine at N, across every
