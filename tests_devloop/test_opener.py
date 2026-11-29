@@ -172,6 +172,107 @@ class T103Acceptance(LoopCase):
         self.assertEqual(pages_[0].get("request"), request[:2000])
 
 
+class T220Acceptance(LoopCase):
+    """#220: an opener whose whole chain ran out of quota names the earliest reset among its commands,
+    from the other commands' cooldown records too (verifier's acceptance cases 1, 2, 3 and 6). Expected
+    texts and stamps are the ticket's: 2030-03-17T17:47:40Z = 1900000060, 2030-03-17T17:46:40Z = 1900000000."""
+
+    HEAD = "the opener is out of quota; nothing was opened:\n"
+    UNREADABLE = "Error: usage limit reached"
+    EPOCH_A = "Claude AI usage limit reached|1900000000"
+    EPOCH_B = "Claude AI usage limit reached|1900007200"
+
+    def setUp(self):
+        super().setUp()
+        for k in [k for k in self.env if k.startswith("DEVLOOP_")]:
+            self.env.pop(k)
+        self.bin = os.path.join(self.tmp, "bin")
+        os.makedirs(self.bin)
+        self.marker = os.path.join(self.tmp, "m1-ran")
+
+    @staticmethod
+    def _when(stamp):
+        return "the limit resets at %s: send the request again after that time with `actl new --request`" % stamp
+
+    def _member(self, name, text, touch=False):
+        path = os.path.join(self.bin, name)
+        body = "#!/bin/sh\n"
+        if touch:
+            body += "touch '%s'\n" % self.marker
+        body += "cat > /dev/null\necho '%s'\nexit 1\n" % text
+        with open(path, "w") as fh:
+            fh.write(body)
+        os.chmod(path, 0o755)
+        return path
+
+    def _chain(self, creator):
+        with open(os.path.join(self.proj, "board", "config.json")) as fh:
+            ag = json.load(fh)["devloop"]["agents"]
+        self.config(agents=dict(ag, creator=creator))
+
+    def _open(self, expected_text):
+        res = self.run_py("ticket_creator.py", "--request", "x", timeout=120)
+        out = res.stdout + res.stderr
+        self.assertEqual(res.returncode, 1, out)
+        pages_ = list(self.snap().inbox.values())
+        self.assertEqual(len(pages_), 1, pages_)
+        page = pages_[0]
+        self.assertEqual((page.get("kind"), page.get("ref")), ("decision", "request"))
+        self.assertEqual(page.get("text"), expected_text)
+        self.assertIn(expected_text, res.stdout)
+        return res
+
+    def test_item1_unreadable_last_message_names_the_other_members_recorded_reset(self):
+        m1 = self._member("m1", self.EPOCH_A)
+        m2 = self._member("m2", self.UNREADABLE)
+        self._chain([[m1], [m2]])
+        self._open(self.HEAD + self.UNREADABLE + "\n" + self._when("2030-03-17T17:47:40Z"))
+
+    def test_item2_the_earlier_reset_wins_over_the_last_messages_later_one(self):
+        m1 = self._member("m1", self.EPOCH_A)
+        m2 = self._member("m2", self.EPOCH_B)
+        self._chain([[m1], [m2]])
+        self._open(self.HEAD + self.EPOCH_B + "\n" + self._when("2030-03-17T17:47:40Z"))
+
+    def test_item3_a_tier_member_already_cooling_names_its_until(self):
+        m1 = self._member("m1", self.EPOCH_A, touch=True)
+        m2 = self._member("m2", self.UNREADABLE)
+        self._chain([{"rotate": [[m1], [m2]]}])
+        now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        osx.write_json(self.env["AC_COOLDOWN_FILE"], {"version": 1, "commands": {
+            "m1": {"state": "quota", "until": "2030-03-17T17:46:40Z", "since": now, "text": "m1 said",
+                   "project": "p", "role": "creator"}}})
+        self._open(self.HEAD + self.UNREADABLE + "\n" + self._when("2030-03-17T17:46:40Z"))
+        self.assertFalse(os.path.exists(self.marker), "m1 ran although it was cooling")
+
+    def test_item6_readme_bullets(self):
+        with open(os.path.join(LOOP, "README.md")) as fh:
+            text = fh.read()
+        sections = {s.split("\n", 1)[0].strip(): s for s in text.split("\n## ")}
+
+        def bullets(title):
+            self.assertIn(title, sections)
+            return [" ".join(b.split()) for b in sections[title].split("\n- ")[1:]]
+
+        agents = bullets("Agents, models and tests (D-084)")
+        self.assertTrue(agents[1].startswith("Quota cooldown (machine-wide):"), agents[1][:60])
+        self.assertTrue(agents[2].startswith("Expired login"), agents[2][:60])
+        self.assertIn("the earliest reset among the opener's commands", agents[1])
+        self.assertIn("could not be read", agents[1])
+        porting = bullets("Porting from project wrappers")
+        idx = [i for i, b in enumerate(porting) if b.startswith("Rotating accounts:")]
+        self.assertEqual(len(idx), 1)
+        rot = porting[idx[0]]
+        self.assertTrue(porting[idx[0] + 1].startswith("Accounts and priorities (rotate.sh):"))
+        phrase = "the earliest reset among the members"
+        self.assertIn(phrase, rot)
+        start = rot.rfind(". ", 0, rot.index(phrase))
+        last = rot[start + 2:] if start >= 0 else rot
+        self.assertNotIn(". ", last.rstrip("."), "the sentence with %r is not the bullet's last" % phrase)
+        self.assertIn("tier", last)
+        self.assertIn("accounts level", last)
+
+
 class T59Acceptance(LoopCase):
     """#59: every opener run leaves a cost row - split over the tickets it opened, on the revised
     ticket, or unsplit on the decision page of a request that opened none. Expected numbers come
