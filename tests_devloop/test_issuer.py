@@ -34,6 +34,24 @@ class RoundsAndFeedback(LoopCase):
         self.assertEqual(t["state"], "landed")
         self.assertEqual(t["round"], 2)
 
+    def test_the_verifier_clone_holds_nothing_of_the_worker_branch(self):
+        # #43: round 1's cases are refused, so round 2's verifier runs while t/1 has the worker's commit
+        self.add(1)
+        self.plan(verifier={"1": ["weak", "probe"]})
+        res = self.controller()
+        self.assertEqual(res.returncode, 0, res.stderr)
+        t = self.snap().ticket("1")
+        self.assertEqual((t["state"], t["round"]), ("landed", 2))
+        with open(os.path.join(self.tmp, "wt", "runs", "1", "r2-verifier", "probe.json")) as fh:
+            probe = json.load(fh)
+        self.assertEqual([b.strip("* ") for b in probe["branches"].splitlines()], ["t/1-cases"])
+        worker = git(self.proj, "log", "--format=%H", "main", "--", "impl_1.txt").split()
+        self.assertTrue(worker)
+        for sha in worker:
+            self.assertNotIn(sha, probe["log"])
+            self.assertNotIn(sha, probe["objects"])
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "wt", "t1-cases")), "the clone was not removed")
+
     def test_out_of_rounds_is_stuck_and_the_rest_of_the_group_lands(self):
         self.add(1)
         self.add(2)
@@ -1576,7 +1594,8 @@ class ReviseHandIn(LoopCase):
             return "unchanged", "V unchanged"
         issuer.revise_hand = revise_hand
         t = {"id": "1", "needs_verifier": True}
-        with mock.patch.object(self.ti.worktrees, "branch_tree"), \
+        with mock.patch.object(self.ti.worktrees, "cases_clone"), \
+                mock.patch.object(self.ti.worktrees, "fetch_back"), \
                 mock.patch.object(self.ti.memory, "collect"):
             feedback, _ = issuer._round(t, 1)
         return issuer, feedback, order, ps

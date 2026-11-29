@@ -180,6 +180,10 @@ elif role == "verifier":
     if action == "revise_handin":   # #158: the verifier asks the issuer for a revision by hand-in
         hand({"kind": "revise", "reason": "acceptance 2 is impossible"})
         sys.exit(0)
+    if action == "probe":   # #43: record what this checkout's git holds, then as "ok"
+        json.dump({"branches": git("branch", "-a").stdout, "log": git("log", "--all", "--format=%H").stdout,
+                   "objects": git("cat-file", "--batch-all-objects", "--batch-check=%(objectname)").stdout},
+                  open(os.path.join(os.path.dirname(result_path), "probe.json"), "w"))
     if action != "nocommit":
         os.makedirs("cases", exist_ok=True)
         open("cases/case_%s.txt" % ticket, "w").write("case")
