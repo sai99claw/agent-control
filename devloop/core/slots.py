@@ -1,6 +1,7 @@
 """Machine slots: at most devloop.machine_slots heavy runs (agents, devloop-started test runs) at once.
 
-A slot is a BSD flock (LOCK_EX) on <worktrees>/slots/slot-<i>, i = 0..N-1, held by the devloop
+A slot is a BSD flock (LOCK_EX) on <machine folder>/slots/slot-<i> (core/machine: one folder for
+every project on the machine), i = 0..N-1 for a project with machine_slots N, held by the devloop
 process that started the run. The files are created when missing and never deleted or replaced
 (a lock on a replaced file would stop counting). flock locks belong to the open file
 description: a second open of the same file in the same process is blocked by the first, the
@@ -11,8 +12,8 @@ A process whose environment has DEVLOOP_SLOT set already runs under a slot (an a
 an agent started): it takes none of its own.
 
 devloop.regression_exclusive: a regression takes the whole machine, which keeps every other test run
-off it; agents still take their slot and run beside it. The mark is <worktrees>/slots/exclusive and
-the test runs in flight are counted on <worktrees>/slots/tests (both created when missing, never
+(of every project) off it; agents still take their slot and run beside it. The mark is
+<machine folder>/slots/exclusive and the test runs in flight are counted on <machine folder>/slots/tests (both created when missing, never
 deleted or replaced). A test run (take_test_run) holds a LOCK_SH on the mark only while it takes its
 slot (none when nested in an agent's slot) and a LOCK_SH on slots/tests for its whole run; the
 regression holds a LOCK_EX on the mark from the moment it starts waiting, then a LOCK_EX on
@@ -27,7 +28,7 @@ import os
 import threading
 import time
 
-from . import osx
+from . import machine, osx
 
 POLL = 0.5
 GATE_POLL = 0.05     # the gate is held only for moments: try it often so the regression is not starved
@@ -96,7 +97,8 @@ def needed(cfg):
 
 
 def slot_dir(cfg):
-    return os.path.join(cfg.worktree_root, "slots")
+    """The machine's slot folder, the same for every project (cfg is kept for the callers)."""
+    return os.path.join(machine.folder(), "slots")
 
 
 def take(cfg, deadline):
@@ -115,15 +117,14 @@ def take(cfg, deadline):
 
 
 def take_test_run(cfg, deadline):
-    """A test run (run_tests.py, the issuer's red check and case runs): a free pass when
-    devloop.machine_slots is null or DEVLOOP_MACHINE is set; without devloop.regression_exclusive
-    take()'s answer (a free pass when nested in a slot). With it, waits until no regression holds the
-    mark, then takes a slot (only when DEVLOOP_SLOT is unset) and a share of slots/tests held until
-    release(). None when that did not happen before `deadline` (None = no limit)."""
+    """A test run (run_tests.py, the issuer's red check and case runs, and the regression and release
+    of a project without devloop.regression_exclusive): a free pass when devloop.machine_slots is
+    null or DEVLOOP_MACHINE is set. Otherwise, whatever this project's regression_exclusive, waits
+    until no regression holds the mark, then takes a slot (only when DEVLOOP_SLOT is unset) and a
+    share of slots/tests held until release(). None when that did not happen before `deadline`
+    (None = no limit)."""
     if cfg.machine_slots is None or os.environ.get(MACHINE_ENV):
         return Slot()
-    if not cfg.regression_exclusive:
-        return take(cfg, deadline)
     folder = osx.makedirs(slot_dir(cfg))
     paths = [] if os.environ.get(ENV) else _paths(cfg, folder)
     while True:

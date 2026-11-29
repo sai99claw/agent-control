@@ -1,8 +1,10 @@
 """Rotation counters of chain tiers (#180): which member a tier {"rotate": [command, ...]} begins with.
 
-The file is <worktrees>/rotation.json:
-{"version": 1, "tiers": {"<chain role>/<entry index>": {"last": <member the latest chain start began
-that tier with>}}}. Every devloop process of the project shares it.
+The file is <machine folder>/rotation.json (core/machine.py):
+{"version": 1, "tiers": {"<members' key>": {"last": <member the latest chain start began that tier
+with>}}}. The key is json.dumps of the members' cooldown keys in chain order (core/agents.py
+chain_order), so a tier with the same members in the same order shares one counter across roles and
+projects (#225). Every devloop process of every project on the machine shares it.
 
 The lock is a separate file, <path>.lock (created when missing, never deleted or replaced), as in
 core/cooldown.py: the data file is rewritten whole by replacing it (osx.write_json). LOCK_EX on it is
@@ -15,11 +17,11 @@ import fcntl
 import os
 import sys
 
-from . import osx
+from . import machine, osx
 
 
 def path(cfg):
-    return os.path.join(cfg.worktree_root, "rotation.json")
+    return os.path.join(machine.folder(), "rotation.json")
 
 
 def _tiers(target):

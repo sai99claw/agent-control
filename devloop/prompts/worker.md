@@ -26,6 +26,7 @@ Code index (generated from the code; read it before searching, never edit it): {
 
 1. Implement the ticket. Keep the change to what the ticket asks.
    {tests_rule}
+   A documentation check asserts that a bullet is in its named section and what it says, and an order only among bullets the same ticket adds; never which bullet sits before or after it or where it stands in a shared list (first, last, n-th), because other groups add bullets to the same lists.
 2. If the verifier's branch `{cases_branch}` exists, merge it into your branch
    (`git merge {cases_branch}`) and make its cases pass. Cases to run: {cases_run}
    Run them with: {test_cmd}

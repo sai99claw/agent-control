@@ -107,6 +107,7 @@ class LoopCase(GitIsolatedCase):
                         GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t",
                         GIT_COMMITTER_EMAIL="t@t", AC_COOLDOWN_FILE=os.path.join(self.tmp, "cooldown.json"))
         os.environ["AC_COOLDOWN_FILE"] = self.env["AC_COOLDOWN_FILE"]   # restored by GitIsolatedCase's patch
+        self.env["AC_MACHINE_DIR"] = os.environ["AC_MACHINE_DIR"] = os.path.join(self.tmp, "machine")
         self.env["AC_ACCOUNTS_DIR"] = os.environ["AC_ACCOUNTS_DIR"] = os.path.join(self.tmp, "accounts")
         # a test's loop has its own slots: when the suite itself runs under a machine slot (an
         # agent's run_tests.py), the inherited DEVLOOP_SLOT must not switch the test loop's slots off

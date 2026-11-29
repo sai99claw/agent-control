@@ -8,7 +8,7 @@ it). `hard_block` is the project's existing top-level list.
 import json
 import os
 
-from . import accounts, agents as agents_mod, cooldown, osx
+from . import accounts, agents as agents_mod, cooldown, machine, osx
 from .gitx import Git
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # .../loop
@@ -402,7 +402,8 @@ class Config:
         env = {k: v for k, v in os.environ.items() if k not in PARENT_SESSION}
         env.update(AC_HOME=self.home, AC_ROOT=self.root, PYTHONDONTWRITEBYTECODE="1",
                    AC_REPORTS_DIR=os.path.join(self.worktree_root, "reports"),
-                   AC_COOLDOWN_FILE=cooldown.path(), AC_ACCOUNTS_DIR=accounts.registry_dir(self))
+                   AC_COOLDOWN_FILE=cooldown.path(), AC_MACHINE_DIR=machine.folder(),
+                   AC_ACCOUNTS_DIR=accounts.registry_dir(self))
         env.update({k: str(v) for k, v in extra.items() if v is not None})
         return env
 

@@ -633,6 +633,26 @@ A stop of testiface itself by SIGTERM, SIGINT or SIGHUP gives the group 2 s.
 A test command that starts servers keeps them in its own process group (no new session) and stops
 them when it gets SIGTERM.
 
+The built-in unittest adapter leaves the Python stacks of a run it stops for time: with L the
+run's limit and M = min(L // 10, 30 s) (at least 1 s), a shard of a parallel `full` still running
+M seconds before L gets SIGUSR1, on which its `faulthandler` writes every thread's stack into
+`<out>/shard-<k>/console.txt`, and is stopped 1 s later; stdout and `full.log` then name it as
+`adapter-unittest: shard <module> (shard-<k>): stopped <M>s before the run's limit of <L>s
+(AC_TEST_TIMEOUT / tests.timeout_seconds); last test started: <id>; stacks in <path of that console.txt>`
+(`none` when it started no test). An in-process run (`run`, or `full` as one process) writes its
+stacks to its stderr, which reaches its log, M seconds before L.
+
+`tests.shard_stall_seconds` (default 600, null turns it off) stops a shard of the built-in
+adapter's parallel `full` whose `<out>/shard-<k>/run.log` has not grown for that many seconds (from
+the shard's start or its last growth), with its stacks the same way. The run goes on: the other
+shards finish and merge, and the stalled module becomes one error row under its module id,
+`stalled: run.log did not grow for <S>s (tests.shard_stall_seconds); last test started: <id>; stacks in <path of its console.txt>`,
+with its console.txt as the traceback, so the run is red (rc 1), or rc 86 when its log declares an
+environment suspect, instead of unmeasured. The regression's second look reruns that module with
+`run <module>`: a rerun that passes makes it flaky, one that hangs again leaves the stage red. Any
+other value than null or an integer >= 1 makes `full` exit 2 before it runs a test. An in-process
+run, `tests.adapter` junit and a declared `tests.full` ignore the key.
+
 ### Ids
 
 - An id is an opaque string. `run <id>` must accept any one id alone.
@@ -689,13 +709,18 @@ node:test example (board/config.json):
 
 ## Machine slots
 
-`machine_slots` (default null = no limit) caps the heavy runs on the machine at N, across every
-devloop process that shares the project's worktrees root. What takes a slot: every agent run
+`machine_slots` (default null = no limit) caps the heavy runs on the machine. The slots live in the
+machine folder, `$AC_MACHINE_DIR`, default `~/.agent-control/machine` (~ is the home from the user
+database, as for the accounts registry and the cooldown file), shared by every project on the
+machine; devloop passes it to every agent as `AC_MACHINE_DIR`. A project's `machine_slots` N lets
+its runs take slot-0 .. slot-(N-1) of it, so the machine runs at most the largest N of the projects
+at once: give every project the machine's whole capacity, not a share. `max_parallel` stays per
+project. What takes a slot: every agent run
 except the opener (role creator, also when revising) and memory consolidation (consolidator,
 consolidator_peer), which take no slot and start at once even while a regression holds the machine
 (every other role, every command of its chain, from just before it starts until its process exits), the
 issuer's red check and each case run, and a regression (from before preflight until `full` ends).
-A slot is a `flock` on `<worktrees>/slots/slot-<i>` (i = 0..N-1); the files are created when
+A slot is a `flock` on `<machine folder>/slots/slot-<i>` (i = 0..N-1); the files are created when
 missing and never deleted. The devloop process that started the run holds the lock, so a
 background process an agent leaves behind keeps no slot, and a process that dies frees its slot.
 An agent and an issuer wait for a slot without a limit: the wait does not count against their
@@ -718,9 +743,9 @@ worktree and `worktree_setup` are made inside the hold, and its command gets `DE
 other test run off it. Agents are never kept off by the exclusive mark: an agent takes its slot as
 above and keeps running beside it. It
 needs `machine_slots` (exclusivity is counted in slots; true without a slot count stops every devloop
-script). The mark is a `flock` LOCK_EX on `<worktrees>/slots/exclusive`, held by the regression
+script). The mark is a `flock` LOCK_EX on `<machine folder>/slots/exclusive`, held by the regression
 from the moment it starts waiting until it ends, so no new test run starts meanwhile; with it held,
-the regression waits for the test runs in flight (a LOCK_EX on `<worktrees>/slots/tests`), not for
+the regression waits for the test runs in flight (a LOCK_EX on `<machine folder>/slots/tests`), not for
 agents, then runs preflight and `full`. A test run is the issuer's red check and each case run, and
 `run_tests.py` inside or outside an agent: it needs a LOCK_SH on the mark only while it takes its
 slot (`slots/slot-<i>`, none when `DEVLOOP_SLOT` is set: it uses its parent's slot), then holds a
@@ -730,9 +755,10 @@ neither (the wait would use up the agent's own timeout): while the mark is held 
 exits 2 with machine busy on stderr. The regression's test commands get `DEVLOOP_MACHINE` (the
 mark's path) in the environment, and a test run with it set takes nothing (no slot, no lock, never
 busy). A regression waits for the whole machine at most `regression_timeout_seconds` ("unmeasured" when the
-machine is not free in time) and its run gets `regression_timeout_seconds` from when the machine is taken, and a regression that dies leaves nothing locked. Without
-`regression_exclusive` no `slots/exclusive` or `slots/tests` file is made and a nested run takes
-nothing.
+machine is not free in time) and its run gets `regression_timeout_seconds` from when the machine is taken, and a regression that dies leaves nothing locked. With
+`machine_slots` set every test run, regression and release of every project honours the mark and
+holds a share of `slots/tests`; `regression_exclusive` decides only whether this project's
+regressions and releases take the whole machine.
 
 ## Time limits
 
@@ -913,9 +939,11 @@ which lies outside every repository so that no key or login file is ever committ
   `"worker": [["agy", "...", "high"], ["claude", "-p", "--model", "opus", "--effort", "medium", ...]]`.
   A chain entry may also be a tier `{"rotate": [command, ...]}` (#180), e.g. `"worker": [{"rotate":
   [["acct1.sh"], ["acct2.sh"]]}, ["claude", ...]]`: its members take turns per chain start. A counter
-  per chain role and entry (`<chain role>/<entry index>`, worker_simple counting apart from worker)
-  in `<worktrees>/rotation.json` (under a flock on `rotation.json.lock`, shared by every devloop
-  process of the project) makes each chain start (and each start of the chain again after a wait)
+  keyed by the tier's members (their cooldown keys in configured order, #225), not by chain role
+  and entry, in `<machine folder>/rotation.json` (under a flock on `rotation.json.lock`, shared by
+  every devloop process of every project on the machine), so that a tier with the same members
+  continues one turn across roles and projects (worker_simple running worker's chain shares
+  worker's counter), makes each chain start (and each start of the chain again after a wait)
   begin the tier at the member after the one the previous start began it with, then try the rest
   of the tier in configured order, wrapping around. A member out of quota or parked (needing a
   login or a human, or cooling in the cooldown file, where it is skipped without being started), or
@@ -1092,7 +1120,10 @@ change in the wrapper.
 - Stopping test servers: a project whose test adapter starts servers (emulators, a dev server) in
   a session of their own, or cleans up leftover servers after a timeout in its own scripts, keeps
   them in the test command's process group and stops them on SIGTERM instead; the time it gets is
-  `tests.timeout_grace_seconds`.
+  `tests.timeout_grace_seconds`. A project whose test wrapper dumps the stacks of a stuck run itself
+  (a `faulthandler` timer or signal of its own) drops that: the built-in unittest adapter does it.
+  A project that stops hung test files or shards in its own scripts drops that and puts its limit
+  in `tests.shard_stall_seconds`.
 - Restarting a ticket from its target's head: `actl tickets handoff N --fresh [--reason R]`
   replaces the manual steps (stopping the issuer, moving branches,
   deleting t/<N> and t/<N>-cases after backing them up): the old branches are kept under
@@ -1132,6 +1163,9 @@ change in the wrapper.
   chain; cost rows then name each account's command. A page that names a reset takes the earliest
   reset among the members, so a rotating wrapper that repeats each member's quota line so a reset
   can be read is not needed with a tier or an accounts level.
+  A wrapper that keeps its own turn counter
+  shared between projects (a counter file under the home) drops it, since devloop's counter is
+  machine-wide.
 - Accounts and priorities (rotate.sh): a project whose wrappers pick accounts and fall back
   between them (e.g. board/agents/rotate.sh) registers each account with `actl accounts add`,
   gives the accounts of one tier one priority and the fallback tier a higher number, and replaces
