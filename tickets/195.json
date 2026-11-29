@@ -25,7 +25,12 @@
   "created": "2026-11-29T00:44:12Z",
   "request": "Bug: an open group deadlocks when main conflicts with its integration branch (seen on g27, 2026-11-28).\n\nWhat happened: g26 landed; main then conflicted with int/g27 (follow_main recorded \"it conflicts with int/g27; not merged\", main_tried set). g27 was open with merged members #182 #183 #190 #192 and ready members #181 and #191.\n- #181 depends on #180 (landed in g26). can_start_now / can_still_start require main_ok (the branch contains main) when a dependency is landed, so #181 can never start: the branch will not get main while the group is open, because only pr/fixing groups get fix_main_moved.\n- #191 depends on #190 (merged in g27) and #181 (ready in g27). can_still_start counts a ready dependency in the same group as fine without asking whether that dependency can itself still start, so #191 \"can still start\" and open_stays keeps g27 open forever. Nothing is ever paged: the run is --forever, so no idle page, and nothing ran for over two hours.\n- idle_lines printed \"#181 ready, waits for: nothing found\": the main-conflict reason is not shown.\nThe main session unblocked it by moving #181 and #191 to a new group (actl dag move), after which g27 went to fixing and the fixer merged main.\n\nWanted:\n1. can_still_start is transitive: a ready dependency in the same group (or an earlier group) counts only if that dependency can itself still start (guard against cycles). So an open group whose remaining ready members can never start closes (close_open) and goes on to pr, where fix_main_moved brings main in.\n2. An open group whose branch conflicts with main (follow_main returns True / main_tried == main) and that has a ready member blocked only by main_ok does not wait silently: either it closes as in 1, or the controller writes one decision page naming the group, the conflicting main sha and the blocked tickets. Pick the smaller design that never leaves the run idle with no page; say which in the ticket.\n3. idle_lines names the reason: \"#N ready, waits for: int/gK to contain main <sha12> (main conflicts with it)\" instead of \"nothing found\".\nTests: a pool fixture reproducing the g27 shape (landed dep in an earlier group, main conflicting with the open branch, a second ready member depending on the first) where the controller's tick no longer keeps the group open forever, and the idle line text.\n\nvision: a --forever run never sits idle without a page; every stop is either progress or a page that says why.\nremoves: nothing.\n",
   "feedback": [],
-  "cases": null,
+  "cases": {
+    "branch": "t/195-cases",
+    "run": [
+      "test_left_group_page.T195Acceptance"
+    ]
+  },
   "group": "g29",
   "history": [
     {
@@ -46,6 +51,10 @@
       "at": "2026-11-29T00:49:42Z",
       "event": "round start",
       "round": 1
+    },
+    {
+      "at": "2026-11-29T00:51:51Z",
+      "event": "cases ready"
     }
   ],
   "cost": [
