@@ -1,0 +1,62 @@
+{
+  "title": "T180 item 5's member copies its run's live record only once the running record exists, by temp file and rename, and a guard case reads live records while they are rewritten",
+  "objective": "No reader of an agent's live record, the T180 item-5 member's copy included, sees it before it exists or half-written.",
+  "outline": "tests_devloop/test_agents_quota.py: T180Acceptance.done() (the `pre` shell text that today is `cat <tmp>/wt/runs/live/agent-*.json > <tmp>/<name>.live`) becomes a POSIX sh loop: for each match of the glob, if the file exists and `grep -q '\"state\": \"running\"'` finds the line, `cat` it to <name>.live.part, `mv` that to <name>.live and leave both loops (`break 2`); else `sleep 0.05`, up to 200 tries. The new case goes right after test_item5_records_name_the_member_that_ran, before the `# ---- item 6` comment that follows it. tests_devloop/test_live.py: the new class LiveRecordWrites after the second LiveRecordUnits class.",
+  "test_plan": "No verifier: no product code changes, so no case can be red before it except by the measured hold. The implementer writes the cases of items 1 and 4, runs item 1's case once before changing done() (red with the JSONDecodeError above) and after (green), runs item 4's case plus its plain-write mutation once by hand, then runs test_agents_quota.T180Acceptance, test_live.LiveRecordWrites and the base set. Name every measured number in the hand-in.",
+  "notes": "The request inferred that the reader races a non-atomic write; that is not what happens (measured 2026-11-29). The live record is written atomically and the test reads the .live copy only after the member has exited. The race is in the order of the writes: devloop writes the agent's running record after osx.spawn returns (devloop/core/agents.py launch(): `_live(\"running\", ...)` after `_spawn_next()`), and spawn has already written and closed the prompt on the child's stdin. So the member, which saves its prompt and then copies the record, can copy before the record exists. Its `cat` glob then matches nothing and leaves an empty .live, and json.load of an empty file gives `Expecting value: line 1 column 1 (char 0)`. Holding the running put by 1 s reproduces that every time; it was green 3/3 alone because the parent usually wins.\ntests_devloop/fake_agent.py has no live-record code (grep); the copy is made by the member script that T180Acceptance.done() writes, so that is the copy this ticket makes atomic.\nWhy the fix is in the test and not in devloop: no product reader needs an agent's running record before the agent first reads its prompt (the board and status read records from outside and skip what is not there yet); writing the record before closing the child's stdin would reorder spawn for every agent to serve one fake. A fake that must see a state from inside its own step waits for it, as project memory says for reads from inside a step.\nNot this ticket's to fix, but don't trip on it: tests_devloop/test_live.py defines class LiveRecordUnits twice (a LoopCase subclass, then a unittest.TestCase at line 314 on main); the second shadows the first, so the first one's cases never run. Do not name the new class LiveRecordUnits.\nGroup g36: it is the open group, this ticket has no dependency and can start now, and no g36 ticket edits T180Acceptance or test_live.py. The README-pin ticket of this hand-in edits T180Acceptance.test_item9_readme, about 120 lines below this ticket's new case; keep to the spots named in the outline.\nWords to avoid: every added line is checked against the hard_block patterns in board/config.json; read them there. Check: git diff $(git merge-base HEAD <your target branch>) HEAD | grep '^+' | grep -E -f <(python3 -c 'import json; print(\"\\n\".join(json.load(open(\"board/config.json\"))[\"hard_block\"][\"patterns\"]))') must print nothing. The guards in tests/test_no_project_names.py apply too (no absolute home paths).",
+  "acceptance": [
+    "1. New case T180Acceptance.test_item5_late_running_record in tests_devloop/test_agents_quota.py: with core.inflight.put wrapped by mock.patch.object(inflight, \"put\", late), where late sleeps 1.0 s before calling the real put for a record whose \"state\" is \"running\" (other records unchanged), calling self.test_item5_records_name_the_member_that_ran() passes (for d1 and d2 the copy parses and names (command, model) == (name + '.sh', name + '.sh')), and afterwards glob(<self.tmp>/*.live.part) is empty. Red before, measured 2026-11-29 on main e265d3e and int/g36 874cd6c with that wrapper: `json.decoder.JSONDecodeError: Expecting value: line 1 column 1 (char 0)`, the text the g34 fixer saw.",
+    "2. T180Acceptance.done(name, live=True) writes a member that, after saving its prompt, polls up to 10 s (every 0.05 s) for a file <tmp>/wt/runs/live/agent-*.json that contains `\"state\": \"running\"`, copies that file to <tmp>/<name>.live.part and renames it to <tmp>/<name>.live, then writes the done result as today. When no such file appears in 10 s it writes no .live and still writes the result (the case then fails on the missing file). done(name) with live=False writes the same member as today.",
+    "3. test_item5_records_name_the_member_that_ran keeps its body unchanged and passes.",
+    "4. Guard: new class LiveRecordWrites in tests_devloop/test_live.py, right after the second `class LiveRecordUnits(unittest.TestCase)` and before `class T64Acceptance`: a writer thread calls inflight.put(cfg, \"agent-x\", rec) 300 times (cfg a stand-in whose worktree_root is a temp folder; rec a dict with kind \"agent\", state \"running\", stamp osx.stamp() and a field holding 200000 characters, plus the write count) while the main thread loops until the writer ends: json.load of <folder>/agent-x.json and inflight.records(cfg). It asserts that the loop read at least once, that no read raised ValueError or FileNotFoundError after the first put, and that records(cfg) returned exactly one record named agent-x every time; it finishes within 10 s. It passes on today's code (measured: 0 bad of 3064 reads over 1451 writes); with osx.write_json replaced by a plain open and write it fails (measured: 2461 bad of 4228 reads). The implementer runs that mutation once by hand and names its numbers in the hand-in.",
+    "5. No file under devloop/ changes: inflight.put already writes through osx.write_json, which is osx.atomic_write (mkstemp in the same folder, fsync, os.replace), and inflight.records already skips a file that does not parse."
+  ],
+  "needs_verifier": false,
+  "complexity": "simple",
+  "token_estimate": 700000,
+  "token_basis": "One shell snippet in a test helper, one new case of five lines, one guard class of about 30 lines, a hand-run mutation and runs of T180Acceptance (about 30 s) and the base set. Calibrated on landed simple tickets without a verifier: 0.33M to 0.67M (opener excluded).",
+  "vision": "docs/VISION.md 目的與成功指標: 一次就過測試的比例 (up) and 每張落地票的 token 與時間 (down): one flaky red under load in g34's fixer run goes away, and such a red costs a fixer round of a whole group.",
+  "removes": "The race in T180 item 5's member copy (a `cat` of a glob that can match nothing yet, straight into the file the test reads). Adds one guard case on the live-record write.",
+  "id": "234",
+  "state": "ready",
+  "round": 0,
+  "created": "2026-11-29T10:46:55Z",
+  "request": "Acceptance cases pin which README bullet sits directly before or after another (tested 2026-11-29: g34's merge of main conflicted because #209's DeployedStageUnits pins `- Release outcomes:` right after `- Accounts that need a human:` in devloop/README.md \"Porting from project wrappers\", while #219 item 11(b) and #213 item 8 pin `- Copied agent wrappers (new projects):` and `- Time limits:` there). Any two groups that each add a bullet to the same list then conflict and need a user decision. Wanted: cases that check README documentation assert that the bullet exists in the named section (and, where the order matters to a reader, relative order of the bullets the ticket itself added), never which unrelated bullet is its neighbour. Change the existing neighbour pins in tests/ and tests_devloop/ accordingly (keep what each checks about its own text), and add to devloop/prompts (the opener's / worker's guidance on acceptance cases) one line saying not to pin neighbours of shared lists. Do not loosen any other check.\n\nSecond item (flaky, measured by the g34 fixer 2026-11-29): tests_devloop/test_agents_quota.py T180Acceptance.test_item5_records_name_the_member_that_ran hit a JSONDecodeError reading the fake agent's .live file once under load (green 3/3 alone). Inference: the reader races a non-atomic write. Wanted: the .live record (and fake_agent's copy of it) is written atomically (temp file + rename, like osx.atomic_write) and its readers treat a half-written file as not-yet-written, with a case that reads while writing repeatedly.\n\nvision: groups that document their features in the same README list land without conflicting over bullet order.\nremoves: the neighbour-bullet pins in README cases; non-atomic .live writes.\n",
+  "feedback": [],
+  "cases": null,
+  "group": "g36",
+  "history": [
+    {
+      "at": "2026-11-29T10:46:55Z",
+      "event": "opened"
+    }
+  ],
+  "cost": [
+    {
+      "role": "creator",
+      "model": "opus",
+      "effort": "xhigh",
+      "command": "claude",
+      "round": null,
+      "seconds": 496.56666666666666,
+      "at": "2026-11-29T10:46:52Z",
+      "outcome": "tickets",
+      "run_dir": "/home/user/agent-control-devloop/runs/creator/2026-11-29T102203Z-a1",
+      "input_tokens": 66,
+      "output_tokens": 43366,
+      "cache_read_tokens": 5793484,
+      "cache_write_tokens": 103575,
+      "usd": 2.8548862666666666,
+      "session_id": "2cfb9dd2-58ee-4c9b-8196-31489f209729",
+      "subagent_input_tokens": 0,
+      "subagent_output_tokens": 0,
+      "subagent_cache_read_tokens": 0,
+      "subagent_cache_write_tokens": 0,
+      "split_over": [
+        "232",
+        "233",
+        "234"
+      ]
+    }
+  ]
+}

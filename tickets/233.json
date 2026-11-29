@@ -1,0 +1,61 @@
+{
+  "title": "The opener's rules, the verifier's step 1 and the worker's step 1 say a documentation check never pins a bullet's neighbours or position in a shared list",
+  "objective": "The opener, the verifier and the worker each read one identical sentence telling them to check a documentation bullet by its section and words, never by which bullet is next to it or where it stands in a shared list.",
+  "outline": "Three one-sentence additions: devloop/prompts/creator/02-rules.md (a new bullet between the `test_plan` bullet and the `Acceptance and test_plan never ask` bullet), devloop/prompts/verifier.md (end of step 1, indented like the rest of step 1), devloop/prompts/worker.md (end of step 1, after `{tests_rule}`). Lines may be wrapped like their neighbours. The prompts are rendered with str.format: S has no braces and must stay so.",
+  "test_plan": "No verifier (three sentences of prompt text). The implementer writes class NeighbourPinSentence in tests_devloop/test_agents_quota.py between class MarkExplained and class VerifierNegativeChecks, with one test per acceptance item 1 to 3: read the file under LOOP/prompts (02-rules.md under prompts/creator), cut the part the item names, collapse whitespace with ' '.join(text.split()), assertIn S (kept in one class constant); item 1 also asserts index(S) > index of '- `test_plan`' and < index of '- Acceptance and test_plan never ask'. The implementer runs the class once on the base before editing the prompts (all three red by assertion) and names that in its hand-in, then runs it with the item 4 ids and the base set after.",
+  "notes": "S (verbatim, one sentence, the same in all three files): A documentation check asserts that a bullet is in its named section and what it says, and an order only among bullets the same ticket adds; never which bullet sits before or after it or where it stands in a shared list (first, last, n-th), because other groups add bullets to the same lists.\nWhy: most of the README neighbour pins came from acceptance text that said 'right after the bullet X and right before the bullet Y' and from cases that located a bullet by index; the request asks for one line in the guidance on acceptance cases. The opener writes the acceptance items, the verifier writes the cases, and on a ticket without a verifier the worker writes them (its step 1 says so through {tests_rule}), so the same sentence goes to all three.\nChecked 2026-11-29: no test reads the `# Rules for a ticket` section of 02-rules.md or pins the end of step 1 of verifier.md or worker.md (the step-1 cases use assertIn); no open group's branch changes devloop/prompts. Prompts are read from agent-control's checkout, so the sentence reaches agents once this lands on main.\nGroup g36: it is the open group, this ticket has no dependency and can start now, and nothing in g36 edits the prompts; its test class sits at a spot no other ticket of this hand-in touches (the README-pin ticket edits VerifierNegativeChecks.test_readme_porting_bullet, 12 lines below).\nWords to avoid: every added line is checked against the hard_block patterns in board/config.json; read them there. Check: git diff $(git merge-base HEAD <your target branch>) HEAD | grep '^+' | grep -E -f <(python3 -c 'import json; print(\"\\n\".join(json.load(open(\"board/config.json\"))[\"hard_block\"][\"patterns\"]))') must print nothing. The guards in tests/test_no_project_names.py apply too (no absolute home paths, no other project's name); avoid `{revise_cmd}` and `ticket_creator.py` in worker.md (T158 and ReviseHandIn assert they are absent).",
+  "acceptance": [
+    "1. devloop/prompts/creator/02-rules.md: in `# Rules for a ticket` a new bullet `- ` + S (S is the sentence in notes, verbatim) comes after the bullet starting `- `test_plan`` and before the bullet starting `- Acceptance and test_plan never ask`; with whitespace collapsed the section contains S.",
+    "2. devloop/prompts/verifier.md: step 1 (the text between the first `\\n1. ` and the first `\\n2. `) contains S with whitespace collapsed, as a sentence after the one starting `Helpers that only this ticket's cases use`.",
+    "3. devloop/prompts/worker.md: step 1 (the text between the first `\\n1. ` and the first `\\n2. `) contains S with whitespace collapsed, after the `{tests_rule}` line.",
+    "4. The three prompts still render and every existing prompt case passes unchanged: test_agents_quota.MarkExplained, test_agents_quota.VerifierNegativeChecks.test_verifier_step_two_has_the_sentence, test_machine.T143Acceptance.test_item9_agent_prompts_say_run_tests_only_with_the_command, test_issuer.T158Acceptance.test_1_2_the_prompt_templates_offer_the_revise_hand_in, test_issuer.ReviseHandIn.test_start_passes_no_revise_cmd, test_issuer.T115Acceptance.test_1_the_worker_prompt_shows_a_blocked_hand_in_with_failing_ids, test_issuer.T166Acceptance.test_a5_verifier_step_one_keeps_helpers_inside_the_mark_class, test_group_choice.T119Acceptance.test_prompt_chain_asks_for_a_group_and_no_verify and test_chain.DagOrderUnits.test_texts_name_the_dag_order (these two read only the DAG section of 02-rules.md)."
+  ],
+  "needs_verifier": false,
+  "complexity": "simple",
+  "token_estimate": 600000,
+  "token_basis": "Three one-line prompt edits, one test class with three short tests, item 4's existing ids and the base set. Calibrated on landed simple tickets without a verifier: #208 0.33M, #205 0.55M, #231 0.67M (opener excluded).",
+  "vision": "docs/VISION.md 目的與成功指標: 每張票需要我介入幾次 (down): new acceptance items and cases stop pinning README neighbours, so later groups that document features in the same list do not need a user decision over bullet order at landing.",
+  "removes": "No gate. It adds one sentence of guidance; the request's README-pin ticket removes the 35 neighbour pins this sentence keeps from coming back.",
+  "id": "233",
+  "state": "ready",
+  "round": 0,
+  "created": "2026-11-29T10:46:55Z",
+  "request": "Acceptance cases pin which README bullet sits directly before or after another (tested 2026-11-29: g34's merge of main conflicted because #209's DeployedStageUnits pins `- Release outcomes:` right after `- Accounts that need a human:` in devloop/README.md \"Porting from project wrappers\", while #219 item 11(b) and #213 item 8 pin `- Copied agent wrappers (new projects):` and `- Time limits:` there). Any two groups that each add a bullet to the same list then conflict and need a user decision. Wanted: cases that check README documentation assert that the bullet exists in the named section (and, where the order matters to a reader, relative order of the bullets the ticket itself added), never which unrelated bullet is its neighbour. Change the existing neighbour pins in tests/ and tests_devloop/ accordingly (keep what each checks about its own text), and add to devloop/prompts (the opener's / worker's guidance on acceptance cases) one line saying not to pin neighbours of shared lists. Do not loosen any other check.\n\nSecond item (flaky, measured by the g34 fixer 2026-11-29): tests_devloop/test_agents_quota.py T180Acceptance.test_item5_records_name_the_member_that_ran hit a JSONDecodeError reading the fake agent's .live file once under load (green 3/3 alone). Inference: the reader races a non-atomic write. Wanted: the .live record (and fake_agent's copy of it) is written atomically (temp file + rename, like osx.atomic_write) and its readers treat a half-written file as not-yet-written, with a case that reads while writing repeatedly.\n\nvision: groups that document their features in the same README list land without conflicting over bullet order.\nremoves: the neighbour-bullet pins in README cases; non-atomic .live writes.\n",
+  "feedback": [],
+  "cases": null,
+  "group": "g36",
+  "history": [
+    {
+      "at": "2026-11-29T10:46:55Z",
+      "event": "opened"
+    }
+  ],
+  "cost": [
+    {
+      "role": "creator",
+      "model": "opus",
+      "effort": "xhigh",
+      "command": "claude",
+      "round": null,
+      "seconds": 496.56666666666666,
+      "at": "2026-11-29T10:46:52Z",
+      "outcome": "tickets",
+      "run_dir": "/home/user/agent-control-devloop/runs/creator/2026-11-29T102203Z-a1",
+      "input_tokens": 66,
+      "output_tokens": 43366,
+      "cache_read_tokens": 5793484,
+      "cache_write_tokens": 103575,
+      "usd": 2.8548862666666666,
+      "session_id": "2cfb9dd2-58ee-4c9b-8196-31489f209729",
+      "subagent_input_tokens": 0,
+      "subagent_output_tokens": 0,
+      "subagent_cache_read_tokens": 0,
+      "subagent_cache_write_tokens": 0,
+      "split_over": [
+        "232",
+        "233",
+        "234"
+      ]
+    }
+  ]
+}

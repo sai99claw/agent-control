@@ -9,7 +9,9 @@
     "227",
     "229",
     "230",
-    "231"
+    "231",
+    "233",
+    "234"
   ],
   "fix_round": 0,
   "job": null,
@@ -42,6 +44,14 @@
     {
       "at": "2026-11-29T08:03:31Z",
       "event": "member #231 added by the opener"
+    },
+    {
+      "at": "2026-11-29T10:46:55Z",
+      "event": "member #233 added by the opener"
+    },
+    {
+      "at": "2026-11-29T10:46:55Z",
+      "event": "member #234 added by the opener"
     }
   ],
   "base": "e9d0aed7afb40f9ec776e81a50f13567e9ff2078",
