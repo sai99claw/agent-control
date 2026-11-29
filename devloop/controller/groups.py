@@ -1,0 +1,235 @@
+"""Tick step 2, groups: closing open groups, merging main into waiting integration branches,
+and the one write every group state change goes through (set_group)."""
+
+import os
+import sys
+
+from core import chain, osx, pages
+from core.gitx import Git
+from core.pool import close_pages, event
+
+from .common import LOST
+from .idle import ready_waits
+
+
+class GroupsMixin:
+    """Controller step 2, groups; mixed into ticket_controller.Controller."""
+
+    def advance_groups(self, snap):
+        for g in [snap.groups[gid] for gid in chain.sequence(snap)]:
+            state = g.get("state")
+            if state not in ("landed", "cancelled") and not g.get("job") and self.all_cancelled(snap, g):
+                self.set_group(g["id"], "cancelled", "all tickets cancelled: group closed")
+                continue
+            if state not in ("landed", "cancelled", "open") and not g.get("job") and not g.get("members"):
+                self.set_group(g["id"], "cancelled", "no tickets left: group closed")
+                continue
+            behind = self.follow_main(g)
+            if state == "open":
+                if self.open_stays(snap, g):
+                    continue
+                self.close_open(g["id"])
+            elif state in ("pr", "fixing") and not g.get("job"):
+                if chain.waits_for(self.pool.snapshot(), g["id"]) is not None:
+                    continue                   # an earlier group still holds the chain
+                if g.get("paused") and self.forever:
+                    continue                   # waits for `tickets.py rerun gN`
+                if self.memory_short() is not None:
+                    continue                   # #145: no regression or fix round while memory is short
+                if self.restart_to is not None:
+                    continue                   # #227: nor while a restart on new code waits
+                if behind:
+                    self.fix_main_moved(g)     # main conflicts with the branch: the fixer merges it
+                    continue
+                if g.get("fix_retry") and g.get("fix_report") and os.path.isfile(g["fix_report"]):
+                    self.start_fixer(g["id"], g["fix_report"], int(g.get("fix_round") or 0) + 1)
+                    continue                   # the last round never reached the fixer agent
+                self.start_regression(g)
+            elif state == "verified":
+                self.land(g)
+
+    def follow_main(self, g):
+        """Merge main into a waiting integration branch (any state but landed, cancelled or
+        verified, no job, branch exists): a fast-forward when the branch has nothing of its own,
+        else a merge commit; one event naming main's sha. A clean merge changes no state and no
+        fix round. A main sha already tried on this group (`main_tried`) is not tried again.
+        Returns True when the branch still lacks main because of a conflict."""
+        if g.get("state") in ("landed", "cancelled", "verified") or g.get("job") or not g.get("branch"):
+            return False
+        head, main_sha = self.repo.sha("refs/heads/" + g["branch"]), self.repo.sha(self.cfg.main_branch)
+        if not head or not main_sha or self.repo.is_ancestor(main_sha, head):
+            return False
+        if g.get("main_tried") == main_sha:
+            return True                         # this main conflicted before
+        kind, _ = self.merge_main(g, head, main_sha)
+        if kind == LOST:
+            return False                        # the branch moved: not tried; the next tick looks again
+        self.set_group(g["id"], None, self.main_event(kind, main_sha, g["branch"]), main_tried=main_sha)
+        return kind == "conflict"
+
+    def main_wait(self, g):
+        """'<branch> to contain <main> <sha12> (<main> conflicts with it)' when the group's branch
+        lacks main after a conflict recorded in `main_tried`, else None. Reads git only."""
+        if not g.get("branch"):
+            return None
+        head, main_sha = self.repo.sha("refs/heads/" + g["branch"]), self.repo.sha(self.cfg.main_branch)
+        if not head or not main_sha or g.get("main_tried") != main_sha or self.repo.is_ancestor(main_sha, head):
+            return None
+        return "%s to contain %s %s (%s conflicts with it)" % (g["branch"], self.cfg.main_branch, main_sha[:12],
+                                                               self.cfg.main_branch)
+
+    @staticmethod
+    def main_event(kind, main_sha, branch):
+        what = {"ff": "fast-forwarded %s to it" % branch, "merged": "merged it into %s" % branch,
+                "conflict": "it conflicts with %s; not merged" % branch}[kind]
+        return "main moved to %s: %s" % (main_sha[:12], what)
+
+    def merge_main(self, g, head, main_sha):
+        """Bring main_sha into g's branch at `head`. Returns ("ff", main_sha) when head is an
+        ancestor of main, ("merged", sha) for a clean merge commit (made as devloop in the
+        throwaway detached worktree <worktrees>/main-<gid>, never set up, always removed),
+        ("conflict", None), or (LOST, None) when the branch moved under the compare-and-swap.
+        Only the branch ref changes; the caller records the event."""
+        if self.repo.is_ancestor(head, main_sha):
+            return ("ff", main_sha) if self.repo.move_ref(g["branch"], main_sha, head) else (LOST, None)
+        tree = os.path.join(self.cfg.worktree_root, "main-" + g["id"])
+        try:
+            self.repo.detached(tree, head, root=self.cfg.worktree_root)
+            t = Git(tree)
+            res = t.run("-c", "user.name=devloop", "-c", "user.email=devloop@localhost", "merge",
+                        "--no-ff", "--no-edit", main_sha, check=False)
+            if not res.ok:
+                t.run("merge", "--abort", check=False)
+                return "conflict", None
+            new = t.sha("HEAD")
+            if not new or new == head:
+                return "conflict", None
+            if not self.repo.move_ref(g["branch"], new, head):
+                return LOST, None
+            return "merged", new
+        except osx.OSFailure as exc:
+            print("ticket_controller: merging main into %s failed: %s" % (g.get("branch"), exc),
+                  file=sys.stderr)
+            return "conflict", None
+        finally:
+            try:
+                self.repo.remove_worktree(tree)
+            except osx.OSFailure:
+                pass
+
+    def fix_main_moved(self, g):
+        """main conflicts with the branch: a fix round with a main-moved report, or at
+        devloop.max_rounds a stuck group and a decision page."""
+        gid, main = g["id"], self.cfg.main_branch
+        report = os.path.join(self.cfg.runs_dir("regression", gid), "main-moved.json")
+        osx.write_json(report, {"status": "main_moved", "summary": "%s moved; merge it in" % main})
+        rnd = int(g.get("fix_round") or 0)
+        if rnd >= self.cfg.max_rounds:
+            self.set_group(gid, "stuck", "main kept moving")
+            self.pool.report("decision", gid, chain.with_behind("group %s cannot catch up with %s" % (gid, main),
+                                                                self.pool.snapshot(), gid), **pages.ask(
+                "%s could not catch up with %s: verify it again, or cancel it?" % (gid, main),
+                [pages.option("group-ready", "fix rounds go back to 0 and the fixer merges %s into %s again" % (main, gid)),
+                 pages.option("group-cancel", self.cancel_consequence(gid), note="")],
+                "%s moving says nothing about %s's tickets" % (main, gid)))
+            return
+        self.start_fixer(gid, report, rnd + 1)
+
+    def open_stays(self, data, g):
+        """An open group stays open while a member runs, a ready member can still start, or a
+        stuck member holds it (chain.stuck_holds, D-097)."""
+        for i in g.get("members") or []:
+            t = data.tickets.get(i) or {}
+            if t.get("state") == "running":
+                return True
+            if t.get("state") == "stuck" and t.get("group") == g["id"] and chain.stuck_holds(data, i, g["id"]):
+                return True
+            if t.get("state") == "ready" and t.get("group") == g["id"] and self.can_still_start(data, i, g):
+                return True
+        return False
+
+    def close_open(self, gid):
+        """An open group with no running member and no ready member that can still start goes on,
+        decided on the data this pool update reads: each stuck member leaves it (none holds it,
+        D-097) and has no group, then each ready member leaves it, then it becomes
+        pr (a merged member remains), stuck (other members remain) or cancelled (none remains).
+        Each ready member that had this group leaves with no group and gets one decision page (ref its id)
+        saying what it waits for; it waits for `actl dag move N --to gK|new` or a cancel (D-097 3)."""
+        left = []
+
+        def change(tx):
+            del left[:]
+            g = tx.data.groups.get(gid)
+            if not g or g.get("state") != "open" or self.open_stays(tx.data, g):
+                return None
+            for i in list(g.get("members") or []):
+                t = tx.data.tickets.get(i) or {}
+                if t.get("state") != "stuck" or t.get("group") != gid:
+                    continue
+                t["group"] = t["target"] = None
+                tx.put_ticket(t)
+                g["members"] = [m for m in g["members"] if m != i]
+                event(g, "member #%s left: stuck, nothing depends on it and no other member of %s is unfinished (D-097)"
+                      % (i, gid))
+            for i in list(g.get("members") or []):
+                t = tx.data.tickets.get(i) or {}
+                if t.get("state") != "ready":
+                    continue
+                if t.get("group") == gid:
+                    t["group"] = t["target"] = None
+                    tx.put_ticket(t)
+                    left.append(i)
+                g["members"] = [m for m in g["members"] if m != i]
+                event(g, "member #%s left: it cannot start in %s" % (i, gid))
+            states = [(tx.data.tickets.get(i) or {}).get("state") for i in g["members"]]
+            if "merged" in states:
+                g["state"], why = "pr", "all tickets merged or stuck: PR ready"
+            elif states:
+                g["state"], why = "stuck", "no ticket of the group got merged"
+            else:
+                g["state"], why = "cancelled", "no tickets left: group closed"
+                close_pages(tx, gid, "superseded")
+            event(g, why)
+            tx.put_group(g)
+            return g["state"]
+        res = self.pool.update(change, "group %s: goes on" % gid)
+        if res is not None and left:
+            snap = self.pool.snapshot()
+            for i in left:
+                w = ", ".join(ready_waits(snap, i, snap.groups[gid], self.main_wait)) or "nothing found"
+                self.pool.report(
+                    "decision", i,
+                    "#%s left %s: it cannot start in %s; waits for: %s\n"
+                    "It has no group now and the controller gives it none (D-097 3): place it with "
+                    "actl dag move %s --to gK|new --reason <why>, or cancel it with actl tickets cancel %s --why <why>"
+                    % (i, gid, gid, w, i, i),
+                    **pages.ask(
+                        "#%s cannot start in %s and left it: place it in a group or cancel it?" % (i, gid),
+                        [pages.option("ack", "nothing runs for #%s until the main session moves it to a group "
+                                             "(actl dag move %s --to gK|new) or cancels it" % (i, i))],
+                        "move it to a group that can hold what it waits for; new makes one from main at the end of the chain"))
+        return res
+
+    @staticmethod
+    def all_cancelled(snap, g):
+        members = g.get("members") or []
+        return bool(members) and all((snap.tickets.get(i) or {}).get("state") == "cancelled" for i in members)
+
+    def set_group(self, gid, state, why, drop=(), superseded=False, before=None, **fields):
+        """`superseded` (or state cancelled) also acks every page of gid as 'superseded'.
+        `before` is one more event written ahead of `why`."""
+        def change(tx):
+            g = tx.data.groups[gid]
+            if state is not None:
+                g["state"] = state
+            g.update(fields)
+            for key in drop:
+                g.pop(key, None)
+            if before:
+                event(g, before)
+            event(g, why)
+            tx.put_group(g)
+            if superseded or state == "cancelled":
+                close_pages(tx, gid, "superseded")
+            return g
+        return self.pool.update(change, "group %s: %s" % (gid, state or why))

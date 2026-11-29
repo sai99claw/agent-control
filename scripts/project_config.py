@@ -23,6 +23,8 @@ never be migrated.
 scripts read today but the design table does not list (`verifier`, `gate`, `guard_main_paths`) —
 calling a key A reads "possibly retired" would be a wrong next step. `tests` and `board.key_file` are typed now so rows 3a / 3b / 5 add data, not
 schema. A nested key is typed only when its row is here; nested unknown keys are not warned.
+The `devloop.*` rows are not written here: they come from devloop/core/config.py `KEYS`, the one
+list of devloop keys, types and defaults (#42).
 """
 
 import json
@@ -35,6 +37,16 @@ CURRENT_VERSION = 2
 CONFIG_REL = os.path.join("board", "config.json")
 AC_HOME = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 NO_DEFAULT = object()
+
+# devloop.* keys, types and defaults have one source: devloop/core/config.py KEYS (#42). A required
+# key (devloop.release) has no default here.
+if os.path.join(AC_HOME, "devloop") not in sys.path:
+    sys.path.insert(0, os.path.join(AC_HOME, "devloop"))
+from core import config as devloop_config  # noqa: E402
+
+DEVLOOP_ROWS = [("devloop." + key, kind, NO_DEFAULT if key in devloop_config.REQUIRED else default)
+                for key, kind, default in devloop_config.KEYS]
+type_ok = devloop_config.type_ok
 
 # (dotted key, type, default). Types: int (not bool), number (int or float, not bool), bool, string,
 # list, object; a trailing ? also allows null.
@@ -79,9 +91,8 @@ SCHEMA = [
     ("repair.max_rounds", "int", 3),
     ("repair.env_rerun", "int", 1),
     ("devloop", "object", NO_DEFAULT),                 # dev loop v2 (devloop/, D-079 / D-080)
-    ("devloop.release", "string", NO_DEFAULT),         # required by devloop/ticket_controller.py
-    ("devloop.memory_reweigh_days", "number?", NO_DEFAULT),   # #39: days, or null = off; default in core/config.py
-    ("schedule", "object", NO_DEFAULT),             # scripts/schedule.py (#119); readers default 2 / 2
+] + DEVLOOP_ROWS + [
+    ("schedule", "object", NO_DEFAULT),            # scripts/schedule.py (#119); readers default 2 / 2
     ("schedule.max_workers", "int", NO_DEFAULT),
     ("schedule.reland_max", "int", NO_DEFAULT),
     ("apply", "object", NO_DEFAULT),
@@ -111,6 +122,8 @@ SCHEMA = [
     ("guard_main_paths", "list", NO_DEFAULT),
 ]
 TOP_KEYS = {key for key, _, _ in SCHEMA if "." not in key}
+# Keys doctor words itself (a row with the fix): no second, generic type row for them.
+DOCTOR_WORDED = ("devloop.notify",)
 ROLE_CARD_NOTE = ("project role cards now overlay $AC_HOME/memory/role; "
                   "move docs/roles/<role>.md additions into memory/role/<role>.md")
 # What the retired copy-into-the-project mechanism left behind (D-071 row 6, #166): migrate drops the
@@ -136,16 +149,6 @@ def repair_setting(conf, key):
 
 class Refused(Exception):
     """rc 2 with one stderr line."""
-
-
-def type_ok(value, kind):
-    if kind.endswith("?"):
-        return value is None or type_ok(value, kind[:-1])
-    if kind == "int":
-        return isinstance(value, int) and not isinstance(value, bool)
-    if kind == "number":
-        return isinstance(value, (int, float)) and not isinstance(value, bool)
-    return isinstance(value, {"bool": bool, "string": str, "list": list, "object": dict}[kind])
 
 
 def config_path(root):
@@ -194,9 +197,11 @@ def version_problem(version):
     return None
 
 
-def type_errors(conf):
+def type_errors(conf, skip=()):
     out = []
     for key, kind, _ in SCHEMA:
+        if key in skip:
+            continue
         node, present = conf, True
         for part in key.split("."):
             if not isinstance(node, dict) or part not in node:
@@ -267,7 +272,7 @@ def doctor_rows(root):
         problem = (str(err), None)
     if problem:
         rows.append(("error", problem[0], problem[1]))
-    for line in type_errors(conf):
+    for line in type_errors(conf, skip=DOCTOR_WORDED):
         rows.append(("error", line, "edit board/config.json"))
     for key in unknown_keys(conf):
         rows.append(("warning", "board/config.json key '%s' unknown to this A - possibly retired"
@@ -418,16 +423,14 @@ def defaults():
 
 
 def starter_block(root, path):
-    """(registry folder, devloop's starter devloop.agents or None) for the project at `root` (#219).
-    devloop's core is imported here only, so check / doctor / migrate import nothing new."""
-    sys.path.insert(0, os.path.join(AC_HOME, "devloop"))
-    from core import accounts, config
+    """(registry folder, devloop's starter devloop.agents or None) for the project at `root` (#219)."""
+    accounts = devloop_config.accounts
     given = None
     if os.path.exists(path):
         loop = load(root)[0].get("devloop")
         given = loop.get("accounts_dir") if isinstance(loop, dict) else None
     registry = accounts.registry_dir(types.SimpleNamespace(accounts_dir=given))
-    return registry, config.starter_agents(registry)
+    return registry, devloop_config.starter_agents(registry)
 
 
 def cmd_init(root, print_agents=False):

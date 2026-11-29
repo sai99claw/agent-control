@@ -1192,5 +1192,60 @@ class T219StarterUnits(ConfigSandbox):
         self.assertFalse(os.path.exists(os.path.join(fresh, "board")))
 
 
+class T42OneKeyList(unittest.TestCase):
+    """#42: devloop/core/config.py KEYS is the one list of devloop keys, types and defaults;
+    project_config's devloop.* rows and core.config.DEFAULTS are derived from it."""
+
+    @classmethod
+    def setUpClass(cls):
+        sys.path.insert(0, os.path.join(ROOT, "scripts"))
+        sys.path.insert(0, os.path.join(ROOT, "devloop"))
+        import project_config
+        from core import config
+        cls.pc, cls.config = project_config, config
+
+    def test_devloop_rows_are_exactly_the_keys(self):
+        rows = [(k[len("devloop."):], kind) for k, kind, _ in self.pc.SCHEMA if k.startswith("devloop.")]
+        self.assertEqual(rows, [(k, kind) for k, kind, _ in self.config.KEYS])
+        self.assertEqual(self.config.DEFAULTS, {k: d for k, _, d in self.config.KEYS})
+
+    def test_every_default_has_its_type(self):
+        for key, kind, default in self.config.KEYS:
+            if key in self.config.REQUIRED:
+                self.assertIsNone(default, key)
+                continue
+            self.assertTrue(self.pc.type_ok(default, kind), "%s: %r is not %s" % (key, default, kind))
+
+    def test_recent_keys(self):
+        want = {"slot_wait_seconds": ("int?", 3600), "no_credit_recheck_hours": ("number", 6),
+                "sandbox": ("string?", None), "sandbox_writable": ("list", []),
+                "preview_command": ("string?", None), "memory_reweigh_days": ("number?", 14)}
+        got = {k: (kind, d) for k, kind, d in self.config.KEYS if k in want}
+        self.assertEqual(got, want)
+        rows = {k: d for k, _, d in self.pc.SCHEMA}
+        self.assertEqual(rows["devloop.memory_reweigh_days"], 14)
+        self.assertIs(rows["devloop.release"], self.pc.NO_DEFAULT)
+
+    def test_check_and_config_refuse_the_same_wrong_type(self):
+        conf = {"devloop": {"release": "true", "max_parallel": "2"}}
+        self.assertEqual(self.pc.type_errors(conf),
+                         ["board/config.json key 'devloop.max_parallel': expected int, got \"2\""])
+        root = os.path.join(self._tmp(), "proj")
+        os.makedirs(os.path.join(root, "board"))
+        with open(os.path.join(root, "board", "config.json"), "w", encoding="utf-8") as handle:
+            json.dump(conf, handle)
+        from core import osx
+        with self.assertRaises(osx.OSFailure) as caught:
+            self.config.Config(root)
+        self.assertEqual(str(caught.exception),
+                         "board/config.json devloop.max_parallel must be a whole number, not '2'")
+
+    def _tmp(self):
+        import tempfile
+        where = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, where)
+        return where
+
+
 if __name__ == "__main__":
     unittest.main()
