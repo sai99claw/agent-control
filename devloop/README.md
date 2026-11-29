@@ -385,7 +385,7 @@ log, and the page comes all the same. A command that starts a server must detach
 redirected, or it counts as running until the time limit.
 
 `devloop.no_reverify_paths` (D-090; default `["memory/", "docs/DECISIONS.md", "docs/HANDOFF.md"]`,
-a project's list replaces it, `[]` turns it off): when main moved after a group was verified and
+a project's list replaces it, `[]` turns it off; the `devloop.memory` folder inside the project always counts, #39): when main moved after a group was verified and
 every file main changed since (`git diff --name-only --no-renames <merge-base> <main>`) is one of
 these paths or under one of these folders, the controller merges main into the integration branch
 itself (a `--no-ff` merge commit in a throwaway worktree) and lands that merge without a second
@@ -1369,8 +1369,12 @@ push is a decision page. The working state stays in the pool: `memory/inbox/` (w
 Agents start with their role and model memory in the prompt (project memory by path); the model memory is that of the command actually started, so a chain fall-through to another model sends that model's file (#37), and each attempt's prompt is kept as `prompt-<n>.md` beside `agent-<n>.log`. They never
 edit memory; a hand-in may carry `"lessons": [{"layer", "text"}]`, which the scripts put in
 `memory/inbox/`. The controller starts `memory_keeper.py` for one file at a time once 5 lessons wait
-(or the oldest waited 3 days, at most once per 24 h per file); the consolidator agent rewrites the file. The consolidator is told the file's readers (the models of the role's command chains in the config, the model itself for a model file, the reading roles' models for `project.md`) and sizes the file for them, with no length cap (D-101). What
-belongs in which layer is written once, in `prompts/consolidator.md`. `tickets.py init` seeds the
+(or the oldest waited 3 days, at most once per 24 h per file); the consolidator agent rewrites the file. The consolidator is told the file's readers (the models of the role's command chains in the config, the model itself for a model file, the reading roles' models for `project.md`) and how often they read it: their runs in the last 14 days and the average prompt tokens per run (input + cache read + cache write), from the pool's cost rows, and the file's size; a number that cannot be computed is written `unknown` (D-101, D-108).
+There is no size cap (D-108): the contract tells the consolidator to keep a line only when its value to those readers is worth what it costs them, to keep a rare line whose mistake is expensive, to order by importance and to merge and sharpen. It is also given the prompt files of the file's readers (`prompts/<role>.md`, `prompts/creator/*.md`), so it sees what the prompt already says.
+What belongs in which layer, and the scope of each memory file (what each role decides and checks, and the model and project files), is written once, in `prompts/consolidator.md`. A line outside the file's scope is moved, not kept or dropped: the hand-in's `"moved": [{"layer", "name", "text"}]` entries (checked like lessons: a known layer, a role of the known roles, a non-empty text, not the file itself, at most 50) are queued in `memory/inbox/` as lessons for that file, their source naming the consolidation.
+`devloop.memory_reweigh_days` (default 14; null = off): a file not consolidated for that many days (a file never consolidated: since its modification time) is due even with no lesson waiting, and the keeper re-weighs it as it stands. The keeper may start while a group's regression runs; only one keeper at a time, a memory shortage (`min_free_memory_gib`) or a pending #227 restart hold it back.
+A consolidation commit is no code change: when main moved only in the memory folder (it lies in the project repository), landing merges main in without a second regression, whatever `no_reverify_paths` says; and when agent-control's HEAD moved only in `memory/` (or the memory folder inside it), the controller takes the new sha as its own instead of beginning the #227 restart.
+`tickets.py init` seeds the
 folder with the files it lacks, never overwriting: a role or model file starts as agent-control's memory/
 file of that name when it has one, else with a heading only; `project.md` starts with its heading. So a
 new project starts from agent-control's memory/ and grows its own. A project's own older memory is

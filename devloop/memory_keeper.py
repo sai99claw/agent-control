@@ -4,7 +4,9 @@
 Started only by ticket_controller, one at a time. A consolidator agent reads the file and the
 lessons waiting for it and writes the whole file again (D-013: not one session deleting alone -
 the consolidator is the configured higher model). The lessons it was shown are removed; ones
-that arrived meanwhile stay for next time. The attempt is recorded either way, so a failing
+that arrived meanwhile stay for next time. With no lesson waiting the file is re-weighed as it
+stands, but only when devloop.memory_reweigh_days says it is due (else nothing runs). Lines the
+consolidator hands in under "moved" are queued as lessons for the memory file they belong to. The attempt is recorded either way, so a failing
 consolidation is retried after 24 hours, not in a loop.
 
 The file is written in the memory folder (devloop.memory, through memory.write_files); the
@@ -103,9 +105,12 @@ def _keep(cfg, pool, layer, name, cur, costs):
     snap = pool.snapshot()
     path = memory.rel(layer, name)
     rows = memory.pending(snap, layer, name)
-    if not rows:
+    if not rows and not memory.reweigh_due(cfg, snap, path):
         return 0
     run_dir = cfg.runs_dir("memory", "%s-%s-%s" % (layer, memory._safe(name), osx.now().replace(":", "")))
+    reweigh = "" if rows else (
+        "No lesson waits for this file: it was not consolidated for devloop.memory_reweigh_days (%s "
+        "days), so this run re-weighs the file as it stands." % cfg.values.get("memory_reweigh_days"))
     values = {
         "layer": layer, "name": name, "path": path,
         "current": memory.read(cfg, path) or memory.seed_text(cfg, layer, name),
@@ -115,22 +120,29 @@ def _keep(cfg, pool, layer, name, cur, costs):
         "loop_readme": os.path.join(cfg.home, "devloop", "README.md"),
         "contract_path": os.path.join(cfg.home, "devloop", "prompts", "consolidator.md"),
         "peer_notes": "",
-        "readers": memory.readers_section(cfg, layer, name),
+        "readers": memory.readers_section(cfg, layer, name, snap),
+        "reader_prompts": ", ".join(memory.prompt_paths(cfg, layer, name)) or "(none)",
+        "reweigh": reweigh,
     }
     hook = quota_hook(pool, path, costs)
     hand = _run(cfg, cur, "consolidator", agents.render("consolidator.md", values), pool.path, run_dir, hook)
     costs.append(hand.cost)
     cur.clear()
     text = (hand.result or {}).get("text") if hand.kind == "memory" else None
+    moved_from = hand
     discussion = None
     if cfg.unlimited_tokens and isinstance(text, str) and text.strip():
-        text, discussion, _ = discuss(cfg, pool, values, text, run_dir, costs, cur)
+        text, discussion, _, moved_from = discuss(cfg, pool, values, text, run_dir, costs, cur, hand)
     ok = isinstance(text, str) and text.strip()
+    stamp = osx.now()
+    moved = memory.moved_rows((moved_from.result or {}).get("moved"), layer, name,
+                              "moved by the consolidation of %s at %s" % (path, stamp)) if ok else []
     problem = None
     if ok:
         try:
             memory.write_files(cfg, pool, {path: text.rstrip() + "\n"},
-                               "memory: consolidate %s (%d lessons)" % (path, len(rows)))
+                               "memory: %s %s (%d lessons)" % ("consolidate" if rows else "re-weigh",
+                                                               path, len(rows)))
         except osx.OSFailure as exc:
             ok, problem = False, "cannot write %s: %s" % (path, exc)
 
@@ -139,7 +151,7 @@ def _keep(cfg, pool, layer, name, cur, costs):
         state.pop("waiting", None)
         state.setdefault("last", {})[path] = osx.now()
         state.setdefault("runs", []).append({"path": path, "at": osx.now(), "ok": bool(ok),
-                                             "lessons": len(rows), "cost": costs})
+                                             "lessons": len(rows), "moved": len(moved), "cost": costs})
         del state["runs"][:-50]
         tx.write("memory/state.json", state)
         if discussion:
@@ -148,17 +160,22 @@ def _keep(cfg, pool, layer, name, cur, costs):
         if ok:
             for key in rows:
                 tx.delete("memory/inbox/%s.json" % key)
-    pool.update(change, "memory: consolidated %s (%d lessons)%s" % (path, len(rows), "" if ok else " - failed"))
+            prefix = "moved-%s-%s-%s" % (stamp.replace(":", ""), layer, memory._safe(name))
+            for i, row in enumerate(moved):
+                tx.write("memory/inbox/%s-%02d.json" % (prefix, i), row)
+    pool.update(change, "memory: consolidated %s (%d lessons%s)%s" % (
+        path, len(rows), ", %d moved" % len(moved) if moved else "", "" if ok else " - failed"))
     if not ok:
         print("memory_keeper: %s" % (problem or hand.problem() or "hand-in has no \"text\""), file=sys.stderr)
         return 1
     return 0
 
 
-def discuss(cfg, pool, values, draft, run_dir, costs=None, cur=None):
+def discuss(cfg, pool, values, draft, run_dir, costs=None, cur=None, first=None):
     """Unlimited-token mode (D-084 Q1): a second model reviews the draft; if it asks for
     changes, the consolidator writes the file once more with those notes. The exchange is kept
-    in the pool under memory/discussions/. Returns (final text, discussion text, costs); `costs` and `cur` are
+    in the pool under memory/discussions/. Returns (final text, discussion text, costs, the hand-in
+    the final text came from: `first`, the draft's, unless the revision was used); `costs` and `cur` are
     filled in place as agents finish, so an interrupted attempt keeps them."""
     costs = [] if costs is None else costs
     cur = [] if cur is None else cur
@@ -171,7 +188,7 @@ def discuss(cfg, pool, values, draft, run_dir, costs=None, cur=None):
     cur.clear()
     verdict = (review.result or {}).get("verdict") if review.kind == "review" else None
     notes = (review.result or {}).get("notes") or ""
-    final = draft
+    final, final_hand = draft, first
     if verdict == "change" and notes.strip():
         again_dir = os.path.join(run_dir, "revised")
         again = dict(values, result_path=os.path.join(again_dir, "result.json"),
@@ -184,10 +201,10 @@ def discuss(cfg, pool, values, draft, run_dir, costs=None, cur=None):
         cur.clear()
         text = (hand.result or {}).get("text") if hand.kind == "memory" else None
         if isinstance(text, str) and text.strip():
-            final = text
+            final, final_hand = text, hand
     record = "# Discussion: %s\n\n## Draft\n\n%s\n\n## Review (%s, %s)\n\n%s\n\n## Final\n\n%s\n" % (
         values["path"], draft, review.cost.get("model"), verdict or "no usable review", notes or "-", final)
-    return final, record, costs
+    return final, record, costs, final_hand
 
 
 def main(argv=None):

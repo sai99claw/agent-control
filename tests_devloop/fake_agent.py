@@ -302,7 +302,10 @@ elif role == "consolidator":
     prompt_seen = os.path.join(os.path.dirname(result_path), "prompt.md")
     import re
     count = len(re.findall(r"lesson \d+ from #", open(prompt_seen).read()))
-    hand({"kind": "memory", "text": "# Role memory: worker\n\n- merged %d lessons\n" % count})
+    done = {"kind": "memory", "text": "# Role memory: worker\n\n- merged %d lessons\n" % count}
+    if action == "move":   # #39: hand in lines that belong to other memory files ($FAKE_MOVED)
+        done["moved"] = json.loads(os.environ["FAKE_MOVED"])
+    hand(done)
 elif role == "creator":
     if action == "question":
         hand({"kind": "question", "text": "B2B or B2C?"})

@@ -7,7 +7,9 @@ in {contract_path}, section "What belongs in each layer". Do not rewrite the fil
 Look for: a lesson dropped that should have stayed, one kept that belongs to another layer or
 nowhere (incident stories, examples, routing policy, rules the prompt already gives), a stale
 line about a tool or step the current loop ({loop_readme}) does not have, two lines that say the
-same thing, a line made vaguer than the lesson it came from.
+same thing, a line made vaguer than the lesson it came from, a line outside the file's scope kept
+instead of moved (section "Scope of each memory file" of the contract), a line whose value to the
+readers below is not worth what it costs them, or a rare but critical line cut.
 
 {readers}
 

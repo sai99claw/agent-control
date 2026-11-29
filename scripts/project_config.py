@@ -36,7 +36,8 @@ CONFIG_REL = os.path.join("board", "config.json")
 AC_HOME = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 NO_DEFAULT = object()
 
-# (dotted key, type, default). Types: int (not bool), bool, string, list, object.
+# (dotted key, type, default). Types: int (not bool), number (int or float, not bool), bool, string,
+# list, object; a trailing ? also allows null.
 SCHEMA = [
     ("config_version", "int", NO_DEFAULT),
     ("main_branch", "string", "main"),
@@ -79,6 +80,7 @@ SCHEMA = [
     ("repair.env_rerun", "int", 1),
     ("devloop", "object", NO_DEFAULT),                 # dev loop v2 (devloop/, D-079 / D-080)
     ("devloop.release", "string", NO_DEFAULT),         # required by devloop/ticket_controller.py
+    ("devloop.memory_reweigh_days", "number?", NO_DEFAULT),   # #39: days, or null = off; default in core/config.py
     ("schedule", "object", NO_DEFAULT),             # scripts/schedule.py (#119); readers default 2 / 2
     ("schedule.max_workers", "int", NO_DEFAULT),
     ("schedule.reland_max", "int", NO_DEFAULT),
@@ -137,8 +139,12 @@ class Refused(Exception):
 
 
 def type_ok(value, kind):
+    if kind.endswith("?"):
+        return value is None or type_ok(value, kind[:-1])
     if kind == "int":
         return isinstance(value, int) and not isinstance(value, bool)
+    if kind == "number":
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
     return isinstance(value, {"bool": bool, "string": str, "list": list, "object": dict}[kind])
 
 
