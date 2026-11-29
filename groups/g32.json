@@ -18,7 +18,12 @@
     {
       "at": "2026-11-29T04:22:59Z",
       "event": "branch int/g32 made from main bb06b6112918"
+    },
+    {
+      "at": "2026-11-29T04:31:36Z",
+      "event": "main moved to 2a4f44e65100: merged it into int/g32"
     }
   ],
-  "base": "bb06b6112918fcd34d613412f3cdd250a98c9f2c"
+  "base": "bb06b6112918fcd34d613412f3cdd250a98c9f2c",
+  "main_tried": "2a4f44e6510059e7e266ef19d100d5003019793e"
 }
