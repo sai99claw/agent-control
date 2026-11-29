@@ -147,6 +147,9 @@ class NotOwned(Exception):
         self.state = state
 
 
+RED_CHECK_TAIL_LINES = 15     # as on the release-failed page (core/release.py FAILURE_TAIL_LINES)
+
+
 class Stuck(Exception):
     def __init__(self, reason, text, page=True, detail=None):
         super().__init__(text)
@@ -236,6 +239,24 @@ def free_rounds(t):
                 and int(h.get("round") or 0) <= r):
             out[h["free"]] += 1
     return out
+
+
+def unmeasured_streak(t, r):
+    """How many rounds r-1, r-2, ... in a row (stopping at the first that fails) have a newest
+    'feedback' event, in the window free_rounds reads, that carries free 'unmeasured'."""
+    hist = t.get("history") or []
+    starts = [i for i, h in enumerate(hist) if h.get("event") == "round start" and h.get("round") == 1]
+    hist = hist[starts[-1]:] if starts else hist
+    top = int(t.get("round") or 0)
+    newest = {}
+    for h in hist:
+        n = int(h.get("round") or 0)
+        if h.get("event") == "feedback" and n <= top:
+            newest[n] = h.get("free")
+    k = 0
+    while newest.get(r - 1 - k) == "unmeasured":
+        k += 1
+    return k
 
 
 class Issuer:
@@ -812,6 +833,17 @@ class Issuer:
         if out.status == testrun.ENV:
             raise Stuck("env", out.summary())
         if out.status == testrun.UNMEASURED:
+            t = self.ticket()
+            most = self.cfg.max_unmeasured_red_checks
+            if unmeasured_streak(t, int(t.get("round") or 0)) + 1 >= most:
+                log = os.path.join(out.log_dir, "run.log")
+                raise Stuck("env", "\n".join([
+                    "the red check ended unmeasured in each of the last %d round(s) "
+                    "(devloop.max_unmeasured_red_checks): the test interface could not run the "
+                    "verifier's cases on the code before the change (%s)" % (most, out.detail),
+                    "red-check log: %s" % log,
+                    "last %d lines of the red-check log:" % RED_CHECK_TAIL_LINES,
+                    logtail.tail(log, RED_CHECK_TAIL_LINES) or "(the log is missing or empty)"]))
             self._free = "unmeasured"
             return "the cases could not be run on the code before the change (%s)" % out.detail
         mine = [r for r in out.rows if mark in str(r.get("id"))]

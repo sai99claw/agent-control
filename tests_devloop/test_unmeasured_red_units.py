@@ -14,7 +14,8 @@ class UnmeasuredRedUnits(unittest.TestCase):
         iss.id, iss._free = "9", free
         iss.cases_branch = "t/9-cases"
         iss.deadline = time.time() + 600
-        iss.cfg = mock.Mock(worktree_root="/nowhere")
+        iss.cfg = mock.Mock(worktree_root="/nowhere", max_unmeasured_red_checks=2)
+        iss.ticket = mock.Mock(return_value={"round": 1, "history": []})   # #200: no unmeasured round before
         iss.cfg.runs_dir.return_value = "/nowhere/runs/9"
         iss.repo = mock.Mock()
         iss.test_slot = mock.Mock()

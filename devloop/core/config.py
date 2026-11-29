@@ -52,6 +52,8 @@ DEFAULTS = {
     "quota_retry_seconds": 1800,     # wait after an agent hit its usage limit when its message names no reset
     "handoff_wait_minutes": 30,      # an issuer hands its ticket off instead of a parked wait longer than this;
                                      # null = issuers wait as before
+    "max_unmeasured_red_checks": 2,  # a ticket whose red check ended unmeasured in this many rounds in a row
+                                     # stops as env (one env page naming the red-check log)
     "regression_timeout_seconds": 3 * 3600,
     "poll_seconds": 10,
     "release": None,                 # required: shell command run at the landed sha
@@ -133,6 +135,10 @@ class Config:
         if wait is not None and not (isinstance(wait, (int, float)) and not isinstance(wait, bool) and wait > 0):
             raise osx.OSFailure("board/config.json devloop.handoff_wait_minutes must be null or a "
                                 "number of minutes > 0, not %r" % (wait,))
+        unmeasured = self.values.get("max_unmeasured_red_checks")
+        if isinstance(unmeasured, bool) or not isinstance(unmeasured, int) or unmeasured < 1:
+            raise osx.OSFailure("board/config.json devloop.max_unmeasured_red_checks must be a whole "
+                                "number >= 1, not %r" % (unmeasured,))
         most = self.values.get("notify_remind_max")
         if not (isinstance(most, int) and not isinstance(most, bool) and most >= 1):
             raise osx.OSFailure("board/config.json devloop.notify_remind_max must be a whole number "
