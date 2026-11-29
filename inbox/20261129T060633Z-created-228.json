@@ -3,5 +3,6 @@
   "ref": "228",
   "text": "opened #228 osx.kill_tree returns only after every process of the stopped group has ended, not as soon as its leader is gone",
   "at": "2026-11-29T06:06:34Z",
-  "acked": false
+  "acked": true,
+  "acked_at": "2026-11-29T06:07:09Z"
 }
