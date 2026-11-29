@@ -101,5 +101,13 @@
       "usd": 0.9751654000000001,
       "session_id": "f5120cf3-675a-4bf8-ad23-68b0eaf5650c"
     }
+  ],
+  "tests_changed": [
+    {
+      "test": "test_agents_quota.SubagentUsageUnits.test_subagent_fields_never_add_to_token_readers",
+      "ticket": "183",
+      "acceptance": "2. Token tab: the 近 30 天, 每天, 依角色 and 依模型 tables get a column headed 子代理 right after 快取寫 and before 美元",
+      "round": 1
+    }
   ]
 }
