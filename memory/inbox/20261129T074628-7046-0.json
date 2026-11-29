@@ -1,0 +1,7 @@
+{
+  "layer": "role",
+  "name": "reviewer",
+  "text": "When a ticket was revised after the worker reported it wrong, read the revision result first: it says which old-case changes the new acceptance now allows, so diff hunks that look like extra assertion changes can be checked against the revised list instead of the first one.",
+  "source": "#225 r2 reviewer",
+  "at": "2026-11-29T07:46:27Z"
+}
