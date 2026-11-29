@@ -124,6 +124,14 @@ first, then:
   `rehearse: worktree <path> at <main branch> <sha12>`; the worktree is removed before it exits,
   whatever the outcome. A setup that fails prints `rehearse: devloop.worktree_setup failed: <devloop's text>`
   and no environment is rehearsed.
+- After the setup and before the first environment it names the gitignored files the worktrees lack.
+  `devloop.rehearse_ignored_files` is a list of non-empty fnmatch patterns, default `[".env*"]`, `[]`
+  turns the check off; a pattern containing `/` is matched against the file's path relative to the
+  project root, one without `/` against its name. Every file that
+  `git ls-files --others --ignored --exclude-standard --directory` lists in the main checkout (ignored
+  folders such as node_modules/ are not looked into), matches a pattern and does not exist at the same
+  path in the rehearsal worktree gives one row, in git's order: `warning: <path> is gitignored and in the main checkout but not in devloop's worktrees after devloop.worktree_setup: builds and tests in agent worktrees run without it  -> fix: copy it in devloop.worktree_setup, or commit a default the tests can use`.
+  These rows never change the exit code.
 - The steps of every environment: `preflight`, then one `run` per layer. `devloop.rehearse_ids` is
   null (default) or a non-empty object of layer name -> one test id, both non-empty strings, e.g.
   `{"unit": "test_event", "browser": "browser:chromium:test_login"}`; the layers are its entries in
@@ -991,6 +999,9 @@ change in the wrapper.
   reset is far" logic: drop it from the wrapper and put the project's threshold (in minutes) in that
   key; an issuer whose chain is parked longer than that hands its ticket off and the controller
   starts it again once a command is free.
+- Gitignored env files: a project that copies such files (an .env* file a build needs) into worktrees
+  in its own wrapper moves the copy into `devloop.worktree_setup` and lists its other local files in
+  `devloop.rehearse_ignored_files`; the rehearsal names every one that is missing in a worktree.
 - Leftover worktree folders: a project that deletes devloop's leftover folders in its own scripts
   (a wrapper, or `devloop.worktree_setup`) drops that, because devloop deletes them itself with no
   `devloop.*` key; a test runner that starts servers in process groups of their own should still

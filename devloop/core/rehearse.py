@@ -3,6 +3,7 @@ run per layer in a fresh devloop worktree under each environment devloop's agent
 
 Steps, in order (rehearse()): take one test run of the machine (slots.take_test_run, waiting);
 make <worktrees>/rehearse detached at devloop.main_branch and run devloop.worktree_setup in it;
+name the gitignored files of the main checkout the worktree lacks (devloop.rehearse_ignored_files, #217);
 rehearse each environment; print the last line; remove the worktree whatever happened.
 
 Environments: `plain` (a chain holds a command that is not an adapter command) runs the steps
@@ -13,6 +14,7 @@ and records them in the environment's result file. No real CLI starts. Nothing g
 the logs are under <worktrees>/runs/rehearse/.
 """
 
+import fnmatch
 import json
 import os
 import shlex
@@ -140,6 +142,29 @@ def report(name, result, why, nothing):
     return lines, ok
 
 
+def missing_ignored(cfg, repo, tree):
+    """#217: the gitignored files of the main checkout that match devloop.rehearse_ignored_files and
+    are not at the same path in the rehearsal worktree, in the order git lists them."""
+    patterns = cfg.values.get("rehearse_ignored_files")
+    if not patterns:
+        return []
+    listed = repo.out("ls-files", "-z", "--others", "--ignored", "--exclude-standard", "--directory")
+    found = []
+    for path in listed.split("\0"):
+        if not path or path.endswith("/"):
+            continue
+        if any(fnmatch.fnmatch(path if "/" in pat else os.path.basename(path), pat) for pat in patterns) \
+                and not os.path.exists(os.path.join(tree, path)):
+            found.append(path)
+    return found
+
+
+def ignored_rows(paths):
+    return [("warning", "%s is gitignored and in the main checkout but not in devloop's worktrees after "
+             "devloop.worktree_setup: builds and tests in agent worktrees run without it" % path,
+             "copy it in devloop.worktree_setup, or commit a default the tests can use") for path in paths]
+
+
 def rehearse(cfg):
     """Print the rehearsal; return its exit code (1 when an environment failed or cannot run or the
     setup failed, else 0). Raises CannotStart before anything is made."""
@@ -163,6 +188,10 @@ def rehearse(cfg):
             print("rehearse: devloop.worktree_setup failed: %s" % exc)
             return 1
         print("rehearse: worktree %s at %s %s" % (tree, cfg.main_branch, sha[:12]))
+        rows = ignored_rows(missing_ignored(cfg, repo, tree))
+        if rows:
+            from project_config import print_rows
+            print_rows(rows)
         # 2. each environment
         failed, envs = 0, environments(cfg)
         for name, argv in envs:

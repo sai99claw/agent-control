@@ -207,3 +207,52 @@ class RehearseUnits(LoopCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class IgnoredFileUnits(LoopCase):
+    """#217: the matching rule of rehearse.missing_ignored."""
+
+    def listed(self, patterns, files, in_tree=()):
+        git(self.proj, "init", "-q") if not os.path.isdir(os.path.join(self.proj, ".git")) else None
+        with open(os.path.join(self.proj, ".gitignore"), "w") as fh:
+            fh.write(".env*\nnode_modules/\n*.local\n")
+        tree = os.path.join(self.tmp, "tree")
+        os.makedirs(tree, exist_ok=True)
+        for base, names in ((self.proj, files), (tree, in_tree)):
+            for name in names:
+                path = os.path.join(base, name)
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                open(path, "w").close()
+        cfg = Config(self.proj)
+        cfg.values["rehearse_ignored_files"] = patterns
+        return rehearse.missing_ignored(cfg, rehearse.Git(self.proj), tree)
+
+    def test_name_pattern_matches_in_any_folder_and_skips_ignored_folders(self):
+        got = self.listed([".env*"], [".env", "web/.env.local", "node_modules/x/.env", "a.local"])
+        self.assertEqual(got, [".env", "web/.env.local"])
+
+    def test_slash_pattern_matches_the_relative_path(self):
+        got = self.listed(["web/*.local"], [".env", "web/a.local", "b.local"])
+        self.assertEqual(got, ["web/a.local"])
+
+    def test_file_in_worktree_and_empty_list_give_nothing(self):
+        self.assertEqual(self.listed([".env*"], [".env", "web/.env.x"], in_tree=[".env", "web/.env.x"]), [])
+        self.assertEqual(self.listed([], [".env"]), [])
+
+    def test_rows_have_the_ticket_form(self):
+        self.assertEqual(rehearse.ignored_rows(["a/.env"]), [(
+            "warning", "a/.env is gitignored and in the main checkout but not in devloop's worktrees after "
+            "devloop.worktree_setup: builds and tests in agent worktrees run without it",
+            "copy it in devloop.worktree_setup, or commit a default the tests can use")])
+
+    def test_bad_config_value_is_refused(self):
+        for bad in ("x", [""], [1]):
+            path = os.path.join(self.proj, "board", "config.json")
+            with open(path) as fh:
+                conf = json.load(fh)
+            conf.setdefault("devloop", {})["rehearse_ignored_files"] = bad
+            with open(path, "w") as fh:
+                json.dump(conf, fh)
+            with self.assertRaises(osx.OSFailure) as ctx:
+                Config(self.proj)
+            self.assertIn("devloop.rehearse_ignored_files", str(ctx.exception))
