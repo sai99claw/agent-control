@@ -21,9 +21,16 @@ slots/tests (every test run in flight has ended), so no new test run starts mean
 mark (instead of the one shared lock alone) because Linux flock gives a waiting LOCK_EX no priority
 over new LOCK_SH requests (inferred from flock semantics). A process whose environment has
 DEVLOOP_MACHINE set runs inside the holder of the machine: its test runs take nothing.
+
+Holder stamps (#35): the holder of a slot or of the exclusive mark (LOCK_EX) writes <lock file>.holder
+(JSON: pid, host, project, started, what) right after it takes the lock and removes it before it lets go,
+so a waiter that gives up can name who holds the machine (holders()). A stamp whose lock is free (its
+holder died before removing it) is not named. devloop.slot_wait_seconds (default 3600, null = no limit)
+bounds the waits that had no limit of their own: agents, the issuer's test runs, the rehearsal.
 """
 
 import fcntl
+import json
 import os
 import threading
 import time
@@ -36,6 +43,7 @@ ENV = "DEVLOOP_SLOT"
 MACHINE_ENV = "DEVLOOP_MACHINE"
 GATE = "exclusive"
 TESTS = "tests"
+HOLDER = ".holder"
 
 
 class Slot:
@@ -44,6 +52,7 @@ class Slot:
 
     def __init__(self, path=None, fd=None):
         self.path, self._fd = path, fd
+        self.stamp = None        # this holder's stamp file (removed before the lock is let go)
         self._lock = threading.Lock()
 
     @property
@@ -53,6 +62,12 @@ class Slot:
     def release(self):
         with self._lock:
             fd, self._fd = self._fd, None
+            st, self.stamp = self.stamp, None
+        if st is not None:
+            try:
+                os.unlink(st)       # while the lock is still held: no next holder has written its own yet
+            except OSError:
+                pass
         if fd is not None:
             try:
                 os.close(fd)        # closing the only fd of the description drops the flock
@@ -101,22 +116,35 @@ def slot_dir(cfg):
     return os.path.join(machine.folder(), "slots")
 
 
-def take(cfg, deadline):
+def wait_deadline(cfg, began=None):
+    """The deadline of a wait bounded by devloop.slot_wait_seconds (None = no limit)."""
+    limit = getattr(cfg, "slot_wait_seconds", None)
+    if isinstance(limit, bool) or not isinstance(limit, (int, float)):
+        return None
+    return (time.time() if began is None else began) + limit
+
+
+def wait_busy(cfg, waited):
+    """busy() for a wait bounded by devloop.slot_wait_seconds."""
+    return busy(cfg, waited, "devloop.slot_wait_seconds %s" % getattr(cfg, "slot_wait_seconds", None))
+
+
+def take(cfg, deadline, what=None):
     """An agent's slot: a held Slot, a free pass when none is needed, or None when no slot came free
     before `deadline` (a time.time() value; None = wait until one is free, never None). Polls about
-    every POLL seconds. The exclusive mark does not keep it off."""
+    every POLL seconds. The exclusive mark does not keep it off. `what` goes into the holder stamp."""
     if not needed(cfg):
         return Slot()
     paths = _paths(cfg, osx.makedirs(slot_dir(cfg)))
     while True:
         slot = _first(paths)
         if slot:
-            return slot
+            return _stamped(cfg, slot, what)
         if not _pause(deadline, POLL):
             return None
 
 
-def take_test_run(cfg, deadline):
+def take_test_run(cfg, deadline, what=None):
     """A test run (run_tests.py, the issuer's red check and case runs, and the regression and release
     of a project without devloop.regression_exclusive): a free pass when devloop.machine_slots is
     null or DEVLOOP_MACHINE is set. Otherwise, whatever this project's regression_exclusive, waits
@@ -135,6 +163,8 @@ def take_test_run(cfg, deadline):
                 if slot is not None:
                     tests = _try(os.path.join(folder, TESTS), fcntl.LOCK_SH)
                     if tests is not None:
+                        if slot.path:
+                            _stamped(cfg, slot, what or "test run")
                         return Machine(slot.path, [slot, tests])
                     slot.release()
             finally:
@@ -143,7 +173,7 @@ def take_test_run(cfg, deadline):
             return None
 
 
-def take_machine(cfg, deadline):
+def take_machine(cfg, deadline, what=None):
     """For an exclusive regression: the mark (LOCK_EX), then slots/tests (LOCK_EX: every test run in
     flight has ended); a free pass when no slot is needed; None when the machine was not free before
     `deadline` (whatever was taken is released). Agents' slots are not taken."""
@@ -161,7 +191,73 @@ def take_machine(cfg, deadline):
     if tests is None:
         gate.release()
         return None
+    _stamped(cfg, gate, what or "regression (the whole machine)")
     return Machine(gate.path, [gate, tests])
+
+
+def _stamped(cfg, slot, what):
+    """Write the holder stamp of a just-taken lock; a failed write only loses the name."""
+    path = slot.path + HOLDER
+    st = dict(osx.stamp(), project=getattr(cfg, "name", None), what=what)
+    try:
+        osx.atomic_write(path, json.dumps(st, sort_keys=True) + "\n")
+        slot.stamp = path
+    except (OSError, osx.OSFailure):
+        pass
+    return slot
+
+
+def holders(cfg):
+    """The stamps of the slots and the exclusive mark that are held now (slot-<i> in order, then the
+    mark), each with "lock" (the file's name). A lock that is free, or whose holder left no stamp,
+    is left out; a held lock with no stamp is named as {"lock": name} only."""
+    if cfg.machine_slots is None:
+        return []
+    folder = slot_dir(cfg)
+    out = []
+    for path in _paths(cfg, folder) + [os.path.join(folder, GATE)]:
+        if not _locked(path):
+            continue
+        try:
+            with open(path + HOLDER) as fh:
+                st = json.load(fh)
+            if not isinstance(st, dict):
+                st = {}
+        except (OSError, ValueError):
+            st = {}
+        out.append(dict(st, lock=os.path.basename(path)))
+    return out
+
+
+def held_by(cfg):
+    """`holders` as one clause for a busy sentence: "held by slot-0: pid 12 on h (project p, agent
+    worker, since T); ..." or "" when none is known."""
+    parts = []
+    for st in holders(cfg):
+        if "pid" not in st:
+            parts.append("%s: holder unknown (no stamp)" % st["lock"])
+            continue
+        extra = ", ".join(x for x in ("project %s" % st["project"] if st.get("project") else None,
+                                      st.get("what"),
+                                      "since %s" % st["started"] if st.get("started") else None) if x)
+        parts.append("%s: pid %s on %s%s" % (st["lock"], st.get("pid"), st.get("host"),
+                                             " (%s)" % extra if extra else ""))
+    return "held by " + "; ".join(parts) if parts else ""
+
+
+def _locked(path):
+    """True when someone holds a lock on `path` (a probe on a fresh fd, closed at once)."""
+    try:
+        fd = os.open(path, os.O_RDONLY)
+    except OSError:
+        return False
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return False
+    except OSError:
+        return True
+    finally:
+        os.close(fd)
 
 
 def _paths(cfg, folder):
@@ -215,13 +311,16 @@ def _try(path, mode=fcntl.LOCK_EX):
     return Slot(path, fd)
 
 
-def busy(cfg, waited):
-    """The sentence for a run that got no slot."""
-    return "no machine slot came free within %d s (devloop.machine_slots %s, all busy)" % (
-        round(waited), cfg.machine_slots)
+def busy(cfg, waited, limit=None):
+    """The sentence for a run that got no slot, naming the holders it can find. `limit`: the
+    setting that bounded the wait, named when given."""
+    who = held_by(cfg)
+    return "no machine slot came free within %d s (%sdevloop.machine_slots %s, all busy)%s" % (
+        round(waited), limit + "; " if limit else "", cfg.machine_slots, "; " + who if who else "")
 
 
 def machine_busy(cfg, waited):
     """The sentence for an exclusive regression that did not get the whole machine."""
+    who = held_by(cfg)
     return ("the whole machine (devloop.regression_exclusive: no other test run) "
-            "did not come free within %d s" % round(waited))
+            "did not come free within %d s%s" % (round(waited), "; " + who if who else ""))

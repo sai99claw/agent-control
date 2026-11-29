@@ -754,9 +754,18 @@ issuer's red check and each case run, and a regression (from before preflight un
 A slot is a `flock` on `<machine folder>/slots/slot-<i>` (i = 0..N-1); the files are created when
 missing and never deleted. The devloop process that started the run holds the lock, so a
 background process an agent leaves behind keeps no slot, and a process that dies frees its slot.
-An agent and an issuer wait for a slot without a limit: the wait does not count against their
+An agent, an issuer's test run and `actl doctor --rehearse` wait for a slot at most
+`slot_wait_seconds` (default 3600, null = no limit): the wait does not count against their
 own limit (the agent's timeout, `issuer_timeout_seconds`), whose time counts from when the slot
-is taken. A regression waits for its slot at most `regression_timeout_seconds`
+is taken. When nothing comes free in time the waiter stops waiting and reports who holds the
+slots: an agent's run ends with the problem `<role> did not start: no machine slot came free
+within <W> s (devloop.slot_wait_seconds <L>; devloop.machine_slots <N>, all busy); held by
+slot-0: pid <P> on <host> (project <name>, <what>, since <time>); ...` (round feedback, like any
+problem of a hand-in), an issuer's test run stops the ticket as `env` with the same sentence, and
+the rehearsal prints it and exits 1. The holder of a slot (and of the exclusive mark) writes
+`<lock file>.holder` (pid, host, project, started, what) when it takes the lock and removes it
+before it lets go; a stamp whose lock is free is not named, a held lock without one is named as
+`holder unknown`. The regression's and release's busy sentences name the holders the same way. A regression waits for its slot at most `regression_timeout_seconds`
 ("unmeasured" when no slot comes free in time) and its run gets `regression_timeout_seconds` from when the slot is taken;
 the wait reuses that setting because another group's regression runs at most `regression_timeout_seconds` once it has the machine, so the wait is long enough for it to finish.
 Nested runs use their parent's slot: agents get `DEVLOOP_SLOT` (their slot file) in the
@@ -780,7 +789,7 @@ the regression waits for the test runs in flight (a LOCK_EX on `<machine folder>
 agents, then runs preflight and `full`. A test run is the issuer's red check and each case run, and
 `run_tests.py` inside or outside an agent: it needs a LOCK_SH on the mark only while it takes its
 slot (`slots/slot-<i>`, none when `DEVLOOP_SLOT` is set: it uses its parent's slot), then holds a
-LOCK_SH on `slots/tests` for its whole run. The issuer's wait for it is a slot wait (no limit, its
+LOCK_SH on `slots/tests` for its whole run. The issuer's wait for it is a slot wait (at most `slot_wait_seconds`, its
 time limit counts from when the slot is taken). `run_tests.py` does not wait, inside an agent
 neither (the wait would use up the agent's own timeout): while the mark is held it runs nothing and
 exits 2 with machine busy on stderr. The regression's test commands get `DEVLOOP_MACHINE` (the

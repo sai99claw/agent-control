@@ -96,6 +96,8 @@ DEFAULTS = {
     "unlimited_tokens": False,       # D-084 Q1: when true, memory consolidation is a two-model discussion
     "machine_slots": None,           # at most N agent / test runs at once on the machine; null = no limit
     "regression_exclusive": False,   # true: a regression runs alone on the machine (needs machine_slots)
+    "slot_wait_seconds": 3600,       # #35: longest wait for a machine slot by an agent, the issuer's test runs
+                                     # and the rehearsal (then it reports the holders); null = no limit
     "accounts_dir": None,            # #184: the accounts registry; null = ~/.agent-control/accounts (pwd home)
     "memory": None,                  # D-088: folder of the role/model/project memory files; null = <pool>/memory,
                                      # relative = against the project root
@@ -211,6 +213,11 @@ class Config:
         if gib is not None and (isinstance(gib, bool) or not isinstance(gib, (int, float)) or not gib > 0):
             raise osx.OSFailure("board/config.json devloop.min_free_memory_gib must be null or a number "
                                 "> 0 (GiB), not %r" % (gib,))
+        slot_wait = self.values.get("slot_wait_seconds")
+        if slot_wait is not None and (isinstance(slot_wait, bool) or not isinstance(slot_wait, int)
+                                      or slot_wait < 1):
+            raise osx.OSFailure("board/config.json devloop.slot_wait_seconds must be null or a whole "
+                                "number of seconds >= 1, not %r" % (slot_wait,))
         exclusive = self.values.get("regression_exclusive")
         if not isinstance(exclusive, bool):
             raise osx.OSFailure("board/config.json devloop.regression_exclusive must be true or false, "

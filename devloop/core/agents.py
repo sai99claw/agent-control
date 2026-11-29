@@ -348,6 +348,7 @@ class Pending:
         # seconds spent waiting for a machine slot (every launch adds) or for a quota reset
         self.waited = 0.0
         self.slot_waited = 0.0   # the machine-slot part of self.waited
+        self.slot_why = None     # set when no slot came free within devloop.slot_wait_seconds (#35)
         self.waited_before = 0.0  # self.waited when this run's own clock (self.started) last started
         self.logs = 0            # agent-<n>.log files used so far (they keep counting across quota waits)
         self.tried = []
@@ -361,18 +362,28 @@ class Pending:
 
     def launch(self):
         """Start the next command of the chain that exists, under a machine slot (not for the roles
-        in NO_SLOT_ROLES: they start at once, waited stays 0). The wait has no
-        limit and does not count against this run's timeout (added to self.waited); the slot is
-        freed the moment the command's process exits."""
+        in NO_SLOT_ROLES: they start at once, waited stays 0). The wait lasts at most
+        devloop.slot_wait_seconds (null = no limit) and does not count against this run's timeout
+        (added to self.waited); when no slot came free in time nothing starts and self.slot_why
+        names the holders (finish() hands it in as the run's problem). The slot is freed the moment
+        the command's process exits."""
         self._release()
+        self.slot_why = None
         if self.cfg is not None and self.role not in NO_SLOT_ROLES:
             if slots.needed(self.cfg):
                 self._live("slot", osx.stamp(), self.chain[0] if self.chain else None)
             began = time.time()
-            self.slot = slots.take(self.cfg, None)
+            what = " ".join(str(x) for x in ("agent", self.chain_role or self.role,
+                                             "ticket %s" % self.ticket if self.ticket else None) if x)
+            self.slot = slots.take(self.cfg, slots.wait_deadline(self.cfg, began), what)
             took = time.time() - began
             self.waited += took
             self.slot_waited += took
+            if self.slot is None:
+                self.proc = None
+                self.slot_why = "%s did not start: %s" % (self.chain_role or self.role, slots.wait_busy(
+                    self.cfg, took))
+                return
         try:
             self._spawn_next()
         except BaseException:
@@ -489,6 +500,8 @@ class Pending:
 
     def _finish(self, watch=None, interval=None):
         while True:
+            if self.proc is None and self.slot_why:   # no machine slot came free in time (#35)
+                return self._slot_hand()
             if self.proc is None:        # nothing started: every command left is parked
                 self._release()
                 if self.on_quota is None:
@@ -540,6 +553,8 @@ class Pending:
                 # every command left is parked: the run that said quota or login is the one that ends
                 self.argv, self.log, self.attempt_started, n = ran
                 del self.tried[n:]
+                if self.slot_why:        # or no slot came free for the next one (#35)
+                    return self._slot_hand(self._cost(result, rc, timed_out, out_of_quota, outcome=parked))
             if (parked or out_of_quota) and self.on_quota is not None:
                 self._wait_for_quota(parked)
                 continue
@@ -548,6 +563,10 @@ class Pending:
             timing = (self.timeout, self.limit_name, time.time() - self.began, self.slot_waited,
                       self.waited - self.slot_waited) if timed_out else None
             return Hand(self.role, result, rc, timed_out, self.log, cost, argv=self.argv, timing=timing)
+
+    def _slot_hand(self, cost=None):
+        self._release()
+        return Hand(self.role, None, None, False, self.log, cost, why=self.slot_why)
 
     def _wait_watched(self, left, watch, interval):
         """osx.wait in slices with watch() between them: (rc, timed_out), or (None, False) when
