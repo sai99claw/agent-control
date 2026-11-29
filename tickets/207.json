@@ -22,13 +22,11 @@
   "vision": "VISION 目的與成功指標: 等我處理的事積了多少 (down) and 每張票需要我介入幾次 (down). A timed-out test run no longer leaves servers behind (the requesting project had emulators and Vite running for an hour, writing into a deleted worktree, the trigger of issue #25), so leftover-tree and machine-load stops that need the user drop; roughly one env stop fewer per timed-out run that starts servers.",
   "removes": "none: the immediate SIGKILL on a timeout is replaced by SIGTERM, a wait and SIGKILL, in the same step; no gate, rule or step is added.",
   "id": "207",
-  "state": "running",
+  "state": "merged",
   "round": 2,
   "created": "2026-11-29T04:22:52Z",
   "request": "Issue #28 (from brain-dump via tabby_pool, 2026-11-29; read it in full on GitHub sai99claw/agent-control). A non-Python project (node:test + Playwright) had to write its own test-interface adapter (junit reporter to result.json schema 1, about 1 h), with three pitfalls.\n1. A built-in junit adapter: `tests.adapter: \"junit\"` (or the closest shape to the existing tests.* config, documented) with a command template and the junit XML path, mapping junit testcases to result.json schema 1. Ship it with tests and a node:test example in the docs.\n2. Docs (devloop/README.md test interface section): the id separator rule, what to do when file names contain \".\" (e.g. tree.test.ts), and that `run <ids>` must return only the requested ids (a name pattern that matches nothing must not report the file itself as one test; the junit adapter handles that case).\n3. On timeout, scripts/testiface.py sends SIGTERM to the test command's process group, waits a few seconds (documented, configurable with a default), then SIGKILL, so adapters can stop servers they started. Note: this touches process-killing code, which is in board/config.json hard_block patterns; that is expected, the ticket will stop for approval.\n\nGeneral rule for these tickets (decision D-105, user: \"A 是一個通用方案 要留給T porting 的地方 介面要乾淨\"): agent-control is a generic tool. Nothing project-specific (account names, paths under a home, model names, thresholds) is hard-coded in A: such values come from the project config (board/config.json devloop.*) with documented defaults. Each feature documents its config shape in devloop/README.md, and a section \"Porting from project wrappers\" says how a project that does this today in its own scripts (e.g. tabby_pool board/agents/rotate.sh, agy.sh, claude-api/claude) switches to the A feature. Interfaces are small and stable: one config key per concept, CLI commands with --reason/--by like the existing ones.\n\nvision: a project in any language plugs its tests into devloop without writing an adapter, and its test servers get a chance to shut down.\nremoves: nothing.\n",
-  "feedback": [
-    "round 1: review: scripts/testiface.py launch(): the timeout branch now calls `killed = stop_group(child, grace)` inside `except subprocess.TimeoutExpired:`, with the on_stop handlers still installed (they are restored only in the `finally`). A SIGTERM/SIGINT/SIGHUP to testiface during the grace (up to 60 s, which is new: before, the KILL plus wait took milliseconds) raises Stopped from on_stop inside stop_group's time.sleep. The sibling `except Stopped` cannot catch it, so it escapes launch() and main() as an uncaught exception. Reproduced on a scratch project (ignore.sh as tests.run, timeout_grace_seconds 10, AC_TEST_TIMEOUT=1, SIGTERM to testiface at 3 s): testiface exits rc 1 with a `Stopped: 15` traceback, writes no run.log, never sends SIGKILL, and leaves both fixture pids alive, orphaned in their own session. That breaks the module's contract that every 'could not answer' is rc 2, never 1 (rc 1 reads as a measured failure). It also breaks B6 ('a stop of testiface by SIGTERM, SIGINT or SIGHUP still gives the group STOP_GRACE and still writes `testiface: stopped by <SIGNAME>; ...`') for a stop that lands in the grace window this ticket adds. Callers reach this window: regression.py/osx.run stop testiface's group when the regression itself is stopped. Fix: in the timeout path, catch Stopped around stop_group (for example, record `stopped` and finish stopping the group or escalate to KILL, then log and exit 2 like the existing stop path), or ignore the stop signals for the duration of the grace. Add a unit case for it. Everything else checks out: B1-B5 verifier cases match the ticket, timeout_grace() matches B3, the log lines match B4, README B7/B8 are in place, the docstring meets B9, and no added line matches hard_block."
-  ],
+  "feedback": [],
   "cases": {
     "branch": "t/207-cases",
     "run": [
@@ -76,6 +74,11 @@
       "onto": "int/g32",
       "base": "ff2abdd94abb9a34d76260062994132a9a83369c",
       "replayed": 1
+    },
+    {
+      "at": "2026-11-29T04:34:04Z",
+      "event": "merged",
+      "target": "int/g32"
     }
   ],
   "cost": [
@@ -167,16 +170,53 @@
       "subagent_output_tokens": 0,
       "subagent_cache_read_tokens": 0,
       "subagent_cache_write_tokens": 0
+    },
+    {
+      "role": "worker",
+      "model": "opus",
+      "effort": "medium",
+      "command": "claude",
+      "round": 2,
+      "seconds": 117.4,
+      "at": "2026-11-29T04:33:02Z",
+      "outcome": "done",
+      "run_dir": "/home/user/agent-control-devloop/runs/207/r2-worker",
+      "input_tokens": 26,
+      "output_tokens": 6697,
+      "cache_read_tokens": 778380,
+      "cache_write_tokens": 37487,
+      "usd": 0.5896159999999999,
+      "session_id": "2fc80141-7d55-46a0-b445-19a09ce8ff28",
+      "subagent_input_tokens": 0,
+      "subagent_output_tokens": 0,
+      "subagent_cache_read_tokens": 0,
+      "subagent_cache_write_tokens": 0
+    },
+    {
+      "role": "reviewer",
+      "model": "opus",
+      "effort": "medium",
+      "command": "claude",
+      "round": 2,
+      "seconds": 26.1,
+      "at": "2026-11-29T04:33:30Z",
+      "outcome": "review",
+      "run_dir": "/home/user/agent-control-devloop/runs/207/r2-reviewer",
+      "input_tokens": 10,
+      "output_tokens": 1838,
+      "cache_read_tokens": 247840,
+      "cache_write_tokens": 26326,
+      "usd": 0.296976,
+      "session_id": "2d47479c-1382-42a1-ae6f-622c20a211e2",
+      "subagent_input_tokens": 0,
+      "subagent_output_tokens": 0,
+      "subagent_cache_read_tokens": 0,
+      "subagent_cache_write_tokens": 0
     }
   ],
   "group": "g32",
   "target": "int/g32",
-  "run": {
-    "pid": 12141,
-    "host": "vm",
-    "boot": "0854a023-d8ca-40ef-a034-68be2615a2c9",
-    "started": "2026-11-29T04:26:02Z"
-  },
+  "run": null,
   "claimed_at": "2026-11-29T04:26:01Z",
   "branch_base": {
     "t/207-cases": "ff2abdd94abb9a34d76260062994132a9a83369c",
