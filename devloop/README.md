@@ -724,9 +724,11 @@ which lies outside every repository so that no key or login file is ever committ
   `"worker": [["agy", "...", "high"], ["claude", "-p", "--model", "opus", "--effort", "medium", ...]]`.
   A chain entry may also be a tier `{"rotate": [command, ...]}` (#180), e.g. `"worker": [{"rotate":
   [["acct1.sh"], ["acct2.sh"]]}, ["claude", ...]]`: its members take turns per chain start. A counter
-  per chain role and entry (`<chain role>/<entry index>`, worker_simple counting apart from worker)
-  in `<worktrees>/rotation.json` (under a flock on `rotation.json.lock`, shared by every devloop
-  process of the project) makes each chain start (and each start of the chain again after a wait)
+  keyed by the tier's members (their cooldown keys in configured order, #225), not by chain role
+  and entry, in `<machine folder>/rotation.json` (under a flock on `rotation.json.lock`, shared by
+  every devloop process of every project on the machine), so that a tier with the same members
+  continues one turn across roles and projects (worker_simple running worker's chain shares
+  worker's counter), makes each chain start (and each start of the chain again after a wait)
   begin the tier at the member after the one the previous start began it with, then try the rest
   of the tier in configured order, wrapping around. A member out of quota or parked (needing a
   login or a human, or cooling in the cooldown file, where it is skipped without being started), or
@@ -906,7 +908,9 @@ change in the wrapper.
   that exec the CLI with that account's login or key, carrying the CLI's own --model and --effort
   flags), listed as one tier `{"rotate": [["acct1.sh"], ["acct2.sh"]]}` in devloop.agents.<role>.
   Accounts of one priority form a tier, and tiers and plain commands in priority order form the
-  chain; cost rows then name each account's command.
+  chain; cost rows then name each account's command. A wrapper that keeps its own turn counter
+  shared between projects (a counter file under the home) drops it, since devloop's counter is
+  machine-wide.
 - Accounts and priorities (rotate.sh): a project whose wrappers pick accounts and fall back
   between them (e.g. board/agents/rotate.sh) registers each account with `actl accounts add`,
   gives the accounts of one tier one priority and the fallback tier a higher number, and replaces
