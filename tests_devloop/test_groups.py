@@ -292,6 +292,18 @@ class GroupFollowUnits(LoopCase):
         self.assertEqual(self.events("g1")[-2:], ["member #2 left: it cannot start in g1",
                                                   "all tickets merged or stuck: PR ready"])
 
+    def test_a_ready_member_that_leaves_gets_one_decision_page(self):
+        self.add(1, state="merged", group="g1")
+        self.add(2, deps=[9], group="g1", target="int/g1")
+        self.group("g1", ["1", "2"])
+        c = self.ctl()
+        before = set(self.snap().inbox)
+        c.advance_groups(self.snap())
+        new = [r for n, r in self.snap().inbox.items() if n not in before]
+        self.assertEqual([(r["kind"], r["ref"]) for r in new], [("decision", "2")])
+        self.assertEqual(new[0]["text"].splitlines()[0], "#2 left g1: it cannot start in g1; waits for: #9 missing")
+        self.assertEqual([o["action"] for o in new[0]["options"]], ["ack"])
+
     def test_an_open_group_whose_members_all_leave_is_cancelled(self):
         self.add(2, deps=[9], group="g1")
         self.group("g1", ["2"])

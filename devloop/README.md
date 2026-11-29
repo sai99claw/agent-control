@@ -303,7 +303,8 @@ counts only while it can itself still start: its own group is open and its own d
 same test, and a dependency cycle never does). An open
 group with no running member, no ready member that can still start and no stuck member that holds
 it goes on: its stuck members leave it with no group (event `member #N left: stuck, nothing depends
-on it and no other member of gK is unfinished (D-097)`), its ready members leave it, then it
+on it and no other member of gK is unfinished (D-097)`), its ready members leave it (each gets one decision page, ref its id, saying what it waits for;
+it waits for `actl dag move N --to gK|new` or a cancel), then it
 becomes pr (a merged member remains), stuck (other members remain) or cancelled (none remains); a
 group with no members left is cancelled. Existing pools: a ready
 ticket written before this change has no group and gets a group of its own at the end of the chain,

@@ -520,8 +520,13 @@ class Controller:
         """An open group with no running member and no ready member that can still start goes on,
         decided on the data this pool update reads: each stuck member leaves it (none holds it,
         D-097) and has no group, then each ready member leaves it, then it becomes
-        pr (a merged member remains), stuck (other members remain) or cancelled (none remains)."""
+        pr (a merged member remains), stuck (other members remain) or cancelled (none remains).
+        Each ready member that had this group leaves with no group and gets one decision page (ref its id)
+        saying what it waits for; it waits for `actl dag move N --to gK|new` or a cancel (D-097 3)."""
+        left = []
+
         def change(tx):
+            del left[:]
             g = tx.data.groups.get(gid)
             if not g or g.get("state") != "open" or self.open_stays(tx.data, g):
                 return None
@@ -541,6 +546,7 @@ class Controller:
                 if t.get("group") == gid:
                     t["group"] = t["target"] = None
                     tx.put_ticket(t)
+                    left.append(i)
                 g["members"] = [m for m in g["members"] if m != i]
                 event(g, "member #%s left: it cannot start in %s" % (i, gid))
             states = [(tx.data.tickets.get(i) or {}).get("state") for i in g["members"]]
@@ -554,7 +560,23 @@ class Controller:
             event(g, why)
             tx.put_group(g)
             return g["state"]
-        return self.pool.update(change, "group %s: goes on" % gid)
+        res = self.pool.update(change, "group %s: goes on" % gid)
+        if res is not None and left:
+            snap = self.pool.snapshot()
+            for i in left:
+                w = ", ".join(ready_waits(snap, i, snap.groups[gid], self.main_wait)) or "nothing found"
+                self.pool.report(
+                    "decision", i,
+                    "#%s left %s: it cannot start in %s; waits for: %s\n"
+                    "It has no group now and the controller gives it none (D-097 3): place it with "
+                    "actl dag move %s --to gK|new --reason <why>, or cancel it with actl tickets cancel %s --why <why>"
+                    % (i, gid, gid, w, i, i),
+                    **pages.ask(
+                        "#%s cannot start in %s and left it: place it in a group or cancel it?" % (i, gid),
+                        [pages.option("ack", "nothing runs for #%s until the main session moves it to a group "
+                                             "(actl dag move %s --to gK|new) or cancels it" % (i, i))],
+                        "move it to a group that can hold what it waits for; new makes one from main at the end of the chain"))
+        return res
 
     @staticmethod
     def all_cancelled(snap, g):
