@@ -1,0 +1,7 @@
+{
+  "layer": "project",
+  "name": "project",
+  "text": "Patching sleep on the time module itself (mock.patch.object(<module>.time, 'sleep', ...) or mock.patch('time.sleep')) also replaces the sleep in subprocess's own wait loop (Popen.wait with a timeout, so every osx.run). A fake with side effects then runs inside whatever lock its caller holds; patch the module's own `time` name instead. (measured 2026-11-29)",
+  "source": "request (opener)",
+  "at": "2026-11-29T08:03:27Z"
+}
