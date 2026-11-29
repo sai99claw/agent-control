@@ -611,7 +611,7 @@ class Issuer:
             else:
                 cwt = throwaway
                 self.repo.remove_worktree(throwaway)
-                self.repo.worktree(throwaway, self.cases_branch)
+                self.repo.worktree(throwaway, self.cases_branch, root=self.cfg.worktree_root)
         trees = [(self.cases_branch, cwt)] if has_cases else []
         trees.append((self.branch, self.wt))
         heads, own, after, starts, conflicts = {}, {}, {}, {}, {}
