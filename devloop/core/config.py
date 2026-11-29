@@ -403,6 +403,6 @@ def project_root():
 def pool_for(cfg):
     from .pool import Pool
     notify = cfg.values.get("notify")
-    return Pool(cfg.pool_path, branch=cfg.pool_branch, remote=cfg.pool_remote,
+    return Pool(cfg.pool_path, branch=cfg.pool_branch, remote=cfg.pool_remote, root=os.path.realpath(cfg.root),
                 notify=(notify, cfg.root, os.path.join(cfg.worktree_root, "runs", "notify.log"))
                 if notify else None)
