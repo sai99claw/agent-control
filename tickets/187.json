@@ -27,7 +27,12 @@
   "feedback": [
     "round 1: the ticket was revised during this round and the revision threw out the verifier's cases (cases_wrong); the verifier writes them again next round and the worker works on the revised ticket"
   ],
-  "cases": null,
+  "cases": {
+    "branch": "t/187-cases",
+    "run": [
+      "test_accounts.T187Acceptance"
+    ]
+  },
   "history": [
     {
       "at": "2026-11-28T19:03:06Z",
@@ -68,6 +73,10 @@
       "at": "2026-11-29T01:34:00Z",
       "event": "round start",
       "round": 2
+    },
+    {
+      "at": "2026-11-29T01:35:02Z",
+      "event": "cases ready"
     }
   ],
   "cost": [
