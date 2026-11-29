@@ -473,7 +473,7 @@ class T219Acceptance(ConfigSandbox):
         self.assertFalse(os.path.exists(os.path.join(fresh, "board", "config.json")))
         self.assertFalse(os.path.exists(os.path.join(fresh, "board")))
         # a project whose board/config.json has no devloop.agents
-        self.assertNotIn("devloop", self.conf())
+        self.assertNotIn("agents", self.conf().get("devloop", {}))
         before = digest(self.config)
         plain = self.actl("init", "--print-agents", AC_ACCOUNTS_DIR=reg)
         self.assertEqual(plain.returncode, 0, plain.stdout + plain.stderr)
