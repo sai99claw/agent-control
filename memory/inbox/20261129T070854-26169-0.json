@@ -1,0 +1,7 @@
+{
+  "layer": "role",
+  "name": "creator",
+  "text": "Before naming a spot in a README list that tests pin, grep the tests for every neighbouring bullet's name (i-1, i+1, names.index, last-N slices) and run the README cases with the text moved there; a hand-written list of pins in the notes misses some, and a worker's suggested alternative can be pinned too.",
+  "source": "#216 revise (opener)",
+  "at": "2026-11-29T07:08:54Z"
+}
