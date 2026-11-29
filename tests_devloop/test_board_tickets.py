@@ -980,7 +980,7 @@ class T41Acceptance(LoopCase):
     """#41: ?ticket=N and ?group=gN open a detail view (timeline + cost table) inside the 票 tab.
     Expected values come from the ticket and this fixture, never from board.py."""
 
-    COLUMNS = ["角色", "模型", "強度", "輪", "秒", "結果", "input", "output", "快取讀", "快取寫", "美元", "時間"]
+    COLUMNS = ["角色", "模型", "強度", "輪", "秒", "結果", "input", "output", "快取讀", "快取寫", "子代理", "美元", "時間"]
 
     def setUp(self):
         super().setUp()
@@ -1257,6 +1257,117 @@ class T41Acceptance(LoopCase):
             self.assertIn('class="detail"', page, "a detail page for %s" % query)
             for href in self.hrefs(page):
                 self.assertFalse(href.startswith("/") or "://" in href, "%s: href %r" % (query, href))
+
+
+class T183Acceptance(LoopCase):
+    """#183 item 1: the cost table of a ticket's and a group's detail has a 子代理 column
+    (subagent input + output + cache read, 未知 unless all three are integers). Expected values
+    come from the ticket, never from board.py. Helpers copied from T41Acceptance (not inherited)."""
+
+    COLUMNS = ["角色", "模型", "強度", "輪", "秒", "結果", "input", "output", "快取讀", "快取寫", "子代理",
+               "美元", "時間"]
+
+    @staticmethod
+    def row(role, sub=None, **extra):
+        r = {"role": role, "model": "opus", "round": 1, "seconds": 10, "at": "2026-11-01T10:00:00Z",
+             "outcome": "done", "input_tokens": 1, "output_tokens": 2, "cache_read_tokens": 3,
+             "cache_write_tokens": 4, "usd": 0.1}
+        if sub is not None:
+            for key, value in zip(("subagent_input_tokens", "subagent_output_tokens",
+                                   "subagent_cache_read_tokens", "subagent_cache_write_tokens"), sub):
+                r[key] = value
+        r.update(extra)
+        return r
+
+    def setUp(self):
+        super().setUp()
+        self.add(1, group="g1", cost=[self.row("worker", (5, 60, 700, 80)),
+                                       self.row("verifier"),
+                                       self.row("fixer", (0, 0, 0, 0)),
+                                       self.row("worker", (5, None, 700, 80))])
+        self.add(2, cost=[self.row("worker", (True, 60, 700, 80)),
+                          self.row("verifier", (5, 60, False, 80)),
+                          self.row("fixer", (5, 60, 700, 80), subagent_output_tokens=None),
+                          {k: v for k, v in self.row("worker", (5, 60, 700, 80)).items()
+                           if k != "subagent_cache_read_tokens"}])
+        self.pool.update(lambda tx: tx.put_group({
+            "id": "g1", "state": "fixing", "branch": "int/g1", "members": ["1"], "fix_round": 1,
+            "history": [{"at": "2026-11-01T10:30:00Z", "event": "regression started"}],
+            "cost": [self.row("fixer", (1000, 200, 34000, 0))]}), "test: group g1")
+
+    # ------------------------------------------------------------ helpers
+
+    def page(self, query):
+        import inspect
+        import board
+        from core.config import Config
+        self.assertTrue(hasattr(board, "render"), "board.render is missing")
+        self.assertIn("query", inspect.signature(board.render).parameters, "board.render takes query")
+        return board.render(Config(self.proj), self.snap(), query=query)
+
+    def section(self, page, attr, value):
+        import re
+        starts = [m for m in re.finditer(r'<section\b[^>]*>', page)
+                  if re.search(r'\bclass="detail"', m.group(0))
+                  and re.search(r'\b%s="%s"' % (attr, re.escape(value)), m.group(0))]
+        self.assertEqual(len(starts), 1, 'one <section class="detail" %s="%s">' % (attr, value))
+        start = starts[0].start()
+        depth, pos = 0, start
+        for m in re.finditer(r'<(/?)section\b', page[start:]):
+            depth += -1 if m.group(1) else 1
+            if depth == 0:
+                pos = start + m.end()
+                break
+        self.assertGreater(pos, start, "the detail section is closed")
+        return page[start:pos]
+
+    def text(self, fragment):
+        import html
+        import re
+        return html.unescape(re.sub(r"<[^>]+>", " ", fragment))
+
+    def cost_table(self, sec):
+        import re
+        tables = re.findall(r'<table\b[^>]*\bclass="cost"[^>]*>(.*?)</table>', sec, re.S)
+        self.assertEqual(len(tables), 1, 'one <table class="cost">')
+        rows = []
+        for tr in re.findall(r'<tr\b[^>]*>(.*?)</tr>', tables[0], re.S):
+            rows.append([self.text(c).strip() for c in re.findall(r'<t[hd]\b[^>]*>(.*?)</t[hd]>', tr, re.S)])
+        return rows
+
+    def cells(self, rows):
+        self.assertGreaterEqual(len(rows), 1, "the cost table has a header row")
+        self.assertEqual(rows[0], self.COLUMNS, "cost table columns")
+        for r in rows[1:]:
+            self.assertEqual(len(r), len(self.COLUMNS), "every row has one cell per column: %r" % r)
+        return [dict(zip(self.COLUMNS, r)) for r in rows[1:]]
+
+    def column(self, query, attr, value):
+        rows = self.cells(self.cost_table(self.section(self.page(query), attr, value)))
+        return [(r["角色"], r["子代理"]) for r in rows]
+
+    # ------------------------------------------------------------ cases
+
+    def test_ticket_cost_table_subagent_column(self):
+        self.assertEqual(self.column({"ticket": "1"}, "data-ticket", "1"),
+                         [("worker", "765"), ("verifier", "未知"), ("fixer", "0"), ("worker", "未知"),
+                          ("合計", "765")])
+
+    def test_group_cost_table_subagent_column(self):
+        self.assertEqual(self.column({"group": "g1"}, "data-group", "g1"),
+                         [("fixer", "35,200"), ("合計", "35,200")])
+
+    def test_bools_partial_and_missing_keys_are_unknown(self):
+        self.assertEqual(self.column({"ticket": "2"}, "data-ticket", "2"),
+                         [("worker", "未知"), ("verifier", "未知"), ("fixer", "未知"), ("worker", "未知"),
+                          ("合計", "未知")])
+
+    def test_other_cells_keep_their_columns(self):
+        rows = self.cells(self.cost_table(self.section(self.page({"ticket": "1"}), "data-ticket", "1")))
+        w = rows[0]
+        self.assertEqual((w["input"], w["output"], w["快取讀"], w["快取寫"]), ("1", "2", "3", "4"))
+        self.assertIn("0.1", w["美元"])
+        self.assertIn("2026-11-01T10:00:00Z", w["時間"])
 
 
 class BoardDetailHelpers(LoopCase):

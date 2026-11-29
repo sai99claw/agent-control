@@ -16,7 +16,9 @@ Each tick, in this order:
                     green -> main fast-forwards to the integration branch (a main that moved
                     meanwhile is merged in and verified again), the group and its tickets are
                     written landed with release "pending", and the project's release runs as a
-                    background job (release_job.py) collected in step 1 of a later tick; a
+                    background job (release_job.py) collected in step 1 of a later tick (while
+                    the pool's release.json is paused it is recorded held instead and not run,
+                    one landed page per pause, core/release_pause.py); a
                     release that exits 1 (the product failed a check) has the opener open a
                     fix ticket (none while one opened this way is still open) and runs once
                     more on the same sha, and that run decides the page; a release job gone
@@ -64,7 +66,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from core import dag as dagmod  # noqa: E402
-from core import agents, chain, codemap, cooldown, host, inflight, memory, osx, pages, release, ticketlock  # noqa: E402
+from core import agents, chain, codemap, cooldown, host, inflight, memory, osx, pages, release, release_pause, ticketlock  # noqa: E402
 from core.config import Config, pool_for  # noqa: E402
 from core.gitx import Git  # noqa: E402
 from core.pool import close_pages, event, leave_group, new_group  # noqa: E402
@@ -114,7 +116,30 @@ def _config_or_none():
 held_part = cooldown.held_part
 
 
-def idle_lines(snap, cfg=None, now=None):
+def ready_waits(snap, ident, group=None, main_wait=None):
+    """The texts a ready ticket's idle line lists after 'waits for: ': one per dependency that is not
+    landed, then (only with `group`, `main_wait` and a landed dependency) main_wait(group) when not None."""
+    waits = []
+    for d in dagmod.deps(snap.dag, ident):
+        dt = snap.tickets.get(d)
+        if dt is None:
+            waits.append("#%s missing" % d)
+        elif dt.get("state") == "landed":
+            continue
+        elif dt.get("state") == "merged":
+            g = snap.groups.get(dt.get("group") or "") or {}
+            waits.append("#%s merged in %s (%s)" % (d, dt.get("group") or "?", g.get("state") or "missing"))
+        else:
+            waits.append("#%s %s" % (d, dt.get("state")))
+    if group and main_wait and any((snap.tickets.get(d) or {}).get("state") == "landed"
+                                   for d in dagmod.deps(snap.dag, ident)):
+        extra = main_wait(group)
+        if extra is not None:
+            waits.append(extra)
+    return waits
+
+
+def idle_lines(snap, cfg=None, now=None, main_wait=None):
     """What each ticket or group left undone waits for, one line each (empty = nothing left).
     Tickets in numeric id order, then groups in chain.sequence order; landed, cancelled and merged
     tickets and landed or cancelled groups get no line. A held ticket (Controller.held, with `cfg`'s
@@ -142,18 +167,7 @@ def idle_lines(snap, cfg=None, now=None):
             out.append("#%s ready, held until a %s command is free: %s"
                        % (ident, t["parked"]["role"], "; ".join(held_part(a, r) for a, r in held_recs(ident))))
         elif state == "ready":
-            waits = []
-            for d in dagmod.deps(snap.dag, ident):
-                dt = snap.tickets.get(d)
-                if dt is None:
-                    waits.append("#%s missing" % d)
-                elif dt.get("state") == "landed":
-                    continue
-                elif dt.get("state") == "merged":
-                    g = snap.groups.get(dt.get("group") or "") or {}
-                    waits.append("#%s merged in %s (%s)" % (d, dt.get("group") or "?", g.get("state") or "missing"))
-                else:
-                    waits.append("#%s %s" % (d, dt.get("state")))
+            waits = ready_waits(snap, ident, snap.groups.get(t.get("group") or ""), main_wait)
             out.append("#%s ready, waits for: %s" % (ident, ", ".join(waits) or "nothing found"))
     for gid in chain.sequence(snap):
         g = snap.groups[gid]
@@ -273,7 +287,7 @@ class Controller:
         if self.stopping:
             return None
         snap = self.pool.snapshot()
-        lines = idle_lines(snap, self.chains_now(snap))
+        lines = idle_lines(snap, self.chains_now(snap), main_wait=self.main_wait)
         if not lines:
             return None
         avail = self.memory_short()
@@ -420,6 +434,17 @@ class Controller:
             return False                        # the branch moved: not tried; the next tick looks again
         self.set_group(g["id"], None, self.main_event(kind, main_sha, g["branch"]), main_tried=main_sha)
         return kind == "conflict"
+
+    def main_wait(self, g):
+        """'<branch> to contain <main> <sha12> (<main> conflicts with it)' when the group's branch
+        lacks main after a conflict recorded in `main_tried`, else None. Reads git only."""
+        if not g.get("branch"):
+            return None
+        head, main_sha = self.repo.sha("refs/heads/" + g["branch"]), self.repo.sha(self.cfg.main_branch)
+        if not head or not main_sha or g.get("main_tried") != main_sha or self.repo.is_ancestor(main_sha, head):
+            return None
+        return "%s to contain %s %s (%s conflicts with it)" % (g["branch"], self.cfg.main_branch, main_sha[:12],
+                                                               self.cfg.main_branch)
 
     @staticmethod
     def main_event(kind, main_sha, branch):
@@ -852,11 +877,28 @@ class Controller:
             grp["state"], grp["landed_sha"], grp["release"] = "landed", sha, "pending"
             grp["release_log"] = rel_log
             event(grp, "landed")
+            mark = release_pause.paused(tx.data)
+            first = mark is not None and release_pause.hold(tx, grp, mark)
+            if mark is not None:
+                event(grp, "release held", pause=mark["id"])
             tx.put_group(grp)
             close_pages(tx, gid, "superseded", before)
-        self.pool.update(change, "group %s landed" % gid)
+            return mark, first
+        mark, first = self.pool.update(change, "group %s landed" % gid)
         self.repo.remove_worktree(os.path.join(self.cfg.worktree_root, "fix-" + gid))
+        if mark is not None:
+            self.release_held(gid, sha, ids, mark, first, "group %s landed: #%s (%s); its release is held "
+                              "because releases are paused" % (gid, ", #".join(ids), sha[:12]))
+            return
         self.start_release(gid, sha, ids)
+
+    def release_held(self, gid, sha, ids, mark, first, head):
+        """After a write that held gid's release under the pause `mark`: the flaky fix as after a
+        release, and, when gid is the first group held under that pause, its one landed page."""
+        g = self.pool.snapshot().groups[gid]
+        fix = self.flaky_fix(g, sha, landing=ids)
+        if first:
+            self.pool.report("landed", gid, with_flaky("\n".join([head] + release_pause.page_lines(mark, gid)), g, fix))
 
     def start_release(self, gid, sha, ids, rerun=None):
         """Start release_job.py for a landed group and record it as the group's job; acks no page.
@@ -903,7 +945,24 @@ class Controller:
                and (snap.tickets.get(i) or {}).get("group") == gid]
         released, rel_text = res["ok"], str(res.get("text") or "")
         if not job.get("rerun") and not released and release.product_failed(rel_text):
-            self.start_release(gid, sha, ids, rerun=self.release_fix(dict(g, members=ids), sha, rel_log, rel_text))
+            rerun = self.release_fix(dict(g, members=ids), sha, rel_log, rel_text)
+
+            def hold(tx):
+                grp, mark = tx.data.groups[gid], release_pause.paused(tx.data)
+                if mark is None:
+                    return None, False
+                first = release_pause.hold(tx, grp, mark)
+                grp["job"] = None
+                grp.pop("release_rerun", None)
+                event(grp, "release held", pause=mark["id"], line=rerun["line"])
+                tx.put_group(grp)
+                return mark, first
+            mark, first = self.pool.update(hold, "group %s: release held" % gid)
+            if mark is None:
+                self.start_release(gid, sha, ids, rerun=rerun)
+            else:
+                self.release_held(gid, sha, ids, mark, first, "group %s (%s): its release exited 1 and the run "
+                                  "once more is held because releases are paused\n%s" % (gid, sha[:12], rerun["line"]))
             return
         rerun = g.get("release_rerun") if job.get("rerun") else None
         fix = self.flaky_fix(g, sha, landing=ids)   # its own tickets count as open, as at landing before #142

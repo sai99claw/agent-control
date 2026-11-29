@@ -2,6 +2,7 @@
 
     tickets/<id>.json   one ticket
     dag.json            {"tickets": {"<id>": {"depends_on": [...]}}}
+    release.json        the release pause switch (core/release_pause.py; release_switch.py writes it)
     groups/<gid>.json   one integration branch (= one PR); a ticket's group is written when it is
                         opened (new_group) and the controller only follows it
     inbox/<name>.json   reports for the main session
@@ -113,7 +114,8 @@ class Pool:
 
     def _read_all(self):
         data = {"dag": self._read("dag.json", {"tickets": {}}), "tickets": {}, "groups": {}, "inbox": {},
-                "lessons": {}, "memory_state": self._read("memory/state.json", {})}
+                "lessons": {}, "memory_state": self._read("memory/state.json", {}),
+                "release": self._read("release.json", {})}
         folders = {"tickets": "tickets", "groups": "groups", "inbox": "inbox", "lessons": "memory/inbox"}
         for kind, folder_rel in folders.items():
             folder = os.path.join(self.path, folder_rel)
@@ -288,6 +290,9 @@ class Tx:
             return
         if rel == "memory/state.json":
             self.data.raw["memory_state"] = obj
+            return
+        if rel == "release.json":
+            self.data.raw["release"] = obj
             return
         folder, name = rel.rsplit("/", 1)
         kind = {"memory/inbox": "lessons"}.get(folder, folder)
