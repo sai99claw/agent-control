@@ -471,6 +471,82 @@ only the line. A command's own `--tools` or `--disallowedTools` are left as writ
 (not a list of those names, an empty or non-string model) makes the config fail with a text
 containing the key.
 
+## Test interface (`tests.*`)
+
+devloop runs a project's tests only through `scripts/testiface.py`. Each command (`preflight`, an
+optional `quick`, `run <id>...`, `full`) is the shell string in `tests.<command>` (`tests.run`,
+`tests.full`, ...) or, when that key is null or absent, the built-in adapter's. Exit codes and the
+fields of `result.json` (schema 1) are those in the docstring of `scripts/testiface.py`.
+
+### Timeouts and stopping
+
+Each command has a timeout, `tests.timeout_seconds.<command>`, by default 60, 600, 60, 1800, 3600
+and 2700 seconds for preflight, quick, select, run, full and regression; a caller's smaller
+`AC_TEST_TIMEOUT` wins. On a timeout testiface sends SIGTERM to the test command's process group,
+gives it up to `tests.timeout_grace_seconds` (default 10, a whole number from 0 to 60; larger
+values count as 60) to end, then sends SIGKILL to what is left. The run is unmeasured (rc 2) either
+way. After `testiface: unmeasured: timeout after <T>s` the command's log gets one more line,
+`testiface: timeout: SIGTERM sent to the test command's process group; it ended within the grace of <G>s`
+when the group ended within the grace, else
+`testiface: timeout: SIGTERM sent to the test command's process group; SIGKILL after the grace of <G>s`.
+A stop of testiface itself by SIGTERM, SIGINT or SIGHUP gives the group 2 s.
+A test command that starts servers keeps them in its own process group (no new session) and stops
+them when it gets SIGTERM.
+
+### Ids
+
+- An id is an opaque string. `run <id>` must accept any one id alone.
+- Ids nest with `.`: `a.b` is nested under `a`, and `a` is the parent of `a.b`.
+- On `run`, testiface needs for every passed id a row whose id equals it, starts with it followed by
+  `.` (nested under it), or is a part of it that ends before one of its `.` (a parent). Every row
+  must be one of these for some passed id; otherwise the run is unmeasured (rc 2).
+- A passing parent row counts as the passed id's result, so a test that never ran looks green
+  (measured on main bb06b61: `testiface.py run 'test/tree.test.ts.Tree.adds a node'` whose
+  result.json has the single row `test/tree.test.ts` with status pass exits 0). Therefore an adapter
+  reports for each passed id rows equal to it or nested under it, and an `error` row with exactly
+  that id when its test did not run (as the unittest adapter does), never a passing row for the
+  file or suite above it.
+- When file names contain `.` (example `src/tree.test.ts`), an id such as
+  `src/tree.test.ts.Tree.adds a node` must not be split at its first `.`: it is split at the
+  longest known test file path that the id equals or continues with `.`.
+- `run <ids>` reports only the passed ids and ids nested under them: rows of other tests the runner
+  ran anyway (the rest of a file) are left out. A runner that reports the file itself as one passing
+  test when a name filter matches nothing (node:test with `--test-name-pattern`, measured on node
+  22.23.5) must not have that row passed back for an id under the file.
+
+### Built-in adapters (`tests.adapter`)
+
+`tests.adapter` picks the built-in `run` and `full` (a declared `tests.run` / `tests.full` wins
+over it; the other commands' built-ins do not depend on it). Any other value with `run` or `full`
+undeclared is refused (rc 2).
+
+- `unittest` is the default (absent or null too): its keys are `tests.unittest.roots`, `base`,
+  `map` and `serial`.
+- `junit` runs a test runner that writes junit XML. Its keys: `tests.junit.files` (required; glob
+  patterns relative to the code root, `**` recursive), `tests.junit.command` (required; a shell
+  string run once per test file with `AC_JUNIT_FILE`, the file relative to the code root, and
+  `AC_JUNIT_XML`, the absolute path of the report to write) and `tests.junit.report` (default
+  null; a path relative to the code root when the runner always writes its report there).
+- A junit row id is `<file>.<suite>...<name>`: the test file, the names of the enclosing suites
+  from the outermost in, and the test's name, e.g. `test/tree.test.mjs.Tree.adds a node`.
+- It follows the id rules above: an id belongs to the longest file it starts with; `run` reports
+  only the asked ids and ids nested under them; an asked id that did not run gets an `error` row
+  with that id; the file row (the runner's row for the file itself) is dropped unless the file was
+  asked.
+- The command runs once per file because node:test's junit report does not say which file a test
+  came from (measured on node 22.23.5), so a runner that starts a server per run pays that start
+  per file.
+- No name filter is passed: `run` runs whole files and keeps the asked rows. A project wanting a
+  filter, or a faster `full`, declares its own `tests.run` / `tests.full`.
+- `devloop.base_tests` takes ids of this form; a file id such as `test/smoke.test.mjs` runs the
+  whole file.
+
+node:test example (board/config.json):
+
+```json
+{"tests": {"adapter": "junit", "junit": {"files": ["test/**/*.test.mjs"], "command": "node --test --test-reporter=junit --test-reporter-destination=\"$AC_JUNIT_XML\" \"$AC_JUNIT_FILE\""}}}
+```
+
 ## Machine slots
 
 `machine_slots` (default null = no limit) caps the heavy runs on the machine at N, across every
@@ -786,6 +862,12 @@ change in the wrapper.
   wrapper; devloop reads the texts the agents bullet lists ("RESOURCE_EXHAUSTED", "Resets in
   2h14m", ...); a wrapper that rewrites its output as codex-style JSON events puts the CLI's error
   into an `error` event (agents.cli_error reads only the error events of such a log).
+- Test adapters (junit): a project that turns its runner's junit XML into result.json in its own
+  script (e.g. a scripts/ac-tests.py with a junit reporter) drops that script, sets
+  `tests.adapter` to "junit" and `tests.junit` (`files`, `command`, and `report` if its runner
+  writes to a fixed path), and removes its `tests.run` / `tests.full`. Its ids change to the
+  adapter's form (`<file>.<suite>...<name>`), so stored ids such as `devloop.base_tests` are
+  rewritten.
 - Accounts that need a human: configure each account's wrapper by its own path in the chain (e.g.
   `claude-api/claude` rather than a bare `claude`): a needs_human park is keyed by the command as
   configured, so two wrappers with one basename are parked apart (quota cooldowns stay keyed by
@@ -794,6 +876,10 @@ change in the wrapper.
 - Changing a chain: edit board/config.json devloop.agents; every waiting run (issuer, fixer,
   memory keeper) picks the new chain up at its next restart or poll, with no controller restart
   and no stopping issuers by hand.
+- Stopping test servers: a project whose test adapter starts servers (emulators, a dev server) in
+  a session of their own, or cleans up leftover servers after a timeout in its own scripts, keeps
+  them in the test command's process group and stops them on SIGTERM instead; the time it gets is
+  `tests.timeout_grace_seconds`.
 - Handing a ticket over: `actl tickets handoff N [--reason R]` replaces stopping an issuer by hand
   to move a ticket to another agent: change the chain in board/config.json, then hand the ticket
   off; its work is kept as a WIP commit and the next run starts on the new chain with the note.
