@@ -54,6 +54,8 @@ DEFAULTS = {
                                      # null = issuers wait as before
     "max_unmeasured_red_checks": 2,  # a ticket whose red check ended unmeasured in this many rounds in a row
                                      # stops as env (one env page naming the red-check log)
+    "max_same_red_checks": 2,        # the red check rejecting the same case for the same reason in this many
+                                     # rounds in a row sends the ticket to the opener (source "red check")
     "regression_timeout_seconds": 3 * 3600,
     "poll_seconds": 10,
     "release": None,                 # required: shell command run at the landed sha
@@ -139,6 +141,10 @@ class Config:
         if isinstance(unmeasured, bool) or not isinstance(unmeasured, int) or unmeasured < 1:
             raise osx.OSFailure("board/config.json devloop.max_unmeasured_red_checks must be a whole "
                                 "number >= 1, not %r" % (unmeasured,))
+        same = self.values.get("max_same_red_checks")
+        if isinstance(same, bool) or not isinstance(same, int) or same < 1:
+            raise osx.OSFailure("board/config.json devloop.max_same_red_checks must be a whole "
+                                "number >= 1, not %r" % (same,))
         most = self.values.get("notify_remind_max")
         if not (isinstance(most, int) and not isinstance(most, bool) and most >= 1):
             raise osx.OSFailure("board/config.json devloop.notify_remind_max must be a whole number "

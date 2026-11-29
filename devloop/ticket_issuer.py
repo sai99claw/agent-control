@@ -36,7 +36,11 @@ work-changing revision (free); UNCHANGED ends it unmerged and free with the open
 feedback; ESCALATED leaves the ticket stuck (decision; the opener's page is the page); a failed
 revision or a hand-in without "reason" is counted feedback. A revision the opener handed in but
 nobody wrote into the pool (its ticket_creator.py was stopped meanwhile) is written in by the
-issuer before the next round starts. Out of rounds, out of
+issuer before the next round starts. When the red check rejects the same case for the same
+reason in devloop.max_same_red_checks rounds in a row, the issuer runs the opener's revision the
+same way (source "red check") instead of sending the cases back again; REVISED and ESCALATED end
+the round as above, UNCHANGED or a failed revision add a line to the red check's feedback.
+Out of rounds, out of
 time, hard_block, environment, or a question only the user can answer -> the ticket is "stuck"
 and the main session gets one page. A worker's blocked hand-in gets one decision page, unless
 a revise escalated in that round (its page is the page). When the blocked hand-in
@@ -262,6 +266,29 @@ def unmeasured_streak(t, r):
     return k
 
 
+def same_red_streak(t, r, red):
+    """How many rounds r-1, r-2, ... in a row (stopping at the first that fails) have a newest
+    'feedback' event, in the window free_rounds reads, whose "red_check" record has the kind of
+    `red` ({"kind", "ids"}), at least one id in common with it, and no "opener" key."""
+    hist = t.get("history") or []
+    starts = [i for i, h in enumerate(hist) if h.get("event") == "round start" and h.get("round") == 1]
+    hist = hist[starts[-1]:] if starts else hist
+    top = int(t.get("round") or 0)
+    newest = {}
+    for h in hist:
+        n = int(h.get("round") or 0)
+        if h.get("event") == "feedback" and n <= top:
+            newest[n] = h.get("red_check")
+    ids = set(red["ids"])
+    k = 0
+    while True:
+        rec = newest.get(r - 1 - k)
+        if not (isinstance(rec, dict) and rec.get("kind") == red["kind"] and "opener" not in rec
+                and ids & set(rec.get("ids") or [])):
+            return k
+        k += 1
+
+
 class Issuer:
     # Every Pending this issuer started (never cleared, unlike self.pending) and the seconds its
     # own test runs waited for a machine slot: neither counts against issuer_timeout_seconds.
@@ -359,6 +386,7 @@ class Issuer:
             self.check_handoff()
             r = t["round"]
             self._free = None
+            self._red = None
             self.live(t)
             feedback, costs = self.one_round(t, r)
             if feedback is None:
@@ -382,7 +410,9 @@ class Issuer:
         del t["feedback"][:-5]
         t.setdefault("cost", []).extend(costs)
         free = getattr(self, "_free", None)
-        event(t, "feedback", round=r, **({"free": free} if free else {}))
+        red = getattr(self, "_red", None)
+        event(t, "feedback", round=r, **({"free": free} if free else {}),
+              **({"red_check": red} if red else {}))
 
     # ------------------------------------------------------------ one round
 
@@ -477,10 +507,15 @@ class Issuer:
             else:
                 ids = [str(x) for x in vh.result["run"]]
                 wrong = self.red_check(ids)
+                kept = None
+                if wrong and getattr(self, "_red", None):
+                    end, kept = self.same_red(wrong)
+                    if end == "revised":
+                        return self.revised_mid_round([], costs), costs
                 if wrong:
                     if not problems and not getattr(self, "_free", None):
                         self._free = "red_check"
-                    problems.append("verifier: " + wrong)
+                    problems.append("verifier: " + wrong + ("\n" + kept if kept else ""))
                 else:
                     cases = {"branch": self.cases_branch, "run": ids}
                     self.save(lambda x: (x.__setitem__("cases", cases), event(x, "cases ready")),
@@ -549,6 +584,38 @@ class Issuer:
                         "session: %s" % (role, out.get("note")), page=False)
         return "failed", ("the %s asked to revise the ticket; the revision failed: %s; the ticket "
                           "stands as written" % (role, out.get("why") or "the opener gave no outcome"))
+
+    def same_red(self, wrong):
+        """This round's red check rejected the cases (self._red): when it rejected the same case
+        for the same reason in devloop.max_same_red_checks rounds in a row, the issuer runs the
+        opener's revision (source "red check") as revise_hand does. Returns (None, None) when the
+        streak is short, ("revised", None), or ("unchanged" | "failed", the text that follows the
+        red check's text in the round's problem). An escalation -> Stuck decision."""
+        most = self.cfg.max_same_red_checks
+        t = self.ticket()
+        if same_red_streak(t, int(t.get("round") or 0), self._red) + 1 < most:
+            return None, None
+        head = ("the red check rejected the same case(s) for the same reason in the last %d "
+                "round(s) (devloop.max_same_red_checks)" % most)
+        self.check_time()
+        out = {}
+        ticket_creator.revise(self.cfg, self.pool, self.id, "red check",
+                              head + "; this round's red check:\n" + wrong, cur=self.pending, outcome=out)
+        self.pending = []
+        kind = out.get("kind")
+        if kind == "escalated":
+            raise Stuck("decision", head + " and the opener asked the main session: %s" % out.get("note"),
+                        page=False)
+        if kind == "revised":
+            self._red["opener"] = "revised"
+            return "revised", None
+        if kind == "unchanged":
+            self._red["opener"] = "unchanged"
+            return "unchanged", head + "; the opener kept the ticket as written: %s" % (
+                out.get("note") or "(no note)")
+        self._red["opener"] = "failed"
+        return "failed", head + ("; asking the opener to revise the test plan failed: %s; the ticket "
+                                 "stands as written" % (out.get("why") or "the opener gave no outcome"))
 
     def merge_unless_revised(self, g, t, costs):
         """Right before the merge into the target: a work-changing revision ends the round
@@ -855,9 +922,11 @@ class Issuer:
         if not mine:
             broken = [r for r in out.rows if r.get("status") == "error"]
             if broken:
+                self._red = {"kind": "no_load", "ids": [r.get("id") for r in broken]}
                 return ("the case modules did not load on the code before the change, so no %s case "
                         "ran: %s" % (mark, "; ".join("%s: %s" % (r.get("id"), _last_line(
                             r.get("message") or r.get("exception"))) for r in broken[:5])))
+            self._red = {"kind": "unnamed", "ids": list(ids)}
             return ("no acceptance case named %s ran (ids %s); name every acceptance case with %s "
                     "(the mark must appear in each case's id as the test interface reports it in result.json)"
                     % (mark, " ".join(ids), mark))
@@ -865,16 +934,20 @@ class Issuer:
         passing = [r["id"] for r in passing_rows]
         errors = [r["id"] for r in mine if r.get("status") == "error"]
         if passing:
+            self._red = {"kind": "passes", "ids": passing}
             first = ("these cases already pass before the change, so they do not test the ticket: %s"
                      % ", ".join(passing[:10]))
             return "\n".join([first] + passing_detail(
                 self.repo, self.repo.sha(self.cases_branch), self.cases_branch, mark,
                 passing_rows[:PASSING_CASES_SHOWN], os.path.join(out.log_dir, "run.log")))
         if errors:
+            self._red = {"kind": "errors", "ids": errors}
             return ("these cases fail with an error instead of their assertion (import error or "
                     "missing name - assert the symbol exists first): %s" % ", ".join(errors[:10]))
         other = ["%s (%s)" % (r.get("id"), r.get("status")) for r in mine if r.get("status") != "fail"]
         if other:
+            self._red = {"kind": "not_failed",
+                         "ids": [r.get("id") for r in mine if r.get("status") != "fail"]}
             return ("these cases did not fail on the code before the change (each must fail by its "
                     "assertion, not skip or be an expected failure): %s" % ", ".join(other[:10]))
         return None

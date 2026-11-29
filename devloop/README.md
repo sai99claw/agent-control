@@ -265,6 +265,13 @@ a free round; when it has ended unmeasured in that many rounds in a row, the tic
 reason `env` and one `env` page that names the red-check log `<worktrees>/runs/<id>/red-check/run.log`
 and its last 15 lines.
 
+`devloop.max_same_red_checks` (default `2`, a whole number >= 1): when the red check rejects the
+verifier's cases for the same reason, with a case id in common, in that many rounds in a row, the
+issuer runs the opener's revision of the ticket itself (source `red check`) instead of sending the
+cases back again, with the outcomes of a revise hand-in: the ticket revised; the ticket kept, with
+the opener's note as the verifier's next feedback; or a question to the user. Rounds whose only
+problem was the red check do not count toward `devloop.max_rounds`.
+
 `devloop.notify_remind_hours` (default `2`, a number of hours > 0; `null` = no reminders) and
 `devloop.notify_remind_max` (default `3`): while a controller runs, every unread `decision` or `env`
 page is pushed again through `devloop.notify` once that many hours have passed since its last push
@@ -823,6 +830,9 @@ change in the wrapper.
   out of rounds that way, lets rc 2 through instead: devloop does not count such a red check as a
   round and keeps its text in the feedback. A project that stopped after its own count of such runs
   puts that count in `devloop.max_unmeasured_red_checks`.
+- Repeated red-check rejections: a main session that revises a ticket's test plan by hand after the
+  red check sent the same case back for several rounds, or retries tickets that ran out of rounds that
+  way, leaves it to devloop. A project wanting another count puts it in `devloop.max_same_red_checks`.
 - agy (agy.sh): a wrapper such as board/agents/agy.sh that swaps HOME to ~/.agy-accounts/<account>
   is replaced by `actl accounts add agy <name> --kind login|api_key` and
   [<agent-control>/devloop/adapters/agy, --account, agy/<name>, --model, <model>, --max-effort,

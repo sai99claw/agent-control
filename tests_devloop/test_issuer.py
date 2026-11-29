@@ -3095,6 +3095,117 @@ class Recovery(LoopCase):
         self.assertEqual(self.state(1), "landed")
 
 
+class SameRedCheckUnits(LoopCase):
+    """#204: the red check's rejection record, the streak of the same rejection, and the opener's
+    revision it starts."""
+
+    ID = "case_1.T1Acceptance.test_it"
+    HEAD = ("the red check rejected the same case(s) for the same reason in the last %d round(s) "
+            "(devloop.max_same_red_checks)")
+
+    def setUp(self):
+        super().setUp()
+        for k in [k for k in self.env if k.startswith("DEVLOOP_")]:
+            del self.env[k]
+
+    def run_one(self, **plan):
+        self.add(1)
+        self.plan(**plan)
+        res = self.controller()
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        t = self.snap().ticket("1")
+        return t, [h for h in t["history"] if h["event"] == "feedback"]
+
+    def revise_dirs(self):
+        runs = os.path.join(self.tmp, "wt", "runs", "1")
+        return sorted(d for d in os.listdir(runs) if d.startswith("revise-")) if os.path.isdir(runs) else []
+
+    @staticmethod
+    def fed(rnd, red=None, **more):
+        ev = {"event": "feedback", "round": rnd}
+        if red is not None:
+            ev["red_check"] = red
+        ev.update(more)
+        return ev
+
+    def test_the_streak_counts_the_same_kind_with_an_id_in_common(self):
+        import ticket_issuer
+        red = {"kind": "passes", "ids": ["a", "b"]}
+        start = {"event": "round start", "round": 1}
+
+        def streak(*events, top=4):
+            return ticket_issuer.same_red_streak({"round": top, "history": [start] + list(events)}, top, red)
+
+        self.assertEqual(streak(self.fed(1, {"kind": "passes", "ids": ["a"]}),
+                                self.fed(2, {"kind": "passes", "ids": ["b", "c"]}),
+                                self.fed(3, {"kind": "passes", "ids": ["a"]})), 3)
+        self.assertEqual(streak(self.fed(2, {"kind": "passes", "ids": ["a"]}),
+                                self.fed(3, {"kind": "passes", "ids": ["c"]})), 0, "no id in common")
+        self.assertEqual(streak(self.fed(2, {"kind": "passes", "ids": ["a"]}),
+                                self.fed(3, {"kind": "errors", "ids": ["a"]})), 0, "another kind")
+        self.assertEqual(streak(self.fed(2, {"kind": "passes", "ids": ["a"]}),
+                                self.fed(3, {"kind": "passes", "ids": ["a"], "opener": "unchanged"})), 0,
+                         "a round that went to the opener")
+        self.assertEqual(streak(self.fed(2, {"kind": "passes", "ids": ["a"]}), self.fed(3)), 0,
+                         "a round with no red_check")
+        self.assertEqual(streak(self.fed(2), self.fed(3, {"kind": "passes", "ids": ["a"]})), 1)
+        self.assertEqual(streak(self.fed(3, {"kind": "errors", "ids": ["a"]}),
+                                self.fed(3, {"kind": "passes", "ids": ["a"]})), 1, "the newest event counts")
+        old = [self.fed(2, {"kind": "passes", "ids": ["a"]}), self.fed(3, {"kind": "passes", "ids": ["a"]})]
+        self.assertEqual(streak(*old, start, top=4), 0, "events before a later round start 1 are ignored")
+
+    def test_three_in_a_row_needed_runs_no_opener_on_two(self):
+        self.config(max_same_red_checks=3)
+        t, fed = self.run_one(verifier={"1": ["weak", "weak", "ok"]})
+        self.assertEqual((t["state"], t["round"]), ("landed", 3))
+        self.assertEqual([(h["free"], h["red_check"]) for h in fed],
+                         [("red_check", {"kind": "passes", "ids": [self.ID]})] * 2)
+        self.assertEqual(self.revise_dirs(), [])
+
+    def test_a_failed_revision_gives_the_failed_text(self):
+        self.config(max_same_red_checks=1)
+        t, fed = self.run_one(verifier={"1": ["weak", "ok"]}, creator={"1": ["bad"]})
+        self.assertEqual((t["state"], t["round"]), ("landed", 2))
+        self.assertEqual((fed[0]["free"], fed[0]["red_check"]),
+                         ("red_check", {"kind": "passes", "ids": [self.ID], "opener": "failed"}))
+        log = git(self.pool_path, "log", "--format=%H", "--grep", "#1: round 1 feedback")
+        old = json.loads(git(self.pool_path, "show", "%s:tickets/1.json" % log.split()[0]))
+        text = old["feedback"][-1]
+        self.assertTrue(text.startswith("round 1: verifier: these cases already pass before the change"), text)
+        self.assertIn("\n" + self.HEAD % 1 + "; asking the opener to revise the test plan failed: ", text)
+        self.assertTrue(text.endswith("; the ticket stands as written"), text)
+
+    def recorded(self, action):
+        t, fed = self.run_one(verifier={"1": [action, "ok"]})
+        self.assertEqual((t["state"], t["round"], len(fed)), ("landed", 2, 1))
+        return fed[0].get("red_check")
+
+    def test_an_erroring_case_records_errors(self):
+        self.assertEqual(self.recorded("error"), {"kind": "errors", "ids": [self.ID]})
+
+    def test_cases_without_the_mark_record_unnamed_with_the_run_list(self):
+        self.assertEqual(self.recorded("unnamed"), {"kind": "unnamed", "ids": ["case_1"]})
+
+    def test_a_skipped_case_records_not_failed(self):
+        self.assertEqual(self.recorded("skip"), {"kind": "not_failed", "ids": [self.ID]})
+
+    def test_an_unmeasured_red_check_records_none(self):
+        with open(os.path.join(self.proj, ".red-unmeasured"), "w") as fh:
+            fh.write("u")
+        t, fed = self.run_one()
+        self.assertEqual(t["state"], "landed")
+        self.assertEqual(fed[0].get("free"), "unmeasured")
+        self.assertNotIn("red_check", fed[0])
+
+    def test_a_worker_revise_prompt_keeps_its_text(self):
+        t, _ = self.run_one(worker={"1": ["revise_handin", "ok"]}, creator={"1": ["unchanged"]})
+        runs = os.path.join(self.tmp, "wt", "runs", "1")
+        with open(os.path.join(runs, self.revise_dirs()[0], "prompt.md")) as fh:
+            prompt = fh.read()
+        self.assertIn("The worker working on it says the ticket is wrong", prompt)
+        self.assertNotIn("devloop's red check ran", prompt)
+
+
 class T130Acceptance(LoopCase):
     """#15: one issuer per ticket - the issuer holds a per-ticket lock and the controller honours it (#130)."""
 

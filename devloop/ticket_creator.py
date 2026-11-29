@@ -716,6 +716,14 @@ def _revise(cfg, pool, ident, source, reason, via, by, cur, outcome):
         why = ("The user decided how this ticket should change (it was stuck or needed a decision). "
                "Apply that decision to the ticket; ask only if the decision itself is unclear.\n\n%s"
                % guarded(reason, via))
+    elif source == "red check":
+        why = ("devloop's red check ran the verifier's cases on the code before the change and "
+               "rejected the same case for the same reason in several rounds in a row, so another "
+               "round of the verifier would most likely bring them back the same way. Fix the ticket "
+               "(test_plan, acceptance or notes) so the verifier can write cases that fail by their "
+               "assertion on the code before the change, and set \"cases_wrong\": true; or keep it and "
+               "write in the note what the verifier must do differently (the note is the verifier's "
+               "next feedback); or ask the user:\n\n> " + reason)
     else:
         why = "The %s working on it says the ticket is wrong:\n\n> %s" % (source, reason)
     prompt = agents.render("reviser.md", {
