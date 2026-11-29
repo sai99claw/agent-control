@@ -52,8 +52,12 @@
     {
       "at": "2026-11-29T00:44:12Z",
       "event": "member #195 added by the opener"
+    },
+    {
+      "at": "2026-11-29T00:47:17Z",
+      "event": "main moved to 4b01a009e50a: merged it into int/g29"
     }
   ],
   "base": "9e0bd8c68737f86e77b634fec86b8de5c3fdba99",
-  "main_tried": "2bfe9c4a944775f4ae7fbf171ef410c2e2954e79"
+  "main_tried": "4b01a009e50a332c8e6577517036a298b19bafb1"
 }
