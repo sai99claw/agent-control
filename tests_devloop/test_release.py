@@ -739,6 +739,182 @@ class T112Acceptance(LoopCase):
         self.assertIn("fix ticket already open: #9", lines, page["text"])
 
 
+class T209Acceptance(LoopCase):
+    """Ticket #209: a release that printed the deployed stage line and then failed gets no fix ticket,
+    no second run, and one decision page saying prod has it."""
+    MARK = "devloop-" + "stage:"
+    DEPLOYED_LINE = ("deployed: yes (the release printed 'devloop-" + "stage: deployed' before it failed): "
+                     "prod has this release and devloop does not run it again by itself")
+    EVENT = "release rc 1, run once more"
+
+    def setUp(self):
+        super().setUp()
+        for key in [k for k in self.env if k.startswith("DEVLOOP_")]:
+            del self.env[key]
+
+    # ------------------------------------------------------------ helpers
+
+    def _deployed_header(self, gid, sha, log):
+        return ("group %s is in main (%s) and was deployed, but the release failed after deploying - "
+                "not run again, not rolled back (release log: %s):" % (gid, sha[:12], log))
+
+    def _write(self, path, text):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as fh:
+            fh.write(text)
+        return path
+
+    def _pages(self, kind, ref="g1"):
+        return sorted([r for r in self.snap().inbox.values() if r["kind"] == kind and r["ref"] == ref],
+                      key=lambda r: r["at"])
+
+    def _unit_fixture(self):
+        """The setUp of ReleaseJobUnit (copied, not inherited): g1 landed at main, release pending."""
+        self.plan(creator={"-": ["one_ticket"]})
+        self.sha = git(self.proj, "rev-parse", "main").strip()
+        self.add(1, state="landed", group="g1", landed_sha=self.sha)
+        self.log = os.path.join(self.tmp, "wt", "runs", "release", "g1.log")
+        self.pool.update(lambda tx: tx.put_group({
+            "id": "g1", "state": "landed", "landed_sha": self.sha, "branch": "int/g1", "members": ["1"],
+            "release": "pending", "release_log": self.log, "job": None, "fix_round": 0}), "test: g1 landed")
+        self._write(self.log, "%s deployed\n%s verify\nV\n" % (self.MARK, self.MARK))
+
+    def _ctl(self):
+        import ticket_controller
+        from core.config import Config
+        c = ticket_controller.Controller(Config(self.proj), self.pool)
+        c.forever = False
+        return c
+
+    def _out(self, report):
+        path = os.path.join(self.tmp, "out-%d.json" % len(os.listdir(self.tmp)))
+        with open(path, "w") as fh:
+            json.dump(report, fh)
+        return path
+
+    # ------------------------------------------------------------ V1 (A4, end to end)
+
+    def test_v1_rc1_after_deployed_runs_once_opens_no_ticket_and_pages_prod_has_it(self):
+        self.plan(creator={"-": ["one_ticket"]})
+        runs = os.path.join(self.tmp, "release-runs.txt")
+        m = self.MARK
+        self.config(release=('echo "$DEVLOOP_GROUP" >> %s; echo "%s deploy"; echo "%s deployed"; '
+                             'echo "%s verify live commit"; echo "live commit differs from HEAD"; '
+                             '[ "$DEVLOOP_GROUP" = g1 ] && exit 1; exit 0' % (runs, m, m, m)))
+        self.add(1)
+        res = self.controller()
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        g1 = self.snap().groups.get("g1")
+        self.assertTrue(g1, "no group g1")
+        pages = self._pages("decision")
+        self.assertEqual(len(pages), 1, "decision pages about g1: %r" % [p["text"] for p in pages])
+        lines = pages[0]["text"].rstrip("\n").split("\n")
+        self.assertEqual(lines, [self._deployed_header("g1", g1["landed_sha"], g1["release_log"]),
+                                 "rc 1", "last step: verify live commit", self.DEPLOYED_LINE,
+                                 "last 15 lines of the release log:",
+                                 m + " deploy", m + " deployed", m + " verify live commit",
+                                 "live commit differs from HEAD"], pages[0]["text"])
+        self.assertEqual([o["action"] for o in pages[0].get("options") or []], ["ack", "release"])
+        with open(runs) as fh:
+            self.assertEqual([l for l in fh.read().splitlines() if l == "g1"], ["g1"])
+        self.assertEqual(sorted(self.snap().tickets, key=int), ["1"])
+        self.assertEqual(glob.glob(os.path.join(os.path.dirname(self.plan_path), "count-creator-*")), [])
+        self.assertFalse([e for e in g1.get("history") or [] if e.get("event") == self.EVENT], g1.get("history"))
+        self.assertNotIn("release_rerun", g1)
+        self.assertEqual(g1["release"], "failed")
+        self.assertIsNone(g1.get("job"))
+
+    # ------------------------------------------------------------ V2 (A1)
+
+    def test_v2_has_stage_matches_whole_lines_exactly_over_the_whole_file(self):
+        from core import logtail
+        has_stage = getattr(logtail, "has_stage", None)
+        self.assertTrue(callable(has_stage), "logtail.has_stage missing")
+        self.assertEqual(logtail.STAGE_MARK, self.MARK)
+        m = self.MARK
+        cases = [(m + " deployed", True), (m + "deployed  ", True), ("  " + m + " deployed", False),
+                 (m + " deployed to prod", False), (m + " Deployed", False)]
+        for i, (line, want) in enumerate(cases):
+            with self.subTest(line=line):
+                path = self._write(os.path.join(self.tmp, "stage", "f%d.log" % i), "x\n" + line + "\ny\n")
+                self.assertIs(has_stage(path, "deployed"), want)
+        self.assertIs(has_stage(os.path.join(self.tmp, "stage", "missing.log"), "deployed"), False)
+        body = m + " deployed\n" + "".join("line%07d\n" % i for i in range(150000))
+        self.assertGreater(len(body), logtail.TAIL_BYTES)
+        big = self._write(os.path.join(self.tmp, "stage", "big.log"), body)
+        self.assertIs(has_stage(big, "deployed"), True)
+
+    # ------------------------------------------------------------ V3 (A3)
+
+    def test_v3_failure_text_adds_the_deployed_line_after_last_step(self):
+        from core import release
+        self.assertTrue(callable(getattr(release, "failure_text", None)))
+        m = self.MARK
+        log = self._write(os.path.join(self.tmp, "v3", "r.log"),
+                          "%s build\n%s deployed\n%s verify\nV1\n" % (m, m, m))
+        self.assertEqual(release.failure_text(log, "rc 1\nx").split("\n"),
+                         ["rc 1", "last step: verify", self.DEPLOYED_LINE, "last 15 lines of the release log:",
+                          m + " build", m + " deployed", m + " verify", "V1"])
+
+    # ------------------------------------------------------------ V4 (A4/A5, after_release)
+
+    def test_v4a_rc1_after_deployed_starts_no_rerun_and_pages_prod_has_it(self):
+        self._unit_fixture()
+        c = self._ctl()
+        with mock.patch.object(c, "start_release") as start:
+            c.after_release("g1", {"kind": "release",
+                                   "out": self._out({"ok": False, "text": "rc 1\nV", "sha": self.sha})}, 1)
+        pages = self._pages("decision")
+        self.assertEqual(len(pages), 1, [p["text"] for p in pages])
+        lines = pages[0]["text"].rstrip("\n").split("\n")
+        self.assertEqual(lines[0], self._deployed_header("g1", self.sha, self.log), pages[0]["text"])
+        for line in ("rc 1", "last step: verify", self.DEPLOYED_LINE):
+            self.assertIn(line, lines, pages[0]["text"])
+        start.assert_not_called()
+        self.assertEqual(sorted(self.snap().tickets, key=int), ["1"])
+        g = self.snap().groups["g1"]
+        self.assertEqual((g["release"], g.get("job")), ("failed", None))
+        self.assertNotIn("release_rerun", g)
+
+    def test_v4b_other_rc_after_deployed_pages_prod_has_it(self):
+        self._unit_fixture()
+        self._ctl().after_release("g1", {"kind": "release",
+                                         "out": self._out({"ok": False, "text": "rc 7\nboom", "sha": self.sha})}, 1)
+        pages = self._pages("decision")
+        self.assertEqual(len(pages), 1, [p["text"] for p in pages])
+        lines = pages[0]["text"].rstrip("\n").split("\n")
+        self.assertEqual(lines[0], self._deployed_header("g1", self.sha, self.log), pages[0]["text"])
+        self.assertIn("rc 7", lines, pages[0]["text"])
+        self.assertIn(self.DEPLOYED_LINE, lines, pages[0]["text"])
+        self.assertEqual(self.snap().groups["g1"]["release"], "failed")
+
+    # ------------------------------------------------------------ V5 (A8, tickets.py release)
+
+    def test_v5_tickets_release_page_keeps_its_header_and_carries_the_deployed_line(self):
+        m = self.MARK
+        self.config(release='echo "%s deployed"; echo after; exit 3' % m)
+        self.add(1)
+        res = self.controller()
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        g1 = self.snap().groups["g1"]
+        sha12, log = g1["landed_sha"][:12], g1["release_log"]
+        first = self._pages("decision")
+        self.assertEqual(len(first), 1, [p["text"] for p in first])
+        self.assertEqual(first[0]["text"].split("\n")[0], self._deployed_header("g1", g1["landed_sha"], log),
+                         first[0]["text"])
+        before = set(self.snap().inbox)
+        res = self.run_py("tickets.py", "release", "g1")
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        new = [r["text"] for k, r in self.snap().inbox.items()
+               if k not in before and r["kind"] == "decision" and r["ref"] == "g1"]
+        self.assertEqual(len(new), 1, new)
+        self.assertEqual(new[0].rstrip("\n").split("\n"),
+                         ["group g1 (%s): the re-run release failed - not retried, not rolled back "
+                          "(release log: %s):" % (sha12, log),
+                          "rc 3", "last step: deployed", self.DEPLOYED_LINE, "last 15 lines of the release log:",
+                          m + " deployed", "after"], new[0])
+
+
 class T142Acceptance(LoopCase):
     """Ticket #142: landed is written before the release, and the release runs as a background job."""
 
