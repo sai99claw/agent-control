@@ -6,7 +6,7 @@ free - a round that ended on a merge conflict with the group (at step 6, or repl
 ticket's own commits at round start in step 0), on a revision that changed the round's work (the
 ticket's brief or its cases, made while the round ran), or on a blocked worker whose failing ids
 passed when devloop ran them, or on a red check that ended unmeasured (the test interface could
-not run the cases) is free - and at most 2 x max_rounds rounds in all; whole run at most
+not run the cases), or whose only problem was the red check rejecting the verifier's cases is free - and at most 2 x max_rounds rounds in all; whole run at most
 devloop.issuer_timeout_seconds (time waiting for a machine slot or for a usage limit to reset
 not counted)):
 
@@ -227,13 +227,13 @@ def revised_since_round_start(t):
 
 
 def free_rounds(t):
-    """{"merge": M, "revision": V, "agent_env": A, "unmeasured": U}: the free 'feedback' events of the ticket's
-    current run (after the last 'round start' with round 1) whose round is <= t['round']."""
+    """{"merge": M, "revision": V, "agent_env": A, "unmeasured": U, "red_check": R}: the free 'feedback'
+    events of the ticket's current run (after the last 'round start' with round 1) whose round is <= t['round']."""
     hist = t.get("history") or []
     starts = [i for i, h in enumerate(hist) if h.get("event") == "round start" and h.get("round") == 1]
     hist = hist[starts[-1]:] if starts else hist
     r = int(t.get("round") or 0)
-    out = {"merge": 0, "revision": 0, "agent_env": 0, "unmeasured": 0}
+    out = {"merge": 0, "revision": 0, "agent_env": 0, "unmeasured": 0, "red_check": 0}
     for h in hist:
         if (h.get("event") == "feedback" and h.get("free") in out
                 and int(h.get("round") or 0) <= r):
@@ -475,6 +475,8 @@ class Issuer:
                 ids = [str(x) for x in vh.result["run"]]
                 wrong = self.red_check(ids)
                 if wrong:
+                    if not problems and not getattr(self, "_free", None):
+                        self._free = "red_check"
                     problems.append("verifier: " + wrong)
                 else:
                     cases = {"branch": self.cases_branch, "run": ids}
@@ -1179,11 +1181,14 @@ class Issuer:
 def rounds_text(t):
     """The 'rounds' stuck text: rounds used, split into real reds and free rounds, last feedback."""
     r, free = int(t.get("round") or 0), free_rounds(t)
-    m, v, a, u = free["merge"], free["revision"], free["agent_env"], free["unmeasured"]
+    m, v, a, u, c = (free["merge"], free["revision"], free["agent_env"], free["unmeasured"],
+                     free["red_check"])
     return ("%d rounds used and still not passing (%d real red, %d free: %d merge conflict, "
-            "%d revision%s%s); last feedback:\n%s" % (
-                r, r - m - v - a - u, m + v + a + u, m, v, ", %d agent environment" % a if a else "",
+            "%d revision%s%s%s); last feedback:\n%s" % (
+                r, r - m - v - a - u - c, m + v + a + u + c, m, v,
+                ", %d agent environment" % a if a else "",
                 ", %d unmeasured red check" % u if u else "",
+                ", %d red check rejection" % c if c else "",
                 "\n".join((t.get("feedback") or [])[-1:])))
 
 

@@ -56,7 +56,7 @@ class T199Acceptance(LoopCase):
     def test_a3_free_rounds_counts_unmeasured(self):
         ti = self._issuer_module()
         self.assertEqual(ti.free_rounds(json.loads(json.dumps(self.FIXTURE))),
-                         {"merge": 0, "revision": 0, "agent_env": 1, "unmeasured": 1})
+                         {"merge": 0, "revision": 0, "agent_env": 1, "unmeasured": 1, "red_check": 0})
 
     def test_a3_rounds_text_names_unmeasured_red_check(self):
         ti = self._issuer_module()

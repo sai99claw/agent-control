@@ -112,16 +112,16 @@ class T100Acceptance(LoopCase):
         rs, fb = self.rs, self.fb
         cases = [
             ({"round": 3, "history": [rs(1), fb(1, "merge"), rs(2), fb(2, "revision"), rs(3), fb(3, None)]},
-             {"merge": 1, "revision": 1, "agent_env": 0, "unmeasured": 0}),
+             {"merge": 1, "revision": 1, "agent_env": 0, "unmeasured": 0, "red_check": 0}),
             ({"round": 1, "history": [rs(1), fb(1, "merge"), rs(2), fb(2, "merge"),
                                       {"event": "user decision: ready"}, rs(1), fb(1, "revision")]},
-             {"merge": 0, "revision": 1, "agent_env": 0, "unmeasured": 0}),
+             {"merge": 0, "revision": 1, "agent_env": 0, "unmeasured": 0, "red_check": 0}),
             ({"round": 0, "history": [rs(1), fb(1, "merge"), rs(2), fb(2, "merge"),
                                       {"event": "user decision: ready"}]},
-             {"merge": 0, "revision": 0, "agent_env": 0, "unmeasured": 0}),
+             {"merge": 0, "revision": 0, "agent_env": 0, "unmeasured": 0, "red_check": 0}),
             ({"round": 1, "history": [{"event": "round start"}, {"event": "feedback", "round": 1}]},
-             {"merge": 0, "revision": 0, "agent_env": 0, "unmeasured": 0}),
-            ({}, {"merge": 0, "revision": 0, "agent_env": 0, "unmeasured": 0}),
+             {"merge": 0, "revision": 0, "agent_env": 0, "unmeasured": 0, "red_check": 0}),
+            ({}, {"merge": 0, "revision": 0, "agent_env": 0, "unmeasured": 0, "red_check": 0}),
         ]
         for t, want in cases:
             with self.subTest(t=t):
@@ -3135,6 +3135,33 @@ class HardBlockOwnChange(LoopCase):
         issuer.hard_block(g)
 
 
+class RedCheckFreeUnits(LoopCase):
+    def setUp(self):
+        super().setUp()
+        for k in [k for k in self.env if k.startswith("DEVLOOP_")]:
+            self.env.pop(k, None)
+
+    def frees(self):
+        t = self.snap().ticket("1")
+        return [(h["round"], h.get("free")) for h in t["history"] if h["event"] == "feedback"]
+
+    def test_a_round_whose_worker_also_failed_is_not_free(self):
+        self.add(1)
+        self.plan(worker={"1": ["nothing", "ok"]}, verifier={"1": ["weak", "ok"]})
+        res = self.controller()
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(self.frees()[0], (1, None))
+
+    def test_an_unmeasured_red_check_stays_unmeasured(self):
+        with open(os.path.join(self.proj, ".red-unmeasured"), "w") as fh:
+            fh.write("u")
+        self.add(1)
+        self.plan(verifier={"1": ["ok", "ok"]})
+        res = self.controller()
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(self.frees()[0], (1, "unmeasured"))
+
+
 class T163Acceptance(LoopCase):
     """#163: a hard_block stop lists every hit path and matched added line, and records a
     fingerprint of the ticket's own change that a replay onto a newer target keeps."""
@@ -3398,7 +3425,7 @@ class BlockedCheckUnits(unittest.TestCase):
                 {"event": "feedback", "round": 2, "free": "merge"},
                 {"event": "feedback", "round": 3}]
         t = {"round": 3, "feedback": ["round 3: last"], "history": hist}
-        self.assertEqual(ticket_issuer.free_rounds(t), {"merge": 1, "revision": 0, "agent_env": 1, "unmeasured": 0})
+        self.assertEqual(ticket_issuer.free_rounds(t), {"merge": 1, "revision": 0, "agent_env": 1, "unmeasured": 0, "red_check": 0})
         self.assertEqual(ticket_issuer.rounds_text(t),
                          "3 rounds used and still not passing (1 real red, 2 free: 1 merge "
                          "conflict, 0 revision, 1 agent environment); last feedback:\nround 3: last")

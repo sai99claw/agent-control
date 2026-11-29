@@ -135,7 +135,7 @@ class UnmeasuredEnvLoop(LoopCase):
         t = self.snap().ticket("1")
         self.assertEqual((t["state"], t["round"]), ("landed", 4), (t.get("stuck"), t.get("feedback")))
         frees = [h.get("free") for h in t["history"] if h["event"] == "feedback"]
-        self.assertEqual(frees, ["unmeasured", None, "unmeasured"])
+        self.assertEqual(frees, ["unmeasured", "red_check", "unmeasured"])
         self.assertNotIn("env", self.inbox_kinds())
 
     def test_three_allowed_two_in_a_row_lands(self):

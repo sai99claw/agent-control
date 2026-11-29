@@ -17,7 +17,8 @@ ticket_issuer.py
   start), on a revision that changed the round's work (the brief or the cases, made while the
   round ran: the round's agents are stopped and the round ends), or on a blocked worker
   whose failing ids passed when devloop ran them (agent environment), or on a red check that ended unmeasured (the test interface could not run
-  the cases) does not count, at most
+  the cases), or whose only problem was the red check rejecting the verifier's cases
+  does not count, at most
   2 x max_rounds rounds in all)
   worker or verifier thinks the ticket is wrong -> it hands in kind revise with its reason; the
     issuer runs the opener's revision itself (ticket_creator.revise, the issuer's environment)
