@@ -1,0 +1,102 @@
+"""#228: osx.kill_tree returns only after every process of the stopped group has ended (zombies
+count as ended), not as soon as its leader is gone."""
+
+import os
+import subprocess
+import sys
+import tempfile
+import time
+
+from loop_harness import AGENT, ROLES, LoopCase
+
+from core import osx  # noqa: E402
+
+MEMBER = "import os, signal, sys, time\nd = sys.argv[1]\ndef term(*_):\n    time.sleep(2.0)\n    open(os.path.join(d, 'ended'), 'w').write('ended')\n    sys.exit(0)\nsignal.signal(signal.SIGTERM, term)\nopen(os.path.join(d, 'ready'), 'w').write('ready')\ntime.sleep(60)\n"
+LEADER = "import subprocess, sys, time\nsys.stdin.read()\nsubprocess.Popen([sys.executable, '-c', sys.argv[1], sys.argv[2]])\ntime.sleep(60)\n"
+
+
+class T228Acceptance(LoopCase):
+
+    def _dir(self):
+        d = tempfile.mkdtemp(dir=self.tmp)
+        return d, [sys.executable, "-c", LEADER, MEMBER, d]
+
+    def _wait_ready(self, d):
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            if os.path.exists(os.path.join(d, "ready")):
+                return
+            time.sleep(0.02)
+        self.fail("the MEMBER fixture never wrote %s/ready" % d)
+
+    def _wait_ended_cleanup(self, d):
+        # Leave nothing running: the member ends on its own about 2 s after TERM.
+        def wait():
+            deadline = time.monotonic() + 5
+            while time.monotonic() < deadline and not os.path.exists(os.path.join(d, "ended")):
+                time.sleep(0.05)
+        self.addCleanup(wait)
+
+    def _start_agent(self, command, timeout):
+        from core import agents
+        from core.config import Config
+        self.config(agents=dict({r: AGENT for r in ROLES}, worker=command))
+        saved = {k: os.environ.get(k) for k in ("DEVLOOP_SLOT", "AC_ROOT")}
+
+        def restore():
+            for k, v in saved.items():
+                if v is None:
+                    os.environ.pop(k, None)
+                else:
+                    os.environ[k] = v
+        self.addCleanup(restore)
+        os.environ.pop("DEVLOOP_SLOT", None)
+        os.environ["AC_ROOT"] = self.proj
+        cfg = Config(self.proj)
+        p = agents.start(cfg, "worker", "prompt", self.proj, os.path.join(self.tmp, "run"), timeout)
+        self.addCleanup(p.stop)
+        return p
+
+    def test_1_kill_tree_waits_for_a_member_that_ends_late(self):
+        d, argv = self._dir()
+        self._wait_ended_cleanup(d)
+        proc = subprocess.Popen(argv, start_new_session=True, stdin=subprocess.DEVNULL)
+        self.addCleanup(proc.wait)
+        self.addCleanup(osx.kill_tree, proc.pid, 1.0)
+        self._wait_ready(d)
+        t0 = time.monotonic()
+        osx.kill_tree(proc.pid)
+        took = time.monotonic() - t0
+        self.assertTrue(os.path.exists(os.path.join(d, "ended")),
+                        "kill_tree returned after %.2f s while the group's member was still running" % took)
+        self.assertLess(took, 5.0)
+
+    def test_2_pending_stop_waits_for_the_group(self):
+        d, argv = self._dir()
+        self._wait_ended_cleanup(d)
+        p = self._start_agent(argv, 60)
+        self._wait_ready(d)
+        row = p.stop()
+        self.assertTrue(os.path.exists(os.path.join(d, "ended")),
+                        "Pending.stop() returned while the group's member was still running")
+        self.assertEqual(row["outcome"], "interrupted")
+
+    def test_3_pending_finish_on_timeout_waits_for_the_group(self):
+        d, argv = self._dir()
+        self._wait_ended_cleanup(d)
+        p = self._start_agent(argv, 3)
+        self._wait_ready(d)
+        hand = p.finish()
+        self.assertTrue(hand.timed_out, "finish() did not time out")
+        self.assertTrue(os.path.exists(os.path.join(d, "ended")),
+                        "Pending.finish() returned on timeout while the group's member was still running")
+
+    def test_4_stopped_worker_with_a_late_git_child_does_not_stick_round_2(self):
+        self.plan(worker={"1": ["revise_slow_git", "ok"]}, creator={"1": ["revised"]})
+        self.add(1)
+        res = self.controller()
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        t = self.snap().ticket("1")
+        self.assertEqual((t["state"], t["round"]), ("landed", 2), t["history"])
+        stuck = [h for h in t["history"] if h.get("event") == "stuck"]
+        self.assertEqual(stuck, [], t["history"])
