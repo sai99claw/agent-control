@@ -315,7 +315,7 @@ class T184Acceptance(LoopCase):
             return r
         osx.write_json(self.cool, {"version": 1, "commands": {
             "claude/a1": rec("needs_login"),
-            "claude/k1": rec("needs_human"),
+            "claude/k1": rec("no_credit", until),
             "codex/b1 gpt-x": rec("quota", until),
             "agy/c1": rec("quota", past),
             "claude/a10 gpt-x": rec("quota", until),
@@ -328,7 +328,7 @@ class T184Acceptance(LoopCase):
             "agy/c1 | login | priority 2 | enabled | logged in: no | ready",
             "claude/a1 | login | priority 2 | enabled | logged in: yes | needs login",
             "claude/k1 | api_key | priority 3 | enabled | key: no (%s can be read by other users (mode 0644): "
-            "run chmod 600 %s) | needs human" % (kp, kp),
+            "run chmod 600 %s) | no credit (re-checked after %s)" % (kp, kp, until),
             "claude/zz | broken: %s/account.json is missing" % zz])
         self.assertNotIn(self.SECRET, res.stdout)
         self.assertNotIn(self.SECRET, res.stderr)
@@ -409,7 +409,7 @@ class T184Acceptance(LoopCase):
                           "run folder"],
             "Logins:": ["CLAUDE_CONFIG_DIR=", "claude auth login", "CODEX_HOME=", "codex login", "HOME="],
             "Priority:": ["lower", "default 10"],
-            "`actl accounts list`": ["actl accounts add", "logged in", "needs login", "needs human", "quota until"],
+            "`actl accounts list`": ["actl accounts add", "logged in", "needs login", "no credit", "quota until"],
         }
         for p, words in needs.items():
             for w in words:
@@ -1982,7 +1982,7 @@ with open(os.path.join(%r, "chrome-got.json"), "w") as fh:
         res, log = self.log_of("credit", "agy-credit.log")
         self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
         low = agents.cli_error(log)[0].lower()
-        self.assertTrue(any(s in low for s in agents.HUMAN_SIGNS), low)
+        self.assertTrue(any(s in low for s in agents.CREDIT_SIGNS), low)
 
     def test_5_status_error(self):
         self.need_adapter()
@@ -2199,7 +2199,7 @@ class AgyAdapterUnits(unittest.TestCase):
 # ---- per-account parks: acceptance ----
 
 class T188Acceptance(LoopCase):
-    """#188: an adapter command's quota, needs_login and needs_human records, rows and pages use its
+    """#188: an adapter command's quota, needs_login and no_credit records, rows and pages use its
     account id. Expected values come from the ticket's acceptance items 1-6 and 8, not from the code."""
 
     ADAPTERS = os.path.join(LOOP, "adapters")
@@ -2290,6 +2290,9 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "re
         r.update(extra)
         return r
 
+    def later(self):
+        return time.strftime(self.FMT, time.gmtime(time.time() + 3600))
+
     def chain(self, chain, **more):
         with open(os.path.join(self.proj, "board", "config.json")) as fh:
             ag = json.load(fh)["devloop"]["agents"]
@@ -2328,33 +2331,33 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "re
         later = time.strftime(self.FMT, time.gmtime(now + 3600))
         # records under the CLI's old keys do not block an adapter command
         self.write_records({"claude": self.rec("needs_login"), "claude opus": self.rec("quota", until=later),
-                            os.path.join(self.ADAPTERS, "claude"): self.rec("needs_human")})
+                            os.path.join(self.ADAPTERS, "claude") + " --account claude/a1 -p":
+                                self.rec("no_credit", until=later)})
         self.assertIsNone(cooldown.blocking(a1, now), "a needs_login record under 'claude' blocks claude/a1")
         self.assertIsNone(cooldown.blocking(a1m, now), "old keys block claude/a1 --model opus")
         # but they still block other commands as today
         self.assertEqual((cooldown.blocking([other, "-p"], now) or {}).get("state"), "needs_login")
         self.write_records({"claude opus": self.rec("quota", until=later),
-                            other: self.rec("needs_human")})
-        self.assertEqual((cooldown.blocking([other, "-p"], now) or {}).get("state"), "needs_human")
+                            other + " -p": self.rec("no_credit", until=later)})
+        self.assertEqual((cooldown.blocking([other, "-p"], now) or {}).get("state"), "no_credit")
         self.write_records({"claude opus": self.rec("quota", until=later)})
         self.assertEqual((cooldown.blocking([other, "--model", "opus"], now) or {}).get("state"), "quota")
         # records under the account id block that account only
-        for k, state, extra in (("claude/a1", "needs_login", {}), ("claude/a1", "needs_human", {}),
+        for k, state, extra in (("claude/a1", "needs_login", {}), ("claude/a1", "no_credit", {"until": later}),
                                 ("claude/a1 opus", "quota", {"until": later})):
             self.write_records({k: self.rec(state, **extra)})
             argv = a1m if state == "quota" else a1
             self.assertEqual((cooldown.blocking(argv, now) or {}).get("state"), state, (k, state))
             self.assertIsNone(cooldown.blocking(a2, now), "%s under %s blocks claude/a2" % (state, k))
-        # record_login / record_human store under the id
+        # record_login / record_credit store under the id
         self.write_records({})
         cooldown.record_login(a1m, "t", "proj", "worker")
         self.assertEqual(sorted(cooldown.records()), ["claude/a1"])
         self.assertEqual(cooldown.records()["claude/a1"].get("state"), "needs_login")
         self.write_records({})
-        self.assertTrue(hasattr(cooldown, "record_human"), "cooldown.record_human does not exist")
-        cooldown.record_human(a1m, "t", "proj", "worker")
+        cooldown.record_credit(a1m, "t", "proj", "worker", until=now + 60)
         self.assertEqual(sorted(cooldown.records()), ["claude/a1"])
-        self.assertEqual(cooldown.records()["claude/a1"].get("state"), "needs_human")
+        self.assertEqual(cooldown.records()["claude/a1"].get("state"), "no_credit")
 
     # ---------------------------------------------------------------- items 2, 3a
 
@@ -2416,16 +2419,16 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "re
         self.assertEqual(self.ran(), ["a1", "a2"], "the second account did not run after the first's credit")
         self.assertEqual(hand.result, {"kind": "done"}, (hand.why, hand.cooling))
         recs = self.cooldown().records()
-        self.assertEqual((recs.get("claude/a1") or {}).get("state"), "needs_human", sorted(recs))
+        self.assertEqual((recs.get("claude/a1") or {}).get("state"), "no_credit", sorted(recs))
         self.assertEqual(hand.cost.get("command"), "claude/a2", hand.cost)
         self.assertEqual(hand.cost.get("fell_back_from"),
-                         [{"command": "claude/a1", "model": "m", "outcome": "needs human"}])
-        got = self.pages("env", "human-claude/a1")
+                         [{"command": "claude/a1", "model": "m", "outcome": "no credit"}])
+        got = self.pages("env", "credit-claude/a1")
         self.assertEqual(len(got), 1, self.refs())
         self.assertEqual(got[0].get("text"),
-                         "claude/a1 needs a human\nCredit balance is too low\ndevloop skips claude/a1 in every "
-                         "project on this machine until you fix its account (a credit balance that is too low: "
-                         "add credit) and run `actl tickets login-ok claude/a1`")
+                         "claude/a1 has no credit\nCredit balance is too low\ndevloop skips exactly this command "
+                         "(every chain start of every project on this machine) and tries it again after 6 hours; "
+                         "add credit, then run `actl tickets login-ok claude/a1` to try it at once")
 
     # ---------------------------------------------------------------- item 2: wait text, live record
 
@@ -2471,9 +2474,9 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "re
 
     def test_5_login_ok_takes_the_id_whole(self):
         self.write_records({"claude/a1": self.rec("needs_login"), "a1": self.rec("needs_login"),
-                            "claude/a2": self.rec("needs_human")})
+                            "claude/a2": self.rec("no_credit", until=self.later(), page="claude/a2")})
         p1 = self.pool.report("env", "login-claude/a1", "x")
-        p2 = self.pool.report("env", "human-claude/a2", "y")
+        p2 = self.pool.report("env", "credit-claude/a2", "y")
         res = self.login_ok("claude/a1")
         self.assertEqual(res.returncode, 0, res.stderr)
         self.assertEqual(res.stdout.strip(), "claude/a1: login marked ok")
@@ -2491,14 +2494,15 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "re
         self.assertEqual((inbox[p2].get("acked"), inbox[p2].get("acked_by")), (True, "me"))
 
     def test_5_login_ok_without_a_record(self):
-        self.write_records({"claude/a1": self.rec("needs_login"), "claude/a2": self.rec("needs_human")})
+        self.write_records({"claude/a1": self.rec("needs_login"),
+                            "claude/a2": self.rec("no_credit", until=self.later())})
         with open(self.cool, "rb") as fh:
             before = fh.read()
         head = git(self.pool_path, "rev-parse", "HEAD")
         res = self.login_ok("claude/a3")
         self.assertEqual(res.returncode, 2, res.stdout + res.stderr)
-        self.assertIn("tickets: claude/a3 is not waiting for a login or a human (waiting for a login: claude/a1; "
-                      "needs a human: claude/a2)", res.stderr.splitlines())
+        self.assertIn("tickets: claude/a3 is not waiting for a login or credit (waiting for a login: claude/a1; "
+                      "no credit: claude/a2)", res.stderr.splitlines())
         with open(self.cool, "rb") as fh:
             self.assertEqual(fh.read(), before)
         self.assertEqual(git(self.pool_path, "rev-parse", "HEAD"), head)
@@ -2534,10 +2538,10 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "re
         sec = secs.get("Agents, models and tests (D-084)")
         self.assertIsNotNone(sec, "no section '## Agents, models and tests (D-084)'")
         bullets = sec.split("\n- ")
-        at = [i for i, b in enumerate(bullets) if b.startswith("Needs a human (machine-wide)")]
-        self.assertEqual(len(at), 1, "no single '- Needs a human (machine-wide)' bullet")
+        at = [i for i, b in enumerate(bullets) if b.startswith("No credit (machine-wide")]
+        self.assertEqual(len(at), 1, "no single '- No credit (machine-wide' bullet")
         self.assertTrue(at[0] + 1 < len(bullets) and bullets[at[0] + 1].startswith("Handoff instead of a long wait"),
-                        "the bullet after '- Needs a human (machine-wide)' is not '- Handoff instead of a long wait'")
+                        "the bullet after '- No credit (machine-wide' is not '- Handoff instead of a long wait'")
         self.assertTrue(at[0] + 2 < len(bullets) and bullets[at[0] + 2].startswith("Per account:"),
                         "the bullet after '- Handoff instead of a long wait' does not start with '- Per account:'")
         b = bullets[at[0] + 2]
@@ -2622,14 +2626,15 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "re
              "codex/c1"),
             (self.cmd("claude", "a1", "-p"), "claude/a1", "claude/a1", "claude/a1", "claude/a1"),
             # not adapter commands: today's keys
-            (["/opt/x/claude", "-p", "--model", "m"], "claude m", "claude", "/opt/x/claude", "claude"),
-            (["/opt/x/claude", "--account", "claude/a1", "-p"], "claude", "claude", "/opt/x/claude", "claude"),
+            (["/opt/x/claude", "-p", "--model", "m"], "claude m", "claude", "/opt/x/claude -p --model m", "claude"),
+            (["/opt/x/claude", "--account", "claude/a1", "-p"], "claude", "claude",
+             "/opt/x/claude --account claude/a1 -p", "claude"),
             ([self.cmd("claude", "a1")[0], "--account", "zz/a1"], "claude", "claude",
-             self.cmd("claude", "a1")[0], "claude"),
+             self.cmd("claude", "a1")[0] + " --account zz/a1", "claude"),
         ]
-        for argv, key, login, human, name in cases:
-            self.assertEqual((cooldown.key(argv), cooldown.login_key(argv), cooldown.human_key(argv),
-                              agents.command_name(argv)), (key, login, human, name), argv)
+        for argv, key, login, credit, name in cases:
+            self.assertEqual((cooldown.key(argv), cooldown.login_key(argv), cooldown.credit_key(argv),
+                              agents.command_name(argv)), (key, login, credit, name), argv)
         self.assertEqual(agents.command_name(["/opt/x/claude", "-p"], True), "/opt/x/claude")
         self.assertEqual(agents.command_name(self.cmd("claude", "a1"), True), "claude/a1")
 
@@ -2637,23 +2642,26 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "re
         from core import cooldown
         a1, a2 = self.cmd("claude", "a1", "-p", "--model", "m"), self.cmd("claude", "a2", "-p", "--model", "m")
         later = time.strftime(cooldown.FMT, time.gmtime(time.time() + 3600))
-        self.write({"claude": {"state": "needs_login"}, a1[0]: {"state": "needs_human"},
+        self.write({"claude": {"state": "needs_login"}, a1[0]: {"state": "no_credit", "until": later},
                     "claude m": {"state": "quota", "until": later}})
         self.assertIsNone(cooldown.blocking(a1, time.time()))
-        self.write({"claude/a1": {"state": "needs_human"}, "claude/a2 m": {"state": "quota", "until": later}})
-        self.assertEqual(cooldown.blocking(a1, time.time())["state"], "needs_human")
+        self.write({"claude/a1": {"state": "no_credit", "until": later},
+                    "claude/a2 m": {"state": "quota", "until": later}})
+        self.assertEqual(cooldown.blocking(a1, time.time())["state"], "no_credit")
         self.assertEqual(cooldown.blocking(a2, time.time())["state"], "quota")
         self.assertEqual(cooldown.record_key(a2, {"state": "quota"}), "claude/a2 m")
-        self.assertEqual(cooldown.held_part(a1, {"state": "needs_human"}),
-                         "claude/a1 needs a human (actl tickets login-ok claude/a1)")
+        self.assertEqual(cooldown.held_part(a1, {"state": "no_credit", "until": later}),
+                         "claude/a1 has no credit, re-checked after %s (actl tickets login-ok claude/a1)" % later)
 
-    def test_clear_human_exact_keeps_other_basenames(self):
+    def test_clear_credit_exact_keeps_other_basenames(self):
         from core import cooldown
-        self.write({"claude/a1": {"state": "needs_human"}, "/x/a1": {"state": "needs_human"}})
-        self.assertTrue(cooldown.clear_human("claude/a1", exact=True))
+        recs = {"claude/a1": {"state": "no_credit", "command": "claude/a1", "page": "claude/a1"},
+                "/x/a1": {"state": "no_credit", "command": "/x/a1", "page": "a1"}}
+        self.write(recs)
+        self.assertEqual(cooldown.clear_credit("claude/a1", exact=True), ["claude/a1"])
         self.assertEqual(sorted(cooldown.records()), ["/x/a1"])
-        self.write({"claude/a1": {"state": "needs_human"}, "/x/a1": {"state": "needs_human"}})
-        self.assertTrue(cooldown.clear_human("a1"))
+        self.write(recs)
+        self.assertEqual(cooldown.clear_credit("a1"), ["a1", "claude/a1"])
         self.assertEqual(cooldown.records(), {})
 
     def test_page_file_name_has_no_slash(self):
@@ -2708,7 +2716,7 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "re
             self.assertEqual(fh.read().split(), ["a1", "a2", "a2"])
         # login-ok of the account id: only its own records go, its page is acked
         self.write({"claude/a1": {"state": "needs_login"}, "a1": {"state": "needs_login"},
-                    "claude/a2": {"state": "needs_human"}})
+                    "claude/a2": {"state": "no_credit", "until": None}})
         res = self.run_py("tickets.py", "login-ok", "claude/a1")
         self.assertEqual((res.returncode, res.stdout), (0, "claude/a1: login marked ok\n"), res.stderr)
         self.assertEqual(sorted(cooldown.records()), ["a1", "claude/a2"])

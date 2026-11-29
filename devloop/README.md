@@ -40,10 +40,10 @@ group complete (= one PR, a local mark) -> regression.py (preflight + quick, if 
 | `python3 devloop/tickets.py init` | once per project: create the pool |
 | `python3 devloop/tickets.py lessons --layer L --name N --file F` | queue every bullet line of F as a lesson for that memory file (a project's own older memory) |
 | `python3 devloop/ticket_creator.py --request "..."` | the user wants something; `--revise N --from user --decision D [--page P] [--by NAME]` is the user's answer (`--from main` is the main session answering for the user, D-094: same `--decision` effects, `by` defaults to `main-session`; `--decision` anywhere else is refused with exit 2), recorded first as a 'user answer' event (decision, text, by, page) and refused for a running ticket |
-| `python3 devloop/ticket_controller.py` | run until nothing is left (`--forever` keeps watching); a run that ends idle with tickets or groups left undone writes one idle page (ref `controller`, the same lines on stderr) saying what each waits for; an open group held by stuck members gets `<gid> waits for the decision on #<N>[, #<M>]` (D-097); after a group's own line, each group that waits on an earlier one gets `<gid> waits for <gM> to land (place <k> in the chain)`; a ready ticket whose `parked` mark (`{"role", "since", "until", "text"}`) names a role every command of which is parked in the cooldown file is not started and takes no `max_parallel` place until one command of that chain (board/config.json, read again each tick) is free, the start dropping the mark; its line is `#<N> ready, held until a <role> command is free: <part>; <part>` (one part per command: `<cooldown key> until <stamp>`, `<basename> needs a login (actl tickets login-ok <basename>)`, or `<argv0> needs a human (actl tickets login-ok <argv0>)`), and it keeps a run without `--forever` going only while one of its quota records cools to a reset; a ready ticket with a landed dependency whose open group's branch lacks main after a conflict gets `#<N> ready, waits for: ..., <branch> to contain <main> <sha12> (<main> conflicts with it)`; a controller started without devloop.notify prints one stderr line at start (`devloop.notify is not set`) |
+| `python3 devloop/ticket_controller.py` | run until nothing is left (`--forever` keeps watching); a run that ends idle with tickets or groups left undone writes one idle page (ref `controller`, the same lines on stderr) saying what each waits for; an open group held by stuck members gets `<gid> waits for the decision on #<N>[, #<M>]` (D-097); after a group's own line, each group that waits on an earlier one gets `<gid> waits for <gM> to land (place <k> in the chain)`; a ready ticket whose `parked` mark (`{"role", "since", "until", "text"}`) names a role every command of which is parked in the cooldown file is not started and takes no `max_parallel` place until one command of that chain (board/config.json, read again each tick) is free, the start dropping the mark; its line is `#<N> ready, held until a <role> command is free: <part>; <part>` (one part per command: `<cooldown key> until <stamp>`, `<basename> needs a login (actl tickets login-ok <basename>)`, or `<command> has no credit, re-checked after <stamp> (actl tickets login-ok <command>)`), and it keeps a run without `--forever` going only while one of its quota or no_credit records cools to a reset or re-check; a ready ticket with a landed dependency whose open group's branch lacks main after a conflict gets `#<N> ready, waits for: ..., <branch> to contain <main> <sha12> (<main> conflicts with it)`; a controller started without devloop.notify prints one stderr line at start (`devloop.notify is not set`) |
 | `python3 devloop/tickets.py inbox` / `ack P [--by NAME]` | pages: created, landed, decision, env, cancelled, idle; `--by` sets acked_by and, for a page whose ref is a ticket or group, writes a 'page acknowledged' event on it (`ack --all --by NAME` only sets acked_by); a page with options also prints its question, each option with the command it runs, and the recommendation |
 | `python3 devloop/tickets.py wait [--timeout S] [--kind K,...]` | block until a page arrives that was not in the inbox at its start (new = not there then, not acked, kind listed in `--kind`), print it as inbox does, exit 0; exit 1 after `--timeout S` with no new page; exit 2 for a bad kind, a timeout <= 0 or no pool |
-| `python3 devloop/tickets.py login-ok <command> [--by NAME]` | after logging in again: remove the machine-wide needs_login record of `<command>` (matched by basename; every other record stays) and ack this project's unread env pages with ref `login-<command>` (acked_by `--by`, default `tickets login-ok`); prints `<command>: login marked ok`. Runs waiting on that record start again within `poll_seconds` + 5 s. It also removes every needs_human record whose key is `<command>` or has its basename, and acks the pages with ref `human-<command>`. Exit 2 with nothing written when `<command>` has neither record. An account id `<cli>/<name>` (`<cli>` one of agy, claude, codex) is taken whole: it removes only the needs_login and needs_human records under exactly that id and acks `login-<cli>/<name>` and `human-<cli>/<name>` |
+| `python3 devloop/tickets.py login-ok <command> [--by NAME]` | after logging in again: remove the machine-wide needs_login record of `<command>` (matched by basename; every other record stays) and ack this project's unread env pages with ref `login-<command>` (acked_by `--by`, default `tickets login-ok`); prints `<command>: login marked ok`. Runs waiting on that record start again within `poll_seconds` + 5 s. It also removes every no_credit record whose key, wrapper member (e.g. `claude-api:opus`) or command is `<command>` or whose command has its basename, and acks the pages with ref `credit-<name>` of each record it removed (and old `human-<command>` pages). Exit 2 with nothing written when `<command>` has neither record. An account id `<cli>/<name>` (`<cli>` one of agy, claude, codex) is taken whole: it removes only the needs_login and no_credit records under exactly that id and acks `login-<cli>/<name>` and `credit-<cli>/<name>` |
 | `python3 devloop/tickets.py list` / `show N` | state of tickets and groups; a merged ticket shows as 功能完成 and a landed one as 驗證完成, while the pool keeps merged / landed |
 | `python3 devloop/tickets.py ready N [--by NAME] [--page P]` | after deciding on a stuck ticket (one without an open group must then be placed with `actl dag move`) |
 | `python3 devloop/tickets.py approve N --page P --reason "..." [--by NAME]` | only for a ticket stopped on hard_block, and only with N's current hard_block page (the page's fingerprint equals `stuck.hard_block`'s; else exit 2 and nothing is written): records the user's approval on the ticket (`approval`: by, at, reason, page, and the page's paths, lines and fingerprint) with one `hard_block approved` event, acks the pages, and makes the ready transition `ready N` makes (an ungrouped ticket is then placed with `actl dag move N --to gK|new`); the first round after it starts no worker and merges the change as it is, while the hard_block check lets it through only when its hits and fingerprint are equal to the approved ones, else it stops again with a fresh page saying the approval no longer matches (D-103). Main session only: the board has no approve button. A ticket stopped before hit lists existed has none on its page: ready it once so it stops again with one, then approve that page |
@@ -373,11 +373,18 @@ In the shell command itself (before JSON escaping) read the variables quoted, as
 
 `devloop.handoff_wait_minutes` (default `30`, a number of minutes > 0; `null` = off: issuers wait
 as before): when every command of an agent's chain is parked and the earliest reset is more than
-that many minutes away, or never comes (only `needs_login` / `needs_human` records), the issuer does
+that many minutes away, or never comes (only `needs_login` records), the issuer does
 not wait: it hands its ticket off by itself as `actl tickets handoff` does (work kept as a WIP
 commit, the round not counted, event `handed off` with `auto` true) and marks it `parked`, so the
-controller holds it `ready` until a command of that chain is free. A park that needs a login or a
-human also writes one `env` page. Only issuers hand off; auto_fixer and memory_keeper keep waiting.
+controller holds it `ready` until a command of that chain is free. `no_credit` records do not count:
+a chain parked only by them waits for the earliest re-check and is never handed off. A park that
+needs a login also writes one `env` page. Only issuers hand off; auto_fixer and memory_keeper keep
+waiting.
+
+`devloop.no_credit_recheck_hours` (default `6`, a number of hours > 0; #33): a command whose run
+says its credit balance is too low is skipped by every chain start on the machine for this long
+and then tried once more (see "No credit" under Agents, models and tests); a failure that says so
+again skips it this long again, with no second page.
 
 `devloop.max_unmeasured_red_checks` (default `2`, a whole number >= 1): a red check that ends
 unmeasured (the test interface could not run the verifier's cases on the code before the change) is
@@ -854,7 +861,7 @@ which lies outside every repository so that no key or login file is ever committ
   `<cli>/<name>`) select the enabled accounts without a problem; each priority level becomes one
   entry in its place, in ascending priority: a level of one account is a command, the accounts of
   one level take turns as a `{"rotate": [...]}` tier (in id order), and the next level is used when
-  every account of a level is out of quota or parked (login, human). `"model"` is null, one model
+  every account of a level is out of quota or parked (login, no credit). `"model"` is null, one model
   name, or an object of account id or CLI name -> model (an account's own `"model"` otherwise);
   `"effort"` is null or low … max. Each account runs through its adapter (claude with the role's
   usual tools, codex `exec --json`, agy with `--max-effort` from `devloop.agy_efforts`, an object
@@ -874,7 +881,8 @@ which lies outside every repository so that no key or login file is ever committ
 - `actl accounts list` prints `registry: <folder>` and one line per account,
   `<id> | <kind> | priority <P> | enabled|disabled | <readiness> | <state>`: readiness is
   `logged in: yes|no` or `key: yes` / `key: no (<what to fix>)`; state is `needs login`,
-  `needs human` and `quota until <time> (<model>)` from the cooldown file, or `ready`. A broken
+  `no credit (re-checked after <time>)` and `quota until <time> (<model>)` from the cooldown file,
+  or `ready`. A broken
   account prints `<id> | broken: <problem>`. `actl accounts add <cli> <name> --kind
   login|api_key [--priority P]` creates an account and prints what to do next.
 - claude: `devloop/adapters/claude --account claude/<name> <claude arguments>` runs the claude CLI
@@ -946,7 +954,7 @@ which lies outside every repository so that no key or login file is ever committ
   worker's counter), makes each chain start (and each start of the chain again after a wait)
   begin the tier at the member after the one the previous start began it with, then try the rest
   of the tier in configured order, wrapping around. A member out of quota or parked (needing a
-  login or a human, or cooling in the cooldown file, where it is skipped without being started), or
+  login, out of credit, or cooling in the cooldown file, where it is skipped without being started), or
   not installed, passes the same prompt to the next member; a tier that is fully out moves to the next entry, and the entries keep the
   chain's order (only members of one tier take turns). The cost row and live record name the
   member that ran. Members must differ in program name or `--model`: two members with one cooldown
@@ -982,31 +990,49 @@ which lies outside every repository so that no key or login file is ever committ
   `quota_retry_seconds` at most, then it looks again) and starts again as soon as one command is
   free; the opener does not wait: it ends with a decision page `request` telling you to log in and
   run `actl tickets login-ok <program>`.
-- Needs a human (machine-wide): a run that fails the same way (no hand-in, not timed out, non-zero
-  exit) with one of `agents.HUMAN_SIGNS` ("credit balance is too low", "credit balance too low")
-  in its CLI error text is a needs-human failure, checked after login and before quota (it writes
-  no quota record). The command is parked as `needs_human`: written into the cooldown file as
-  `{"state": "needs_human", "since", "text", "project", "role"}` (no `until`) under its key, the
-  command as configured
-  (argv[0] as the chain writes it: a path stays a path, not its basename), so two wrappers with
-  one basename are parked apart. Every chain start of every role and project skips it (cost row
-  and `fell_back_from` outcome `needs human`); the failure that parks it sends one env page
-  `human-<program>`; a chain whose every command is parked waits as for a login, and the opener
-  ends with a decision page `request`. `actl tickets login-ok <command>` removes the record once
-  the account has credit again.
+- No credit (machine-wide, #32, #33): a run that fails the same way (no hand-in, not timed out,
+  non-zero exit) with one of `agents.CREDIT_SIGNS` ("credit balance is too low", "credit balance
+  too low") in its CLI error text is a no-credit failure, checked after login and before quota.
+  `no_credit` is its own state, apart from `needs_login`:
+  - A wrapper that tries several members prints each member's line behind the member's name,
+    `<member>: text` (also `<member> | text` or `[<member>] text`; `<member>` is `<word>:<word>`
+    such as `claude-api:opus`, `agents.member_of`). Each member whose line says no credit gets the
+    record `{"state": "no_credit", "until": null, "member", "command", "text", ...}` under its
+    name: it parks nothing (the wrapper picks its members) and its first failure sends one env
+    page `credit-<member>` naming the member and the wrapper.
+  - When the rest of the text says quota (another member's quota line), the run counts as out of
+    quota, not as no credit: its reset is the earliest among the members (`agents.reset_of`: each
+    member's lines read on their own, the lines of no member together), so the wrapper waits for
+    the first member that comes free.
+  - Otherwise the command itself is parked: the record `{"state": "no_credit", "until", "member",
+    "command", "text", "project", "role"}` under its whole command as configured without its
+    `--effort` pair (`cooldown.credit_key`; an adapter command: its account id), so other argument
+    lists of the same wrapper, other wrappers and other accounts still run. Every chain start of
+    every role and project skips that command (cost row and `fell_back_from` outcome `no credit`
+    with its `until`) until `until`, `devloop.no_credit_recheck_hours` (default 6) after the
+    failure; then it is tried again, and a failure that says no credit again only moves `until` on.
+    Its first failure sends one env page `credit-<member>`, or `credit-<name>` (an account id or
+    the program's basename) when no member said it.
+  - Nothing else is parked and no ticket is handed off because of it: chains go on to the next
+    member or entry, and a chain whose every command is no_credit or cooling waits for the earliest
+    `until` (the opener ends with a decision page `request` naming the command). A run of the
+    command that writes a hand-in removes its record; `actl tickets login-ok <member | command |
+    basename | account id>` removes it at once after you add credit.
+  - A `needs_human` record written by an older devloop no longer parks anything and is dropped at
+    the next write of the cooldown file.
 - Handoff instead of a long wait: when every command of an issuer's agent chain is parked and the
   earliest quota reset is more than `devloop.handoff_wait_minutes` away (or there is no quota
-  record: a login or human park never resets), `finish()` raises `agents.LongWait` instead of
+  record: a login park never resets; `no_credit` records do not count), `finish()` raises `agents.LongWait` instead of
   waiting and the issuer hands the ticket off by itself: reason `every <role> command is parked:
   <parts>` (the parts as the controller's held line writes them), the mark `parked` = `{"role",
-  "since", "until", "text"}` in the same write, and, when a part needs a login or a human, one env
+  "since", "until", "text"}` in the same write, and, when a part needs a login, one env
   page `#N was handed off: ...` (acked `superseded` when N is dispatched again). A wait within the
   threshold, a plain quota sleep (no readable reset), the fixer and the memory keeper wait as before.
 - Per account: an adapter command (`devloop/adapters/<cli> --account <cli>/<name> ...`) is keyed,
   named and paged by its account id, not by the adapter's path or the CLI's name: its quota record
-  is `<cli>/<name>` plus its `--model` (`claude/a1 opus`), its needs_login and needs_human records
+  is `<cli>/<name>` plus its `--model` (`claude/a1 opus`), its needs_login and no_credit records
   are `<cli>/<name>` alone, and its cost row's and live record's `command`, its `fell_back_from`
-  entries, `Hand.cooling` and its pages (`login-claude/a1`, `human-claude/a1`) use the account id,
+  entries, `Hand.cooling` and its pages (`login-claude/a1`, `credit-claude/a1`) use the account id,
   so one account's quota, login or credit never parks another account of the same CLI. Clear one
   account with `actl tickets login-ok claude/a1`. A page file has `_` for each `/` of its ref (the
   page's `ref` keeps the `/`).
@@ -1094,11 +1120,16 @@ change in the wrapper.
   writes to a fixed path), and removes its `tests.run` / `tests.full`. Its ids change to the
   adapter's form (`<file>.<suite>...<name>`), so stored ids such as `devloop.base_tests` are
   rewritten.
-- Accounts that need a human: configure each account's wrapper by its own path in the chain (e.g.
-  `claude-api/claude` rather than a bare `claude`): a needs_human park is keyed by the command as
-  configured, so two wrappers with one basename are parked apart (quota cooldowns stay keyed by
-  basename and `--model`). In the wrapper, let the CLI's credit error ("Credit balance is too
-  low") through and exit non-zero; once the account is fixed, run `actl tickets login-ok <command>`.
+- Accounts with no credit: a wrapper that tries several members (e.g. board/agents/rotate.sh)
+  prints each member's own last line behind the member's name (`claude-api:opus: Credit balance is
+  too low`, `codex:c1: ... try again at 3:21 PM`) and exits non-zero with no hand-in; devloop then
+  pages the member that has no credit, parks only that member's record (never the wrapper's path,
+  its other argument lists or other projects) and waits for the earliest reset the other members
+  name. Drop any credit or reset judging from the wrapper. A plain CLI or wrapper with one account
+  is parked by its whole command for `devloop.no_credit_recheck_hours` (default 6) and re-checked
+  then; after adding credit run `actl tickets login-ok <member or command>` to try it at once.
+  Records `needs_human` from an older devloop (the wrapper's path parked until login-ok) stop
+  parking with this version; nothing needs to be cleared by hand.
 - Copied agent wrappers (new projects): a new project copies no agent wrapper scripts (rotate.sh,
   agy.sh, claude-api/claude) and no config paths from another project. Add its accounts with
   `actl accounts add`, then `actl init` writes devloop.agents from them (or, for an existing

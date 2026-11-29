@@ -14,7 +14,7 @@
     python3 devloop/tickets.py ack <page>|--all
     python3 devloop/tickets.py lessons --layer role --name worker --file OLD.md   # old notes -> lessons
     python3 devloop/tickets.py release g1 [--again] [--by NAME] [--page P]  # re-run a landed group's failed release
-    python3 devloop/tickets.py login-ok agy.sh [--by NAME]   # after a new login or a fixed account: clear its needs_login / needs_human marks, ack its pages
+    python3 devloop/tickets.py login-ok agy.sh [--by NAME]   # after a new login or a fixed account: clear its needs_login / no_credit marks, ack its pages
     python3 devloop/tickets.py approve 203 --page P --reason "..." [--by NAME]   # let the change a hard_block page listed merge
     python3 devloop/tickets.py handoff 203 [--reason R] [--by NAME]   # a running ticket: its issuer stops at a check point, work kept, back to ready
     python3 devloop/tickets.py handoff 203 --fresh [--reason R] [--by NAME]   # the same, but t/203 and t/203-cases are dropped (kept under refs/devloop/dropped/) and it starts again from its target's head
@@ -342,26 +342,28 @@ def cmd_release(pool, cfg, args):
 
 
 def cmd_login_ok(pool, args):
-    """Clear the needs_login record of a program and its needs_human records (the machine-wide file
+    """Clear the needs_login record of a program and its no_credit records (the machine-wide file
     decides whether runs start), then ack this project's env pages about them. An account id
-    '<cli>/<name>' is the record key itself: only the records under exactly that key (#188)."""
+    '<cli>/<name>' is the record key itself: only the records under exactly that key (#188). A
+    no_credit record also matches its wrapper member's name or its whole command (#33)."""
     cli, _, rest = args.command.partition("/")
     account = cli in accounts.CLIS and bool(rest)
     name = args.command if account else os.path.basename(args.command)
     by = args.by or "tickets login-ok"
     login = cooldown.clear_login(name)
-    human = cooldown.clear_human(args.command, exact=account)
-    if not (login or human):
+    credit = cooldown.clear_credit(args.command, exact=account)
+    if not (login or credit):
         waiting = ", ".join(cooldown.login_names()) or "none"
-        humans = cooldown.human_names()
-        if humans:
-            print("tickets: %s is not waiting for a login or a human (waiting for a login: %s; needs a human: %s)"
-                  % (name, waiting, ", ".join(humans)), file=sys.stderr)
+        broke = cooldown.credit_names()
+        if broke:
+            print("tickets: %s is not waiting for a login or credit (waiting for a login: %s; no credit: %s)"
+                  % (name, waiting, ", ".join(broke)), file=sys.stderr)
         else:
             print("tickets: %s is not waiting for a login (waiting for a login: %s)" % (name, waiting),
                   file=sys.stderr)
         return 2
-    pool.update(lambda tx: close_pages(tx, "login-" + name, by) + close_pages(tx, "human-" + name, by),
+    pool.update(lambda tx: close_pages(tx, "login-" + name, by) + close_pages(tx, "human-" + name, by)
+                + sum((close_pages(tx, "credit-" + p, by) for p in credit), []),
                 "%s: login marked ok" % name)
     print("%s: login marked ok" % name)
     return 0

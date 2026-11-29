@@ -252,13 +252,13 @@ sys.exit(1 if home.endswith("/agy/a1") and FAIL_AGY else 0)
                      "environments failed"):
             self.assertIn(word, section, word)
         bullets = [l for l in text.splitlines() if l.startswith("- ")]
-        names = [b for b in bullets if b.startswith(("- Accounts that need a human:",
+        names = [b for b in bullets if b.startswith(("- Accounts with no credit:",
                                                       "- Rehearsing agent environments:",
                                                       "- Changing a chain:"))]
         self.assertEqual([n.split(":")[0] for n in names],
-                         ["- Accounts that need a human", "- Rehearsing agent environments", "- Changing a chain"])
+                         ["- Accounts with no credit", "- Rehearsing agent environments", "- Changing a chain"])
         a = bullets.index(names[0])
-        self.assertEqual(bullets[a + 1], names[1], "the rehearsal bullet right after Accounts that need a human")
+        self.assertEqual(bullets[a + 1], names[1], "the rehearsal bullet right after Accounts with no credit")
         self.assertEqual(bullets[a + 2], names[2], "Changing a chain right after the rehearsal bullet")
         porting = text.split("- Rehearsing agent environments:", 1)[1].split("\n- ", 1)[0]
         self.assertIn("accounts", porting)

@@ -479,25 +479,26 @@ def _open_tickets(cfg, pool, request, via, by, origin=None):
                             "the opener could not run because %s needs a new login" % program))
             print(text)
             return 1
-        human = None
-        if (hand.cost or {}).get("outcome") == "needs human":
-            name = cooldown.human_key(hand.argv)
-            human = (name, (cooldown.records().get(name) or {}).get("text")
-                     or agents.human_line(agents.cli_error(hand.log)[0]))
-        elif hand.cooling and hand.cooling.get("state") == "needs_human":
-            human = (hand.cooling["command"], hand.cooling["text"])
-        if human:
-            name, said = human
-            text = ("the opener could not run: %s needs a human; nothing was opened:\n%s\nfix its account (a credit "
-                    "balance that is too low: add credit), run `actl tickets login-ok %s`, then send the request "
-                    "again with `actl new --request`" % (name, said, name))
+        credit = None
+        if (hand.cost or {}).get("outcome") == "no credit":
+            name = cooldown.credit_key(pend.chain_argv or hand.argv)
+            credit = (name, (cooldown.records().get(name) or {}).get("text")
+                      or agents.credit_line(agents.cli_error(hand.log)[0]))
+        elif hand.cooling and hand.cooling.get("state") == "no_credit":
+            credit = (hand.cooling["command"], hand.cooling["text"])
+        if credit:
+            name, said = credit
+            word = cooldown.quoted(name)
+            text = ("the opener could not run: %s has no credit; nothing was opened:\n%s\nadd credit, run "
+                    "`actl tickets login-ok %s`, then send the request again with `actl new --request`"
+                    % (name, said, word))
             pool.report("decision", "request", text, request=request[:2000],
                         cost=[hand.cost] if hand.cost else [], **pages.ask(
-                            "the opener needs a human: send the request again after fixing its account?",
-                            [pages.option("ack", "nothing was opened; fix the account of %s, run `actl tickets "
+                            "the opener has no credit: send the request again after adding credit?",
+                            [pages.option("ack", "nothing was opened; add credit for %s, run `actl tickets "
                                                  "login-ok %s`, then send the request again with `actl new "
-                                                 "--request`" % (name, name))],
-                            "the opener could not run because %s needs a human" % name))
+                                                 "--request`" % (name, word))],
+                            "the opener could not run because %s has no credit" % name))
             print(text)
             return 1
         if hand.cooling or(hand.cost or {}).get("outcome") == "out of quota":
@@ -507,7 +508,8 @@ def _open_tickets(cfg, pool, request, via, by, origin=None):
                 seen, at = agents.cli_error(hand.log)
                 excerpt = agents._excerpt(seen)
                 reset = agents.earliest_reset(pend.full_chain, hand.argv,
-                                              agents.quota_reset(seen, at), time.time())
+                                              agents.reset_of(*agents.without_credit((seen, at))),
+                                              time.time())
             if reset is not None:
                 when = ("the limit resets at %s: send the request again after that time with "
                         "`actl new --request`" % time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(reset)))

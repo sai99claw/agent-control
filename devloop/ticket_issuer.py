@@ -76,7 +76,7 @@ When every command of an agent's chain is parked and the earliest reset is more 
 devloop.handoff_wait_minutes away or never comes (agents.LongWait), the issuer hands the ticket off
 the same way by itself (event 'handed off' with auto true) and marks it 'parked' {role, since,
 until, text}, so the controller holds it until a command of that chain is free; a park that needs
-a login or a human also writes one env page.
+a login also writes one env page (a no_credit park never hands a ticket off).
 """
 
 import argparse
@@ -1303,13 +1303,13 @@ class Issuer:
 
     def long_wait_off(self, exc, rows):
         """agents.LongWait: hand the ticket off by itself with the LongWait row, the 'parked' mark
-        and, when a parked command needs a login or a human, one env page."""
+        and, when a parked command needs a login, one env page."""
         reason = "every %s command is parked: %s" % (
             exc.role, "; ".join(cooldown.part(p["command"], p["state"], p["until"]) for p in exc.parked))
         until = time.strftime(cooldown.FMT, time.gmtime(exc.until)) if exc.until is not None else None
         self.hand_off({"reason": reason}, rows + ([exc.row] if exc.row is not None else []),
                       parked={"role": exc.role, "since": osx.now(), "until": until, "text": reason})
-        if any(p["state"] in ("needs_login", "needs_human") for p in exc.parked):
+        if any(p["state"] == "needs_login" for p in exc.parked):
             self.pool.report("env", self.id, "#%s was handed off: %s\nit starts again by itself when one "
                              "of them is free" % (self.id, reason))
 

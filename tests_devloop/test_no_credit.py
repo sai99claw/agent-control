@@ -1,0 +1,272 @@
+"""#32 / #33: a credit balance that is too low is its own state, no_credit.
+
+#32: a wrapper that tries several members printed each member's last line; one member's credit
+line parked the wrapper path machine-wide as needs_human and the other members' resets were
+ignored. #33: no_credit parks only the command (or member) that said it, is re-checked after
+devloop.no_credit_recheck_hours, sends one page and never hands a ticket off."""
+
+import json
+import os
+import sys
+import threading
+import time
+from unittest import mock
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from loop_harness import LoopCase  # noqa: E402
+from core import agents, cooldown, osx  # noqa: E402
+from core.config import Config  # noqa: E402
+
+FMT = "%Y-%m-%dT%H:%M:%SZ"
+CODEX = "codex:c1: You've hit your usage limit. Upgrade to Pro or try again at 3:21 PM."
+AGY_FAR = "agy:a1: Error: usage limit reached. Resets in 100h16m56s"
+AGY_NEAR = "agy:a2: Error: usage limit reached. Resets in 5h0m0s"
+CREDIT = "claude-api:opus: Credit balance is too low"
+MEMBER = "claude-api:opus"
+
+
+def stamp(at):
+    return time.strftime(FMT, time.gmtime(at))
+
+
+class Units(LoopCase):
+    def test_member_of(self):
+        self.assertEqual(agents.member_of(CREDIT), MEMBER)
+        self.assertEqual(agents.member_of("[agy:a1] usage limit"), "agy:a1")
+        self.assertEqual(agents.member_of("codex:c1 | try again"), "codex:c1")
+        for line in ("Error: Credit balance is too low", "Credit balance is too low", "12:30 pm resets",
+                     "https://x.example/y: down", ""):
+            self.assertIsNone(agents.member_of(line), line)
+
+    def test_reset_of_takes_the_earliest_member_reset(self):
+        at = time.time()
+        text = "\n".join([CODEX, AGY_FAR, AGY_NEAR, CREDIT])
+        want = min(agents.quota_reset(CODEX, at), at + 5 * 3600, at + 100 * 3600 + 16 * 60)
+        self.assertEqual(agents.reset_of(text, at), want)
+        # with no member lines it is quota_reset (the last match wins, as before)
+        self.assertEqual(agents.reset_of("resets in 2h\nresets in 1h", at), at + 3600)
+        self.assertIsNone(agents.reset_of(CREDIT, at))
+
+    def test_credit_reports_and_without_credit(self):
+        text = "\n".join([CODEX, CREDIT, CREDIT, "Credit balance is too low"])
+        self.assertEqual(agents.credit_reports(text), [(MEMBER, CREDIT), (None, "Credit balance is too low")])
+        self.assertEqual(agents.without_credit((text, 5)), (CODEX, 5))
+
+    def test_credit_key_is_the_whole_command_without_effort(self):
+        self.assertEqual(cooldown.credit_key(["/w/rotate.sh", "worker", "--effort", "high"]), "/w/rotate.sh worker")
+        self.assertEqual(cooldown.credit_key(["/w/rotate.sh", "verifier"]), "/w/rotate.sh verifier")
+
+    def test_signs_and_part(self):
+        self.assertEqual(agents.CREDIT_SIGNS, ("credit balance is too low", "credit balance too low"))
+        self.assertFalse(hasattr(agents, "HUMAN_SIGNS"))
+        self.assertEqual(cooldown.part("/w/x a", "no_credit", "2026-01-01T00:00:00Z"),
+                         "/w/x a has no credit, re-checked after 2026-01-01T00:00:00Z (actl tickets login-ok '/w/x a')")
+
+    def test_config_key(self):
+        self.assertEqual(Config(self.proj).no_credit_recheck_hours, 6)
+        self.config(no_credit_recheck_hours=0.5)
+        self.assertEqual(Config(self.proj).no_credit_recheck_hours, 0.5)
+        for bad in (0, -1, None, True, "6"):
+            self.config(no_credit_recheck_hours=bad)
+            with self.assertRaises(osx.OSFailure):
+                Config(self.proj)
+
+
+class Wrapper(LoopCase):
+    def setUp(self):
+        super().setUp()
+        patch = mock.patch.dict(os.environ)
+        patch.start()
+        self.addCleanup(patch.stop)
+        for k in ("DEVLOOP_TICKET", "DEVLOOP_GROUP", "DEVLOOP_SLOT"):
+            os.environ.pop(k, None)
+            self.env.pop(k, None)
+        os.environ["AC_ROOT"] = self.proj
+        self.cool = os.environ["AC_COOLDOWN_FILE"]
+        self.done = self.exe("done", ["echo '{\"kind\": \"done\"}' > \"$DEVLOOP_RESULT\""])
+
+    def exe(self, name, lines):
+        path = os.path.join(self.tmp, "bin", name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        count = path + ".count"
+        with open(path, "w") as fh:
+            fh.write("#!/bin/sh\ncat >/dev/null\nn=$(cat %s 2>/dev/null || echo 0); echo $((n+1)) > %s\n%s\n"
+                     % (count, count, "\n".join(lines)))
+        os.chmod(path, 0o755)
+        return path
+
+    def wrapper(self, name, said):
+        """A multi-member wrapper: prints each member's last line, writes no hand-in, exits 1."""
+        out = os.path.join(self.tmp, name + ".said")
+        with open(out, "w") as fh:
+            fh.write("\n".join(said) + "\n")
+        return self.exe(name, ["cat %s" % out, "exit 1"])
+
+    def runs(self, path):
+        try:
+            with open(path + ".count") as fh:
+                return int(fh.read())
+        except FileNotFoundError:
+            return 0
+
+    def records(self):
+        return cooldown.records()
+
+    def chain(self, role, *argvs, **devloop):
+        with open(os.path.join(self.proj, "board", "config.json")) as fh:
+            chains = json.load(fh)["devloop"]["agents"]
+        self.config(agents=dict(chains, **{role: [list(a) for a in argvs]}), **devloop)
+
+    def go(self, *argvs, name="run", **devloop):
+        self.chain("worker", *argvs, **devloop)
+        return agents.start(Config(self.proj), "worker", "go", self.proj, os.path.join(self.tmp, name), 30).finish()
+
+    def pages(self, ref):
+        return [r for r in self.snap().inbox.values() if r.get("kind") == "env" and r.get("ref") == ref]
+
+    # ---------------------------------------------------------------- #32
+
+    def test_32_mixed_lines_are_quota_with_the_earliest_reset_and_park_only_the_member(self):
+        w = self.wrapper("rotate.sh", [CODEX, AGY_FAR, AGY_NEAR, CREDIT])
+        began = time.time()
+        hand = self.go([w, "worker"], [self.done])
+        self.assertEqual(hand.kind, "done")
+        self.assertEqual(hand.cost["fell_back_from"][0]["outcome"], "out of quota")
+        recs = self.records()
+        at = os.path.getmtime(os.path.join(self.tmp, "run", "agent-1.log"))
+        want = min(agents.quota_reset(CODEX, at), at + 5 * 3600) + 60
+        self.assertEqual(recs["rotate.sh"]["state"], "quota")
+        self.assertAlmostEqual(cooldown.epoch(recs["rotate.sh"]["until"]), want, delta=2)
+        member = recs[MEMBER]
+        self.assertEqual((member["state"], member["until"], member["member"], member["text"]),
+                         ("no_credit", None, MEMBER, CREDIT))
+        # nothing else is no_credit: no record under the wrapper's path or command
+        self.assertEqual(cooldown.credit_names(), [MEMBER])
+        for argv in ([w, "worker"], [w, "verifier"], ["/elsewhere/rotate.sh", "worker"]):
+            rec = cooldown.blocking(argv, began)
+            self.assertNotEqual((rec or {}).get("state"), "no_credit", argv)
+        # one page that names the member, not one per attempt
+        osx.write_json(self.cool, {"version": 1, "commands": {MEMBER: member}})
+        self.go([w, "worker"], [self.done], name="run2")
+        got = self.pages("credit-" + MEMBER)
+        self.assertEqual(len(got), 1)
+        self.assertTrue(got[0]["text"].startswith("%s (a member of %s worker) has no credit\n%s\n" % (MEMBER, w, CREDIT)),
+                        got[0]["text"])
+        self.assertEqual(self.runs(self.done), 2)
+
+    # ---------------------------------------------------------------- #33
+
+    def test_33_credit_only_parks_exactly_that_command_until_the_recheck(self):
+        w = self.wrapper("rotate.sh", [CREDIT])
+        began = time.time()
+        hand = self.go([w, "worker"], [self.done], no_credit_recheck_hours=1)
+        self.assertEqual(hand.kind, "done")
+        self.assertEqual(hand.cost["fell_back_from"][0]["outcome"], "no credit")
+        rec = self.records()["%s worker" % w]
+        self.assertEqual((rec["state"], rec["member"], rec["command"]), ("no_credit", MEMBER, w))
+        self.assertAlmostEqual(cooldown.epoch(rec["until"]), began + 3600, delta=5)
+        self.assertEqual(cooldown.blocking([w, "worker", "--effort", "low"], time.time())["state"], "no_credit")
+        self.assertIsNone(cooldown.blocking([w, "verifier"], time.time()))
+        self.assertIsNone(cooldown.blocking([os.path.join(self.tmp, "rotate.sh"), "worker"], time.time()))
+        # the next start skips it without running it, and sends no second page
+        hand = self.go([w, "worker"], [self.done], name="run2", no_credit_recheck_hours=1)
+        self.assertEqual(self.runs(w), 1)
+        self.assertEqual(hand.cost["fell_back_from"][0]["outcome"], "no credit")
+        self.assertEqual(hand.cost["fell_back_from"][0]["until"], rec["until"])
+        self.assertEqual(len(self.pages("credit-" + MEMBER)), 1)
+        # after the re-check it is tried again; failing again moves until on, still one page
+        recs = self.records()
+        recs["%s worker" % w]["until"] = stamp(time.time() - 1)
+        osx.write_json(self.cool, {"version": 1, "commands": recs})
+        self.go([w, "worker"], [self.done], name="run3", no_credit_recheck_hours=1)
+        self.assertEqual(self.runs(w), 2)
+        self.assertGreater(cooldown.epoch(self.records()["%s worker" % w]["until"]), time.time() + 3000)
+        self.assertEqual(len(self.pages("credit-" + MEMBER)), 1)
+
+    def test_33_a_plain_cli_pages_by_its_name_and_a_hand_in_clears_it(self):
+        bad = self.wrapper("acct1", ["Credit balance is too low"])
+        self.go([bad], [self.done])
+        self.assertEqual(self.records()[bad]["member"], None)
+        self.assertEqual(len(self.pages("credit-acct1")), 1)
+        self.assertTrue(self.pages("credit-acct1")[0]["text"].startswith("%s has no credit\n" % bad))
+        recs = self.records()
+        recs[bad]["until"] = stamp(time.time() - 1)
+        osx.write_json(self.cool, {"version": 1, "commands": recs})
+        good = self.exe("acct1", ["echo '{\"kind\": \"done\"}' > \"$DEVLOOP_RESULT\""])   # topped up
+        self.assertEqual(good, bad)
+        hand = self.go([good], name="run2")
+        self.assertEqual(hand.kind, "done")
+        self.assertNotIn(bad, self.records())
+
+    def test_33_a_chain_parked_by_no_credit_waits_and_is_not_handed_off(self):
+        w = self.wrapper("rotate.sh", [CREDIT])
+        cooldown.record_credit([w], CREDIT, "p", "worker", until=time.time() + 3600, member=MEMBER)
+        self.chain("worker", [w], poll_seconds=1)
+        calls, out = [], {}
+
+        def hook(phase, row=None, until=None, text=None):
+            calls.append((phase, until, text))
+
+        def go():
+            try:
+                out["hand"] = agents.start(Config(self.proj), "worker", "go", self.proj, os.path.join(self.tmp, "run"),
+                                           30, on_quota=hook, handoff_after=60).finish()
+            except Exception as exc:
+                out["error"] = exc
+        th = threading.Thread(target=go, daemon=True)
+        th.start()
+        deadline = time.time() + 10
+        while not calls and time.time() < deadline and th.is_alive():
+            time.sleep(0.05)
+        self.assertNotIn("error", out)
+        self.assertTrue(calls, "no wait was handed to on_quota")
+        phase, until, text = calls[0]
+        self.assertEqual(phase, "wait")
+        self.assertEqual(stamp(until), self.records()[w]["until"])
+        self.assertIn("%s has no credit" % w, text)
+        # topping up and login-ok brings it back
+        os.unlink(w)
+        self.exe("rotate.sh", ["echo '{\"kind\": \"done\"}' > \"$DEVLOOP_RESULT\""])
+        res = self.run_py("tickets.py", "login-ok", "rotate.sh")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        th.join(10)
+        self.assertFalse(th.is_alive())
+        self.assertEqual(out["hand"].kind, "done")
+
+    def test_33_login_ok_by_member_clears_and_acks_its_page(self):
+        w = self.wrapper("rotate.sh", [CODEX, CREDIT])
+        self.go([w, "worker"], [self.done])
+        self.assertEqual(len(self.pages("credit-" + MEMBER)), 1)
+        res = self.run_py("tickets.py", "login-ok", "other")
+        self.assertEqual(res.returncode, 2)
+        self.assertIn("not waiting for a login or credit (waiting for a login: none; no credit: %s)" % MEMBER,
+                      res.stderr)
+        res = self.run_py("tickets.py", "login-ok", MEMBER)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(cooldown.credit_names(), [])
+        self.assertTrue(all(p.get("acked") for p in self.pages("credit-" + MEMBER)))
+
+    def test_33_an_old_needs_human_record_parks_nothing(self):
+        w = self.exe("api", ["echo '{\"kind\": \"done\"}' > \"$DEVLOOP_RESULT\""])
+        osx.write_json(self.cool, {"version": 1, "commands": {w: {"state": "needs_human", "since": stamp(time.time())}}})
+        self.assertIsNone(cooldown.blocking([w], time.time()))
+        self.assertEqual(self.go([w]).kind, "done")
+
+    def test_33_login_is_checked_before_credit(self):
+        both = self.wrapper("acct1", ["Not logged in · Please run /login", "Credit balance is too low"])
+        hand = self.go([both], [self.done])
+        self.assertEqual(hand.cost["fell_back_from"][0]["outcome"], "needs login")
+        self.assertEqual({k: v["state"] for k, v in self.records().items()}, {"acct1": "needs_login"})
+
+    def test_33_the_opener_writes_a_no_credit_decision_page(self):
+        api = self.wrapper("acct1", ["Credit balance is too low"])
+        self.chain("creator", [api])
+        for _ in (1, 2):         # the failing run, then the chain parked by its record
+            res = self.run_py("ticket_creator.py", "--request", "x")
+            self.assertEqual(res.returncode, 1, res.stderr[-2000:])
+        rows = [r for r in self.snap().inbox.values() if r.get("kind") == "decision" and r.get("ref") == "request"]
+        self.assertEqual(len(rows), 2)
+        for r in rows:
+            self.assertTrue(r["text"].startswith("the opener could not run: %s has no credit; nothing was opened:\n"
+                                                 "Credit balance is too low\n" % api), r["text"])
+        self.assertEqual(len(self.pages("credit-acct1")), 1)
