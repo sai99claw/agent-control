@@ -1,7 +1,7 @@
 {
   "id": "g34",
   "branch": "int/g34",
-  "state": "fixing",
+  "state": "stuck",
   "members": [
     "211",
     "212",
@@ -9,16 +9,7 @@
     "219"
   ],
   "fix_round": 1,
-  "job": {
-    "kind": "fixer",
-    "stamp": {
-      "pid": 24701,
-      "host": "vm",
-      "boot": "45162423-20c3-4aee-860d-32cc98842c5a",
-      "started": "2026-11-29T07:48:53Z"
-    },
-    "out": "/home/user/agent-control-devloop/runs/regression/g34/main-moved.json"
-  },
+  "job": null,
   "created": "2026-11-29T05:08:45Z",
   "history": [
     {
@@ -60,6 +51,10 @@
     {
       "at": "2026-11-29T07:48:58Z",
       "event": "fixer agent started (round 1)"
+    },
+    {
+      "at": "2026-11-29T07:50:05Z",
+      "event": "fixer needs a decision"
     }
   ],
   "base": "ade9a6d06099a113ca69caf737483f9b09c29adc",
@@ -89,5 +84,6 @@
       "subagent_cache_read_tokens": 0,
       "subagent_cache_write_tokens": 0
     }
-  ]
+  ],
+  "fix_end_sha": "56a9d004fdc7ffc21ff342918846c5f621ead354"
 }
