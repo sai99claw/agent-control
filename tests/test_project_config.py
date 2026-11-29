@@ -627,7 +627,8 @@ class T214Acceptance(ConfigSandbox):
         doctor_head = "## Doctor (`actl doctor`)"
         self.assertIn(doctor_head, heads)
         at = heads.index(doctor_head)
-        self.assertEqual(heads[at + 1], "## Running the controller and the board as a service")
+        self.assertEqual(heads[at + 1], "## Rehearsal (`actl doctor --rehearse`)")
+        self.assertEqual(heads[at + 2], "## Running the controller and the board as a service")
         self.assertEqual(heads[at - 1], "## What the main session runs")
         start = lines.index(doctor_head)
         end = lines.index("## Running the controller and the board as a service")
