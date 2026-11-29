@@ -12,7 +12,7 @@
     "5. login-ok. `tickets.py login-ok <arg>` where <arg> is '<cli>/<name>' with <cli> in accounts.CLIS takes <arg> as the record key itself (no basename): it removes the needs_login and the needs_human record under exactly <arg> and no other record, acks this project's unread env pages with ref 'login-<arg>' or 'human-<arg>' (acked_by --by, default 'tickets login-ok') and prints '<arg>: login marked ok'. When there is no such record it exits 2 and writes nothing, its stderr line as #175 gives it (the ids appear in the lists of keys). Any other argument behaves as #175 makes it. Example: records 'claude/a1' (needs_login), 'a1' (needs_login), 'claude/a2' (needs_human) -> `login-ok claude/a1` leaves 'a1' and 'claude/a2'.",
     "6. The opener. ticket_creator.py --request with the creator chain [[<adapters>/claude, '--account', 'claude/a1', '-p']] whose run answers 'Not logged in · Please run /login' exits 1 and writes one decision page with ref 'request' whose text is exactly 'the opener could not run: claude/a1 needs a new login; nothing was opened:\\nNot logged in · Please run /login\\nlog in again, run `actl tickets login-ok claude/a1`, then send the request again with `actl new --request`'.",
     "7. Kept (the implementer's own tests): commands that are not adapter commands keep every key, name, page ref and text they have today; the existing cases of tests_devloop/test_agents_quota.py stay green unchanged.",
-    "8. devloop/README.md: '## Agents, models and tests (D-084)' gets, right after the '- Needs a human (machine-wide)' bullet, a bullet starting '- Per account:' that contains 'devloop/adapters/', 'claude/a1 opus', 'login-claude/a1' and 'actl tickets login-ok claude/a1' and says an adapter command's records, rows and pages use its account id, so one account's quota, login or credit never parks another account of the same CLI. The login-ok row of '## What the main session runs' keeps its start and place and says an account id '<cli>/<name>' is taken whole."
+    "8. devloop/README.md: '## Agents, models and tests (D-084)' gets, right after the '- Handoff instead of a long wait' bullet (which stays right after '- Needs a human (machine-wide)', as test_auto_handoff.T179Acceptance.test_item7_readme requires), a bullet starting '- Per account:' that contains 'devloop/adapters/', 'claude/a1 opus', 'login-claude/a1' and 'actl tickets login-ok claude/a1' and says an adapter command's records, rows and pages use its account id, so one account's quota, login or credit never parks another account of the same CLI. The login-ok row of '## What the main session runs' keeps its start and place and says an account id '<cli>/<name>' is taken whole."
   ],
   "needs_verifier": true,
   "complexity": "complex",
@@ -46,6 +46,16 @@
       "at": "2026-11-29T01:24:23Z",
       "event": "round start",
       "round": 1
+    },
+    {
+      "at": "2026-11-29T01:35:56Z",
+      "event": "revised",
+      "source": "worker",
+      "fields": [
+        "acceptance"
+      ],
+      "cases_wrong": true,
+      "run": "revise-2026-11-29T013505Z"
     }
   ],
   "cost": [
