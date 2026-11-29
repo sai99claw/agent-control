@@ -1,0 +1,7 @@
+{
+  "layer": "role",
+  "name": "creator",
+  "text": "Before saying 'Old cases: none change' for a README bullet's position, grep the tests for the neighbouring bullet names: porting-section cases pin the bullets before and after their own, so inserting next to one breaks that case.",
+  "source": "#210 revise (opener)",
+  "at": "2026-11-29T06:12:08Z"
+}
