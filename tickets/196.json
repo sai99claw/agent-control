@@ -18,7 +18,7 @@
   "removes": "none. Reason: the user ruled this rule in (D-106) without naming one to drop, and the request says it removes nothing. It adds no gate, check or step to the devloop pipeline; it is a self-check inside the main session's own conversation. CLAUDE.md has no existing rule about how the main session asks the user that it could replace or merge with.",
   "id": "196",
   "state": "running",
-  "round": 0,
+  "round": 1,
   "created": "2026-11-29T01:48:26Z",
   "request": "D-106 (user's words: 「主線的角色卡 把這事情加進去：問user之前看看想要問user的問題是否在嘗試掩蓋問題」).\n\nAdd one rule to CLAUDE.md (the main session's contract; it is the main session's role card since D-085 removed memory/role/). Put it as a bullet in the section 「怎麼做事」, in Chinese like the rest of the file, with this meaning (wording may be tightened, meaning kept):\n\n- 問使用者之前，先看這個問題是不是在掩蓋問題：是不是因為某件事壞了、卡住、或主線自己做錯，卻用「要不要 X / 選 A 還是 B」把它包起來。是的話，先把問題本身講清楚(實測到什麼、推論原因是什麼、主線做錯了什麼),能自己修的先修;真的要使用者取捨才問，而且問題裡寫出那個問題(D-106)。\n\nOnly CLAUDE.md changes. No code, no prompt for devloop agents (this rule is for the main session only; devloop agents do not read CLAUDE.md's main-session part).\nA test, if the project's doc tests check CLAUDE.md, keeps passing; no new test is needed beyond what the project already has for CLAUDE.md.\n\nvision: the main session tells the user what went wrong instead of hiding it behind a question.\nremoves: nothing.\n",
   "feedback": [],
@@ -38,6 +38,11 @@
       "at": "2026-11-29T01:48:34Z",
       "event": "issuer started",
       "target": "int/g28"
+    },
+    {
+      "at": "2026-11-29T01:48:37Z",
+      "event": "round start",
+      "round": 1
     }
   ],
   "cost": [
