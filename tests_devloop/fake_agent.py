@@ -131,8 +131,33 @@ if role == "worker":
         subprocess.run(["git", "-C", root, "commit", "-q", "-m", "memory note"], check=True)
     if action == "shared":
         open("shared.txt", "w").write("from %s\n" % ticket)
-    if action in ("revise", "revise_overrun"):
+    if action == "revise_slow_git":   # #228: a same-group child holds index.lock past SIGTERM, then revise and wait to be stopped
+        git("add", "-A")
+        lock = os.path.abspath(git("rev-parse", "--git-path", "index.lock").stdout.strip())
+        rd = os.path.dirname(result_path)
+        ready, done = os.path.join(rd, "slow-git.ready"), os.path.join(rd, "slow-git.done")
+        child = ("import os, signal, sys, time\n"
+                 "lock, ready, done = sys.argv[1:4]\n"
+                 "def term(*_):\n"
+                 "    time.sleep(2.0)\n"
+                 "    os.remove(lock)\n"
+                 "    open(done, 'w').write('done')\n"
+                 "    sys.exit(0)\n"
+                 "signal.signal(signal.SIGTERM, term)\n"
+                 "os.close(os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY))\n"
+                 "open(ready, 'w').write('ready')\n"
+                 "time.sleep(60)\n")
+        subprocess.Popen([sys.executable, "-c", child, lock, ready, done])
+        while not os.path.exists(ready):
+            time.sleep(0.02)
         out = subprocess.run(["python3", os.path.join(os.environ["AC_HOME"], "devloop", "ticket_creator.py"),
+                              "--revise", ticket, "--from", "worker", "--reason", "acceptance 2 is impossible"],
+                             capture_output=True, text=True)
+        open(os.path.join(rd, "revise.out"), "w").write(out.stdout + out.stderr)
+        time.sleep(60)
+        sys.exit(0)
+    if action in ("revise", "revise_overrun"):
+        out =subprocess.run(["python3", os.path.join(os.environ["AC_HOME"], "devloop", "ticket_creator.py"),
                               "--revise", ticket, "--from", "worker", "--reason", "acceptance 2 is impossible"],
                              capture_output=True, text=True)
         open(os.path.join(os.path.dirname(result_path), "revise.out"), "w").write(out.stdout + out.stderr)
