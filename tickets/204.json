@@ -22,7 +22,7 @@
   "vision": "VISION '目的與成功指標': '每張票需要我介入幾次' and '等我處理的事積了多少' down: a case the verifier cannot make fail goes to the opener at its second identical rejection instead of the ticket ending 'stuck (rounds)' and holding later groups until the main session revises it by hand (reported twice: 3 rounds and 7 held groups each; measured on main 47ddd96: three identical rejections, no opener run); '每張落地票的 token 與時間' down by the rounds no longer repeated.",
   "removes": "none of devloop's gates: it adds one rule (repeated identical red-check rejections go to the opener) and removes the main session's manual revise of such tickets",
   "id": "204",
-  "state": "running",
+  "state": "merged",
   "round": 1,
   "created": "2026-11-29T03:56:45Z",
   "request": "Issue #24 (from tabby_pool, 2026-11-28; read it in full on GitHub sai99claw/agent-control). A verifier's browser case had a firefox variant with only a negative check (\"#hdMenu is hidden\"), vacuously true on a base that lacks #hdMenu; the red check correctly said it already passes before the change; the verifier kept the same variant three rounds, the ticket went stuck and held 7 groups.\n1. Verifier prompt (devloop/prompts/verifier.md): a negative check (hidden / absent / not shown / does not happen) is vacuously green on a base that lacks the feature; anchor it on a positive presence check in the same subtest, and every variant that runs (each engine, each parameter) must have an assertion that fails on base. Keep it generic (no project names).\n2. When the red check says a case already passes before the change, the feedback to the verifier quotes the passing subtest id and, when the test interface reports them, the assertions or the test body lines that ran in it (not only the id). Use what result.json and the run log already carry; do not require a new field from projects.\n3. The same red-check failure on the same case id in two consecutive verifier rounds is not a product problem: it goes to the opener as a revise of the test plan (the existing revise path) instead of burning the next round, and those rounds do not count against the worker.\n\nGeneral rule for these tickets (decision D-105, user: \"A 是一個通用方案 要留給T porting 的地方 介面要乾淨\"): agent-control is a generic tool. Nothing project-specific (account names, paths under a home, model names, thresholds) is hard-coded in A: such values come from the project config (board/config.json devloop.*) with documented defaults. Each feature documents its config shape in devloop/README.md, and a section \"Porting from project wrappers\" says how a project that does this today in its own scripts (e.g. tabby_pool board/agents/rotate.sh, agy.sh, claude-api/claude) switches to the A feature. Interfaces are small and stable: one config key per concept, CLI commands with --reason/--by like the existing ones.\n\nvision: a verifier that keeps writing a case that cannot fail on base is stopped by devloop and the plan is fixed, instead of burning rounds and blocking later groups.\nremoves: nothing.\n",
@@ -56,6 +56,11 @@
     {
       "at": "2026-11-29T04:03:44Z",
       "event": "cases ready"
+    },
+    {
+      "at": "2026-11-29T04:04:53Z",
+      "event": "merged",
+      "target": "int/g31"
     }
   ],
   "cost": [
@@ -85,16 +90,74 @@
         "203",
         "204"
       ]
+    },
+    {
+      "role": "worker",
+      "model": "opus",
+      "effort": "medium",
+      "command": "claude",
+      "round": 1,
+      "seconds": 241.4,
+      "at": "2026-11-29T04:03:35Z",
+      "outcome": "done",
+      "run_dir": "/home/user/agent-control-devloop/runs/204/r1-worker",
+      "input_tokens": 48,
+      "output_tokens": 14054,
+      "cache_read_tokens": 1902439,
+      "cache_write_tokens": 67084,
+      "usd": 1.1984318,
+      "session_id": "50ac6ffc-6247-439c-a72a-a3e21d7fd303",
+      "subagent_input_tokens": 0,
+      "subagent_output_tokens": 0,
+      "subagent_cache_read_tokens": 0,
+      "subagent_cache_write_tokens": 0
+    },
+    {
+      "role": "verifier",
+      "model": "opus",
+      "effort": "medium",
+      "command": "claude",
+      "round": 1,
+      "seconds": 241.4,
+      "at": "2026-11-29T04:03:35Z",
+      "outcome": "cases",
+      "run_dir": "/home/user/agent-control-devloop/runs/204/r1-verifier",
+      "input_tokens": 24,
+      "output_tokens": 7548,
+      "cache_read_tokens": 710276,
+      "cache_write_tokens": 38910,
+      "usd": 0.6043912,
+      "session_id": "29f90a8e-7be2-4eca-929f-bc51047cc7cc",
+      "subagent_input_tokens": 0,
+      "subagent_output_tokens": 0,
+      "subagent_cache_read_tokens": 0,
+      "subagent_cache_write_tokens": 0
+    },
+    {
+      "role": "reviewer",
+      "model": "opus",
+      "effort": "medium",
+      "command": "claude",
+      "round": 1,
+      "seconds": 59.1,
+      "at": "2026-11-29T04:04:45Z",
+      "outcome": "review",
+      "run_dir": "/home/user/agent-control-devloop/runs/204/r1-reviewer",
+      "input_tokens": 24,
+      "output_tokens": 4333,
+      "cache_read_tokens": 723388,
+      "cache_write_tokens": 41544,
+      "usd": 0.5637856,
+      "session_id": "4ec0b22a-b576-4b7b-9659-7e9fec4cae34",
+      "subagent_input_tokens": 0,
+      "subagent_output_tokens": 0,
+      "subagent_cache_read_tokens": 0,
+      "subagent_cache_write_tokens": 0
     }
   ],
   "group": "g31",
   "target": "int/g31",
-  "run": {
-    "pid": 5207,
-    "host": "vm",
-    "boot": "0854a023-d8ca-40ef-a034-68be2615a2c9",
-    "started": "2026-11-29T03:59:26Z"
-  },
+  "run": null,
   "claimed_at": "2026-11-29T03:59:24Z",
   "branch_base": {
     "t/204-cases": "dfbd954cb07295e00f24ac11374d55fe7eeff48a",
