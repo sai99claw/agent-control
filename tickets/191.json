@@ -21,13 +21,11 @@
   "vision": "VISION 目的與成功指標: 每張票需要我介入幾次 ↓ and 等我處理的事積了多少 ↓: ending a hold is one command whose outcome comes back as the usual landed or failed page (no polling), and the held backlog is settled in one step (one release of the newest sha, older ones superseded) instead of one manual release per group.",
   "removes": "none: the request names nothing to remove ('removes: nothing'); resume replaces the porting project's manual 'restore the saved devloop.release and restart' step, which is not a gate or rule of agent-control.",
   "id": "191",
-  "state": "running",
+  "state": "merged",
   "round": 2,
   "created": "2026-11-28T19:26:19Z",
   "request": "Source: GitHub issue sai99claw/agent-control#22 part 1 (from tabby_pool). Part 2 (a stopped release leaves the landing\nunrecorded) is already fixed by #142 (landed is written before the release).\n\nGeneral rule for these tickets (decision D-105, user: \"A 是一個通用方案 要留給T porting 的地方 介面要乾淨\"): agent-control is a generic tool. Nothing project-specific (account names, paths under a home, model names, thresholds) is hard-coded in A: such values come from the project config (board/config.json devloop.*) with documented defaults. Each feature documents its config shape in devloop/README.md, and a section \"Porting from project wrappers\" says how a project that does this today in its own scripts (e.g. tabby_pool board/agents/rotate.sh, agy.sh, claude-api/claude) switches to the A feature. Interfaces are small and stable: one config key per concept, CLI commands with --reason/--by like the existing ones.\n\nRelease pause switch: `actl release pause [--reason R] [--by NAME]` and `actl release resume [--by NAME]`. State is\nkept in the pool (one write with an event) and shown on the board. While paused, landings continue as now; the release\nstep records the group's release as \"held\" (not failed) and one page is written for the pause (not one per group).\n`resume` releases the newest landed sha once (older held groups are marked superseded, not released);\n`actl tickets release gN` still releases one group on purpose while paused. No config edit and no controller restart\nis needed to pause or resume.\n\nvision: the owner can say \"no release until I agree\" with one command, and landing does not stop.\nremoves: nothing.\n",
-  "feedback": [
-    "round 1: verifier cases: 1 failing:\n- test_release_resume.T191Acceptance.test_i_docs_name_resume AssertionError "
-  ],
+  "feedback": [],
   "cases": {
     "branch": "t/191-cases",
     "run": [
@@ -90,6 +88,11 @@
       "onto": "int/g29",
       "base": "bc700fcb26ebb52375a8dcf3eead2a890916bab9",
       "replayed": 1
+    },
+    {
+      "at": "2026-11-29T00:59:51Z",
+      "event": "merged",
+      "target": "int/g29"
     }
   ],
   "cost": [
@@ -177,15 +180,52 @@
       "subagent_output_tokens": 0,
       "subagent_cache_read_tokens": 0,
       "subagent_cache_write_tokens": 0
+    },
+    {
+      "role": "worker",
+      "model": "opus",
+      "effort": "medium",
+      "command": "claude",
+      "round": 2,
+      "seconds": 212.0,
+      "at": "2026-11-29T00:59:02Z",
+      "outcome": "done",
+      "run_dir": "/home/user/agent-control-devloop/runs/191/r2-worker",
+      "input_tokens": 38,
+      "output_tokens": 3718,
+      "cache_read_tokens": 966645,
+      "cache_write_tokens": 32874,
+      "usd": 0.530833,
+      "session_id": "3381bd11-6666-495f-a075-4662760dd81e",
+      "subagent_input_tokens": 0,
+      "subagent_output_tokens": 0,
+      "subagent_cache_read_tokens": 0,
+      "subagent_cache_write_tokens": 0
+    },
+    {
+      "role": "reviewer",
+      "model": "opus",
+      "effort": "medium",
+      "command": "claude",
+      "round": 2,
+      "seconds": 26.5,
+      "at": "2026-11-29T00:59:32Z",
+      "outcome": "review",
+      "run_dir": "/home/user/agent-control-devloop/runs/191/r2-reviewer",
+      "input_tokens": 12,
+      "output_tokens": 1957,
+      "cache_read_tokens": 301878,
+      "cache_write_tokens": 27988,
+      "usd": 0.3234676,
+      "session_id": "e71fda03-6fbb-49af-afb3-4311fa3ffedd",
+      "subagent_input_tokens": 0,
+      "subagent_output_tokens": 0,
+      "subagent_cache_read_tokens": 0,
+      "subagent_cache_write_tokens": 0
     }
   ],
   "target": "int/g29",
-  "run": {
-    "pid": 11635,
-    "host": "vm",
-    "boot": "882b9794-1dbe-403f-9e22-1d536cd85665",
-    "started": "2026-11-29T00:47:21Z"
-  },
+  "run": null,
   "claimed_at": "2026-11-29T00:47:19Z",
   "branch_base": {
     "t/191-cases": "bc700fcb26ebb52375a8dcf3eead2a890916bab9",
