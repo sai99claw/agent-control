@@ -37,6 +37,11 @@
       "at": "2026-11-29T03:59:24Z",
       "event": "dispatched",
       "target": "int/g31"
+    },
+    {
+      "at": "2026-11-29T03:59:27Z",
+      "event": "issuer started",
+      "target": "int/g31"
     }
   ],
   "cost": [
@@ -70,6 +75,11 @@
   ],
   "group": "g31",
   "target": "int/g31",
-  "run": null,
+  "run": {
+    "pid": 5207,
+    "host": "vm",
+    "boot": "0854a023-d8ca-40ef-a034-68be2615a2c9",
+    "started": "2026-11-29T03:59:26Z"
+  },
   "claimed_at": "2026-11-29T03:59:24Z"
 }
