@@ -718,3 +718,11 @@ Source: `sai99claw/tabby_pool` default branch, commit 7a5c0cfb (read 2026-10-21 
 - 問了使用者:A 之後的角色記憶要不要回流給 T(現在 D-088 是 init 複製一次後不同步)。等回覆。
 - issue #18 #19 #21 #22 已附說明關閉。給 T 的更新(帳號/轉接器搬遷、handoff、發版暫停、卡死修正、T 要跑 `actl tickets init` 補 consolidator 記憶、D-106)已交使用者轉交。
 - D-105 的票全部落地，現在沒有在跑的票;controller 仍以 `--forever` 看著。
+
+## 2026-11-29 T 的新 issue #24–#30 與「多 project 共用 A」
+- 使用者:「Ｔ回報了新東西 另外請確保多project 共用a 不會有問題」。
+- 需求 a-request43–48(scratchpad)→ issue #25+#26、#24、#28(會碰 killpg,hard_block 會停)、#29、#27、#30;開題者在跑。
+- 多 project 審查(子 agent,主線抽驗了 AC_ROOT 優先序、pool 用 basename、cooldown 用 $HOME 三處，屬實)→ a-request49:
+  A 被 pull 時 controller 混跑新舊碼、`-C` 輸給繼承的 AC_ROOT、slots/regression 閘/輪替計數是各專案各一份(三個 controller 會超量)、
+  同 basename 的兩個專案共用一個 pool、pool 在 A 的 checkout 裡(`git clean` 會刪)、cooldown 用 $HOME。
+- 新 container:controller 重啟(pid 468,a-run36.log)。
