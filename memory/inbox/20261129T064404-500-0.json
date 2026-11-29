@@ -1,0 +1,7 @@
+{
+  "layer": "role",
+  "name": "worker",
+  "text": "Before placing text at a spot a ticket names in a document, grep the tests for both neighbours' literals: an older acceptance case may pin those neighbours as adjacent even when the ticket's list of pinned structure omits it.",
+  "source": "#213 r1 worker",
+  "at": "2026-11-29T06:44:03Z"
+}
