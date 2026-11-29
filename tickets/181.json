@@ -77,6 +77,23 @@
         "182",
         "183"
       ]
+    },
+    {
+      "role": "creator",
+      "model": "opus",
+      "effort": "xhigh",
+      "command": "claude",
+      "round": null,
+      "seconds": 55.8,
+      "at": "2026-11-29T00:07:49Z",
+      "outcome": "revised",
+      "run_dir": "/home/user/agent-control-devloop/runs/181/revise-2026-11-29T000653Z",
+      "input_tokens": 16,
+      "output_tokens": 4586,
+      "cache_read_tokens": 409122,
+      "cache_write_tokens": 27118,
+      "usd": 0.39055239999999997,
+      "session_id": "1a1f83f9-51ab-4cfe-9220-060e034b2c81"
     }
   ],
   "group": "g29",
