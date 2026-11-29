@@ -1,0 +1,7 @@
+{
+  "layer": "project",
+  "name": "project",
+  "text": "README heading adjacency is also pinned by earlier tickets' acceptance cases in tests/test_project_config.py (e.g. T214Acceptance pins '## Doctor' -> '## Running the controller'); grep tests for a heading's literal before a ticket inserts a section next to it.",
+  "source": "#216 r1 worker",
+  "at": "2026-11-29T06:58:22Z"
+}
