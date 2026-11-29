@@ -11,7 +11,7 @@
     "4. Cost row through devloop: agents.start(Config(proj), 'worker', 'go', proj, <run dir>, 30) with the chain [[<adapters>/agy, '--account', 'agy/a1', '--model', 'm-x']], devloop.prices {\"m-x\": {\"input\": 1, \"cached_input\": 0.1, \"output\": 10}} and a fake agy that prints {\"status\": \"SUCCESS\", \"conversation_id\": \"c-1\", \"usage\": {\"input_tokens\": 100, \"cache_read_tokens\": 900, \"output_tokens\": 50}} and hands in {\"kind\": \"done\"}: the hand-in is the fake's; agy received 'go' as the argument after '-p'; the cost row has model 'm-x', input_tokens 100, cache_read_tokens 900, output_tokens 50, session_id 'c-1' and usd 0.00069 (within 1e-9).",
     "5. agy's own message reaches devloop's checks (logs written by running the adapter, read with agents.cli_error): a fake agy that writes 'RESOURCE_EXHAUSTED: You have exhausted your capacity on this model. Resets in 2h14m.' to stderr and exits 1 -> the adapter exits 1, cli_error's text holds that line, agents._says_quota(log) is true and agents.quota_reset(<that text>, at) == at + 8040 (#174); one that writes 'Authentication required · Sign in again to continue' and exits 1 -> agents._says_login(log, 1) is true; one that writes 'Credit balance is too low' and exits 1 -> a agents.HUMAN_SIGNS phrase (#175) is in cli_error's lowered text; one that prints {\"status\": \"ERROR\"} and exits 0 -> the adapter exits 1 and prints the error event.",
     "6. Refusal exactly as the claude adapter's item 4 (agy not started; the add hint 'actl accounts add agy <name> --kind login|api_key').",
-    "7. devloop/README.md: '## Accounts and keys' gets, right after the '- codex:' bullet, a bullet starting '- agy:' that contains 'devloop/adapters/agy', 'HOME', 'GEMINI_API_KEY', 'key_env', '--max-effort', '--chrome-shim', '--use-mock-keychain', 'CHROME_BIN', 'enableTerminalSandbox' and 'SUCCESS', and says the prompt goes to agy as its -p argument, the effort is folded into the model id only with --max-effort, and agy's usage and errors are restated as codex events. '## Porting from project wrappers' gets, right before its '- Delegating bulk reading:' bullet, a bullet starting '- agy (agy.sh):' that contains 'agy.sh', '.agy-accounts', 'actl accounts add agy' and 'devloop/adapters/agy' and says: move each login folder from ~/.agy-accounts/<account> to the account's folder (or log in again there), and replace the wrapper's model table by --model with --max-effort."
+    "7. devloop/README.md: '## Accounts and keys' gets, right after the '- codex:' bullet, a bullet starting '- agy:' that contains 'devloop/adapters/agy', 'HOME', 'GEMINI_API_KEY', 'key_env', '--max-effort', '--chrome-shim', '--use-mock-keychain', 'CHROME_BIN', 'enableTerminalSandbox' and 'SUCCESS', and says the prompt goes to agy as its -p argument, the effort is folded into the model id only with --max-effort, and agy's usage and errors are restated as codex events. '## Porting from project wrappers' gets, right before its '- API-key Claude (claude-api/claude):' bullet (so '- Delegating bulk reading:' stays the last bullet, #181, and the API-key Claude bullet stays right before it, #185), a bullet starting '- agy (agy.sh):' that contains 'agy.sh', '.agy-accounts', 'actl accounts add agy' and 'devloop/adapters/agy' and says: move each login folder from ~/.agy-accounts/<account> to the account's folder (or log in again there), and replace the wrapper's model table by --model with --max-effort."
   ],
   "needs_verifier": true,
   "complexity": "complex",
@@ -45,6 +45,16 @@
       "at": "2026-11-29T01:26:54Z",
       "event": "round start",
       "round": 1
+    },
+    {
+      "at": "2026-11-29T01:33:53Z",
+      "event": "revised",
+      "source": "worker",
+      "fields": [
+        "acceptance"
+      ],
+      "cases_wrong": true,
+      "run": "revise-2026-11-29T013217Z"
     }
   ],
   "cost": [
