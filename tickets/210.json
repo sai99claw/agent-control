@@ -83,5 +83,9 @@
     "boot": "45162423-20c3-4aee-860d-32cc98842c5a",
     "started": "2026-11-29T06:06:47Z"
   },
-  "claimed_at": "2026-11-29T06:06:46Z"
+  "claimed_at": "2026-11-29T06:06:46Z",
+  "branch_base": {
+    "t/210-cases": "79816a4b299f2da6b1c93c79162cca82c9b8dbbe",
+    "t/210": "79816a4b299f2da6b1c93c79162cca82c9b8dbbe"
+  }
 }
