@@ -418,5 +418,203 @@ sys.exit(0)
         self.assertIn("devloop.rehearse_ignored_files", bullet)
 
 
+class T218Acceptance(LoopCase):
+    """The two-worktree step: each layer run in <worktrees>/rehearse and <worktrees>/rehearse-2 at once."""
+
+    # LOCK: a folder outside the worktree that both runs use; None = the run does not use it.
+    # FAIL_ALONE: the run always fails. Each run appends start/end lines to RUNLOG.
+    RUN_PY = r'''import json, os, sys, time
+ids = sys.argv[1:]
+LOCK, RUNLOG, FAIL_ALONE = %r, %r, %r
+cwd = os.path.realpath(os.getcwd())
+def log(what):
+    with open(RUNLOG, "a") as fh:
+        fh.write(json.dumps({"what": what, "t": time.time(), "cwd": cwd, "home": os.environ.get("HOME", "")}) + "\n")
+def finish(status, msg):
+    log("end")
+    rows = [dict({"id": i, "status": status}, **({"message": msg} if msg else {})) for i in ids]
+    json.dump({"schema": 1, "ids": rows, "environment_suspect": []},
+              open(os.path.join(os.environ["AC_TEST_OUT"], "result.json"), "w"))
+    sys.exit(0 if status == "pass" else 1)
+log("start")
+if FAIL_ALONE:
+    finish("fail", "fails alone")
+if not os.path.exists(".setup-ran"):
+    finish("fail", "devloop.worktree_setup did not run here")
+if LOCK:
+    try:
+        os.mkdir(LOCK)
+    except FileExistsError:
+        finish("fail", "shared-lock is held by another run")
+time.sleep(3)
+if LOCK:
+    os.rmdir(LOCK)
+finish("pass", None)
+'''
+    FAILED = ("two worktrees at once: failed: a layer that passes alone failed while another worktree ran it "
+              "(fixed ports, or a file outside the worktree that both use)")
+    NOT = "two worktrees at once: not rehearsed (%s)"
+
+    def setUp(self):
+        super().setUp()
+        self.scripts = os.path.join(self.tmp, "t218-scripts")
+        os.makedirs(self.scripts)
+        self.run_log = os.path.join(self.tmp, "t218-runs.log")
+        self.lock = os.path.join(self.tmp, "shared-lock")
+        self.config(rehearse_ids={"unit": "t_ok"}, agents={r: AGENT for r in ROLES},
+                    worktree_setup="echo yes > .setup-ran")
+        self._tests(lock=True)
+        wt = os.path.join(self.tmp, "wt")
+        self.tree1 = os.path.join(wt, "rehearse")
+        self.tree2 = os.path.join(wt, "rehearse-2")
+
+    # ------------------------------------------------------------ helpers
+
+    def _tests(self, lock, fail_alone=False):
+        run_script = os.path.join(self.scripts, "run.py")
+        with open(run_script, "w") as fh:
+            fh.write(self.RUN_PY % (self.lock if lock else None, self.run_log, fail_alone))
+        path = os.path.join(self.proj, "board", "config.json")
+        with open(path) as fh:
+            cfg = json.load(fh)
+        cfg["tests"] = {"preflight": "python3 -c pass", "run": "python3 %s" % run_script}
+        with open(path, "w") as fh:
+            json.dump(cfg, fh)
+
+    def _doctor(self):
+        cmd = ["python3", os.path.join(LOOP, "doctor.py"), "--rehearse"]
+        res = subprocess.run(cmd, cwd=self.proj, env=self.env, capture_output=True, text=True, timeout=300)
+        return res, res.stdout.splitlines()
+
+    def _runs(self):
+        """[(start, end, cwd, home)] per run, in start order."""
+        if not os.path.exists(self.run_log):
+            return []
+        with open(self.run_log) as fh:
+            rows = [json.loads(l) for l in fh if l.strip()]
+        open_runs, out = {}, []
+        for r in rows:          # runs in one cwd never overlap except across the two trees
+            if r["what"] == "start":
+                open_runs.setdefault(r["cwd"], []).append(r)
+            else:
+                s = open_runs[r["cwd"]].pop(0)
+                out.append((s["t"], r["t"], r["cwd"], s["home"]))
+        return sorted(out)
+
+    def _same(self, a, b):
+        return os.path.realpath(a) == os.path.realpath(b)
+
+    def _check_pair_ran(self, lines):
+        """The step's two runs: one in each tree, overlapping, with the plain environment's HOME."""
+        runs = self._runs()
+        in1 = [r for r in runs if self._same(r[2], self.tree1)]
+        in2 = [r for r in runs if self._same(r[2], self.tree2)]
+        self.assertEqual(len(in2), 1, "one run in <worktrees>/rehearse-2 (%d runs logged)" % len(runs))
+        self.assertGreaterEqual(len(in1), 2, "the plain run and the step's run in <worktrees>/rehearse")
+        a, b = in1[-1], in2[0]
+        self.assertTrue(a[0] < b[1] and b[0] < a[1], "the two runs overlapped in time")
+        plain = [l for l in lines if l.startswith("environment plain (HOME=")]
+        self.assertEqual(len(plain), 1)
+        home = plain[0].split("(HOME=", 1)[1].split("): ", 1)[0]
+        self.assertTrue(a[3] == home and b[3] == home, "both runs see the plain environment's HOME")
+
+    def _check_after_envs(self, lines, line):
+        k = lines.index(line)
+        envs = [i for i, l in enumerate(lines) if l.startswith("environment ")]
+        self.assertTrue(envs and envs[-1] < k < len(lines) - 1,
+                        "the step's line is after the environments and before the last line")
+
+    def _check_removed(self):
+        self.assertFalse(os.path.exists(self.tree1), "<worktrees>/rehearse is removed")
+        self.assertFalse(os.path.exists(self.tree2), "<worktrees>/rehearse-2 is removed")
+        self.assertNotIn("rehearse-2", git(self.proj, "worktree", "list"))
+
+    # ------------------------------------------------------------ items 1-4
+
+    def test_shared_file_fails_together(self):
+        self.config(machine_slots=None)
+        res, lines = self._doctor()
+        self.assertIn(self.FAILED, lines, "the failed line (rc %d)" % res.returncode)
+        self._check_after_envs(lines, self.FAILED)
+        self.assertIn("environment plain (HOME=%s): ok" % self.env.get("HOME", ""), lines, "alone it passes")
+        k = lines.index(self.FAILED)
+        rows = [l for l in lines if l.startswith("  run unit (t_ok) in ")]
+        self.assertEqual(len(rows), 1, "exactly one failed run line")
+        self.assertEqual(lines[k + 1], rows[0], "the run line follows the failed line")
+        row = rows[0][len("  run unit (t_ok) in "):]
+        path, rest = row.split(": ", 1)
+        self.assertTrue(self._same(path, self.tree1) or self._same(path, self.tree2) or
+                        path in (self.tree1, self.tree2), "names one of the two worktrees: %s" % path)
+        self.assertTrue(rest.endswith(")") and " (log " in rest, "ends with (log <dir>)")
+        self.assertTrue(os.path.isdir(rest.rsplit(" (log ", 1)[1][:-1]), "the log folder exists")
+        self.assertTrue(lines[-1].startswith("actl doctor --rehearse: "), lines[-1])
+        self.assertTrue(lines[-1].endswith("environments passed; two worktrees at once failed"), lines[-1])
+        self.assertEqual(res.returncode, 1)
+        self._check_pair_ran(lines)
+        self._check_removed()
+
+    def test_no_shared_file_ok(self):
+        self.config(machine_slots=2)
+        self._tests(lock=False)
+        res, lines = self._doctor()
+        self.assertIn("two worktrees at once: ok", lines, "the ok line (rc %d)" % res.returncode)
+        self._check_after_envs(lines, "two worktrees at once: ok")
+        self.assertEqual(lines[-1], "actl doctor --rehearse: 1 environments passed")
+        self.assertEqual(res.returncode, 0)
+        self._check_pair_ran(lines)       # setup ran in rehearse-2 too: the run checks its file
+        self._check_removed()
+
+    def test_one_slot_not_rehearsed(self):
+        self.config(machine_slots=1)
+        res, lines = self._doctor()
+        line = self.NOT % "devloop.machine_slots is 1, so devloop never runs two test runs at once"
+        self.assertIn(line, lines, "the not-rehearsed line (rc %d)" % res.returncode)
+        self._check_after_envs(lines, line)
+        self.assertEqual(res.returncode, 0)
+        self.assertEqual([r for r in self._runs() if self._same(r[2], self.tree2)], [], "no run in rehearse-2")
+        self._check_removed()
+
+    def test_failed_alone_not_rehearsed(self):
+        self._tests(lock=False, fail_alone=True)
+        res, lines = self._doctor()
+        line = self.NOT % "a layer failed alone"
+        self.assertIn(line, lines, "the not-rehearsed line (rc %d)" % res.returncode)
+        self._check_after_envs(lines, line)
+        self.assertEqual(res.returncode, 1, "the environment failed")
+        self._check_removed()
+
+    def test_no_layer_not_rehearsed(self):
+        self.config(rehearse_ids=None, base_tests=None)
+        res, lines = self._doctor()
+        line = self.NOT % "no layer to run"
+        self.assertIn(line, lines, "the not-rehearsed line (rc %d)" % res.returncode)
+        self._check_after_envs(lines, line)
+        self._check_removed()
+
+    # ------------------------------------------------------------ item 5
+
+    def test_readme(self):
+        with open(os.path.join(LOOP, "README.md")) as fh:
+            text = fh.read()
+        title = "## Rehearsal (`actl doctor --rehearse`)"
+        self.assertIn(title, text)
+        section = text.split(title, 1)[1].split("\n## ", 1)[0]
+        paras = [" ".join(p.split()) for p in section.split("\n\n") if "two worktrees at once" in p]
+        self.assertTrue(paras, "a paragraph of the Rehearsal section on the two-worktree step")
+        self.assertIn("rehearse-2", paras[0])
+        self.assertIn("devloop.machine_slots", paras[0], "when it runs")
+        bullets = [l for l in text.splitlines() if l.startswith("- ")]
+        names = [b for b in bullets if b.startswith(("- Holding releases:", "- Fixed ports:",
+                                                      "- Unmeasured red checks:"))]
+        self.assertEqual([n.split(":")[0] for n in names],
+                         ["- Holding releases", "- Fixed ports", "- Unmeasured red checks"])
+        a = bullets.index(names[0])
+        self.assertEqual(bullets[a + 1], names[1], "Fixed ports right after Holding releases")
+        self.assertEqual(bullets[a + 2], names[2], "Unmeasured red checks right after Fixed ports")
+        bullet = " ".join(text.split("\n- Fixed ports:", 1)[1].split("\n- ", 1)[0].split())
+        self.assertIn("devloop.machine_slots", bullet)
+        self.assertIn("actl doctor --rehearse", bullet)
+
+
 if __name__ == "__main__":
     unittest.main()
