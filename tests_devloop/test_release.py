@@ -811,6 +811,111 @@ class T106Acceptance(LoopCase):
 
 
 
+class T210Acceptance(LoopCase):
+    """Ticket #210: after the release command, devloop names the tracked files modified in the release checkout."""
+    PREFIX = "release checkout: modified tracked files (git status --porcelain --untracked-files=no): "
+
+    def setUp(self):
+        super().setUp()
+        for key in [k for k in self.env if k.startswith("DEVLOOP_")]:
+            del self.env[key]
+
+    def _land(self, release, **cfg):
+        self.config(release=release, **cfg)
+        self.add(1)
+        res = self.controller()
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        g1 = self.snap().groups.get("g1")
+        self.assertTrue(g1, "no group g1")
+        return g1
+
+    def _pages(self, kind):
+        return sorted([r for r in self.snap().inbox.values() if r["kind"] == kind and r["ref"] == "g1"],
+                      key=lambda r: r["at"])
+
+    def _one_page(self, kind):
+        pages = self._pages(kind)
+        self.assertEqual(len(pages), 1, "%s pages about g1: %r" % (kind, [p["text"] for p in pages]))
+        return pages[0]["text"]
+
+    def _sidecar_path(self, g1):
+        return os.path.join(os.path.dirname(g1["release_log"]), "g1.checkout.json")
+
+    def _sidecar(self, g1):
+        path = self._sidecar_path(g1)
+        self.assertTrue(os.path.isfile(path), "no checkout file at %s" % path)
+        with open(path) as fh:
+            return json.load(fh)
+
+    def _failed_header(self, g1):
+        return ("group g1 is in main (%s) but the release failed - not retried, not rolled back "
+                "(release log: %s):" % (g1["landed_sha"][:12], g1["release_log"]))
+
+    def test_w1_landed_page_names_a_modified_tracked_file_second(self):
+        g1 = self._land("echo x >> README.md")
+        self.assertEqual(g1["release"], "ok")
+        text = self._one_page("landed")
+        first = "group g1 landed and released: #1 (%s); release log: %s" % (g1["landed_sha"][:12], g1["release_log"])
+        self.assertEqual(text.split("\n"), [first, self.PREFIX + "README.md"], text)
+        self.assertEqual(self._sidecar(g1), {"sha": g1["landed_sha"], "changed": ["README.md"]})
+
+    def test_w2_clean_checkout_with_an_untracked_file_writes_empty_list_and_page_unchanged(self):
+        g1 = self._land("echo y > untracked.txt")
+        self.assertEqual(g1["release"], "ok")
+        self.assertEqual(self._sidecar(g1), {"sha": g1["landed_sha"], "changed": []})
+        text = self._one_page("landed")
+        first = "group g1 landed and released: #1 (%s); release log: %s" % (g1["landed_sha"][:12], g1["release_log"])
+        self.assertEqual(text, first)
+
+    def test_w3_failure_page_caps_the_list_at_ten(self):
+        g1 = self._land("for i in 01 02 03 04 05 06 07 08 09 10 11 12; do echo > zz$i; done; git add zz*; exit 7")
+        self.assertEqual(g1["release"], "failed")
+        names = ["zz%02d" % i for i in range(1, 13)]
+        side = self._sidecar(g1)
+        self.assertEqual(side.get("changed"), names, side)
+        lines = self._one_page("decision").split("\n")
+        self.assertEqual(lines[0], self._failed_header(g1), lines)
+        self.assertEqual(lines[1], self.PREFIX + ", ".join(names[:10])
+                         + ", ... and 2 more (all in %s)" % self._sidecar_path(g1), lines)
+        self.assertEqual(lines[2], "rc 7", lines)
+
+    def test_w4_tickets_release_decision_page_names_the_file_second(self):
+        g1 = self._land("echo x >> README.md; exit 7")
+        self.assertEqual(g1["release"], "failed")
+        before = set(self.snap().inbox)
+        res = self.run_py("tickets.py", "release", "g1")
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        new = [r["text"] for k, r in self.snap().inbox.items()
+               if k not in before and r["kind"] == "decision" and r["ref"] == "g1"]
+        self.assertEqual(len(new), 1, new)
+        lines = new[0].split("\n")
+        g1 = self.snap().groups["g1"]
+        self.assertEqual(lines[0], "group g1 (%s): the re-run release failed - not retried, not rolled back "
+                         "(release log: %s):" % (g1["landed_sha"][:12], g1["release_log"]), lines)
+        self.assertEqual(lines[1], self.PREFIX + "README.md", lines)
+        self.assertEqual(lines[2], "rc 7", lines)
+
+    def test_w5_fix_request_and_failed_twice_page_carry_the_line(self):
+        self.plan(creator={"-": ["one_ticket"]})
+        g1 = self._land('echo x >> README.md; [ "$DEVLOOP_GROUP" = g1 ] && exit 1; exit 0')
+        t2 = self.snap().tickets.get("2")
+        self.assertTrue(t2, "no fix ticket #2")
+        req = (t2.get("request") or "").split("\n")
+        at = [i for i, line in enumerate(req) if line.startswith("tickets: ")]
+        self.assertEqual(len(at), 1, req)
+        self.assertEqual(req[at[0] + 1:at[0] + 2], [self.PREFIX + "README.md"], req)
+        lines = self._one_page("decision").split("\n")
+        self.assertTrue(lines[0].startswith("group g1 is in main (") and "failed twice" in lines[0], lines)
+        self.assertEqual(lines[1], self.PREFIX + "README.md", lines)
+
+    def test_w6_timed_out_release_is_checked_too(self):
+        g1 = self._land("echo x >> README.md; sleep 30", release_timeout_seconds=2)
+        self.assertEqual(g1["release"], "failed")
+        lines = self._one_page("decision").split("\n")
+        self.assertEqual(lines[1], self.PREFIX + "README.md", lines)
+        self.assertEqual(lines[2], "rc -9 (timeout)", lines)
+
+
 class T112Acceptance(LoopCase):
     """Ticket #112: a release that exits 1 at landing gets a fix ticket from the opener and one rerun on the same sha."""
     EVENT = "release rc 1, run once more"
