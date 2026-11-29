@@ -1,0 +1,7 @@
+{
+  "layer": "role",
+  "name": "creator",
+  "text": "Before giving a README bullet a position, grep every test for that section's title and list the adjacency pins already on it (including those of tickets in other groups that merge in from main); place the bullet where no pin covers the spot, and prefer order checks to adjacency checks in new cases.",
+  "source": "#189 revise (opener)",
+  "at": "2026-11-29T01:51:02Z"
+}
