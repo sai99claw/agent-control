@@ -531,6 +531,20 @@ which lies outside every repository so that no key or login file is ever committ
   claude's `.credentials.json` or the `oauthAccount` of its `.claude.json`, codex's `auth.json`,
   any agy file besides `account.json`.
 - Priority: a whole number >= 0, default 10; lower runs first.
+- In a role's chain: `devloop.agents.<role>` may be an accounts entry
+  `{"accounts": ["claude/*", "codex/c1"], "model": ..., "effort": "medium"}`, and a chain may hold
+  accounts entries among its commands and `{"rotate": ...}` tiers. The patterns (fnmatch, against
+  `<cli>/<name>`) select the enabled accounts without a problem; each priority level becomes one
+  entry in its place, in ascending priority: a level of one account is a command, the accounts of
+  one level take turns as a `{"rotate": [...]}` tier (in id order), and the next level is used when
+  every account of a level is out of quota or parked (login, human). `"model"` is null, one model
+  name, or an object of account id or CLI name -> model (an account's own `"model"` otherwise);
+  `"effort"` is null or low … max. Each account runs through its adapter (claude with the role's
+  usual tools, codex `exec --json`, agy with `--max-effort` from `devloop.agy_efforts`, an object
+  of agy model -> its top effort, and `--chrome-shim` from `devloop.agy_chrome_shim`, null or the
+  Chrome program's absolute path). An entry that selects nothing adds nothing; a chain left with
+  no command is an error. The registry is read at every chain start, so an account added, disabled
+  or given another priority counts from the next chain start.
 - `actl accounts list` prints `registry: <folder>` and one line per account,
   `<id> | <kind> | priority <P> | enabled|disabled | <readiness> | <state>`: readiness is
   `logged in: yes|no` or `key: yes` / `key: no (<what to fix>)`; state is `needs login`,
@@ -777,6 +791,11 @@ change in the wrapper.
   `actl accounts add claude <name> --kind api_key`, put the key into the account's key file and use
   [<agent-control>/devloop/adapters/claude, --account, claude/<name>, <the usual claude arguments>]
   (`devloop/adapters/claude --account claude/<name> ...`) where the wrapper was (or an accounts entry, see '## Accounts and keys').
+- Accounts and priorities (rotate.sh): a project whose wrappers pick accounts and fall back
+  between them (e.g. board/agents/rotate.sh) registers each account with `actl accounts add`,
+  gives the accounts of one tier one priority and the fallback tier a higher number, and replaces
+  the role's wrapper commands and rotate.sh tiers by one accounts entry per role,
+  e.g. `{"accounts": ["claude/*", "agy/*"], "model": {"agy": "<model>"}}`.
 - Delegating bulk reading: a project that does this in its own wrapper or prompt rules (adds the
   Agent tool to a claude command, sets CLAUDE_CODE_SUBAGENT_MODEL in a wrapper such as
   claude-api/claude, writes a "use a cheap subagent for reading" rule into its agent rules) lists

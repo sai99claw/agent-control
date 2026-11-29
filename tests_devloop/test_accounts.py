@@ -2723,3 +2723,192 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "re
 # ---- account chains: acceptance ----
 
 # ---- account chains: unit tests ----
+
+class AccountChainUnits(LoopCase):
+    """#189's own pieces: select() on broken and disabled accounts, the model lookup order,
+    a model-less codex account, agy without agy_efforts, what stays as before (#180's shapes, no
+    registry read without an accounts entry) and the rotation of a priority level in agents.start."""
+
+    FAKE = r'''
+import json, os, sys
+tmp = %r
+conf = os.environ.get("CLAUDE_CONFIG_DIR", "")
+with open(os.path.join(tmp, "ran.txt"), "a") as fh:
+    fh.write(os.path.basename(conf) + "\n")
+sys.stdin.read()
+try:
+    with open(os.path.join(conf, "behave")) as fh:
+        mode = fh.read().split()[0]
+except (OSError, IndexError):
+    mode = "done"
+if mode == "quota":
+    print(json.dumps({"type": "result", "subtype": "success", "is_error": True,
+                      "result": "Claude AI usage limit reached", "session_id": "s1"}))
+    sys.exit(1)
+with open(os.environ["DEVLOOP_RESULT"], "w") as fh:
+    json.dump({"kind": "done"}, fh)
+print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": "ok",
+                  "session_id": "s1", "total_cost_usd": 0, "usage": {"input_tokens": 0, "output_tokens": 0}}))
+'''
+
+    def setUp(self):
+        super().setUp()
+        patch = mock.patch.dict(os.environ)
+        patch.start()
+        self.addCleanup(patch.stop)
+        os.environ.pop("DEVLOOP_SLOT", None)
+        os.environ["AC_ROOT"] = self.proj
+        self.env.pop("DEVLOOP_TICKET", None)
+        self.env.pop("DEVLOOP_GROUP", None)
+        self.reg = os.path.join(self.tmp, "reg")
+        self.env["AC_ACCOUNTS_DIR"] = os.environ["AC_ACCOUNTS_DIR"] = self.reg
+        self.cool = os.path.join(self.tmp, "cooldown.json")
+        self.env["AC_COOLDOWN_FILE"] = os.environ["AC_COOLDOWN_FILE"] = self.cool
+        self.adapters = os.path.join(HOME, "devloop", "adapters")
+
+    def account(self, cli, name, **data):
+        d = os.path.join(self.reg, cli, name)
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, "account.json"), "w") as fh:
+            json.dump(dict({"cli": cli, "kind": "login"}, **data), fh)
+        return d
+
+    def entries(self, value, role="worker", **settings):
+        from core.config import Config
+        with open(os.path.join(self.proj, "board", "config.json")) as fh:
+            ag = json.load(fh)["devloop"]["agents"]
+        self.config(agents=dict(ag, worker=value), **settings)
+        return Config(self.proj).agent_entries(role)
+
+    def test_select_skips_broken_disabled_and_unmatched(self):
+        from core import accounts
+        self.account("claude", "b", priority=2)
+        self.account("claude", "a", priority=2)
+        self.account("claude", "z", priority=1)
+        self.account("claude", "off", enabled=False)
+        self.account("claude", "bad", priority="x")
+        os.makedirs(os.path.join(self.reg, "claude", "nojson"))
+        self.account("codex", "c")
+        got = [a["id"] for a in accounts.select(self.reg, ["claude/*"])]
+        self.assertEqual(got, ["claude/z", "claude/a", "claude/b"])
+        self.assertEqual([a["id"] for a in accounts.select(self.reg, ["codex/c", "claude/a"])],
+                         ["claude/a", "codex/c"])
+
+    def test_model_lookup_order(self):
+        self.account("claude", "a1", model="own-1")
+        self.account("claude", "a2", model="own-2")
+        self.account("claude", "a3")
+        self.account("codex", "c1", priority=11, model="own-c")
+        model = {"claude/a1": "by-id", "claude": "by-cli"}
+        got = [e[0][e[0].index("--model") + 1] if "--model" in e[0] else None
+               for e in [[c] for c in sum(self.entries({"accounts": ["*"], "model": model}), [])]]
+        self.assertEqual(got, ["by-id", "by-cli", "by-cli", "own-c"])
+        got = [c[c.index("--model") + 1] for c in sum(self.entries({"accounts": ["*"], "model": "s"}), [])]
+        self.assertEqual(got, ["s", "s", "s", "s"])
+        got = [c[c.index("--model") + 1] if "--model" in c else None
+               for c in sum(self.entries({"accounts": ["*"]}), [])]
+        self.assertEqual(got, ["own-1", "own-2", None, "own-c"])
+
+    def test_codex_without_model_and_agy_without_efforts(self):
+        self.account("codex", "c1", priority=1)
+        self.account("agy", "g1", priority=2)
+        got = self.entries({"accounts": ["codex/*", "agy/*"], "model": {"agy": "gem-y"}})
+        self.assertEqual(got, [
+            [[os.path.join(self.adapters, "codex"), "--account", "codex/c1", "exec", "--json", "--sandbox",
+              "danger-full-access", "--skip-git-repo-check", "-"]],
+            [[os.path.join(self.adapters, "agy"), "--account", "agy/g1", "--model", "gem-y"]]])
+        got = self.entries({"accounts": ["agy/*"], "model": "gem-y"}, agy_efforts={"gem-x": "high"})
+        self.assertEqual(got, [[[os.path.join(self.adapters, "agy"), "--account", "agy/g1", "--model", "gem-y"]]])
+
+    def test_reviewer_loses_edit_and_worker_simple_falls_back(self):
+        from core.config import Config
+        self.account("claude", "a1")
+        with open(os.path.join(self.proj, "board", "config.json")) as fh:
+            ag = json.load(fh)["devloop"]["agents"]
+        ag.pop("worker_simple", None)
+        self.config(agents=dict(ag, worker={"accounts": ["claude/a1"]}, reviewer={"accounts": ["claude/a1"]},
+                                worker_simple=None))
+        cfg = Config(self.proj)
+        self.assertNotIn("Edit", cfg.agent("reviewer"))
+        self.assertIn("Edit", cfg.agent("worker_simple"))
+        self.config(agents=dict(ag, worker={"accounts": ["claude/zz"]}, worker_simple=None))
+        with self.assertRaises(osx.OSFailure) as cm:
+            Config(self.proj).agent_chain("worker_simple")
+        self.assertTrue(str(cm.exception).startswith("board/config.json devloop.agents.worker selects no command"),
+                        str(cm.exception))
+
+    def test_plain_shapes_unchanged_and_registry_unread(self):
+        from core import accounts
+        cases = [
+            (["a", "-p"], [[["a", "-p"]]]),
+            ([["a"], ["b"]], [[["a"]], [["b"]]]),
+            ([["a"], {"rotate": [["m1"], ["m2"]]}], [[["a"]], [["m1"], ["m2"]]]),
+        ]
+        with mock.patch.object(accounts, "load_all", side_effect=AssertionError("registry read")), \
+                mock.patch.object(accounts, "registry_dir", side_effect=AssertionError("registry read")):
+            for value, want in cases:
+                self.assertEqual(self.entries(value), want, value)
+            with self.assertRaises(osx.OSFailure) as cm:
+                self.entries([["a"], {"rotate": [["m"], ["m"]]}])
+            self.assertIn("share the cooldown key", str(cm.exception))
+            with self.assertRaises(osx.OSFailure) as cm:
+                self.entries({"rotate": [["a"]]})
+            self.assertIn("must be a command (a list of strings) or a chain", str(cm.exception))
+
+    def test_checks_come_before_the_registry(self):
+        from core import accounts
+        with mock.patch.object(accounts, "load_all", side_effect=AssertionError("registry read")):
+            with self.assertRaises(osx.OSFailure) as cm:
+                self.entries([{"accounts": ["claude/*"]}, ["x"], {"accounts": ["y"], "effort": "huge"}])
+        self.assertEqual(str(cm.exception), 'board/config.json devloop.agents.worker[2].effort must be null or '
+                         'one of low, medium, high, xhigh, max, not "huge"')
+
+    def test_settings_checks(self):
+        from core.config import Config
+        for key, value in (("agy_efforts", {"m": "huge"}), ("agy_efforts", {"": "high"}), ("agy_efforts", []),
+                           ("agy_chrome_shim", "rel/chrome"), ("agy_chrome_shim", 3)):
+            self.config(**dict({"agy_efforts": {}, "agy_chrome_shim": None}, **{key: value}))
+            with self.assertRaises(osx.OSFailure, msg=(key, value)) as cm:
+                Config(self.proj)
+            self.assertIn("devloop.%s must be" % key, str(cm.exception))
+        self.config(agy_efforts={"m": "max"}, agy_chrome_shim="/opt/c")
+        Config(self.proj)
+
+    def test_level_rotates_and_falls_to_next_priority(self):
+        from core import agents
+        from core.config import Config
+        fakebin = os.path.join(self.tmp, "fakebin")
+        os.makedirs(fakebin)
+        with open(os.path.join(fakebin, "claude"), "w") as fh:
+            fh.write("#!" + sys.executable + "\n" + self.FAKE % self.tmp)
+        os.chmod(os.path.join(fakebin, "claude"), 0o755)
+        os.environ["PATH"] = self.env["PATH"] = os.pathsep.join([fakebin, self.env["PATH"]])
+        for name, prio in (("a1", 1), ("a2", 1), ("b1", 2)):
+            self.account("claude", name, priority=prio)
+        with open(os.path.join(self.proj, "board", "config.json")) as fh:
+            ag = json.load(fh)["devloop"]["agents"]
+        self.config(agents=dict(ag, worker={"accounts": ["claude/*"], "model": "m"}))
+        seen = []
+
+        def start(n):
+            try:
+                hand = agents.start(Config(self.proj), "worker", "go-%d" % n, self.proj,
+                                    os.path.join(self.tmp, "run%d" % n), 30).finish()
+            except osx.OSFailure as exc:
+                self.fail(str(exc))
+            with open(os.path.join(self.tmp, "ran.txt")) as fh:
+                lines = fh.read().split()
+            seen.append(lines[sum(len(s) for s in seen):])
+            return hand
+
+        start(1)
+        start(2)
+        for name in ("a1", "a2"):
+            with open(os.path.join(self.reg, "claude", name, "behave"), "w") as fh:
+                fh.write("quota\n")
+        hand = start(3)
+        self.assertEqual(seen, [["a1"], ["a2"], ["a1", "a2", "b1"]])
+        self.assertEqual(hand.cost["command"], "claude/b1")
+        self.assertEqual(hand.cost["fell_back_from"],
+                         [{"command": "claude/a1", "model": "m", "outcome": "out of quota"},
+                          {"command": "claude/a2", "model": "m", "outcome": "out of quota"}])

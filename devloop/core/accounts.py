@@ -17,6 +17,7 @@ Nothing here prints, logs or returns a key, except read_key's return value; no e
 holds a key file's content.
 """
 
+import fnmatch
 import json
 import os
 import pwd
@@ -255,3 +256,34 @@ def claude_config_dir(argv, registry):
     if account["problem"] is not None or account["kind"] != "login":
         return None
     return account["dir"]
+
+
+# ---- accounts entries in a role's chain (#189) ----
+
+CLAUDE_TOOLS = ["Read", "Edit", "Write", "Glob", "Grep", "Bash"]
+
+
+def select(registry, patterns):
+    """The enabled, problem-free accounts of `registry` whose id matches one of the fnmatch
+    `patterns`, sorted by (priority, id)."""
+    return [a for a in load_all(registry) if a["problem"] is None and a["enabled"]
+            and any(fnmatch.fnmatchcase(a["id"], p) for p in patterns)]
+
+
+def account_command(home, account, read_only, model, effort, agy_efforts, chrome_shim):
+    """The adapter command `<home>/devloop/adapters/<cli> --account <id> ...` that runs `account`
+    with `model` (None = none) and `effort` (None = none); read_only drops claude's Edit."""
+    cli, aid = account["cli"], account["id"]
+    argv = [os.path.join(home, "devloop", "adapters", cli), "--account", aid]
+    opts = (["--model", model] if model else []) + (["--effort", effort] if effort else [])
+    if cli == "claude":
+        tools = [t for t in CLAUDE_TOOLS if not (read_only and t == "Edit")]
+        return argv + ["-p"] + opts + ["--permission-mode", "acceptEdits", "--allowedTools"] + tools \
+            + ["--output-format", "json"]
+    if cli == "codex":
+        return argv + ["exec", "--json"] + opts + ["--sandbox", "danger-full-access", "--skip-git-repo-check", "-"]
+    if model in agy_efforts:
+        opts += ["--max-effort", agy_efforts[model]]
+    if chrome_shim:
+        opts += ["--chrome-shim", chrome_shim]
+    return argv + opts

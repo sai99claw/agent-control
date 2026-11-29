@@ -8,12 +8,12 @@ it). `hard_block` is the project's existing top-level list.
 import json
 import os
 
-from . import accounts, cooldown, osx
+from . import accounts, agents as agents_mod, cooldown, osx
 from .gitx import Git
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # .../loop
 AC_HOME = os.path.dirname(HERE)                                      # the agent-control clone
-
+READ_ONLY_ROLES = ("creator", "reviewer", "consolidator", "consolidator_peer")   # claude without Edit
 
 
 def claude(model, effort, edit=True):
@@ -82,6 +82,8 @@ DEFAULTS = {
                                      # million tokens, for codex cost rows; null/{} = dollars unknown
     "delegate_reading": [],          # #181: roles whose runs hand bulk reading to a subagent on delegate_model
     "delegate_model": "haiku",       # #181: the subagent's model (claude: CLAUDE_CODE_SUBAGENT_MODEL)
+    "agy_efforts": {},               # #189: agy model -> the highest effort it offers (adapter --max-effort)
+    "agy_chrome_shim": None,         # #189: absolute path of the Chrome program agy accounts wrap; null = none
     "agents": DEFAULT_AGENTS,
 }
 
@@ -185,6 +187,16 @@ class Config:
         if not (isinstance(model, str) and model):
             raise osx.OSFailure("board/config.json devloop.delegate_model must be a model name (a "
                                 "non-empty string), not %r" % (model,))
+        efforts = self.values.get("agy_efforts")
+        if not (isinstance(efforts, dict) and all(isinstance(k, str) and k and v in agents_mod.EFFORTS
+                                                  for k, v in efforts.items())):
+            raise osx.OSFailure("board/config.json devloop.agy_efforts must be an object of agy model -> "
+                                "the highest effort it offers (low, medium, high, xhigh, max), not %r"
+                                % (efforts,))
+        shim = self.values.get("agy_chrome_shim")
+        if shim is not None and not (isinstance(shim, str) and os.path.isabs(shim)):
+            raise osx.OSFailure("board/config.json devloop.agy_chrome_shim must be null or the absolute "
+                                "path of the Chrome program to wrap, not %r" % (shim,))
         hb = raw.get("hard_block") or {}
         self.hard_paths = list(hb.get("paths") or [])
         self.hard_patterns = list(hb.get("patterns") or [])
@@ -219,7 +231,9 @@ class Config:
 
     def agent_entries(self, role):
         """A role's chain as a list of entries, each a list of commands: a command entry is a
-        one-command list, a tier {"rotate": [command, ...]} is its members in configured order."""
+        one-command list, a tier {"rotate": [command, ...]} is its members in configured order, and
+        an accounts entry {"accounts": [pattern, ...], "model": ..., "effort": ...} becomes one entry
+        per priority level of the registry's matching accounts (#189), read at every call."""
         name = role
         value = self.values["agents"].get(role)
         if role == "worker_simple" and not value:
@@ -229,12 +243,18 @@ class Config:
         def command(c):
             return isinstance(c, list) and bool(c) and all(isinstance(x, str) for x in c)
 
+        if isinstance(value, dict) and "accounts" in value:
+            self._check_accounts_entry(where, value)
+            return self._expand(name, role, [value])
         if not (isinstance(value, list) and value):
             raise osx.OSFailure("%s must be a command (a list of strings) or a chain (a list of commands "
                                 "and {\"rotate\": [command, ...]} tiers), not %s" % (where, json.dumps(value)))
         if command(value):
             return [[list(value)]]
         for i, entry in enumerate(value):
+            if isinstance(entry, dict) and "accounts" in entry:
+                self._check_accounts_entry("%s[%d]" % (where, i), entry)
+                continue
             if not (command(entry) or (isinstance(entry, dict) and list(entry) == ["rotate"])):
                 raise osx.OSFailure("%s[%d] must be a command (a list of strings) or a tier {\"rotate\": "
                                     "[command, ...]}, not %s" % (where, i, json.dumps(entry)))
@@ -255,7 +275,58 @@ class Config:
                         raise osx.OSFailure("%s[%d].rotate[%d] and rotate[%d] share the cooldown key %s "
                                             "(one quota record skips both); give each member its own "
                                             "program name or --model" % (where, i, j, k, json.dumps(keys[k])))
-        return [[list(m) for m in e["rotate"]] if isinstance(e, dict) else [list(e)] for e in value]
+        return self._expand(name, role, value)
+
+    def _check_accounts_entry(self, where, entry):
+        """Refuse a malformed accounts entry (keys, accounts, model, effort, in that order)."""
+        for key in entry:
+            if key not in ("accounts", "model", "effort"):
+                raise osx.OSFailure("%s has the unknown key %s; an accounts entry takes \"accounts\", "
+                                    "\"model\" and \"effort\"" % (where, json.dumps(key)))
+        pats = entry["accounts"]
+        if not (isinstance(pats, list) and pats and all(isinstance(p, str) and p for p in pats)):
+            raise osx.OSFailure("%s.accounts must be a non-empty list of account patterns such as "
+                                "\"claude/*\", not %s" % (where, json.dumps(pats)))
+        model = entry.get("model")
+        if not (model is None or (isinstance(model, str) and model) or (
+                isinstance(model, dict) and all(_model_key(k) and isinstance(v, str) and v
+                                                for k, v in model.items()))):
+            raise osx.OSFailure("%s.model must be null, a model name or an object of account id or CLI "
+                                "name -> model name, not %s" % (where, json.dumps(model)))
+        effort = entry.get("effort")
+        if not (effort is None or effort in agents_mod.EFFORTS):
+            raise osx.OSFailure("%s.effort must be null or one of low, medium, high, xhigh, max, not %s"
+                                % (where, json.dumps(effort)))
+
+    def _expand(self, name, role, value):
+        """The checked chain `value` as entries, each accounts entry replaced in place by one entry
+        per priority level of the accounts it selects; refuses a chain left with no command."""
+        out, patterns, registry = [], [], None
+        for e in value:
+            if isinstance(e, dict) and "rotate" in e and "accounts" not in e:
+                out.append([list(m) for m in e["rotate"]])
+                continue
+            if not isinstance(e, dict):
+                out.append([list(e)])
+                continue
+            patterns.extend(e["accounts"])
+            if registry is None:
+                registry = accounts.registry_dir(self)
+            model, effort = e.get("model"), e.get("effort")
+            levels = {}
+            for a in accounts.select(registry, e["accounts"]):
+                if isinstance(model, dict):
+                    m = model.get(a["id"]) or model.get(a["cli"]) or a["model"]
+                else:
+                    m = model or a["model"]
+                levels.setdefault(a["priority"], []).append(accounts.account_command(
+                    self.home, a, role in READ_ONLY_ROLES, m, effort,
+                    self.values["agy_efforts"], self.values["agy_chrome_shim"]))
+            out.extend(levels[p] for p in sorted(levels))
+        if not out:
+            raise osx.OSFailure("board/config.json devloop.agents.%s selects no command: no enabled account "
+                                "in %s matches %s" % (name, registry, json.dumps(patterns)))
+        return out
 
     def agent_chain(self, role):
         """Every command of a role's chain (agent_entries flattened), in configured order. A role
@@ -298,6 +369,12 @@ PARENT_SESSION = ("CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_REMOTE_SESSION_ID", "CL
                   "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_CODE_SYNC_SESSION_REFS",
                   "CLAUDE_CODE_POST_FOR_SESSION_INGRESS_V2", "CLAUDE_CODE_MESSAGING_SOCKET",
                   "CLAUDE_CODE_MESSAGING_TOKEN", "CLAUDE_PID")
+
+
+def _model_key(k):
+    """Whether k names a CLI or an account id '<cli>/<name>' (a model object's key)."""
+    cli, _, rest = k.partition("/")
+    return cli in accounts.CLIS and (not _ or bool(rest))
 
 
 def project_root():
