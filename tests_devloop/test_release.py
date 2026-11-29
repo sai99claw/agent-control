@@ -609,7 +609,7 @@ class DeployedStageUnits(LoopCase):
         idx = [i for i, b in enumerate(bullets) if b.startswith("Release outcomes:")]
         self.assertEqual(len(idx), 1)
         self.assertTrue(bullets[idx[0] - 1].startswith("Accounts that need a human:"), bullets[idx[0] - 1][:80])
-        self.assertTrue(bullets[idx[0] + 1].startswith("Changing a chain:"), bullets[idx[0] + 1][:80])
+        self.assertTrue(bullets[idx[0] + 1].startswith("Release checkout:"), bullets[idx[0] + 1][:80])
         flat = " ".join(bullets[idx[0]].split())
         self.assertIn("`devloop-stage: deployed`", flat)
         self.assertIn("no `devloop.*` key", flat)
