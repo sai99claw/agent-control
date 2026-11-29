@@ -3,5 +3,6 @@
   "ref": "g28",
   "text": "group g28 landed and released: #184, #185, #186, #187, #188, #189 (f0835f5eae1e); release log: /home/user/agent-control-devloop/runs/release/g28.log",
   "at": "2026-11-29T02:11:14Z",
-  "acked": false
+  "acked": true,
+  "acked_at": "2026-11-29T02:11:41Z"
 }
