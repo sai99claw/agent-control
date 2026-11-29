@@ -131,7 +131,12 @@ def wait(proc, timeout):
 
 
 def kill_tree(pid, grace=5.0):
-    """Stop a process group started with start_new_session: TERM, wait, then KILL."""
+    """Stop a process group started with start_new_session: TERM, wait, then KILL.
+
+    Each wait lasts until every process of the group has ended (a zombie counts as ended),
+    not only its leader, or until `grace` seconds pass. When the group's processes cannot
+    be listed, it waits for the leader only.
+    """
     for sig in (signal.SIGTERM, signal.SIGKILL):
         try:
             os.killpg(pid, sig)
@@ -144,7 +149,7 @@ def kill_tree(pid, grace=5.0):
                 return
         deadline = time.time() + grace
         while time.time() < deadline:
-            if not alive(pid):
+            if not alive(pid) and not group_members(pid):
                 return
             time.sleep(0.1)
 
@@ -196,6 +201,48 @@ def alive(pid):
     except OSError:
         pass
     return True
+
+
+def _ps_members(text, pgid):
+    """Pids of group `pgid` in `ps -A -o pid= -o pgid= -o stat=` output, zombies left out."""
+    out = []
+    for line in text.splitlines():
+        cols = line.split()
+        if len(cols) >= 3 and cols[1] == str(pgid) and not cols[2].startswith("Z"):
+            out.append(int(cols[0]))
+    return out
+
+
+def group_members(pgid):
+    """Pids of the processes of group `pgid` that are not zombies; None when they cannot be listed."""
+    if os.path.isdir("/proc"):
+        out = []
+        try:
+            names = os.listdir("/proc")
+        except OSError:
+            names = None
+        if names is not None:
+            for name in names:
+                if not name.isdigit():
+                    continue
+                try:
+                    with open("/proc/%s/stat" % name) as fh:
+                        text = fh.read()
+                except OSError:
+                    continue  # ended while we listed
+                fields = text[text.rfind(")") + 1:].split()
+                if len(fields) >= 3 and fields[2] == str(pgid) and fields[0] != "Z":
+                    out.append(int(name))
+            return out
+    try:
+        # subprocess directly, not run(): run's own timeout path calls kill_tree
+        res = subprocess.run(["ps", "-A", "-o", "pid=", "-o", "pgid=", "-o", "stat="],
+                             capture_output=True, text=True, timeout=2)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if res.returncode != 0:
+        return None
+    return _ps_members(res.stdout, pgid)
 
 
 def stamp():

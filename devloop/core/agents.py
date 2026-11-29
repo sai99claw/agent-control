@@ -1019,6 +1019,18 @@ def quota_wait(text, at, now, retry_seconds):
     return max(60, reset + 60 - now)
 
 
+def earliest_reset(chain, argv, reset, now):
+    """The smallest of `reset` (an epoch or None) and the until epoch of the quota record that
+    blocks each command of `chain` whose cooldown key differs from argv's; None when there is none."""
+    found = [] if reset is None else [reset]
+    own = cooldown.key(argv)
+    for c in chain:
+        rec = cooldown.blocking(c, now) if cooldown.key(c) != own else None
+        if rec is not None and rec.get("state") == "quota" and cooldown.epoch(rec["until"]) is not None:
+            found.append(cooldown.epoch(rec["until"]))
+    return min(found) if found else None
+
+
 # ---------------------------------------------------------------- usage
 
 EMPTY = {"input_tokens": None, "output_tokens": None, "cache_read_tokens": None,

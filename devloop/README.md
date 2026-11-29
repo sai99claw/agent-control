@@ -223,12 +223,13 @@ PATH: put first the folder of every agent command the project uses (`dirname "$(
 ## Project settings (`board/config.json`, key `devloop`)
 
 `release` is required (every project ships a release script; the controller only calls it, with
-`DEVLOOP_RELEASE_SHA`, `DEVLOOP_GROUP`, `DEVLOOP_TICKETS`, `DEVLOOP_RELEASE_DIR` set; it runs in a throwaway checkout that is removed afterwards, so anything it produces goes to `$DEVLOOP_RELEASE_DIR` = `<worktrees>/runs/release/<group>/`, which devloop never empties; its whole output is kept in `<worktrees>/runs/release/<group>.log`, named on the group as `release_log` and in the page) and is stopped after `release_timeout_seconds` (default 3600). The release runs as a background job (`devloop/release_job.py`, its result and log under `<worktrees>/runs/release-job/<group>/`) started once the group and its tickets are written landed with `release` "pending"; the controller goes on dispatching and verifying meanwhile and collects the job on a later tick, which writes the group's `release` and the page; a release job that ended without a result (or a landed group with `release` "pending" and no job) becomes `release` "failed" with one decision page and is not run again (D-080). A release that exits 1 at landing (the product failed a check) has the opener open a fix ticket for it (`ticket_creator.py --by controller --origin '{"kind": "release", "group": ..., "sha": ...}'`; none while a ticket opened this way is still open, its number goes on the page instead) and then runs once more on the same sha (one more release job); the controller waits for that opener run (minutes) when it collects the first job, and the rerun decides the group's `release` and page; it changes nothing on main or in the release. Every other outcome runs once (see **Release exit codes**). Everything else has a default:
+`DEVLOOP_RELEASE_SHA`, `DEVLOOP_GROUP`, `DEVLOOP_TICKETS`, `DEVLOOP_RELEASE_DIR` set; it runs in a throwaway checkout that is removed afterwards, so anything it produces goes to `$DEVLOOP_RELEASE_DIR` = `<worktrees>/runs/release/<group>/`, which devloop never empties; its whole output is kept in `<worktrees>/runs/release/<group>.log`, named on the group as `release_log` and in the page) and is stopped after `release_timeout_seconds` (default 3600). The release runs as a background job (`devloop/release_job.py`, its result and log under `<worktrees>/runs/release-job/<group>/`) started once the group and its tickets are written landed with `release` "pending"; the controller goes on dispatching and verifying meanwhile and collects the job on a later tick, which writes the group's `release` and the page; a release job that ended without a result (or a landed group with `release` "pending" and no job) becomes `release` "failed" with one decision page and is not run again (D-080). A release that exits 1 at landing (the product failed a check; this does not apply after it printed `devloop-stage: deployed`, see **Deployed**) has the opener open a fix ticket for it (`ticket_creator.py --by controller --origin '{"kind": "release", "group": ..., "sha": ...}'`; none while a ticket opened this way is still open, its number goes on the page instead) and then runs once more on the same sha (one more release job); the controller waits for that opener run (minutes) when it collects the first job, and the rerun decides the group's `release` and page; it changes nothing on main or in the release. Every other outcome runs once (see **Release exit codes**). Everything else has a default:
 `pool` (default `<agent-control>/pools/<project>`), `max_parallel` 2, `max_rounds` 3,
 `issuer_timeout_seconds` 10800, `agent_timeout_seconds` 3600, `main_branch` "main",
 `remote` "origin" (null = do not push), `worktrees` (default `../<project>-devloop`),
 `agents.<role>` (the command that starts an agent; prompt on stdin),
 `memory` (D-088: the folder of the memory files; default `<pool>/memory`, a relative path is against the project root; see Memory).
+The default `pool` is named after the project folder, so two projects whose folders share a name would share it; the first devloop command records the project root in `<pool>/.git/devloop-root` and a command from another root refuses the pool, naming both roots; give one project its own `pool` (`devloop.pool`).
 `accounts_dir` (#184: the accounts registry; null = `~/.agent-control/accounts`; an absolute path or one starting with `~/`, outside every repository; see Accounts and keys).
 Tests run through the project's existing test interface (`tests.preflight`, optional `tests.quick`, `tests.run`, `tests.full`; `scripts/testiface.py`).
 `hard_block.paths` / `patterns`: a ticket whose own change touches them stops before merging (what it merged in from main does not count). The opener's prompt lists them; a ticket whose outline, test_plan or acceptance matches a pattern is opened only with `hard_block_approval` (why it needs the user's approval at merge), which the created page shows; the main session records that approval with `tickets.py approve N --page P`, which lets exactly the listed change merge. The stop's page and the ticket's `stuck.hard_block` list each hit path and each matching added line (file, text, patterns) and the fingerprint of the ticket's own change (sha256 over its inspected paths, added and removed lines), which a replay onto a newer target (D-098) does not change.
@@ -807,7 +808,7 @@ which lies outside every repository so that no key or login file is ever committ
   restart from a later index (`first` > 0, e.g. the issuer's next command after a block) tries the
   configured order and does not turn the counter.
 - Quota cooldown (machine-wide): a run out of quota whose CLI message has a readable reset writes
-  its command into `~/.agent-control/cooldown.json` (or `$AC_COOLDOWN_FILE`; devloop passes the
+  its command into `~/.agent-control/cooldown.json` (~ is the user's home from the user database, never `$HOME`) (or `$AC_COOLDOWN_FILE`; devloop passes the
   resolved path to every agent and test run; a flock on the `.lock` file beside it guards each
   rewrite) until that reset. The key is the program and its `--model` (e.g. `claude opus`; effort
   and other arguments are left out), so every role and every project on the machine shares it.
@@ -816,7 +817,10 @@ which lies outside every repository so that no key or login file is ever committ
   issuer, auto_fixer and memory_keeper wait for the earliest `until` (the `waiting` mark and
   events as above, but no cost row: nothing ran) and then start the chain again; the opener ends at
   once with its out-of-quota page, the record's text and `until` standing for the message and the
-  reset.
+  reset. When a command of the opener's chain ran and the run ended out of quota, the page
+  names the earliest reset among the opener's commands: the smaller of the reset the last
+  command's message names and the `until` of the quota records of the chain's other commands; the
+  reset time could not be read only when none of them has one.
 - Expired login (machine-wide, D-102): a run that ends with no hand-in, not timed out and a
   non-zero exit code, whose CLI error text (claude's result text, codex's error events; any other
   CLI's log tail) holds one of `agents.LOGIN_SIGNS` ("not logged in", "please run /login",
@@ -969,6 +973,15 @@ change in the wrapper.
 - Handing a ticket over: `actl tickets handoff N [--reason R]` replaces stopping an issuer by hand
   to move a ticket to another agent: change the chain in board/config.json, then hand the ticket
   off; its work is kept as a WIP commit and the next run starts on the new chain with the note.
+- Release outcomes: a project whose release script guards against a second deploy itself (a marker of
+  the deployed sha, or exiting 0 after deploying so devloop does not run it once more) prints
+  `devloop-stage: deployed` right after deploying and lets a failed post-deploy check exit non-zero;
+  devloop then opens no fix ticket and does not run it again. There is no `devloop.*` key for it.
+- Release checkout: a release script that edits tracked files in its checkout to carry a version
+  writes the value to `$DEVLOOP_RELEASE_DIR` or passes it to the build instead, and a script that
+  runs `git status` itself to warn about a dirty tree drops that check: devloop runs
+  `git status --porcelain --untracked-files=no` in the checkout after the release and names the
+  modified tracked files on the release page. There is no `devloop.*` key for it.
 - Vacuous negative checks: a project that keeps such a rule in its own verifier memory or prompt rules
   (for example an entry in its memory/role/verifier.md that a negative check must be anchored on a
   positive one, or that every engine variant needs an assertion that fails before the change) can drop
@@ -986,7 +999,9 @@ change in the wrapper.
   that exec the CLI with that account's login or key, carrying the CLI's own --model and --effort
   flags), listed as one tier `{"rotate": [["acct1.sh"], ["acct2.sh"]]}` in devloop.agents.<role>.
   Accounts of one priority form a tier, and tiers and plain commands in priority order form the
-  chain; cost rows then name each account's command.
+  chain; cost rows then name each account's command. A page that names a reset takes the earliest
+  reset among the members, so a rotating wrapper that repeats each member's quota line so a reset
+  can be read is not needed with a tier or an accounts level.
 - Accounts and priorities (rotate.sh): a project whose wrappers pick accounts and fall back
   between them (e.g. board/agents/rotate.sh) registers each account with `actl accounts add`,
   gives the accounts of one tier one priority and the fallback tier a higher number, and replaces
@@ -1253,6 +1268,41 @@ The consolidator runs in the pool, not in the project, so it does not load them.
 it only as a path and read it when their work touches it. So a rule that must never be broken goes
 in CLAUDE.md / AGENTS.md, and a file that must never change goes in `hard_block.paths`.
 
+## Release contract
+
+Every project sets `devloop.release` (`actl run` refuses to start without it; `actl doctor` reports it missing). devloop runs it with `sh -c` once per landed group, after main moved to the group's landing commit, with the working directory a throwaway detached checkout of that commit, which devloop removes afterwards. The landing commit carries the `Release:` and `Tickets:` trailers.
+
+### Environment
+
+- `DEVLOOP_RELEASE_SHA`: the landing commit; `DEVLOOP_GROUP`: the group id; `DEVLOOP_TICKETS`: the tickets the group landed; `DEVLOOP_REMOTE`: the project's `devloop.remote`.
+- `DEVLOOP_RELEASE_DIR` = `<worktrees>/runs/release/<group>/`: created before the command and never emptied by devloop; the place for anything the release must keep, because the checkout is removed.
+- `DEVLOOP_SLOT` / `DEVLOOP_MACHINE`: set with `devloop.machine_slots`.
+- Limit: `devloop.release_timeout_seconds` (default 3600).
+- Kept output: `<worktrees>/runs/release/<group>.log` (stdout and stderr), replaced by each run.
+
+### Stage lines
+
+Print a line `devloop-stage: <text>` (at the start of the line) before each step. The board's live release row shows the last one as its step. A failed release's page says `last step: <text>` of the last such line, or `last step: (none printed)` when there is none, followed by the last 15 lines of the log.
+
+### Exit codes
+
+- `0 released`: the landed page is written.
+- `1 a product check failed`: it failed before anything reached prod, so prod is untouched. At landing devloop has the opener open one fix ticket (none while such a ticket is still open) and then runs the release once more on the same sha.
+- `86 the environment` is broken: one decision page, no fix ticket and no run more.
+- Any other code and a timeout count as 86.
+
+### Deployed
+
+A release that changes prod prints `devloop-stage: deployed` (exactly that text after the mark) right after the step that changed prod succeeded and before any post-deploy verification. From then on any non-zero exit or a timeout means "deployed, post-deploy verification failed": no fix ticket, the release is not run again by devloop, and one decision page says prod has it. rc 1 therefore means prod untouched only when that line was not printed. A release that never prints it behaves as before.
+
+### Running it again
+
+devloop never rolls back. It runs a release again by itself only in the rc 1 case above. `actl tickets release gN` runs it once more by hand (`--again` after a success). `actl release pause` and `actl release resume` hold and resume releases.
+
+### The checkout
+
+The release runs in a checkout of the landing commit and should leave its tracked files as they are: a release that edits a tracked file, e.g. to carry a version number, builds from a tree that is not that commit, so a build stamped `<sha>-dirty` and a post-deploy "live commit equals HEAD" check can fail after deploying. Write such values to `$DEVLOOP_RELEASE_DIR` or pass them to the build instead. After the command devloop runs `git status --porcelain --untracked-files=no` in the checkout and names the files on the release page (at most 10, the full list in `<worktrees>/runs/release/<group>.checkout.json`); untracked files are not named. `actl doctor` does not check this ahead of time, because only running the release shows it.
+
 ## Contracts
 
 - **Pool**: every write is pull → change → commit → push; a rejected push re-reads and applies the
@@ -1267,8 +1317,10 @@ in CLAUDE.md / AGENTS.md, and a file that must never change goes in `hard_block.
   sentence, never a silent hang. Timed-out commands are stopped with their whole process group.
 - **Release exit codes**: 0 released · 1 the product failed a check (at landing: one fix ticket from
   the opener, then one rerun on the same sha, issue #1) · 86 the environment (one decision page). Any
-  other code and a timeout count as 86: one decision page, no ticket, no rerun. `tickets.py release gN`
-  always runs once.
+  other code and a timeout count as 86: one decision page, no ticket, no rerun. After the release printed
+  `devloop-stage: deployed`, any failure (rc 1 included) is "deployed": no ticket, no rerun, one decision
+  page saying prod has it. `tickets.py release gN`
+  always runs once. Whole contract: the Release contract section.
 - **Release record**: devloop writes it for every project on the commit main lands on: the code map
   commit (subject `devloop: code map for group <gid>`) or, when the code map did not change or no
   `index_path` is set, a commit with the same tree as the verified sha

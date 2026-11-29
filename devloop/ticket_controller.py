@@ -962,7 +962,8 @@ class Controller:
 
     def after_release(self, gid, job, rc):
         """Collect a release job (rc None when adopted): its --out decides the release and the page.
-        A first run that exited 1 gets the fix ticket and one run more instead."""
+        A first run that exited 1 gets the fix ticket and one run more instead, unless its log has
+        the deployed stage line: prod has it, so it is not run again and its page says so."""
         try:
             res = osx.read_json(job.get("out"), {}) or {}
         except osx.OSFailure:
@@ -977,7 +978,8 @@ class Controller:
                if (snap.tickets.get(i) or {}).get("state") == "landed"
                and (snap.tickets.get(i) or {}).get("group") == gid]
         released, rel_text = res["ok"], str(res.get("text") or "")
-        if not job.get("rerun") and not released and release.product_failed(rel_text):
+        deployed = release.deployed(rel_log)
+        if not job.get("rerun") and not released and release.product_failed(rel_text) and not deployed:
             rerun = self.release_fix(dict(g, members=ids), sha, rel_log, rel_text)
 
             def hold(tx):
@@ -994,8 +996,9 @@ class Controller:
             if mark is None:
                 self.start_release(gid, sha, ids, rerun=rerun)
             else:
-                self.release_held(gid, sha, ids, mark, first, "group %s (%s): its release exited 1 and the run "
-                                  "once more is held because releases are paused\n%s" % (gid, sha[:12], rerun["line"]))
+                self.release_held(gid, sha, ids, mark, first, release.with_checkout(
+                    "group %s (%s): its release exited 1 and the run once more is held because releases are "
+                    "paused\n%s" % (gid, sha[:12], rerun["line"]), self.cfg, gid, sha))
             return
         rerun = g.get("release_rerun") if job.get("rerun") else None
         # its own tickets count as open, as at landing before #142; a held group's fix ran when it was held
@@ -1017,18 +1020,20 @@ class Controller:
                 gid, ", #".join(ids), sha[:12], rel_log)
             if rerun is not None:
                 text += "\nthe first release run failed with rc 1 and passed when run once more\n" + rerun["line"]
-            self.pool.report("landed", gid, with_flaky(text, g, fix))
+            self.pool.report("landed", gid, with_flaky(release.with_checkout(text, self.cfg, gid, sha), g, fix))
         elif rerun is not None:
-            self.pool.report("decision", gid, with_flaky("group %s is in %s (%s) but the release failed "
+            self.pool.report("decision", gid, with_flaky(release.with_checkout("group %s is in %s (%s) but the release failed "
                              "twice (rc 1, then %s when run once more) - not rolled back (release log: %s):\n%s\n%s" % (
                                  gid, main, sha[:12], rel_text.split("\n")[0], rel_log,
-                                 release.failure_text(rel_log, rel_text), rerun["line"]),
+                                 release.failure_text(rel_log, rel_text), rerun["line"]), self.cfg, gid, sha),
                              g, fix), **release_ask(gid, main, sha[:12]))
         else:
-            self.pool.report("decision", gid, with_flaky("group %s is in %s (%s) but the release failed - "
-                             "not retried, not rolled back (release log: %s):\n%s" % (
-                                 gid, main, sha[:12], rel_log, release.failure_text(rel_log, rel_text)),
-                             g, fix), **release_ask(gid, main, sha[:12]))
+            head = ("and was deployed, but the release failed after deploying - not run again" if deployed
+                    else "but the release failed - not retried")
+            self.pool.report("decision", gid, with_flaky(release.with_checkout("group %s is in %s (%s) %s, not rolled back "
+                             "(release log: %s):\n%s" % (
+                                 gid, main, sha[:12], head, rel_log, release.failure_text(rel_log, rel_text)),
+                                 self.cfg, gid, sha), g, fix), **release_ask(gid, main, sha[:12]))
 
     def release_fix(self, g, sha, rel_log, rel_text):
         """Issue #1: the release exited 1 (the product failed a check). Unless a fix ticket for a
@@ -1048,7 +1053,8 @@ class Controller:
                 "Release red at landing: group %s's release exited 1 (the product failed a check)." % gid,
                 "group: %s" % gid,
                 "sha: %s" % sha,
-                "tickets: %s" % ", ".join("#" + i for i in g.get("members") or []),
+                "tickets: %s" % ", ".join("#" + i for i in g.get("members") or [])]
+                + [line for line in [release.checkout_line(self.cfg, gid, sha)] if line is not None] + [
                 release.failure_text(rel_log, rel_text),
                 "release log: %s (the next release run of this group replaces it)" % rel_log,
                 "Find the cause in the product (or its tests) and fix it so the release passes. Do not "

@@ -324,12 +324,13 @@ def cmd_release(pool, cfg, args):
         close_pages(tx, gid, "tickets release", before)
     pool.update(change, "group %s: release re-run (%s)" % (gid, "ok" if ok else "failed"))
     if ok:
-        pool.report("landed", gid, "group %s released (re-run): #%s (%s); release log: %s" % (
-            gid, ", #".join(g.get("members") or []), sha[:12], rel_log))
+        pool.report("landed", gid, release.with_checkout("group %s released (re-run): #%s (%s); release log: %s" % (
+            gid, ", #".join(g.get("members") or []), sha[:12], rel_log), cfg, gid, sha))
         print("group %s released" % gid)
         return 0
-    pool.report("decision", gid, "group %s (%s): the re-run release failed - not retried, not "
+    pool.report("decision", gid, release.with_checkout("group %s (%s): the re-run release failed - not retried, not "
                 "rolled back (release log: %s):\n%s" % (gid, sha[:12], rel_log, release.failure_text(rel_log, text)),
+                cfg, gid, sha),
                 **pages.ask(
                     "%s is in %s (%s) but its release failed: leave it for now, or run the release again?" % (
                         gid, cfg.main_branch, sha[:12]),

@@ -8,7 +8,7 @@
 # AC_HOME is the clone this file lives in (realpath of its dir/..), never configured.
 # The project root AC_ROOT (tickets, events, reports) never comes from $0 — first hit wins,
 # no silent fallback:
-#   1 AC_ROOT env   2 -C <dir>   3 CLAUDE_PROJECT_DIR
+#   1 -C <dir>   2 AC_ROOT env   3 CLAUDE_PROJECT_DIR
 #   4 main root of cwd's git tree (a ticket worktree yields its main repo)
 #   5 none → rc 2, one stderr line
 # Then AC_ROOT/board/config.json must exist (rc 2 naming `actl init`; init itself excepted) and
@@ -62,12 +62,12 @@ shift
 
 # Project root per the order above; prints nothing and returns non-zero when none applies.
 resolve_root() {
-    if [ -n "${AC_ROOT:-}" ]; then echo "$AC_ROOT"; return 0; fi
     if [ -n "$C_DIR" ]; then
         (cd "$C_DIR" 2>/dev/null && pwd -P) && return 0
         echo "actl: -C $C_DIR: no such directory" >&2
         return 3
     fi
+    if [ -n "${AC_ROOT:-}" ]; then echo "$AC_ROOT"; return 0; fi
     if [ -n "${CLAUDE_PROJECT_DIR:-}" ]; then
         (cd "$CLAUDE_PROJECT_DIR" 2>/dev/null && pwd -P) && return 0
         echo "actl: CLAUDE_PROJECT_DIR=$CLAUDE_PROJECT_DIR: no such directory" >&2

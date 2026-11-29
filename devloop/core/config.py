@@ -64,7 +64,7 @@ DEFAULTS = {
     "pool_remote": "origin",
     "main_branch": "main",
     "remote": "origin",              # code remote to push main to; null = local only
-    "worktrees": None,               # default <project>/../<project name>-loop
+    "worktrees": None,               # default <project>/../<project name>-devloop
     "max_parallel": 2,
     "max_rounds": 3,
     "issuer_timeout_seconds": 3 * 3600,
@@ -423,6 +423,6 @@ def project_root():
 def pool_for(cfg):
     from .pool import Pool
     notify = cfg.values.get("notify")
-    return Pool(cfg.pool_path, branch=cfg.pool_branch, remote=cfg.pool_remote,
+    return Pool(cfg.pool_path, branch=cfg.pool_branch, remote=cfg.pool_remote, root=os.path.realpath(cfg.root),
                 notify=(notify, cfg.root, os.path.join(cfg.worktree_root, "runs", "notify.log"))
                 if notify else None)

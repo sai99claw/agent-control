@@ -118,8 +118,8 @@ dispatch prompts and docs say `actl`.
 
 | # | Source | When it applies |
 |---|---|---|
-| 1 | `AC_ROOT` env | set by `actl` for every child; set by `land.sh` / `auto-fix.sh` when they run the gate inside a worktree (measured today) |
-| 2 | `actl -C <dir>` | scripts, cron, a shell outside the project |
+| 1 | `actl -C <dir>` | scripts, cron, a shell outside the project; an explicit -C beats an AC_ROOT inherited from another project |
+| 2 | `AC_ROOT` env | set by `actl` for every child; set by `land.sh` / `auto-fix.sh` when they run the gate inside a worktree (measured today) |
 | 3 | `CLAUDE_PROJECT_DIR` | Claude Code hooks (§5) |
 | 4 | main root of cwd's git tree (`git rev-parse --git-common-dir` → parent) | the normal interactive case; inside a ticket worktree it still yields the main repo |
 | 5 | none | rc 2: `actl: not inside a project; use -C <dir> or set AC_ROOT` |

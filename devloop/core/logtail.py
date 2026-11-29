@@ -1,7 +1,8 @@
 """logtail : read the end of a log the way the board and the release-failed pages do.
 
 lines() reads at most the last TAIL_BYTES of a file; tail() is its last lines as one text;
-stage() is the text after the last 'devloop-stage:' line a release printed.
+stage() is the text after the last 'devloop-stage:' line a release printed; has_stage() says
+whether any such line of the whole file names a given stage.
 """
 
 import os
@@ -38,3 +39,19 @@ def stage(path):
         if line.startswith(STAGE_MARK):
             return line[len(STAGE_MARK):].strip()
     return None
+
+
+def has_stage(path, text):
+    """True when some line of the whole file starts with STAGE_MARK and the rest of it, stripped,
+    is exactly `text`; False when none does or the file cannot be read."""
+    if not isinstance(path, str) or not path:
+        return False
+    try:
+        with open(path, "rb") as fh:
+            for raw in fh:
+                line = raw.decode("utf-8", "replace").rstrip("\r\n")
+                if line.startswith(STAGE_MARK) and line[len(STAGE_MARK):].strip() == text:
+                    return True
+    except OSError:
+        return False
+    return False

@@ -3,7 +3,8 @@
 When an agent run ends out of quota and the CLI's message names a reset, the command's record
 goes here; every agent start on the machine (any role, any project) skips that command until then.
 
-The file is $AC_COOLDOWN_FILE, else ~/.agent-control/cooldown.json:
+The file is $AC_COOLDOWN_FILE, else ~/.agent-control/cooldown.json, where ~ is the user's home from the user
+database, never $HOME (as for the accounts registry):
 {"version": 1, "commands": {<key>: {"state": "quota", "until", "since", "text", "project", "role"}}}.
 A command's key is the program's basename plus its --model value ("claude opus"): one program and
 model share one record across roles, efforts and projects.
@@ -46,7 +47,7 @@ def path():
     p = os.environ.get(ENV)
     if p:
         return os.path.abspath(p)
-    return os.path.join(os.path.expanduser("~"), ".agent-control", "cooldown.json")
+    return os.path.join(accounts.real_home(), ".agent-control", "cooldown.json")
 
 
 def key(argv):

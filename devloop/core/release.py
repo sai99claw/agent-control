@@ -10,6 +10,9 @@ devloop.regression_exclusive), waiting at most devloop.regression_timeout_second
 from then and the hold is released when run() returns. The whole output (stdout and
 stderr interleaved, also what was printed before a timeout) is kept in
 <worktrees>/runs/release/<group>.log; each run replaces it. log_path(cfg, gid) names it.
+After the command ended (exit or timeout stop) and before the checkout is removed, run() writes what
+`git status --porcelain --untracked-files=no` reports there to <worktrees>/runs/release/<group>.checkout.json
+(checkout_path); checkout_line() turns it into the line release pages carry.
 """
 
 import os
@@ -22,6 +25,62 @@ from .gitx import Git
 def log_path(cfg, gid):
     """Absolute path of the kept output of the group's last release run."""
     return os.path.join(os.path.abspath(cfg.runs_dir("release")), gid + ".log")
+
+
+def checkout_path(cfg, gid):
+    """Absolute path of the tracked files the group's last release run left modified in its checkout."""
+    return os.path.join(os.path.abspath(cfg.runs_dir("release")), gid + ".checkout.json")
+
+
+CHECKOUT_STATUS = ("status", "--porcelain", "--untracked-files=no")
+CHECKOUT_NAMES = 10     # a display limit of the page; the file has all of them
+
+
+def _check_checkout(tree, sha, path):
+    """Write {sha, changed} (or {sha, error}) for the checkout `tree`; an OS failure is the error form."""
+    try:
+        res = Git(tree).run(*CHECKOUT_STATUS, check=False)
+        if res.ok:
+            data = {"sha": sha, "changed": [line[3:] for line in res.out.splitlines() if line]}
+        else:
+            lines = (res.err or res.out).strip().splitlines()
+            data = {"sha": sha, "error": lines[-1] if lines else "git status rc %s" % res.rc}
+    except osx.OSFailure as exc:
+        data = {"sha": sha, "error": (str(exc).strip().splitlines() or [""])[-1]}
+    try:
+        osx.write_json(path, data)
+    except osx.OSFailure:
+        pass
+
+
+def checkout_line(cfg, gid, sha):
+    """The release page line naming the tracked files the release left modified at `sha`, or None."""
+    path = checkout_path(cfg, gid)
+    try:
+        data = osx.read_json(path)
+    except osx.OSFailure:
+        return None
+    if not isinstance(data, dict) or data.get("sha") != sha:
+        return None
+    if "error" in data:
+        return "release checkout: not checked (%s)" % data["error"]
+    changed = data.get("changed")
+    if not isinstance(changed, list) or not changed:
+        return None
+    line = "release checkout: modified tracked files (%s): %s" % (
+        "git " + " ".join(CHECKOUT_STATUS), ", ".join(str(c) for c in changed[:CHECKOUT_NAMES]))
+    if len(changed) > CHECKOUT_NAMES:
+        line += ", ... and %d more (all in %s)" % (len(changed) - CHECKOUT_NAMES, path)
+    return line
+
+
+def with_checkout(text, cfg, gid, sha):
+    """`text` with checkout_line() as its second line, or unchanged when that is None."""
+    line = checkout_line(cfg, gid, sha)
+    if line is None:
+        return text
+    first, sep, rest = text.partition("\n")
+    return first + "\n" + line + (sep + rest if sep else "")
 
 
 def env(cfg, group, sha, out_dir=None):
@@ -49,16 +108,25 @@ def _read(path):
 
 
 FAILURE_TAIL_LINES = 15
+DEPLOYED_STAGE = "deployed"     # the stage a release prints right after it changed prod
+
+
+def deployed(log):
+    """True when the release log has the deployed stage line: prod has this release."""
+    return logtail.has_stage(log, DEPLOYED_STAGE)
 
 
 def failure_text(log, first):
     """The block of a release-failed page: the first line of run()'s failure text, the last
-    stage the release printed and the last lines of its log."""
+    stage the release printed, a line saying prod has it when the log has the deployed stage line,
+    and the last lines of its log."""
     stage = logtail.stage(log)
-    return "\n".join([first.split("\n")[0],
-                      "last step: %s" % (stage if stage is not None else "(none printed)"),
-                      "last %d lines of the release log:" % FAILURE_TAIL_LINES,
-                      logtail.tail(log, FAILURE_TAIL_LINES)])
+    head = [first.split("\n")[0], "last step: %s" % (stage if stage is not None else "(none printed)")]
+    if deployed(log):
+        head.append("deployed: yes (the release printed '%s %s' before it failed): prod has this release "
+                    "and devloop does not run it again by itself" % (logtail.STAGE_MARK, DEPLOYED_STAGE))
+    return "\n".join(head + ["last %d lines of the release log:" % FAILURE_TAIL_LINES,
+                             logtail.tail(log, FAILURE_TAIL_LINES)])
 
 
 def product_failed(text):
@@ -76,7 +144,12 @@ def run(cfg, group, sha):
     tree = os.path.join(cfg.worktree_root, "release-" + gid)
     log = log_path(cfg, gid)
     live_name = "release-" + gid
+    checked = checkout_path(cfg, gid)
     _write(log, "")
+    try:
+        os.remove(checked)
+    except OSError:
+        pass
     hold = None
     try:
         out_dir = os.path.abspath(cfg.runs_dir("release", gid))
@@ -100,6 +173,7 @@ def run(cfg, group, sha):
         except BaseException:               # a signal or a failed live-record write stops the command too
             osx.kill_tree(proc.pid)
             raise
+        _check_checkout(tree, sha, checked)
         text = _read(log).strip()[-2000:]
         if rc == 0 and not timed_out:
             return True, text

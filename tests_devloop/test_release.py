@@ -241,6 +241,142 @@ class ReleaseRerun(LoopCase):
         self.assertIn("tickets.py release", readme[cancel + 1])
 
 
+class ReleaseCheckoutUnits(LoopCase):
+    """Ticket #210 pieces: checkout_path, checkout_line's edges, run()'s no-file and error forms,
+    the held page and the README text of the release checkout."""
+    PREFIX = "release checkout: modified tracked files (git status --porcelain --untracked-files=no): "
+
+    def setUp(self):
+        super().setUp()
+        for key in [k for k in self.env if k.startswith("DEVLOOP_")]:
+            del self.env[key]
+        self.sha = git(self.proj, "rev-parse", "main").strip()
+
+    def cfg(self):
+        from core.config import Config
+        return Config(self.proj)
+
+    def sidecar(self, data):
+        from core import release
+        path = release.checkout_path(self.cfg(), "g1")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as fh:
+            fh.write(data if isinstance(data, str) else json.dumps(data))
+        return path
+
+    def test_checkout_path_is_next_to_the_log(self):
+        from core import release
+        cfg = self.cfg()
+        path = release.checkout_path(cfg, "g1")
+        self.assertTrue(os.path.isabs(path), path)
+        self.assertEqual(os.path.basename(path), "g1.checkout.json")
+        self.assertEqual(os.path.dirname(path), os.path.dirname(release.log_path(cfg, "g1")))
+
+    def test_checkout_line_edges(self):
+        from core import release
+        cfg = self.cfg()
+        self.assertIsNone(release.checkout_line(cfg, "g1", self.sha))
+        for data in ({"sha": "0" * 40, "changed": ["a"]}, {"sha": self.sha, "changed": []}, ["a"], "{broken"):
+            self.sidecar(data)
+            self.assertIsNone(release.checkout_line(cfg, "g1", self.sha), data)
+        names = ["f%02d" % i for i in range(1, 12)]
+        self.sidecar({"sha": self.sha, "changed": names[:10]})
+        self.assertEqual(release.checkout_line(cfg, "g1", self.sha), self.PREFIX + ", ".join(names[:10]))
+        path = self.sidecar({"sha": self.sha, "changed": names})
+        self.assertEqual(release.checkout_line(cfg, "g1", self.sha),
+                         self.PREFIX + ", ".join(names[:10]) + ", ... and 1 more (all in %s)" % path)
+        self.sidecar({"sha": self.sha, "error": "fatal: boom"})
+        self.assertEqual(release.checkout_line(cfg, "g1", self.sha), "release checkout: not checked (fatal: boom)")
+
+    def test_with_checkout_puts_the_line_second(self):
+        from core import release
+        cfg = self.cfg()
+        self.assertEqual(release.with_checkout("a\nb", cfg, "g1", self.sha), "a\nb")
+        self.sidecar({"sha": self.sha, "changed": ["README.md"]})
+        self.assertEqual(release.with_checkout("a\nb", cfg, "g1", self.sha), "a\n%sREADME.md\nb" % self.PREFIX)
+        self.assertEqual(release.with_checkout("a", cfg, "g1", self.sha), "a\n%sREADME.md" % self.PREFIX)
+
+    def test_a_run_whose_command_never_started_leaves_no_file(self):
+        from core import release
+        path = self.sidecar({"sha": self.sha, "changed": ["README.md"]})
+        self.config(release="echo x >> README.md", machine_slots=1)
+        with mock.patch.object(release.slots, "needed", return_value=True), \
+                mock.patch.object(release, "_take", return_value=(None, "no slot came free")):
+            ok, text = release.run(self.cfg(), {"id": "g1", "members": ["1"]}, self.sha)
+        self.assertFalse(ok)
+        self.assertTrue(text.startswith("no slot came free"), text)
+        self.assertFalse(os.path.exists(path))
+
+    def test_a_failed_status_is_the_error_form_and_keeps_the_commands_result(self):
+        from core import release
+        from core.gitx import Git
+        real = Git.run
+
+        def fake(g, *args, **kw):
+            if args[:1] == ("status",):
+                raise osx.OSFailure("first\ngit status timed out")
+            return real(g, *args, **kw)
+        self.config(release="echo x >> README.md")
+        with mock.patch.object(release.Git, "run", fake):
+            ok, _text = release.run(self.cfg(), {"id": "g1", "members": ["1"]}, self.sha)
+        self.assertTrue(ok)
+        path = release.checkout_path(self.cfg(), "g1")
+        self.assertTrue(os.path.exists(path))
+        with open(path) as fh:
+            self.assertEqual(json.load(fh), {"sha": self.sha, "error": "git status timed out"})
+        ok, _text = release.run(self.cfg(), {"id": "g1", "members": ["1"]}, self.sha)
+        self.assertTrue(ok)
+        with open(path) as fh:
+            self.assertEqual(json.load(fh), {"sha": self.sha, "changed": ["README.md"]})
+
+    def test_the_held_page_carries_the_line_second(self):
+        sha = self.sha
+        self.add(1, state="landed", group="g1", landed_sha=sha)
+        log = os.path.join(self.tmp, "wt", "runs", "release", "g1.log")
+        self.pool.update(lambda tx: tx.put_group({
+            "id": "g1", "state": "landed", "landed_sha": sha, "branch": "int/g1", "members": ["1"],
+            "release": "pending", "release_log": log, "job": None, "fix_round": 0}), "test: g1 landed")
+        self.add(9, state="stuck", stuck={"reason": "decision", "text": "x"},
+                 origin={"kind": "release", "group": "g0", "sha": "0" * 40})
+        res = self.run_py("release_switch.py", "pause", timeout=60)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.sidecar({"sha": sha, "changed": ["README.md"]})
+        out = os.path.join(self.tmp, "out-rc1.json")
+        with open(out, "w") as fh:
+            json.dump({"ok": False, "text": "rc 1\nx"}, fh)
+        import ticket_controller
+        c = ticket_controller.Controller(self.cfg(), self.pool)
+        c.forever = False
+        with mock.patch.object(c, "start_release") as start:
+            c.after_release("g1", {"kind": "release", "out": out}, 1)
+        start.assert_not_called()
+        pages = [r for r in self.snap().inbox.values() if r["kind"] == "landed" and r["ref"] == "g1"]
+        self.assertEqual(len(pages), 1, self.snap().inbox)
+        lines = pages[0]["text"].split("\n")
+        self.assertEqual(lines[:3], [
+            "group g1 (%s): its release exited 1 and the run once more is held because releases are paused" % sha[:12],
+            self.PREFIX + "README.md", "fix ticket already open: #9"])
+
+    def test_readme_checkout_section_and_porting_bullet(self):
+        with open(os.path.join(HOME, "devloop", "README.md")) as fh:
+            text = fh.read()
+        self.assertNotIn("<!-- release contract: checkout -->", text)
+        contract = text.split("\n## Release contract\n", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("\n### The checkout\n", contract)
+        section = contract.split("\n### The checkout\n", 1)[1].split("\n### ", 1)[0]
+        for lit in ("checkout of the landing commit", "<sha>-dirty", "live commit equals HEAD", "$DEVLOOP_RELEASE_DIR",
+                    "git status --porcelain --untracked-files=no", "at most 10",
+                    "<worktrees>/runs/release/<group>.checkout.json", "untracked files are not named", "actl doctor"):
+            self.assertIn(lit, section, lit)
+        porting = text.split("\n## Porting from project wrappers\n", 1)[1].split("\n## ", 1)[0]
+        bullets = ["- " + b for b in porting.split("\n- ")[1:]]
+        names = [b.split(":")[0] for b in bullets]
+        self.assertEqual(names[names.index("- Release outcomes") + 1], "- Release checkout", names)
+        bullet = " ".join(bullets[names.index("- Release checkout")].split())
+        for lit in ("$DEVLOOP_RELEASE_DIR", "git status --porcelain --untracked-files=no", "no `devloop.*` key"):
+            self.assertIn(lit, bullet, lit)
+
+
 class ReleaseJobUnit(LoopCase):
     """Ticket #142 pieces: start_release, after_release, release_lost and core.release.run's stop."""
     EVENT = "release rc 1, run once more"
@@ -388,6 +524,95 @@ class ReleaseJobUnit(LoopCase):
                 release.run(Config(self.proj), {"id": "g1", "members": ["1"]}, self.sha)
         self.assertEqual(kill.call_count, 1)
         osx.kill_tree(kill.call_args[0][0])   # the real stop of the command the mock let run
+
+
+class DeployedStageUnits(LoopCase):
+    """Ticket #209 pieces: release.deployed(), an ok release that printed the deployed stage line,
+    and the README text of the deployed stage."""
+    MARK = "devloop-" + "stage:"
+
+    def setUp(self):
+        super().setUp()
+        for key in [k for k in self.env if k.startswith("DEVLOOP_")]:
+            del self.env[key]
+        self.sha = git(self.proj, "rev-parse", "main").strip()
+        self.add(1, state="landed", group="g1", landed_sha=self.sha)
+        self.log = os.path.join(self.tmp, "wt", "runs", "release", "g1.log")
+        self.pool.update(lambda tx: tx.put_group({
+            "id": "g1", "state": "landed", "landed_sha": self.sha, "branch": "int/g1", "members": ["1"],
+            "release": "pending", "release_log": self.log, "job": None, "fix_round": 0}), "test: g1 landed")
+
+    def write(self, path, text):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as fh:
+            fh.write(text)
+        return path
+
+    def test_deployed_reads_the_deployed_stage_line(self):
+        from core import release
+        self.assertEqual(release.DEPLOYED_STAGE, "deployed")
+        fn = getattr(release, "deployed", None)
+        self.assertTrue(callable(fn))
+        self.assertTrue(fn(self.write(os.path.join(self.tmp, "a.log"), "x\n%s deployed\ny\n" % self.MARK)))
+        self.assertFalse(fn(self.write(os.path.join(self.tmp, "b.log"), "x\n%s deploy\ny\n" % self.MARK)))
+        self.assertFalse(fn(self.write(os.path.join(self.tmp, "c.log"), "deployed\n")))
+        self.assertFalse(fn(os.path.join(self.tmp, "missing.log")))
+
+    def test_ok_release_with_the_deployed_line_keeps_the_landed_page(self):
+        import ticket_controller
+        from core.config import Config
+        self.write(self.log, "%s deployed\n%s verify\nV\n" % (self.MARK, self.MARK))
+        out = os.path.join(self.tmp, "out-ok.json")
+        with open(out, "w") as fh:
+            json.dump({"ok": True, "text": "x", "sha": self.sha}, fh)
+        c = ticket_controller.Controller(Config(self.proj), self.pool)
+        c.forever = False
+        c.after_release("g1", {"kind": "release", "out": out}, 0)
+        g = self.snap().groups["g1"]
+        self.assertEqual((g["release"], g["job"]), ("ok", None))
+        pages = [r for r in self.snap().inbox.values() if r["ref"] == "g1"]
+        self.assertEqual([r["kind"] for r in pages], ["landed"], pages)
+        self.assertEqual(pages[0]["text"], "group g1 landed and released: #1 (%s); release log: %s" % (
+            self.sha[:12], self.log))
+
+    def readme(self):
+        with open(os.path.join(LOOP, "README.md")) as fh:
+            return fh.read()
+
+    def test_readme_deployed_section_and_contract_bullet(self):
+        text = self.readme()
+        self.assertNotIn("<!-- release contract: deployed -->", text)
+        lines = text.split("\n")
+        self.assertEqual(lines.count("### Deployed"), 1)
+        i = lines.index("### Deployed")
+        head = max(k for k in range(i) if lines[k].startswith("## "))
+        self.assertEqual(lines[head], "## Release contract")
+        j = next(k for k in range(i + 1, len(lines)) if lines[k].startswith("#"))
+        body = " ".join(" ".join(lines[i + 1:j]).split())
+        for lit in ["`devloop-stage: deployed`", "post-deploy verification", "timeout", "no fix ticket",
+                    "not run again", "prod has it", "rc 1", "never prints it"]:
+            self.assertIn(lit, body)
+        flat = " ".join(text.split())
+        bullet = flat[flat.index("**Release exit codes**:"):]
+        bullet = bullet[:bullet.index(" - **")]
+        for lit in ["0 released", "1 the product failed a check", "86 the environment", "count as 86",
+                    "`devloop-stage: deployed`"]:
+            self.assertIn(lit, bullet)
+        sent = flat[flat.index("A release that exits 1 at landing"):]
+        sent = sent[:sent.index(") has the opener")]
+        self.assertIn("does not apply after it printed `devloop-stage: deployed`", sent)
+
+    def test_readme_porting_bullet_sits_after_handing_a_ticket_over(self):
+        porting = [p for p in re.split(r"(?m)^## ", self.readme()) if p.startswith("Porting from project wrappers")]
+        self.assertEqual(len(porting), 1)
+        bullets = [b.strip() for b in porting[0].split("\n- ")]
+        idx = [i for i, b in enumerate(bullets) if b.startswith("Release outcomes:")]
+        self.assertEqual(len(idx), 1)
+        self.assertTrue(bullets[idx[0] - 1].startswith("Handing a ticket over:"), bullets[idx[0] - 1][:80])
+        self.assertTrue(bullets[idx[0] + 1].startswith("Release checkout:"), bullets[idx[0] + 1][:80])
+        flat = " ".join(bullets[idx[0]].split())
+        self.assertIn("`devloop-stage: deployed`", flat)
+        self.assertIn("no `devloop.*` key", flat)
 
 
 class T21Acceptance(LoopCase):
@@ -586,6 +811,111 @@ class T106Acceptance(LoopCase):
 
 
 
+class T210Acceptance(LoopCase):
+    """Ticket #210: after the release command, devloop names the tracked files modified in the release checkout."""
+    PREFIX = "release checkout: modified tracked files (git status --porcelain --untracked-files=no): "
+
+    def setUp(self):
+        super().setUp()
+        for key in [k for k in self.env if k.startswith("DEVLOOP_")]:
+            del self.env[key]
+
+    def _land(self, release, **cfg):
+        self.config(release=release, **cfg)
+        self.add(1)
+        res = self.controller()
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        g1 = self.snap().groups.get("g1")
+        self.assertTrue(g1, "no group g1")
+        return g1
+
+    def _pages(self, kind):
+        return sorted([r for r in self.snap().inbox.values() if r["kind"] == kind and r["ref"] == "g1"],
+                      key=lambda r: r["at"])
+
+    def _one_page(self, kind):
+        pages = self._pages(kind)
+        self.assertEqual(len(pages), 1, "%s pages about g1: %r" % (kind, [p["text"] for p in pages]))
+        return pages[0]["text"]
+
+    def _sidecar_path(self, g1):
+        return os.path.join(os.path.dirname(g1["release_log"]), "g1.checkout.json")
+
+    def _sidecar(self, g1):
+        path = self._sidecar_path(g1)
+        self.assertTrue(os.path.isfile(path), "no checkout file at %s" % path)
+        with open(path) as fh:
+            return json.load(fh)
+
+    def _failed_header(self, g1):
+        return ("group g1 is in main (%s) but the release failed - not retried, not rolled back "
+                "(release log: %s):" % (g1["landed_sha"][:12], g1["release_log"]))
+
+    def test_w1_landed_page_names_a_modified_tracked_file_second(self):
+        g1 = self._land("echo x >> README.md")
+        self.assertEqual(g1["release"], "ok")
+        text = self._one_page("landed")
+        first = "group g1 landed and released: #1 (%s); release log: %s" % (g1["landed_sha"][:12], g1["release_log"])
+        self.assertEqual(text.split("\n"), [first, self.PREFIX + "README.md"], text)
+        self.assertEqual(self._sidecar(g1), {"sha": g1["landed_sha"], "changed": ["README.md"]})
+
+    def test_w2_clean_checkout_with_an_untracked_file_writes_empty_list_and_page_unchanged(self):
+        g1 = self._land("echo y > untracked.txt")
+        self.assertEqual(g1["release"], "ok")
+        self.assertEqual(self._sidecar(g1), {"sha": g1["landed_sha"], "changed": []})
+        text = self._one_page("landed")
+        first = "group g1 landed and released: #1 (%s); release log: %s" % (g1["landed_sha"][:12], g1["release_log"])
+        self.assertEqual(text, first)
+
+    def test_w3_failure_page_caps_the_list_at_ten(self):
+        g1 = self._land("for i in 01 02 03 04 05 06 07 08 09 10 11 12; do echo > zz$i; done; git add zz*; exit 7")
+        self.assertEqual(g1["release"], "failed")
+        names = ["zz%02d" % i for i in range(1, 13)]
+        side = self._sidecar(g1)
+        self.assertEqual(side.get("changed"), names, side)
+        lines = self._one_page("decision").split("\n")
+        self.assertEqual(lines[0], self._failed_header(g1), lines)
+        self.assertEqual(lines[1], self.PREFIX + ", ".join(names[:10])
+                         + ", ... and 2 more (all in %s)" % self._sidecar_path(g1), lines)
+        self.assertEqual(lines[2], "rc 7", lines)
+
+    def test_w4_tickets_release_decision_page_names_the_file_second(self):
+        g1 = self._land("echo x >> README.md; exit 7")
+        self.assertEqual(g1["release"], "failed")
+        before = set(self.snap().inbox)
+        res = self.run_py("tickets.py", "release", "g1")
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        new = [r["text"] for k, r in self.snap().inbox.items()
+               if k not in before and r["kind"] == "decision" and r["ref"] == "g1"]
+        self.assertEqual(len(new), 1, new)
+        lines = new[0].split("\n")
+        g1 = self.snap().groups["g1"]
+        self.assertEqual(lines[0], "group g1 (%s): the re-run release failed - not retried, not rolled back "
+                         "(release log: %s):" % (g1["landed_sha"][:12], g1["release_log"]), lines)
+        self.assertEqual(lines[1], self.PREFIX + "README.md", lines)
+        self.assertEqual(lines[2], "rc 7", lines)
+
+    def test_w5_fix_request_and_failed_twice_page_carry_the_line(self):
+        self.plan(creator={"-": ["one_ticket"]})
+        g1 = self._land('echo x >> README.md; [ "$DEVLOOP_GROUP" = g1 ] && exit 1; exit 0')
+        t2 = self.snap().tickets.get("2")
+        self.assertTrue(t2, "no fix ticket #2")
+        req = (t2.get("request") or "").split("\n")
+        at = [i for i, line in enumerate(req) if line.startswith("tickets: ")]
+        self.assertEqual(len(at), 1, req)
+        self.assertEqual(req[at[0] + 1:at[0] + 2], [self.PREFIX + "README.md"], req)
+        lines = self._one_page("decision").split("\n")
+        self.assertTrue(lines[0].startswith("group g1 is in main (") and "failed twice" in lines[0], lines)
+        self.assertEqual(lines[1], self.PREFIX + "README.md", lines)
+
+    def test_w6_timed_out_release_is_checked_too(self):
+        g1 = self._land("echo x >> README.md; sleep 30", release_timeout_seconds=2)
+        self.assertEqual(g1["release"], "failed")
+        lines = self._one_page("decision").split("\n")
+        self.assertEqual(lines[1], self.PREFIX + "README.md", lines)
+        self.assertEqual(lines[2], "rc -9 (timeout)", lines)
+
+
 class T112Acceptance(LoopCase):
     """Ticket #112: a release that exits 1 at landing gets a fix ticket from the opener and one rerun on the same sha."""
     EVENT = "release rc 1, run once more"
@@ -737,6 +1067,182 @@ class T112Acceptance(LoopCase):
         self.assertEqual(ev.get("fix_tickets"), [], ev)
         page, lines = self.decision_lines()
         self.assertIn("fix ticket already open: #9", lines, page["text"])
+
+
+class T209Acceptance(LoopCase):
+    """Ticket #209: a release that printed the deployed stage line and then failed gets no fix ticket,
+    no second run, and one decision page saying prod has it."""
+    MARK = "devloop-" + "stage:"
+    DEPLOYED_LINE = ("deployed: yes (the release printed 'devloop-" + "stage: deployed' before it failed): "
+                     "prod has this release and devloop does not run it again by itself")
+    EVENT = "release rc 1, run once more"
+
+    def setUp(self):
+        super().setUp()
+        for key in [k for k in self.env if k.startswith("DEVLOOP_")]:
+            del self.env[key]
+
+    # ------------------------------------------------------------ helpers
+
+    def _deployed_header(self, gid, sha, log):
+        return ("group %s is in main (%s) and was deployed, but the release failed after deploying - "
+                "not run again, not rolled back (release log: %s):" % (gid, sha[:12], log))
+
+    def _write(self, path, text):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as fh:
+            fh.write(text)
+        return path
+
+    def _pages(self, kind, ref="g1"):
+        return sorted([r for r in self.snap().inbox.values() if r["kind"] == kind and r["ref"] == ref],
+                      key=lambda r: r["at"])
+
+    def _unit_fixture(self):
+        """The setUp of ReleaseJobUnit (copied, not inherited): g1 landed at main, release pending."""
+        self.plan(creator={"-": ["one_ticket"]})
+        self.sha = git(self.proj, "rev-parse", "main").strip()
+        self.add(1, state="landed", group="g1", landed_sha=self.sha)
+        self.log = os.path.join(self.tmp, "wt", "runs", "release", "g1.log")
+        self.pool.update(lambda tx: tx.put_group({
+            "id": "g1", "state": "landed", "landed_sha": self.sha, "branch": "int/g1", "members": ["1"],
+            "release": "pending", "release_log": self.log, "job": None, "fix_round": 0}), "test: g1 landed")
+        self._write(self.log, "%s deployed\n%s verify\nV\n" % (self.MARK, self.MARK))
+
+    def _ctl(self):
+        import ticket_controller
+        from core.config import Config
+        c = ticket_controller.Controller(Config(self.proj), self.pool)
+        c.forever = False
+        return c
+
+    def _out(self, report):
+        path = os.path.join(self.tmp, "out-%d.json" % len(os.listdir(self.tmp)))
+        with open(path, "w") as fh:
+            json.dump(report, fh)
+        return path
+
+    # ------------------------------------------------------------ V1 (A4, end to end)
+
+    def test_v1_rc1_after_deployed_runs_once_opens_no_ticket_and_pages_prod_has_it(self):
+        self.plan(creator={"-": ["one_ticket"]})
+        runs = os.path.join(self.tmp, "release-runs.txt")
+        m = self.MARK
+        self.config(release=('echo "$DEVLOOP_GROUP" >> %s; echo "%s deploy"; echo "%s deployed"; '
+                             'echo "%s verify live commit"; echo "live commit differs from HEAD"; '
+                             '[ "$DEVLOOP_GROUP" = g1 ] && exit 1; exit 0' % (runs, m, m, m)))
+        self.add(1)
+        res = self.controller()
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        g1 = self.snap().groups.get("g1")
+        self.assertTrue(g1, "no group g1")
+        pages = self._pages("decision")
+        self.assertEqual(len(pages), 1, "decision pages about g1: %r" % [p["text"] for p in pages])
+        lines = pages[0]["text"].rstrip("\n").split("\n")
+        self.assertEqual(lines, [self._deployed_header("g1", g1["landed_sha"], g1["release_log"]),
+                                 "rc 1", "last step: verify live commit", self.DEPLOYED_LINE,
+                                 "last 15 lines of the release log:",
+                                 m + " deploy", m + " deployed", m + " verify live commit",
+                                 "live commit differs from HEAD"], pages[0]["text"])
+        self.assertEqual([o["action"] for o in pages[0].get("options") or []], ["ack", "release"])
+        with open(runs) as fh:
+            self.assertEqual([l for l in fh.read().splitlines() if l == "g1"], ["g1"])
+        self.assertEqual(sorted(self.snap().tickets, key=int), ["1"])
+        self.assertEqual(glob.glob(os.path.join(os.path.dirname(self.plan_path), "count-creator-*")), [])
+        self.assertFalse([e for e in g1.get("history") or [] if e.get("event") == self.EVENT], g1.get("history"))
+        self.assertNotIn("release_rerun", g1)
+        self.assertEqual(g1["release"], "failed")
+        self.assertIsNone(g1.get("job"))
+
+    # ------------------------------------------------------------ V2 (A1)
+
+    def test_v2_has_stage_matches_whole_lines_exactly_over_the_whole_file(self):
+        from core import logtail
+        has_stage = getattr(logtail, "has_stage", None)
+        self.assertTrue(callable(has_stage), "logtail.has_stage missing")
+        self.assertEqual(logtail.STAGE_MARK, self.MARK)
+        m = self.MARK
+        cases = [(m + " deployed", True), (m + "deployed  ", True), ("  " + m + " deployed", False),
+                 (m + " deployed to prod", False), (m + " Deployed", False)]
+        for i, (line, want) in enumerate(cases):
+            with self.subTest(line=line):
+                path = self._write(os.path.join(self.tmp, "stage", "f%d.log" % i), "x\n" + line + "\ny\n")
+                self.assertIs(has_stage(path, "deployed"), want)
+        self.assertIs(has_stage(os.path.join(self.tmp, "stage", "missing.log"), "deployed"), False)
+        body = m + " deployed\n" + "".join("line%07d\n" % i for i in range(150000))
+        self.assertGreater(len(body), logtail.TAIL_BYTES)
+        big = self._write(os.path.join(self.tmp, "stage", "big.log"), body)
+        self.assertIs(has_stage(big, "deployed"), True)
+
+    # ------------------------------------------------------------ V3 (A3)
+
+    def test_v3_failure_text_adds_the_deployed_line_after_last_step(self):
+        from core import release
+        self.assertTrue(callable(getattr(release, "failure_text", None)))
+        m = self.MARK
+        log = self._write(os.path.join(self.tmp, "v3", "r.log"),
+                          "%s build\n%s deployed\n%s verify\nV1\n" % (m, m, m))
+        self.assertEqual(release.failure_text(log, "rc 1\nx").split("\n"),
+                         ["rc 1", "last step: verify", self.DEPLOYED_LINE, "last 15 lines of the release log:",
+                          m + " build", m + " deployed", m + " verify", "V1"])
+
+    # ------------------------------------------------------------ V4 (A4/A5, after_release)
+
+    def test_v4a_rc1_after_deployed_starts_no_rerun_and_pages_prod_has_it(self):
+        self._unit_fixture()
+        c = self._ctl()
+        with mock.patch.object(c, "start_release") as start:
+            c.after_release("g1", {"kind": "release",
+                                   "out": self._out({"ok": False, "text": "rc 1\nV", "sha": self.sha})}, 1)
+        pages = self._pages("decision")
+        self.assertEqual(len(pages), 1, [p["text"] for p in pages])
+        lines = pages[0]["text"].rstrip("\n").split("\n")
+        self.assertEqual(lines[0], self._deployed_header("g1", self.sha, self.log), pages[0]["text"])
+        for line in ("rc 1", "last step: verify", self.DEPLOYED_LINE):
+            self.assertIn(line, lines, pages[0]["text"])
+        start.assert_not_called()
+        self.assertEqual(sorted(self.snap().tickets, key=int), ["1"])
+        g = self.snap().groups["g1"]
+        self.assertEqual((g["release"], g.get("job")), ("failed", None))
+        self.assertNotIn("release_rerun", g)
+
+    def test_v4b_other_rc_after_deployed_pages_prod_has_it(self):
+        self._unit_fixture()
+        self._ctl().after_release("g1", {"kind": "release",
+                                         "out": self._out({"ok": False, "text": "rc 7\nboom", "sha": self.sha})}, 1)
+        pages = self._pages("decision")
+        self.assertEqual(len(pages), 1, [p["text"] for p in pages])
+        lines = pages[0]["text"].rstrip("\n").split("\n")
+        self.assertEqual(lines[0], self._deployed_header("g1", self.sha, self.log), pages[0]["text"])
+        self.assertIn("rc 7", lines, pages[0]["text"])
+        self.assertIn(self.DEPLOYED_LINE, lines, pages[0]["text"])
+        self.assertEqual(self.snap().groups["g1"]["release"], "failed")
+
+    # ------------------------------------------------------------ V5 (A8, tickets.py release)
+
+    def test_v5_tickets_release_page_keeps_its_header_and_carries_the_deployed_line(self):
+        m = self.MARK
+        self.config(release='echo "%s deployed"; echo after; exit 3' % m)
+        self.add(1)
+        res = self.controller()
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        g1 = self.snap().groups["g1"]
+        sha12, log = g1["landed_sha"][:12], g1["release_log"]
+        first = self._pages("decision")
+        self.assertEqual(len(first), 1, [p["text"] for p in first])
+        self.assertEqual(first[0]["text"].split("\n")[0], self._deployed_header("g1", g1["landed_sha"], log),
+                         first[0]["text"])
+        before = set(self.snap().inbox)
+        res = self.run_py("tickets.py", "release", "g1")
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        new = [r["text"] for k, r in self.snap().inbox.items()
+               if k not in before and r["kind"] == "decision" and r["ref"] == "g1"]
+        self.assertEqual(len(new), 1, new)
+        self.assertEqual(new[0].rstrip("\n").split("\n"),
+                         ["group g1 (%s): the re-run release failed - not retried, not rolled back "
+                          "(release log: %s):" % (sha12, log),
+                          "rc 3", "last step: deployed", self.DEPLOYED_LINE, "last 15 lines of the release log:",
+                          m + " deployed", "after"], new[0])
 
 
 class T142Acceptance(LoopCase):
@@ -1105,6 +1611,53 @@ class T171Acceptance(LoopCase):
             time.sleep(0.05)
         if osx.alive(rel_pid):
             self.fail("not within 10 s: the release command's process was stopped")
+
+
+class ReleaseContractReadme(unittest.TestCase):
+    def _readme(self):
+        with open(os.path.join(HOME, 'devloop', 'README.md')) as f:
+            return f.read()
+
+    def _section(self):
+        text = self._readme()
+        lines = text.split('\n')
+        self.assertEqual(lines.count('## Release contract'), 1)
+        i = lines.index('## Release contract')
+        self.assertLess(lines.index('## Project rules for agents'), i)
+        j = next(k for k in range(i + 1, len(lines)) if lines[k].startswith('## '))
+        self.assertEqual(lines[j], '## Contracts')
+        return lines[i:j]
+
+    def test_section_text(self):
+        sec = '\n'.join(self._section())
+        for lit in ('devloop.release', 'sh -c', 'DEVLOOP_RELEASE_SHA', 'DEVLOOP_GROUP', 'DEVLOOP_TICKETS',
+                    'DEVLOOP_REMOTE', 'DEVLOOP_RELEASE_DIR', 'DEVLOOP_SLOT', 'DEVLOOP_MACHINE',
+                    'release_timeout_seconds', 'runs/release/<group>.log', 'devloop-stage: <text>',
+                    'last step: (none printed)', 'actl tickets release gN', 'actl release pause'):
+            self.assertIn(lit, sec)
+
+    def test_subheadings_in_order_and_exit_codes(self):
+        sec = self._section()
+        pos = [sec.index(h) for h in ('### Environment', '### Stage lines', '### Exit codes', '### Running it again')]
+        self.assertEqual(pos, sorted(pos))
+        body = []
+        for line in sec[pos[2] + 1:]:
+            if line.startswith('### ') or line.startswith('<!--'):
+                break
+            body.append(line)
+        body = '\n'.join(body)
+        for lit in ('0 released', '1 a product check failed', 'prod is untouched', '86 the environment', 'timeout'):
+            self.assertIn(lit, body)
+
+    def test_contracts_bullet_and_template_point_here(self):
+        text = self._readme()
+        bullet = next(b for b in text.split('\n- ') if b.startswith('**Release exit codes**:'))
+        for lit in ('Release contract', '0 released', '1 the product failed a check', '86 the environment', 'count as 86'):
+            self.assertIn(lit, ' '.join(bullet.split()))
+        with open(os.path.join(HOME, 'templates', 'project-CLAUDE.md')) as f:
+            line = next(l for l in f if l.startswith('- Release:'))
+        self.assertIn('DEVLOOP_RELEASE_DIR', line)
+        self.assertIn('Release contract', line)
 
 
 class ReleaseTimeoutSetting(LoopCase):
