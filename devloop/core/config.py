@@ -58,73 +58,92 @@ def starter_agents(registry):
             block[role].append(entry)
     return block
 
-DEFAULTS = {
-    "pool": None,                    # default <AC_HOME>/pools/<project name>
-    "pool_branch": "main",
-    "pool_remote": "origin",
-    "main_branch": "main",
-    "remote": "origin",              # code remote to push main to; null = local only
-    "worktrees": None,               # default <project>/../<project name>-devloop
-    "max_parallel": 2,
-    "max_rounds": 3,
-    "issuer_timeout_seconds": 3 * 3600,
-    "agent_timeout_seconds": 3600,
-    "quota_retry_seconds": 1800,     # wait after an agent hit its usage limit when its message names no reset
-    "no_credit_recheck_hours": 6,    # #33: a command whose credit is too low is tried again this many hours on
-    "handoff_wait_minutes": 30,      # an issuer hands its ticket off instead of a parked wait longer than this;
-                                     # null = issuers wait as before
-    "max_unmeasured_red_checks": 2,  # a ticket whose red check ended unmeasured in this many rounds in a row
-                                     # stops as env (one env page naming the red-check log)
-    "max_same_red_checks": 2,        # the red check rejecting the same case for the same reason in this many
-                                     # rounds in a row sends the ticket to the opener (source "red check")
-    "regression_timeout_seconds": 3 * 3600,
-    "poll_seconds": 10,
-    "release": None,                 # required: shell command run at the landed sha
-    "release_timeout_seconds": 3600, # time limit of the release command at landing
-    "notify": None,                  # shell command run (detached) for every new decision, env or idle page
-    "notify_remind_hours": 2,        # an unread decision or env page is pushed again this many hours after
-                                     # its last push (by a running controller); null = no reminders
-    "notify_remind_max": 3,          # at most this many reminders per page
-    "worktree_setup": None,          # D-091 item 10: shell command run in every new worktree devloop
-                                     # makes (cwd = the worktree, AC_ROOT = the project); null = nothing
-    "preview_command": None,         # #45: shell command run (60 s limit) in a worktree at the verified sha of a
-                                     # group with a verify "manual" ticket; what it prints (a URL or a file
-                                     # path) is shown on the group's manual-check page; null = no preview
-    "base_tests": None,              # D-073 ①: ids of the ~1 minute base set; default tests.unittest.base
-    "rehearse_ids": None,            # #216: actl doctor --rehearse's layers, {layer name: one test id};
-                                     # null = one layer `base` (the base ids)
-    "rehearse_ignored_files": [".env*"],  # #217: fnmatch patterns of gitignored files the rehearsal names
-                                     # when the main checkout has them and a worktree lacks them; [] = off
-    "index_path": "CODE-MAP.md",     # D-038 / D-084: generated code index, refreshed at landing; null = off
-    "required_fields": {},           # extra ticket fields the opener must fill: {"name": "what to write"}
-    "unlimited_tokens": False,       # D-084 Q1: when true, memory consolidation is a two-model discussion
-    "machine_slots": None,           # at most N agent / test runs at once on the machine; null = no limit
-    "regression_exclusive": False,   # true: a regression runs alone on the machine (needs machine_slots)
-    "slot_wait_seconds": 3600,       # #35: longest wait for a machine slot by an agent, the issuer's test runs
-                                     # and the rehearsal (then it reports the holders); null = no limit
-    "accounts_dir": None,            # #184: the accounts registry; null = ~/.agent-control/accounts (pwd home)
-    "memory": None,                  # D-088: folder of the role/model/project memory files; null = <pool>/memory,
-                                     # relative = against the project root
-    "memory_reweigh_days": 14,      # #39 / D-108: a memory file not consolidated for this many days is
-                                     # re-weighed even with no lesson waiting; null = off
-    "no_reverify_paths": ["memory/", "docs/DECISIONS.md", "docs/HANDOFF.md"],
-                                     # D-090: when main moved after verification only in these paths,
-                                     # the controller merges main in and lands without a second regression
-    "host_sample_seconds": 60,       # #44: the controller samples the machine into <worktrees>/runs/host/
-                                     # <hostname>.jsonl every N seconds; null = off
-    "min_free_memory_gib": 1,        # #145: below this much available memory (GiB) the controller starts
-                                     # no new agent or regression; null = off
-    "prices": None,                  # model name -> {"input", "cached_input", "output"} US dollars per
-                                     # million tokens, for codex cost rows; null/{} = dollars unknown
-    "delegate_reading": [],          # #181: roles whose runs hand bulk reading to a subagent on delegate_model
-    "delegate_model": "haiku",       # #181: the subagent's model (claude: CLAUDE_CODE_SUBAGENT_MODEL)
-    "agy_efforts": {},               # #189: agy model -> the highest effort it offers (adapter --max-effort)
-    "agy_chrome_shim": None,         # #189: absolute path of the Chrome program agy accounts wrap; null = none
-    "sandbox": None,                 # #44: null/"off" | "auto" | "bwrap" | "sandbox-exec": agents write only
-                                     # their cwd, run dir, temp dir and account folder (core/sandbox.py)
-    "sandbox_writable": [],          # #44: more paths sandboxed agents may write (absolute or ~/...)
-    "agents": DEFAULT_AGENTS,
-}
+# The one list of devloop.* keys (#42): (key, type, default). scripts/project_config.py derives its
+# devloop.* schema rows from it (check and doctor type every key here); DEFAULTS is its defaults.
+# Types: int (not bool), number (int or float, not bool), bool, string, list, object; a trailing ?
+# also allows null. A REQUIRED key's None default means "missing" (the project must set it).
+KEYS = [
+    ("pool", "string?", None),                  # default <AC_HOME>/pools/<project name>
+    ("pool_branch", "string", "main"),
+    ("pool_remote", "string?", "origin"),
+    ("main_branch", "string", "main"),
+    ("remote", "string?", "origin"),            # code remote to push main to; null = local only
+    ("worktrees", "string?", None),             # default <project>/../<project name>-devloop
+    ("max_parallel", "int", 2),
+    ("max_rounds", "int", 3),
+    ("issuer_timeout_seconds", "number", 3 * 3600),
+    ("agent_timeout_seconds", "number", 3600),
+    ("quota_retry_seconds", "int", 1800),       # wait after an agent hit its usage limit when its message names no reset
+    ("no_credit_recheck_hours", "number", 6),   # #33: a command whose credit is too low is tried again this many hours on
+    ("handoff_wait_minutes", "number?", 30),    # an issuer hands its ticket off instead of a parked wait longer than this;
+                                                # null = issuers wait as before
+    ("max_unmeasured_red_checks", "int", 2),    # a ticket whose red check ended unmeasured in this many rounds in a row
+                                                # stops as env (one env page naming the red-check log)
+    ("max_same_red_checks", "int", 2),          # the red check rejecting the same case for the same reason in this many
+                                                # rounds in a row sends the ticket to the opener (source "red check")
+    ("regression_timeout_seconds", "number", 3 * 3600),
+    ("poll_seconds", "number", 10),
+    ("release", "string", None),                # required: shell command run at the landed sha
+    ("release_timeout_seconds", "number", 3600), # time limit of the release command at landing
+    ("notify", "string?", None),                # shell command run (detached) for every new decision, env or idle page
+    ("notify_remind_hours", "number?", 2),      # an unread decision or env page is pushed again this many hours after
+                                                # its last push (by a running controller); null = no reminders
+    ("notify_remind_max", "int", 3),            # at most this many reminders per page
+    ("worktree_setup", "string?", None),        # D-091 item 10: shell command run in every new worktree devloop
+                                                # makes (cwd = the worktree, AC_ROOT = the project); null = nothing
+    ("preview_command", "string?", None),       # #45: shell command run (60 s limit) in a worktree at the verified sha of a
+                                                # group with a verify "manual" ticket; what it prints (a URL or a file
+                                                # path) is shown on the group's manual-check page; null = no preview
+    ("base_tests", "list?", None),              # D-073 ①: ids of the ~1 minute base set; default tests.unittest.base
+    ("rehearse_ids", "object?", None),          # #216: actl doctor --rehearse's layers, {layer name: one test id};
+                                                # null = one layer `base` (the base ids)
+    ("rehearse_ignored_files", "list", [".env*"]), # #217: fnmatch patterns of gitignored files the rehearsal names
+                                                # when the main checkout has them and a worktree lacks them; [] = off
+    ("index_path", "string?", "CODE-MAP.md"),   # D-038 / D-084: generated code index, refreshed at landing; null = off
+    ("required_fields", "object", {}),          # extra ticket fields the opener must fill: {"name": "what to write"}
+    ("unlimited_tokens", "bool", False),        # D-084 Q1: when true, memory consolidation is a two-model discussion
+    ("machine_slots", "int?", None),            # at most N agent / test runs at once on the machine; null = no limit
+    ("regression_exclusive", "bool", False),    # true: a regression runs alone on the machine (needs machine_slots)
+    ("slot_wait_seconds", "int?", 3600),        # #35: longest wait for a machine slot by an agent, the issuer's test runs
+                                                # and the rehearsal (then it reports the holders); null = no limit
+    ("accounts_dir", "string?", None),          # #184: the accounts registry; null = ~/.agent-control/accounts (pwd home)
+    ("memory", "string?", None),                # D-088: folder of the role/model/project memory files; null = <pool>/memory,
+                                                # relative = against the project root
+    ("memory_reweigh_days", "number?", 14),     # #39 / D-108: a memory file not consolidated for this many days is
+                                                # re-weighed even with no lesson waiting; null = off
+    ("no_reverify_paths", "list", ["memory/", "docs/DECISIONS.md", "docs/HANDOFF.md"]),
+                                                # D-090: when main moved after verification only in these paths,
+                                                # the controller merges main in and lands without a second regression
+    ("host_sample_seconds", "int?", 60),        # #44: the controller samples the machine into <worktrees>/runs/host/
+                                                # <hostname>.jsonl every N seconds; null = off
+    ("min_free_memory_gib", "number?", 1),      # #145: below this much available memory (GiB) the controller starts
+                                                # no new agent or regression; null = off
+    ("prices", "object?", None),                # model name -> {"input", "cached_input", "output"} US dollars per
+                                                # million tokens, for codex cost rows; null/{} = dollars unknown
+    ("delegate_reading", "list", []),           # #181: roles whose runs hand bulk reading to a subagent on delegate_model
+    ("delegate_model", "string", "haiku"),      # #181: the subagent's model (claude: CLAUDE_CODE_SUBAGENT_MODEL)
+    ("agy_efforts", "object", {}),              # #189: agy model -> the highest effort it offers (adapter --max-effort)
+    ("agy_chrome_shim", "string?", None),       # #189: absolute path of the Chrome program agy accounts wrap; null = none
+    ("sandbox", "string?", None),               # #44: null/"off" | "auto" | "bwrap" | "sandbox-exec": agents write only
+                                                # their cwd, run dir, temp dir and account folder (core/sandbox.py)
+    ("sandbox_writable", "list", []),           # #44: more paths sandboxed agents may write (absolute or ~/...)
+    ("agents", "object", DEFAULT_AGENTS),
+]
+DEFAULTS = {key: default for key, _, default in KEYS}
+REQUIRED = ("release",)
+KIND_WORDS = {"int": "a whole number", "number": "a number", "bool": "true or false",
+              "string": "a string", "list": "a list", "object": "an object"}
+
+
+def type_ok(value, kind):
+    """Whether value has the KEYS type `kind` (also scripts/project_config.py's schema types)."""
+    if kind.endswith("?"):
+        return value is None or type_ok(value, kind[:-1])
+    if kind == "int":
+        return isinstance(value, int) and not isinstance(value, bool)
+    if kind == "number":
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
+    return isinstance(value, {"bool": bool, "string": str, "list": list, "object": dict}[kind])
 
 
 class Config:
@@ -279,6 +298,14 @@ class Config:
                 isinstance(p, str) and (os.path.isabs(p) or p.startswith("~/")) for p in writable)):
             raise osx.OSFailure("board/config.json devloop.sandbox_writable must be a list of absolute "
                                 "paths or paths starting with ~/, not %r" % (writable,))
+        # Every key the checks above do not word more precisely: its KEYS type (#42).
+        for key, kind, _ in KEYS:
+            value = self.values.get(key)
+            if key in REQUIRED and value is None:
+                continue
+            if not type_ok(value, kind):
+                raise osx.OSFailure("board/config.json devloop.%s must be %s%s, not %r" % (
+                    key, "null or " if kind.endswith("?") else "", KIND_WORDS[kind.rstrip("?")], value))
         hb = raw.get("hard_block") or {}
         self.hard_paths = list(hb.get("paths") or [])
         self.hard_patterns = list(hb.get("patterns") or [])
