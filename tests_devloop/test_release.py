@@ -241,6 +241,142 @@ class ReleaseRerun(LoopCase):
         self.assertIn("tickets.py release", readme[cancel + 1])
 
 
+class ReleaseCheckoutUnits(LoopCase):
+    """Ticket #210 pieces: checkout_path, checkout_line's edges, run()'s no-file and error forms,
+    the held page and the README text of the release checkout."""
+    PREFIX = "release checkout: modified tracked files (git status --porcelain --untracked-files=no): "
+
+    def setUp(self):
+        super().setUp()
+        for key in [k for k in self.env if k.startswith("DEVLOOP_")]:
+            del self.env[key]
+        self.sha = git(self.proj, "rev-parse", "main").strip()
+
+    def cfg(self):
+        from core.config import Config
+        return Config(self.proj)
+
+    def sidecar(self, data):
+        from core import release
+        path = release.checkout_path(self.cfg(), "g1")
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as fh:
+            fh.write(data if isinstance(data, str) else json.dumps(data))
+        return path
+
+    def test_checkout_path_is_next_to_the_log(self):
+        from core import release
+        cfg = self.cfg()
+        path = release.checkout_path(cfg, "g1")
+        self.assertTrue(os.path.isabs(path), path)
+        self.assertEqual(os.path.basename(path), "g1.checkout.json")
+        self.assertEqual(os.path.dirname(path), os.path.dirname(release.log_path(cfg, "g1")))
+
+    def test_checkout_line_edges(self):
+        from core import release
+        cfg = self.cfg()
+        self.assertIsNone(release.checkout_line(cfg, "g1", self.sha))
+        for data in ({"sha": "0" * 40, "changed": ["a"]}, {"sha": self.sha, "changed": []}, ["a"], "{broken"):
+            self.sidecar(data)
+            self.assertIsNone(release.checkout_line(cfg, "g1", self.sha), data)
+        names = ["f%02d" % i for i in range(1, 12)]
+        self.sidecar({"sha": self.sha, "changed": names[:10]})
+        self.assertEqual(release.checkout_line(cfg, "g1", self.sha), self.PREFIX + ", ".join(names[:10]))
+        path = self.sidecar({"sha": self.sha, "changed": names})
+        self.assertEqual(release.checkout_line(cfg, "g1", self.sha),
+                         self.PREFIX + ", ".join(names[:10]) + ", ... and 1 more (all in %s)" % path)
+        self.sidecar({"sha": self.sha, "error": "fatal: boom"})
+        self.assertEqual(release.checkout_line(cfg, "g1", self.sha), "release checkout: not checked (fatal: boom)")
+
+    def test_with_checkout_puts_the_line_second(self):
+        from core import release
+        cfg = self.cfg()
+        self.assertEqual(release.with_checkout("a\nb", cfg, "g1", self.sha), "a\nb")
+        self.sidecar({"sha": self.sha, "changed": ["README.md"]})
+        self.assertEqual(release.with_checkout("a\nb", cfg, "g1", self.sha), "a\n%sREADME.md\nb" % self.PREFIX)
+        self.assertEqual(release.with_checkout("a", cfg, "g1", self.sha), "a\n%sREADME.md" % self.PREFIX)
+
+    def test_a_run_whose_command_never_started_leaves_no_file(self):
+        from core import release
+        path = self.sidecar({"sha": self.sha, "changed": ["README.md"]})
+        self.config(release="echo x >> README.md", machine_slots=1)
+        with mock.patch.object(release.slots, "needed", return_value=True), \
+                mock.patch.object(release, "_take", return_value=(None, "no slot came free")):
+            ok, text = release.run(self.cfg(), {"id": "g1", "members": ["1"]}, self.sha)
+        self.assertFalse(ok)
+        self.assertTrue(text.startswith("no slot came free"), text)
+        self.assertFalse(os.path.exists(path))
+
+    def test_a_failed_status_is_the_error_form_and_keeps_the_commands_result(self):
+        from core import release
+        from core.gitx import Git
+        real = Git.run
+
+        def fake(g, *args, **kw):
+            if args[:1] == ("status",):
+                raise osx.OSFailure("first\ngit status timed out")
+            return real(g, *args, **kw)
+        self.config(release="echo x >> README.md")
+        with mock.patch.object(release.Git, "run", fake):
+            ok, _text = release.run(self.cfg(), {"id": "g1", "members": ["1"]}, self.sha)
+        self.assertTrue(ok)
+        path = release.checkout_path(self.cfg(), "g1")
+        self.assertTrue(os.path.exists(path))
+        with open(path) as fh:
+            self.assertEqual(json.load(fh), {"sha": self.sha, "error": "git status timed out"})
+        ok, _text = release.run(self.cfg(), {"id": "g1", "members": ["1"]}, self.sha)
+        self.assertTrue(ok)
+        with open(path) as fh:
+            self.assertEqual(json.load(fh), {"sha": self.sha, "changed": ["README.md"]})
+
+    def test_the_held_page_carries_the_line_second(self):
+        sha = self.sha
+        self.add(1, state="landed", group="g1", landed_sha=sha)
+        log = os.path.join(self.tmp, "wt", "runs", "release", "g1.log")
+        self.pool.update(lambda tx: tx.put_group({
+            "id": "g1", "state": "landed", "landed_sha": sha, "branch": "int/g1", "members": ["1"],
+            "release": "pending", "release_log": log, "job": None, "fix_round": 0}), "test: g1 landed")
+        self.add(9, state="stuck", stuck={"reason": "decision", "text": "x"},
+                 origin={"kind": "release", "group": "g0", "sha": "0" * 40})
+        res = self.run_py("release_switch.py", "pause", timeout=60)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.sidecar({"sha": sha, "changed": ["README.md"]})
+        out = os.path.join(self.tmp, "out-rc1.json")
+        with open(out, "w") as fh:
+            json.dump({"ok": False, "text": "rc 1\nx"}, fh)
+        import ticket_controller
+        c = ticket_controller.Controller(self.cfg(), self.pool)
+        c.forever = False
+        with mock.patch.object(c, "start_release") as start:
+            c.after_release("g1", {"kind": "release", "out": out}, 1)
+        start.assert_not_called()
+        pages = [r for r in self.snap().inbox.values() if r["kind"] == "landed" and r["ref"] == "g1"]
+        self.assertEqual(len(pages), 1, self.snap().inbox)
+        lines = pages[0]["text"].split("\n")
+        self.assertEqual(lines[:3], [
+            "group g1 (%s): its release exited 1 and the run once more is held because releases are paused" % sha[:12],
+            self.PREFIX + "README.md", "fix ticket already open: #9"])
+
+    def test_readme_checkout_section_and_porting_bullet(self):
+        with open(os.path.join(HOME, "devloop", "README.md")) as fh:
+            text = fh.read()
+        self.assertNotIn("<!-- release contract: checkout -->", text)
+        contract = text.split("\n## Release contract\n", 1)[1].split("\n## ", 1)[0]
+        self.assertIn("\n### The checkout\n", contract)
+        section = contract.split("\n### The checkout\n", 1)[1].split("\n### ", 1)[0]
+        for lit in ("checkout of the landing commit", "<sha>-dirty", "live commit equals HEAD", "$DEVLOOP_RELEASE_DIR",
+                    "git status --porcelain --untracked-files=no", "at most 10",
+                    "<worktrees>/runs/release/<group>.checkout.json", "untracked files are not named", "actl doctor"):
+            self.assertIn(lit, section, lit)
+        porting = text.split("\n## Porting from project wrappers\n", 1)[1].split("\n## ", 1)[0]
+        bullets = ["- " + b for b in porting.split("\n- ")[1:]]
+        names = [b.split(":")[0] for b in bullets]
+        self.assertEqual(names[names.index("- Release outcomes") + 1], "- Release checkout", names)
+        bullet = " ".join(bullets[names.index("- Release checkout")].split())
+        for lit in ("$DEVLOOP_RELEASE_DIR", "git status --porcelain --untracked-files=no", "no `devloop.*` key"):
+            self.assertIn(lit, bullet, lit)
+
+
 class ReleaseJobUnit(LoopCase):
     """Ticket #142 pieces: start_release, after_release, release_lost and core.release.run's stop."""
     EVENT = "release rc 1, run once more"
