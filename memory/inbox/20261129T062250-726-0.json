@@ -1,0 +1,7 @@
+{
+  "layer": "role",
+  "name": "creator",
+  "text": "Before naming a README spot between two bullets, grep tests for every assertion on that list's order (index +/- n, names.index) and the sibling tickets in the same group; list each pin in the notes, and if no free gap is left, let the ticket change the one pinned case explicitly.",
+  "source": "#211 revise (opener)",
+  "at": "2026-11-29T06:22:49Z"
+}
