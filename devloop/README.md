@@ -549,13 +549,18 @@ node:test example (board/config.json):
 
 ## Machine slots
 
-`machine_slots` (default null = no limit) caps the heavy runs on the machine at N, across every
-devloop process that shares the project's worktrees root. What takes a slot: every agent run
+`machine_slots` (default null = no limit) caps the heavy runs on the machine. The slots live in the
+machine folder, `$AC_MACHINE_DIR`, default `~/.agent-control/machine` (~ is the home from the user
+database, as for the accounts registry and the cooldown file), shared by every project on the
+machine; devloop passes it to every agent as `AC_MACHINE_DIR`. A project's `machine_slots` N lets
+its runs take slot-0 .. slot-(N-1) of it, so the machine runs at most the largest N of the projects
+at once: give every project the machine's whole capacity, not a share. `max_parallel` stays per
+project. What takes a slot: every agent run
 except the opener (role creator, also when revising) and memory consolidation (consolidator,
 consolidator_peer), which take no slot and start at once even while a regression holds the machine
 (every other role, every command of its chain, from just before it starts until its process exits), the
 issuer's red check and each case run, and a regression (from before preflight until `full` ends).
-A slot is a `flock` on `<worktrees>/slots/slot-<i>` (i = 0..N-1); the files are created when
+A slot is a `flock` on `<machine folder>/slots/slot-<i>` (i = 0..N-1); the files are created when
 missing and never deleted. The devloop process that started the run holds the lock, so a
 background process an agent leaves behind keeps no slot, and a process that dies frees its slot.
 An agent and an issuer wait for a slot without a limit: the wait does not count against their
@@ -578,9 +583,9 @@ worktree and `worktree_setup` are made inside the hold, and its command gets `DE
 other test run off it. Agents are never kept off by the exclusive mark: an agent takes its slot as
 above and keeps running beside it. It
 needs `machine_slots` (exclusivity is counted in slots; true without a slot count stops every devloop
-script). The mark is a `flock` LOCK_EX on `<worktrees>/slots/exclusive`, held by the regression
+script). The mark is a `flock` LOCK_EX on `<machine folder>/slots/exclusive`, held by the regression
 from the moment it starts waiting until it ends, so no new test run starts meanwhile; with it held,
-the regression waits for the test runs in flight (a LOCK_EX on `<worktrees>/slots/tests`), not for
+the regression waits for the test runs in flight (a LOCK_EX on `<machine folder>/slots/tests`), not for
 agents, then runs preflight and `full`. A test run is the issuer's red check and each case run, and
 `run_tests.py` inside or outside an agent: it needs a LOCK_SH on the mark only while it takes its
 slot (`slots/slot-<i>`, none when `DEVLOOP_SLOT` is set: it uses its parent's slot), then holds a
@@ -590,9 +595,10 @@ neither (the wait would use up the agent's own timeout): while the mark is held 
 exits 2 with machine busy on stderr. The regression's test commands get `DEVLOOP_MACHINE` (the
 mark's path) in the environment, and a test run with it set takes nothing (no slot, no lock, never
 busy). A regression waits for the whole machine at most `regression_timeout_seconds` ("unmeasured" when the
-machine is not free in time) and its run gets `regression_timeout_seconds` from when the machine is taken, and a regression that dies leaves nothing locked. Without
-`regression_exclusive` no `slots/exclusive` or `slots/tests` file is made and a nested run takes
-nothing.
+machine is not free in time) and its run gets `regression_timeout_seconds` from when the machine is taken, and a regression that dies leaves nothing locked. With
+`machine_slots` set every test run, regression and release of every project honours the mark and
+holds a share of `slots/tests`; `regression_exclusive` decides only whether this project's
+regressions and releases take the whole machine.
 
 ## Roles
 

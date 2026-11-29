@@ -441,7 +441,7 @@ class BoardLiveTab(LoopCase):
         import board
         self.config(machine_slots=2)
         live = os.path.join(self.tmp, "wt", "runs", "live")
-        slots_dir = os.path.join(self.tmp, "wt", "slots")
+        slots_dir = os.path.join(self.tmp, "machine", "slots")
         page = board.render(self.cfg(), self.snap(), query={"tab": "live"}, now=self.NOW)
         self.assertFalse(os.path.exists(live))
         self.assertFalse(os.path.exists(slots_dir))

@@ -780,7 +780,7 @@ class T149Acceptance(LoopCase):
             seen.update(row=row, until=until, text=text,
                         m1=os.path.exists(self.ran("m1")), m2=os.path.exists(self.ran("m2")),
                         live=[r for _, r in inflight.records(cfg)])
-            fd = os.open(os.path.join(self.tmp, "wt", "slots", "slot-0"), os.O_RDWR | os.O_CREAT)
+            fd = os.open(os.path.join(self.tmp, "machine", "slots", "slot-0"), os.O_RDWR | os.O_CREAT)
             try:
                 fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 fcntl.flock(fd, fcntl.LOCK_UN)
@@ -982,7 +982,7 @@ class T31Acceptance(LoopCase):
         self.assertLessEqual(len(w["text"]), 200)
         self.assertIn("usage limit", w["text"])
         self.assertEqual([c.get("outcome") for c in seen.get("cost") or [] if c["role"] == "worker"], ["quota"])
-        fd = os.open(os.path.join(self.tmp, "wt", "slots", "slot-0"), os.O_RDWR | os.O_CREAT)
+        fd = os.open(os.path.join(self.tmp, "machine", "slots", "slot-0"), os.O_RDWR | os.O_CREAT)
         got = False
         try:
             end = time.time() + 3

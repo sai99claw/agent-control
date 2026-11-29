@@ -60,7 +60,7 @@ class ExclusiveRegression(LoopCase):
         os.environ.pop("DEVLOOP_SLOT", None)     # this process is not nested under a slot
         os.environ.pop("DEVLOOP_MACHINE", None)  # nor under the holder of the machine
         os.environ["AC_ROOT"] = self.proj
-        self.slot_dir = os.path.join(self.tmp, "wt", "slots")
+        self.slot_dir = os.path.join(self.tmp, "machine", "slots")
 
     def cfg(self):
         from core.config import Config
@@ -253,7 +253,7 @@ class T4Acceptance(LoopCase):
         import threading
         from core import slots as slotmod
         from core.config import Config
-        slots = os.path.join(self.tmp, "wt", "slots")
+        slots = os.path.join(self.tmp, "machine", "slots")
         os.makedirs(slots, exist_ok=True)
         fh = open(os.path.join(slots, "exclusive"), "a")
         self.addCleanup(fh.close)
@@ -305,7 +305,7 @@ class T143Acceptance(LoopCase):
         for key in [k for k in self.env if k.startswith("DEVLOOP_")]:
             self.env.pop(key)
         os.environ["AC_ROOT"] = self.proj
-        self.slot_dir = os.path.join(self.tmp, "wt", "slots")
+        self.slot_dir = os.path.join(self.tmp, "machine", "slots")
 
     def cfg(self):
         from core.config import Config
@@ -950,7 +950,7 @@ class T44Acceptance(LoopCase):
         host = self.host()
         slots_in_use = self.has(host, "slots_in_use", "cfg")
         self.config(machine_slots=3)
-        folder = os.path.join(self.tmp, "wt", "slots")
+        folder = os.path.join(self.tmp, "machine", "slots")
         os.makedirs(folder, exist_ok=True)
         paths = [os.path.join(folder, "slot-%d" % i) for i in range(3)]
         for p in paths:
@@ -1276,7 +1276,7 @@ class T3Acceptance(LoopCase):
     def hold_slot_zero(self):
         """Another devloop process holding the only slot, played by this test process."""
         import fcntl
-        slots = os.path.join(self.tmp, "wt", "slots")
+        slots = os.path.join(self.tmp, "machine", "slots")
         os.makedirs(slots, exist_ok=True)
         fh = open(os.path.join(slots, "slot-0"), "a")
         self.addCleanup(fh.close)
@@ -1293,7 +1293,8 @@ class T3Acceptance(LoopCase):
         self.assertIn("agent verifier 1", names)
         self.assertTrue(any(n.startswith("tests ") for n in names), names)
         self.assertEqual(self.most_at_once(), 1, self.recorded())
-        self.assertEqual(os.listdir(os.path.join(self.tmp, "wt", "slots")), ["slot-0"])
+        self.assertTrue({"slot-0"} <= set(os.listdir(os.path.join(self.tmp, "machine", "slots")))
+                        <= {"slot-0", "exclusive", "tests"})
 
     def two_tickets(self, slots):
         self.intervals(slots)
@@ -1310,7 +1311,7 @@ class T3Acceptance(LoopCase):
 
     def test_two_slots_never_run_more_than_two_at_once(self):
         self.assertLessEqual(self.two_tickets(2), 2, self.recorded())
-        self.assertTrue(set(os.listdir(os.path.join(self.tmp, "wt", "slots"))) <= {"slot-0", "slot-1"})
+        self.assertTrue(set(os.listdir(os.path.join(self.tmp, "machine", "slots"))) <= {"slot-0", "slot-1", "exclusive", "tests"})
 
     def test_one_slot_keeps_a_regression_apart_from_the_other_groups_agents(self):
         self.assertEqual(self.two_tickets(1), 1, self.recorded())
@@ -1320,7 +1321,7 @@ class T3Acceptance(LoopCase):
         past its own timeout for the held slot and starts only after it is freed."""
         import fcntl
         import threading
-        slot_dir = os.path.join(self.tmp, "wt", "slots")
+        slot_dir = os.path.join(self.tmp, "machine", "slots")
         os.makedirs(slot_dir, exist_ok=True)
         fh = open(os.path.join(slot_dir, "slot-0"), "a")
         self.addCleanup(fh.close)
@@ -1384,7 +1385,7 @@ class T121Acceptance(LoopCase):
         finally:
             patch.stop()
         self.assertTrue(slot and slot.held)
-        self.assertTrue(os.path.exists(os.path.join(self.tmp, "wt", "slots", "slot-0")))
+        self.assertTrue(os.path.exists(os.path.join(self.tmp, "machine", "slots", "slot-0")))
         timer = threading.Timer(seconds, slot.release)
         self.addCleanup(timer.cancel)
         timer.start()
@@ -1438,7 +1439,7 @@ class T144Acceptance(LoopCase):
         for key in [k for k in self.env if k.startswith("DEVLOOP_")]:
             self.env.pop(key)
         os.environ["AC_ROOT"] = self.proj
-        self.slot_dir = os.path.join(self.tmp, "wt", "slots")
+        self.slot_dir = os.path.join(self.tmp, "machine", "slots")
         self.live_dir = os.path.join(self.tmp, "wt", "runs", "live")
 
     def cfg(self):
@@ -1680,7 +1681,7 @@ class T30Acceptance(LoopCase):
         import threading
         import ticket_issuer
         self.config(machine_slots=2, regression_exclusive=True, issuer_timeout_seconds=2)
-        slot_dir = os.path.join(self.tmp, "wt", "slots")
+        slot_dir = os.path.join(self.tmp, "machine", "slots")
         os.makedirs(slot_dir, exist_ok=True)
         fh = open(os.path.join(slot_dir, "exclusive"), "a")
         self.addCleanup(fh.close)
@@ -1716,7 +1717,7 @@ class T30Acceptance(LoopCase):
         import threading
         self.config(machine_slots=1, issuer_timeout_seconds=6)
         self.add(1)
-        slot_dir = os.path.join(self.tmp, "wt", "slots")
+        slot_dir = os.path.join(self.tmp, "machine", "slots")
         os.makedirs(slot_dir, exist_ok=True)
         fh = open(os.path.join(slot_dir, "slot-0"), "a")
         self.addCleanup(fh.close)
@@ -1887,7 +1888,7 @@ class ReleaseTakesWhatARegressionTakes(LoopCase):
         ok, text = release.run(self.cfg(), self.group, self.sha)
         self.assertTrue(ok, text)
         with open(out) as fh:
-            self.assertEqual(fh.read(), os.path.join(self.tmp, "wt", "slots", "slot-0") + "|")
+            self.assertEqual(fh.read(), os.path.join(self.tmp, "machine", "slots", "slot-0") + "|")
 
     def test_a_release_waiting_for_the_machine_is_not_numbered_in_the_slot_queue(self):
         import board
@@ -1945,7 +1946,7 @@ class T116Acceptance(LoopCase):
         after `seconds`; returns the list the release time is appended to."""
         import fcntl
         import threading
-        slot_dir = os.path.join(self.tmp, "wt", "slots")
+        slot_dir = os.path.join(self.tmp, "machine", "slots")
         os.makedirs(slot_dir, exist_ok=True)
         fh = open(os.path.join(slot_dir, name), "a")
         self.addCleanup(fh.close)
@@ -2053,7 +2054,7 @@ class T116Acceptance(LoopCase):
         self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
         self.assertTrue(os.path.exists(seen), "the fake test run never recorded its slot")
         with open(seen) as fh:
-            self.assertEqual(fh.read(), os.path.join(self.tmp, "wt", "slots", "slot-0"))
+            self.assertEqual(fh.read(), os.path.join(self.tmp, "machine", "slots", "slot-0"))
         began = time.time()
         slot = slots.take(self.cfg(), time.time() + 1)
         self.assertTrue(slot and slot.held, "run_tests.py left its slot held")
@@ -2093,7 +2094,7 @@ class TestRunTake(LoopCase):
         for key in [k for k in self.env if k.startswith("DEVLOOP_")]:
             self.env.pop(key)
         os.environ["AC_ROOT"] = self.proj
-        self.slot_dir = os.path.join(self.tmp, "wt", "slots")
+        self.slot_dir = os.path.join(self.tmp, "machine", "slots")
 
     def cfg(self):
         from core.config import Config
@@ -2128,9 +2129,9 @@ class TestRunTake(LoopCase):
         self.assertIsNone(slots.take_test_run(self.cfg(), time.time()))
         self.assertIsNone(slots.take(self.cfg(), time.time()))
         os.environ[slots.ENV] = run.path
-        self.assertFalse(slots.take_test_run(self.cfg(), time.time()).held)
+        self.assertTrue(slots.take_test_run(self.cfg(), time.time()).held)
         run.release()
-        self.assertEqual(os.listdir(self.slot_dir), ["slot-0"])
+        self.assertEqual(sorted(os.listdir(self.slot_dir)), ["exclusive", "slot-0", "tests"])
 
     def test_a_nested_run_takes_no_slot_but_counts_as_a_test_run(self):
         from core import slots
@@ -2200,7 +2201,7 @@ class MachineSlots(LoopCase):
         self.addCleanup(patch.stop)
         os.environ.pop("DEVLOOP_SLOT", None)     # this process is not nested under a slot
         os.environ["AC_ROOT"] = self.proj
-        self.slot_dir = os.path.join(self.tmp, "wt", "slots")
+        self.slot_dir = os.path.join(self.tmp, "machine", "slots")
 
     def cfg(self):
         from core.config import Config
