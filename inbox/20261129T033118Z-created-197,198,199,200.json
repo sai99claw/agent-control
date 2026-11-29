@@ -3,5 +3,6 @@
   "ref": "197,198,199,200",
   "text": "opened #197 Leftover non-worktree folders at devloop's throwaway paths are deleted before the worktree is added; #198 A throwaway path devloop cannot clear stops the ticket as env, naming the path and the pids holding it; #199 A red check that ends unmeasured is a free round; #200 devloop.max_unmeasured_red_checks unmeasured red checks in a row stop a ticket as env with the red-check log",
   "at": "2026-11-29T03:31:20Z",
-  "acked": false
+  "acked": true,
+  "acked_at": "2026-11-29T05:27:15Z"
 }
