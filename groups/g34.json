@@ -1,15 +1,24 @@
 {
   "id": "g34",
   "branch": "int/g34",
-  "state": "pr",
+  "state": "fixing",
   "members": [
     "211",
     "212",
     "213",
     "219"
   ],
-  "fix_round": 0,
-  "job": null,
+  "fix_round": 1,
+  "job": {
+    "kind": "fixer",
+    "stamp": {
+      "pid": 25763,
+      "host": "vm",
+      "boot": "45162423-20c3-4aee-860d-32cc98842c5a",
+      "started": "2026-11-29T07:50:33Z"
+    },
+    "out": "/home/user/agent-control-devloop/runs/regression/g34/main-moved.json"
+  },
   "created": "2026-11-29T05:08:45Z",
   "history": [
     {
@@ -62,6 +71,14 @@
       "by": "user",
       "why": "",
       "note": "Ruling: follow #219 item 11(b) and #213 item 8 for the porting order Accounts that need a human -> Copied agent wrappers (new projects) -> Time limits -> Changing a chain -> Stopping test servers -> Restarting a ticket from its target's head -> Handing a ticket over. Merge main into int/g34; in devloop/README.md put main's `- Release outcomes:` and `- Release checkout:` bullets (text unchanged, in that order) directly after `- Handing a ticket over:` and before `- Vacuous negative checks:`. Change only tests_devloop/test_release.py DeployedStageUnits.test_readme_porting_bullet_sits_after_accounts_that_need_a_human: its check bullets[idx[0] - 1].startswith(\"Accounts that need a human:\") becomes bullets[idx[0] - 1].startswith(\"Handing a ticket over:\") (rename the test to ..._sits_after_handing_a_ticket_over if wished); its other checks stay. Loosen no other acceptance; list that test in tests_changed."
+    },
+    {
+      "at": "2026-11-29T07:50:33Z",
+      "event": "fix round 1"
+    },
+    {
+      "at": "2026-11-29T07:50:33Z",
+      "event": "fixer started"
     }
   ],
   "base": "ade9a6d06099a113ca69caf737483f9b09c29adc",
