@@ -2795,10 +2795,10 @@ class CooldownUnits(LoopCase):
             return json.load(fh)
 
     def test_path_and_key(self):
-        from core import cooldown
+        from core import accounts, cooldown
         self.assertEqual(cooldown.path(), self.file)
         os.environ.pop("AC_COOLDOWN_FILE")
-        self.assertEqual(cooldown.path(), os.path.join(os.path.expanduser("~"), ".agent-control", "cooldown.json"))
+        self.assertEqual(cooldown.path(), os.path.join(accounts.real_home(), ".agent-control", "cooldown.json"))
         for argv, want in ((["claude", "-p", "--model", "opus", "--effort", "high"], "claude opus"),
                            (["/x/agy.sh", "high"], "agy.sh"), (["sh", "-c", "x", "sh", "--model", "m1"], "sh m1"),
                            (AGENT, "python3"), (["claude", "--model"], "claude")):

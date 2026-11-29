@@ -731,7 +731,7 @@ which lies outside every repository so that no key or login file is ever committ
   restart from a later index (`first` > 0, e.g. the issuer's next command after a block) tries the
   configured order and does not turn the counter.
 - Quota cooldown (machine-wide): a run out of quota whose CLI message has a readable reset writes
-  its command into `~/.agent-control/cooldown.json` (or `$AC_COOLDOWN_FILE`; devloop passes the
+  its command into `~/.agent-control/cooldown.json` (~ is the user's home from the user database, never `$HOME`) (or `$AC_COOLDOWN_FILE`; devloop passes the
   resolved path to every agent and test run; a flock on the `.lock` file beside it guards each
   rewrite) until that reset. The key is the program and its `--model` (e.g. `claude opus`; effort
   and other arguments are left out), so every role and every project on the machine shares it.

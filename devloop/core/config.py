@@ -44,7 +44,7 @@ DEFAULTS = {
     "pool_remote": "origin",
     "main_branch": "main",
     "remote": "origin",              # code remote to push main to; null = local only
-    "worktrees": None,               # default <project>/../<project name>-loop
+    "worktrees": None,               # default <project>/../<project name>-devloop
     "max_parallel": 2,
     "max_rounds": 3,
     "issuer_timeout_seconds": 3 * 3600,
