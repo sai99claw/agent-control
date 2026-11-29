@@ -27,7 +27,12 @@
   "created": "2026-11-29T04:22:52Z",
   "request": "Issue #28 (from brain-dump via tabby_pool, 2026-11-29; read it in full on GitHub sai99claw/agent-control). A non-Python project (node:test + Playwright) had to write its own test-interface adapter (junit reporter to result.json schema 1, about 1 h), with three pitfalls.\n1. A built-in junit adapter: `tests.adapter: \"junit\"` (or the closest shape to the existing tests.* config, documented) with a command template and the junit XML path, mapping junit testcases to result.json schema 1. Ship it with tests and a node:test example in the docs.\n2. Docs (devloop/README.md test interface section): the id separator rule, what to do when file names contain \".\" (e.g. tree.test.ts), and that `run <ids>` must return only the requested ids (a name pattern that matches nothing must not report the file itself as one test; the junit adapter handles that case).\n3. On timeout, scripts/testiface.py sends SIGTERM to the test command's process group, waits a few seconds (documented, configurable with a default), then SIGKILL, so adapters can stop servers they started. Note: this touches process-killing code, which is in board/config.json hard_block patterns; that is expected, the ticket will stop for approval.\n\nGeneral rule for these tickets (decision D-105, user: \"A 是一個通用方案 要留給T porting 的地方 介面要乾淨\"): agent-control is a generic tool. Nothing project-specific (account names, paths under a home, model names, thresholds) is hard-coded in A: such values come from the project config (board/config.json devloop.*) with documented defaults. Each feature documents its config shape in devloop/README.md, and a section \"Porting from project wrappers\" says how a project that does this today in its own scripts (e.g. tabby_pool board/agents/rotate.sh, agy.sh, claude-api/claude) switches to the A feature. Interfaces are small and stable: one config key per concept, CLI commands with --reason/--by like the existing ones.\n\nvision: a project in any language plugs its tests into devloop without writing an adapter, and its test servers get a chance to shut down.\nremoves: nothing.\n",
   "feedback": [],
-  "cases": null,
+  "cases": {
+    "branch": "t/207-cases",
+    "run": [
+      "test_regression_fixer.T207Acceptance"
+    ]
+  },
   "history": [
     {
       "at": "2026-11-29T04:22:52Z",
@@ -47,6 +52,10 @@
       "at": "2026-11-29T04:26:08Z",
       "event": "round start",
       "round": 1
+    },
+    {
+      "at": "2026-11-29T04:29:46Z",
+      "event": "cases ready"
     }
   ],
   "cost": [
