@@ -65,7 +65,9 @@ No script polls another; each records its outcome in the pool and exits.
   running, merged, or ready in an open group; a ticket whose dependency is stuck, cancelled or
   missing gets none and waits.
 - An open group stays open while a member runs or a ready member can still start (every dependency
-  landed, or ready, running or merged in this group or in an earlier group that is not cancelled).
+  landed, or ready, running or merged in this group or in an earlier group that is not cancelled;
+  a ready dependency counts only while it can itself still start: its own group is open and its
+  own dependencies pass the same test, and a dependency cycle never does).
   Otherwise its ready members leave it and it becomes the PR when a merged member remains, stuck
   when other members remain, cancelled when none remains. A group with no members left is
   cancelled. A stuck ticket does not hold its group; its dependents wait.

@@ -297,7 +297,9 @@ from main's current sha right before the first start and records that sha as the
 A stuck member holds its open group (D-097): while a ticket not cancelled depends on it directly,
 or another member is neither merged nor cancelled, the group waits for the decision on it - it is
 not closed, no member is moved out, and a ready ticket that depends on it can still start once it
-is decided (it counts like a ready dependency in its own or an earlier group in the chain). An open
+is decided (it counts like a ready dependency in its own or an earlier group in the chain; a ready dependency
+counts only while it can itself still start: its own group is open and its own dependencies pass the
+same test, and a dependency cycle never does). An open
 group with no running member, no ready member that can still start and no stuck member that holds
 it goes on: its stuck members leave it with no group (event `member #N left: stuck, nothing depends
 on it and no other member of gK is unfinished (D-097)`), its ready members leave it, then it

@@ -226,6 +226,19 @@ class GroupFollowUnits(LoopCase):
                for i in ("11", "12", "13", "14", "15", "16")}
         self.assertEqual(got, {"11": True, "12": True, "13": True, "14": True, "15": False, "16": False})
 
+    def test_can_still_start_ready_dependency_chain(self):
+        self.add(1, group="g1")                       # ready, no dependencies, open group
+        self.add(2, deps=[1], group="g1")
+        self.add(3, deps=[99], group="g1")            # ready, #99 does not exist
+        self.add(4, deps=[3], group="g1")
+        self.add(5, deps=[6], group="g1")             # cycle
+        self.add(6, deps=[5], group="g1")
+        self.group("g1", ["1", "2", "3", "4", "5", "6"])
+        c = self.ctl()
+        snap = self.snap()
+        got = {i: c.can_still_start(snap, i, snap.groups["g1"]) for i in "123456"}
+        self.assertEqual(got, dict(zip("123456", (True, True, False, False, False, False))))
+
     def test_adoption_counts_a_group_made_earlier_in_the_same_write(self):
         self.add(1)
         self.add(2, deps=[3])

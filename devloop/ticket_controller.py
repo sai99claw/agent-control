@@ -1268,10 +1268,15 @@ class Controller:
                 return False
         return not landed or self.main_ok(group)
 
-    def can_still_start(self, data, ident, group):
+    def can_still_start(self, data, ident, group, seen=()):
         """Every dependency is landed, or ready, running or merged in this group or in a group
         earlier in chain.order, or stuck in such a group that is open (it waits for the decision,
-        D-097), and, with a landed one, main_ok."""
+        D-097), and, with a landed one, main_ok. A ready dependency counts only while it can
+        itself still start: its own group is open and its own dependencies pass this same test
+        (a dependency cycle never does)."""
+        if ident in seen:
+            return False
+        seen = (*seen, ident)
         gid, landed, chain_order = group["id"], False, chain.order(data)
         for d in dagmod.deps(data.dag, ident):
             dt = data.tickets.get(d) or {}
@@ -1284,6 +1289,9 @@ class Controller:
                  or (dt.get("state") == "stuck" and (dg or {}).get("state") == "open")) and dg
                     and (dgid == gid or (dgid in chain_order and gid in chain_order
                                          and chain_order.index(dgid) < chain_order.index(gid)))):
+                if dt.get("state") == "ready" and not (
+                        dg.get("state") == "open" and self.can_still_start(data, d, dg, seen)):
+                    return False
                 continue
             return False
         return not landed or self.main_ok(group)
