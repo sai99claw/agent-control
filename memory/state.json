@@ -1,5 +1,13 @@
 {
-  "job": null,
+  "job": {
+    "path": "memory/role/reviewer.md",
+    "stamp": {
+      "pid": 5525,
+      "host": "vm",
+      "boot": "45162423-20c3-4aee-860d-32cc98842c5a",
+      "started": "2026-11-29T06:19:51Z"
+    }
+  },
   "last": {
     "memory/project.md": "2026-11-29T00:31:43Z",
     "memory/role/creator.md": "2026-11-29T00:33:15Z",
