@@ -1,0 +1,7 @@
+{
+  "layer": "project",
+  "name": "project",
+  "text": "run_tests.py takes ids of tests_devloop modules without the package prefix (test_regression_fixer.Class), a tests_devloop.-prefixed id fails as ImportError.",
+  "source": "#207 r1 verifier",
+  "at": "2026-11-29T04:29:38Z"
+}
