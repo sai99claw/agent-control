@@ -8,16 +8,7 @@
     "207"
   ],
   "fix_round": 0,
-  "job": {
-    "kind": "regression",
-    "stamp": {
-      "pid": 21539,
-      "host": "vm",
-      "boot": "0854a023-d8ca-40ef-a034-68be2615a2c9",
-      "started": "2026-11-29T04:34:28Z"
-    },
-    "out": "/home/user/agent-control-devloop/runs/regression/g32/result-1795926868.json"
-  },
+  "job": null,
   "created": "2026-11-29T04:22:52Z",
   "history": [
     {
@@ -49,8 +40,13 @@
           "message": "AssertionError: Tuples differ: ('stuck', 2) != ('landed', 2)"
         }
       ]
+    },
+    {
+      "at": "2026-11-29T04:43:34Z",
+      "event": "regression green"
     }
   ],
   "base": "bb06b6112918fcd34d613412f3cdd250a98c9f2c",
-  "main_tried": "2a4f44e6510059e7e266ef19d100d5003019793e"
+  "main_tried": "2a4f44e6510059e7e266ef19d100d5003019793e",
+  "last_regression": "green"
 }
