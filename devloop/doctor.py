@@ -5,7 +5,8 @@
     python3 devloop/doctor.py --rehearse   # then the rehearsal (devloop/core/rehearse.py, #216)
 
 Prints the rows of `scripts/project_config.py doctor`, then one row per devloop.agents command
-that cannot start on this machine (checked against this shell's PATH), in the same form; rc 1
+that cannot start on this machine (checked against this shell's PATH), and a warning when the pool
+lies inside agent-control's checkout with no remote (#226), in the same form; rc 1
 when any row is an error. Rows are (severity, text, fix or None). With --rehearse the rehearsal
 follows the rows: rc 2 when it cannot start, else 1 when it or a row failed, else 0.
 """
@@ -20,6 +21,7 @@ sys.path[:0] = [HERE, os.path.join(os.path.dirname(HERE), "scripts")]
 
 import project_config  # noqa: E402
 from core import accounts, config, home_version, osx, rehearse  # noqa: E402
+from core.pool import Pool  # noqa: E402
 
 ROLES = ("creator", "worker", "worker_simple", "verifier", "reviewer", "fixer", "consolidator",
          "consolidator_peer")
@@ -90,6 +92,29 @@ def agent_rows(root, rows, path):
                   for text, fix, roles in problems.values()]
 
 
+def pool_rows(root, home=None):
+    """A warning when the pool is a git repository inside agent-control's checkout `home` and has
+    no remote: a git clean -x there deletes it (#226). Builds the Pool directly, not with
+    config.pool_for, so that checking writes no pool record."""
+    home = config.AC_HOME if home is None else home
+    try:
+        cfg = config.Config(root)
+    except osx.OSFailure:
+        return []
+    path = cfg.pool_path
+    if not os.path.isdir(os.path.join(path, ".git")):
+        return []
+    real, real_home = os.path.realpath(path), os.path.realpath(home)
+    if real != real_home and not real.startswith(real_home.rstrip(os.sep) + os.sep):
+        return []
+    if Pool(path, branch=cfg.pool_branch, remote=cfg.pool_remote).remote:
+        return []
+    return [("warning", "the pool %s is inside agent-control's checkout %s and has no remote: a git "
+             "clean -x in %s deletes it with its tickets and memory" % (path, home, home),
+             "give it a remote (git -C %s remote add %s <url>, then push), or set devloop.pool to a "
+             "folder outside %s" % (path, cfg.pool_remote or "origin", home))]
+
+
 def main(argv):
     if argv not in ([], ["--rehearse"]):
         sys.stderr.write("usage: actl doctor [--rehearse]\n")
@@ -103,7 +128,8 @@ def main(argv):
     print(line)
     rows = project_config.doctor_rows(root)
     rows = [("warning", text, fix) for text, fix in warnings] + rows
-    code = project_config.print_rows(rows + agent_rows(root, rows, os.environ.get("PATH", "")))
+    code = project_config.print_rows(rows + agent_rows(root, rows, os.environ.get("PATH", ""))
+                                     + pool_rows(root))
     if not argv:
         return code
     sys.stdout.flush()

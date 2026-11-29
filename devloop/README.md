@@ -105,6 +105,12 @@ one, `actl doctor: no findings` when there is none, and exits 1 when any row is 
   `warning: devloop.agents.<role>: the accounts entry <its patterns as JSON> selects no account in <registry folder>`
   (fix: `actl accounts list`); a role whose chain is left with no command gives instead one error
   row with devloop's text (`... selects no command ...`) and no warning for that role's entries.
+- Last, when devloop's settings load and the pool folder (devloop.pool) is a git repository
+  (has `.git`) whose real path is agent-control's folder or lies under it, and the pool has no
+  remote named devloop.pool_remote (null counts as none), one warning row:
+  `warning: the pool <pool> is inside agent-control's checkout <AC_HOME> and has no remote: a git clean -x in <AC_HOME> deletes it with its tickets and memory`
+  with the fix `give it a remote (git -C <pool> remote add <pool_remote or origin> <url>, then push), or set devloop.pool to a folder outside <AC_HOME>`.
+  The check writes nothing (no pool record).
 
 Doctor checks the PATH of the shell it runs in. A controller run by launchd or systemd has the PATH
 its unit gives it, so run doctor with that PATH to check what the controller will find. A missing
@@ -347,7 +353,7 @@ PATH: put first the folder of every agent command the project uses (`dirname "$(
 `remote` "origin" (null = do not push), `worktrees` (default `../<project>-devloop`),
 `agents.<role>` (the command that starts an agent; prompt on stdin),
 `memory` (D-088: the folder of the memory files; default `<pool>/memory`, a relative path is against the project root; see Memory).
-The default `pool` is named after the project folder, so two projects whose folders share a name would share it; the first devloop command records the project root in `<pool>/.git/devloop-root` and a command from another root refuses the pool, naming both roots; give one project its own `pool` (`devloop.pool`).
+The default `pool` is named after the project folder, so two projects whose folders share a name would share it; the first devloop command records the project root in `<pool>/.git/devloop-root` and a command from another root refuses the pool, naming both roots; give one project its own `pool` (`devloop.pool`). The default pool lies inside agent-control's checkout and is gitignored there, so `git clean -x` in agent-control deletes a pool that has no remote, with its tickets and memory; give the pool a remote or a folder outside agent-control (`actl doctor` warns).
 `accounts_dir` (#184: the accounts registry; null = `~/.agent-control/accounts`; an absolute path or one starting with `~/`, outside every repository; see Accounts and keys).
 Tests run through the project's existing test interface (`tests.preflight`, optional `tests.quick`, `tests.run`, `tests.full`; `scripts/testiface.py`).
 `hard_block.paths` / `patterns`: a ticket whose own change touches them stops before merging (what it merged in from main does not count). The opener's prompt lists them; a ticket whose outline, test_plan or acceptance matches a pattern is opened only with `hard_block_approval` (why it needs the user's approval at merge), which the created page shows; the main session records that approval with `tickets.py approve N --page P`, which lets exactly the listed change merge. The stop's page and the ticket's `stuck.hard_block` list each hit path and each matching added line (file, text, patterns) and the fingerprint of the ticket's own change (sha256 over its inspected paths, added and removed lines), which a replay onto a newer target (D-098) does not change.
