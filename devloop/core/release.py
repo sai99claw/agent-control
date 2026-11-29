@@ -49,16 +49,25 @@ def _read(path):
 
 
 FAILURE_TAIL_LINES = 15
+DEPLOYED_STAGE = "deployed"     # the stage a release prints right after it changed prod
+
+
+def deployed(log):
+    """True when the release log has the deployed stage line: prod has this release."""
+    return logtail.has_stage(log, DEPLOYED_STAGE)
 
 
 def failure_text(log, first):
     """The block of a release-failed page: the first line of run()'s failure text, the last
-    stage the release printed and the last lines of its log."""
+    stage the release printed, a line saying prod has it when the log has the deployed stage line,
+    and the last lines of its log."""
     stage = logtail.stage(log)
-    return "\n".join([first.split("\n")[0],
-                      "last step: %s" % (stage if stage is not None else "(none printed)"),
-                      "last %d lines of the release log:" % FAILURE_TAIL_LINES,
-                      logtail.tail(log, FAILURE_TAIL_LINES)])
+    head = [first.split("\n")[0], "last step: %s" % (stage if stage is not None else "(none printed)")]
+    if deployed(log):
+        head.append("deployed: yes (the release printed '%s %s' before it failed): prod has this release "
+                    "and devloop does not run it again by itself" % (logtail.STAGE_MARK, DEPLOYED_STAGE))
+    return "\n".join(head + ["last %d lines of the release log:" % FAILURE_TAIL_LINES,
+                             logtail.tail(log, FAILURE_TAIL_LINES)])
 
 
 def product_failed(text):

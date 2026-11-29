@@ -962,7 +962,8 @@ class Controller:
 
     def after_release(self, gid, job, rc):
         """Collect a release job (rc None when adopted): its --out decides the release and the page.
-        A first run that exited 1 gets the fix ticket and one run more instead."""
+        A first run that exited 1 gets the fix ticket and one run more instead, unless its log has
+        the deployed stage line: prod has it, so it is not run again and its page says so."""
         try:
             res = osx.read_json(job.get("out"), {}) or {}
         except osx.OSFailure:
@@ -977,7 +978,8 @@ class Controller:
                if (snap.tickets.get(i) or {}).get("state") == "landed"
                and (snap.tickets.get(i) or {}).get("group") == gid]
         released, rel_text = res["ok"], str(res.get("text") or "")
-        if not job.get("rerun") and not released and release.product_failed(rel_text):
+        deployed = release.deployed(rel_log)
+        if not job.get("rerun") and not released and release.product_failed(rel_text) and not deployed:
             rerun = self.release_fix(dict(g, members=ids), sha, rel_log, rel_text)
 
             def hold(tx):
@@ -1025,9 +1027,11 @@ class Controller:
                                  release.failure_text(rel_log, rel_text), rerun["line"]),
                              g, fix), **release_ask(gid, main, sha[:12]))
         else:
-            self.pool.report("decision", gid, with_flaky("group %s is in %s (%s) but the release failed - "
-                             "not retried, not rolled back (release log: %s):\n%s" % (
-                                 gid, main, sha[:12], rel_log, release.failure_text(rel_log, rel_text)),
+            head = ("and was deployed, but the release failed after deploying - not run again" if deployed
+                    else "but the release failed - not retried")
+            self.pool.report("decision", gid, with_flaky("group %s is in %s (%s) %s, not rolled back "
+                             "(release log: %s):\n%s" % (
+                                 gid, main, sha[:12], head, rel_log, release.failure_text(rel_log, rel_text)),
                              g, fix), **release_ask(gid, main, sha[:12]))
 
     def release_fix(self, g, sha, rel_log, rel_text):

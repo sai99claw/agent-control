@@ -222,7 +222,7 @@ PATH: put first the folder of every agent command the project uses (`dirname "$(
 ## Project settings (`board/config.json`, key `devloop`)
 
 `release` is required (every project ships a release script; the controller only calls it, with
-`DEVLOOP_RELEASE_SHA`, `DEVLOOP_GROUP`, `DEVLOOP_TICKETS`, `DEVLOOP_RELEASE_DIR` set; it runs in a throwaway checkout that is removed afterwards, so anything it produces goes to `$DEVLOOP_RELEASE_DIR` = `<worktrees>/runs/release/<group>/`, which devloop never empties; its whole output is kept in `<worktrees>/runs/release/<group>.log`, named on the group as `release_log` and in the page) and is stopped after `release_timeout_seconds` (default 3600). The release runs as a background job (`devloop/release_job.py`, its result and log under `<worktrees>/runs/release-job/<group>/`) started once the group and its tickets are written landed with `release` "pending"; the controller goes on dispatching and verifying meanwhile and collects the job on a later tick, which writes the group's `release` and the page; a release job that ended without a result (or a landed group with `release` "pending" and no job) becomes `release` "failed" with one decision page and is not run again (D-080). A release that exits 1 at landing (the product failed a check) has the opener open a fix ticket for it (`ticket_creator.py --by controller --origin '{"kind": "release", "group": ..., "sha": ...}'`; none while a ticket opened this way is still open, its number goes on the page instead) and then runs once more on the same sha (one more release job); the controller waits for that opener run (minutes) when it collects the first job, and the rerun decides the group's `release` and page; it changes nothing on main or in the release. Every other outcome runs once (see **Release exit codes**). Everything else has a default:
+`DEVLOOP_RELEASE_SHA`, `DEVLOOP_GROUP`, `DEVLOOP_TICKETS`, `DEVLOOP_RELEASE_DIR` set; it runs in a throwaway checkout that is removed afterwards, so anything it produces goes to `$DEVLOOP_RELEASE_DIR` = `<worktrees>/runs/release/<group>/`, which devloop never empties; its whole output is kept in `<worktrees>/runs/release/<group>.log`, named on the group as `release_log` and in the page) and is stopped after `release_timeout_seconds` (default 3600). The release runs as a background job (`devloop/release_job.py`, its result and log under `<worktrees>/runs/release-job/<group>/`) started once the group and its tickets are written landed with `release` "pending"; the controller goes on dispatching and verifying meanwhile and collects the job on a later tick, which writes the group's `release` and the page; a release job that ended without a result (or a landed group with `release` "pending" and no job) becomes `release` "failed" with one decision page and is not run again (D-080). A release that exits 1 at landing (the product failed a check; this does not apply after it printed `devloop-stage: deployed`, see **Deployed**) has the opener open a fix ticket for it (`ticket_creator.py --by controller --origin '{"kind": "release", "group": ..., "sha": ...}'`; none while a ticket opened this way is still open, its number goes on the page instead) and then runs once more on the same sha (one more release job); the controller waits for that opener run (minutes) when it collects the first job, and the rerun decides the group's `release` and page; it changes nothing on main or in the release. Every other outcome runs once (see **Release exit codes**). Everything else has a default:
 `pool` (default `<agent-control>/pools/<project>`), `max_parallel` 2, `max_rounds` 3,
 `issuer_timeout_seconds` 10800, `agent_timeout_seconds` 3600, `main_branch` "main",
 `remote` "origin" (null = do not push), `worktrees` (default `../<project>-devloop`),
@@ -833,6 +833,10 @@ change in the wrapper.
 - Repeated red-check rejections: a main session that revises a ticket's test plan by hand after the
   red check sent the same case back for several rounds, or retries tickets that ran out of rounds that
   way, leaves it to devloop. A project wanting another count puts it in `devloop.max_same_red_checks`.
+- Release outcomes: a project whose release script guards against a second deploy itself (a marker of
+  the deployed sha, or exiting 0 after deploying so devloop does not run it once more) prints
+  `devloop-stage: deployed` right after deploying and lets a failed post-deploy check exit non-zero;
+  devloop then opens no fix ticket and does not run it again. There is no `devloop.*` key for it.
 - agy (agy.sh): a wrapper such as board/agents/agy.sh that swaps HOME to ~/.agy-accounts/<account>
   is replaced by `actl accounts add agy <name> --kind login|api_key` and
   [<agent-control>/devloop/adapters/agy, --account, agy/<name>, --model, <model>, --max-effort,
@@ -1104,7 +1108,9 @@ Print a line `devloop-stage: <text>` (at the start of the line) before each step
 - `86 the environment` is broken: one decision page, no fix ticket and no run more.
 - Any other code and a timeout count as 86.
 
-<!-- release contract: deployed -->
+### Deployed
+
+A release that changes prod prints `devloop-stage: deployed` (exactly that text after the mark) right after the step that changed prod succeeded and before any post-deploy verification. From then on any non-zero exit or a timeout means "deployed, post-deploy verification failed": no fix ticket, the release is not run again by devloop, and one decision page says prod has it. rc 1 therefore means prod untouched only when that line was not printed. A release that never prints it behaves as before.
 
 ### Running it again
 
@@ -1126,7 +1132,9 @@ devloop never rolls back. It runs a release again by itself only in the rc 1 cas
   sentence, never a silent hang. Timed-out commands are stopped with their whole process group.
 - **Release exit codes**: 0 released · 1 the product failed a check (at landing: one fix ticket from
   the opener, then one rerun on the same sha, issue #1) · 86 the environment (one decision page). Any
-  other code and a timeout count as 86: one decision page, no ticket, no rerun. `tickets.py release gN`
+  other code and a timeout count as 86: one decision page, no ticket, no rerun. After the release printed
+  `devloop-stage: deployed`, any failure (rc 1 included) is "deployed": no ticket, no rerun, one decision
+  page saying prod has it. `tickets.py release gN`
   always runs once. Whole contract: the Release contract section.
 - **Release record**: devloop writes it for every project on the commit main lands on: the code map
   commit (subject `devloop: code map for group <gid>`) or, when the code map did not change or no
