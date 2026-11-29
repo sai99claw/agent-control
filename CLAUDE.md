@@ -12,6 +12,9 @@
 ## 怎麼做事(正文在 `devloop/README.md`,設計在 `docs/design/dev-loop-v2.md`,現行裁示在 `docs/DECISIONS.md`)
 - 使用者要東西 → `actl new --request "…"`:開題者寫票和 DAG。看板(`actl board serve --key-file F`)送來的需求走同一條路,
   只是先過 injection 檢查。
+- 問使用者之前，先看這個問題是不是在掩蓋問題：是不是因為某件事壞了、卡住、或主線自己做錯，卻用「要不要 X / 選 A 還是 B」
+  把它包起來。是的話先把問題本身講清楚(實測到什麼、推論原因是什麼、主線做錯了什麼),能自己修的先修;真的要使用者取捨才問,
+  而且問題裡寫出那個問題(D-106)。
 - `actl run`(`--forever` 一直看著)把票做到落地:worker 與驗證者 → 整合分支 → regression → 紅了 auto_fixer 修 → 綠了
   main 前進並發版。**不輪詢**:跑完的事變成頁,要等就在背景跑 `actl tickets wait --kind decision,env,idle,landed`(有新頁才結束並印出那頁;`--timeout S` 到時 exit 1),不寫輪詢迴圈;`actl tickets inbox` 讀全部未讀。
 - 頁的種類:`created`、`landed`、`decision`(要你決定)、`env`(環境壞了,修好再跑)、`idle`(沒有 `--forever` 的 run 停下時還有事沒做完,逐項寫它在等什麼)。回答 decision:
