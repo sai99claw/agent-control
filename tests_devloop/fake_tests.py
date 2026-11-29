@@ -106,6 +106,18 @@ if cmd == "run" and not any(i.startswith("case_") for i in ids):   # #109: a reg
     rows = [rerun_row(i) for i in ids]
     json.dump({"schema": 1, "ids": rows, "environment_suspect": []}, open(os.path.join(out, "result.json"), "w"))
     sys.exit(1 if any(r["status"] in ("fail", "error") for r in rows) else 0)
+# #199: $AC_ROOT/.red-unmeasured holds one letter per red check; 'u' makes that red check unmeasured (exit 2)
+_red_marker = os.path.join(os.environ.get("AC_ROOT") or ".", ".red-unmeasured")
+if cmd == "run" and os.path.basename(os.getcwd()).startswith("red-t") and os.path.exists(_red_marker):
+    _letters = open(_red_marker).read().strip()
+    if _letters[1:]:
+        with open(_red_marker, "w") as fh:
+            fh.write(_letters[1:])
+    else:
+        os.remove(_red_marker)
+    if _letters[:1] == "u":
+        print("fake: the red check cannot run here")
+        sys.exit(2)
 if cmd == "run":
     rows = [case_row(i) for i in ids]
     json.dump({"schema": 1, "ids": rows, "environment_suspect": []}, open(os.path.join(out, "result.json"), "w"))
