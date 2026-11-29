@@ -17,7 +17,7 @@
   "vision": "docs/VISION.md 目的與成功指標: metric 每張票需要我介入幾次 (down), and with it 我花更少協調時間. A question that wraps a breakage or the main session's own mistake as 'X or Y?' costs the user at least one extra exchange to find out what actually went wrong, and sometimes a wrong choice; under this rule the fixable ones are fixed without asking and the rest are asked once with the problem stated. How often this happened is not measured (no record counts such questions); the gain per case is inferred at one avoided intervention.",
   "removes": "none. Reason: the user ruled this rule in (D-106) without naming one to drop, and the request says it removes nothing. It adds no gate, check or step to the devloop pipeline; it is a self-check inside the main session's own conversation. CLAUDE.md has no existing rule about how the main session asks the user that it could replace or merge with.",
   "id": "196",
-  "state": "running",
+  "state": "merged",
   "round": 1,
   "created": "2026-11-29T01:48:26Z",
   "request": "D-106 (user's words: 「主線的角色卡 把這事情加進去：問user之前看看想要問user的問題是否在嘗試掩蓋問題」).\n\nAdd one rule to CLAUDE.md (the main session's contract; it is the main session's role card since D-085 removed memory/role/). Put it as a bullet in the section 「怎麼做事」, in Chinese like the rest of the file, with this meaning (wording may be tightened, meaning kept):\n\n- 問使用者之前，先看這個問題是不是在掩蓋問題：是不是因為某件事壞了、卡住、或主線自己做錯，卻用「要不要 X / 選 A 還是 B」把它包起來。是的話，先把問題本身講清楚(實測到什麼、推論原因是什麼、主線做錯了什麼),能自己修的先修;真的要使用者取捨才問，而且問題裡寫出那個問題(D-106)。\n\nOnly CLAUDE.md changes. No code, no prompt for devloop agents (this rule is for the main session only; devloop agents do not read CLAUDE.md's main-session part).\nA test, if the project's doc tests check CLAUDE.md, keeps passing; no new test is needed beyond what the project already has for CLAUDE.md.\n\nvision: the main session tells the user what went wrong instead of hiding it behind a question.\nremoves: nothing.\n",
@@ -43,6 +43,11 @@
       "at": "2026-11-29T01:48:37Z",
       "event": "round start",
       "round": 1
+    },
+    {
+      "at": "2026-11-29T01:48:56Z",
+      "event": "merged",
+      "target": "int/g28"
     }
   ],
   "cost": [
@@ -69,15 +74,31 @@
       "split_over": [
         "196"
       ]
+    },
+    {
+      "role": "worker",
+      "model": "sonnet",
+      "effort": "medium",
+      "command": "claude",
+      "round": 1,
+      "seconds": 13.9,
+      "at": "2026-11-29T01:48:55Z",
+      "outcome": "done",
+      "run_dir": "/home/user/agent-control-devloop/runs/196/r1-worker",
+      "input_tokens": 8,
+      "output_tokens": 1177,
+      "cache_read_tokens": 178117,
+      "cache_write_tokens": 18013,
+      "usd": 0.10164970000000002,
+      "session_id": "84264a82-9c24-4833-8df1-134345e877c6",
+      "subagent_input_tokens": 0,
+      "subagent_output_tokens": 0,
+      "subagent_cache_read_tokens": 0,
+      "subagent_cache_write_tokens": 0
     }
   ],
   "target": "int/g28",
-  "run": {
-    "pid": 6673,
-    "host": "vm",
-    "boot": "882b9794-1dbe-403f-9e22-1d536cd85665",
-    "started": "2026-11-29T01:48:34Z"
-  },
+  "run": null,
   "claimed_at": "2026-11-29T01:48:32Z",
   "branch_base": {
     "t/196": "6fa5a7fe1dd3d190531e66dc305f63c8e1dcb447"
