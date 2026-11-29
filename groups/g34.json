@@ -1,15 +1,24 @@
 {
   "id": "g34",
   "branch": "int/g34",
-  "state": "pr",
+  "state": "fixing",
   "members": [
     "211",
     "212",
     "213",
     "219"
   ],
-  "fix_round": 0,
-  "job": null,
+  "fix_round": 1,
+  "job": {
+    "kind": "fixer",
+    "stamp": {
+      "pid": 24701,
+      "host": "vm",
+      "boot": "45162423-20c3-4aee-860d-32cc98842c5a",
+      "started": "2026-11-29T07:48:53Z"
+    },
+    "out": "/home/user/agent-control-devloop/runs/regression/g34/main-moved.json"
+  },
   "created": "2026-11-29T05:08:45Z",
   "history": [
     {
@@ -39,8 +48,17 @@
     {
       "at": "2026-11-29T07:48:51Z",
       "event": "main moved to e265d3e0da73: it conflicts with int/g34; not merged"
+    },
+    {
+      "at": "2026-11-29T07:48:53Z",
+      "event": "fix round 1"
+    },
+    {
+      "at": "2026-11-29T07:48:53Z",
+      "event": "fixer started"
     }
   ],
   "base": "ade9a6d06099a113ca69caf737483f9b09c29adc",
-  "main_tried": "e265d3e0da73cae846097404bda4b52f10635197"
+  "main_tried": "e265d3e0da73cae846097404bda4b52f10635197",
+  "fix_report": "/home/user/agent-control-devloop/runs/regression/g34/main-moved.json"
 }
