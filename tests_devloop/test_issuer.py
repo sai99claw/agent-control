@@ -388,7 +388,7 @@ class T213Acceptance(LoopCase):
         return old["feedback"][-1]
 
     def _agent_match(self, text):
-        m = re.search(r"(?m)^" + self.AGENT_TEXT + r"$", text)
+        m = re.search(r"(?m)^(?:round \d+: )?" + self.AGENT_TEXT + r"$", text)
         self.assertIsNotNone(m, "no line of item 1's template in the feedback: %r" % text[-1500:])
         return m
 
@@ -491,6 +491,7 @@ class T213Acceptance(LoopCase):
         # a line naming tests.timeout_seconds.run gets no addition
         with open(path) as fh:
             cfg = json.load(fh)
+        cfg["tests"]["run"] = 'case "$PWD" in */red-t2) sleep 30;; esac; %s run' % TESTS
         cfg["tests"]["timeout_seconds"] = {"run": 3}
         cfg["devloop"]["issuer_timeout_seconds"] = 120
         with open(path, "w") as fh:
