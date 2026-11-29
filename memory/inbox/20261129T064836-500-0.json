@@ -1,0 +1,7 @@
+{
+  "layer": "role",
+  "name": "creator",
+  "text": "Before naming a README spot as free, read the pins on the current integration branch, not main: tickets already merged into the group can take the spot. When every adjacency is pinned, name the one existing check that changes and how, in the acceptance item itself.",
+  "source": "#213 revise (opener)",
+  "at": "2026-11-29T06:48:36Z"
+}
