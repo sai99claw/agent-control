@@ -1,0 +1,40 @@
+{
+  "kind": "decision",
+  "ref": "request",
+  "text": "the opener is out of quota; nothing was opened:\nYou've hit your 5-hour limit · resets 10:20am (UTC)\nthe limit resets at 2026-11-29T10:20:00Z: send the request again after that time with `actl new --request`",
+  "at": "2026-11-29T08:04:14Z",
+  "acked": false,
+  "request": "Acceptance cases pin which README bullet sits directly before or after another (tested 2026-11-29: g34's merge of main conflicted because #209's DeployedStageUnits pins `- Release outcomes:` right after `- Accounts that need a human:` in devloop/README.md \"Porting from project wrappers\", while #219 item 11(b) and #213 item 8 pin `- Copied agent wrappers (new projects):` and `- Time limits:` there). Any two groups that each add a bullet to the same list then conflict and need a user decision. Wanted: cases that check README documentation assert that the bullet exists in the named section (and, where the order matters to a reader, relative order of the bullets the ticket itself added), never which unrelated bullet is its neighbour. Change the existing neighbour pins in tests/ and tests_devloop/ accordingly (keep what each checks about its own text), and add to devloop/prompts (the opener's / worker's guidance on acceptance cases) one line saying not to pin neighbours of shared lists. Do not loosen any other check.\n\nSecond item (flaky, measured by the g34 fixer 2026-11-29): tests_devloop/test_agents_quota.py T180Acceptance.test_item5_records_name_the_member_that_ran hit a JSONDecodeError reading the fake agent's .live file once under load (green 3/3 alone). Inference: the reader races a non-atomic write. Wanted: the .live record (and fake_agent's copy of it) is written atomically (temp file + rename, like osx.atomic_write) and its readers treat a half-written file as not-yet-written, with a case that reads while writing repeatedly.\n\nvision: groups that document their features in the same README list land without conflicting over bullet order.\nremoves: the neighbour-bullet pins in README cases; non-atomic .live writes.\n",
+  "cost": [
+    {
+      "role": "creator",
+      "model": "opus",
+      "effort": "xhigh",
+      "command": "claude",
+      "round": null,
+      "seconds": 8.7,
+      "at": "2026-11-29T08:04:13Z",
+      "outcome": "out of quota",
+      "run_dir": "/home/user/agent-control-devloop/runs/creator/2026-11-29T080404Z-a1",
+      "input_tokens": 4,
+      "output_tokens": 489,
+      "cache_read_tokens": 86394,
+      "cache_write_tokens": 28638,
+      "usd": 0.25617880000000004,
+      "session_id": "e50c2d70-feed-45e4-ab34-ef4caba5df9f",
+      "subagent_input_tokens": 0,
+      "subagent_output_tokens": 0,
+      "subagent_cache_read_tokens": 0,
+      "subagent_cache_write_tokens": 0
+    }
+  ],
+  "question": "the opener is out of quota: send the request again after the limit resets?",
+  "options": [
+    {
+      "action": "ack",
+      "note": "",
+      "consequence": "nothing was opened; send the request again with `actl new --request` after the limit resets"
+    }
+  ],
+  "recommendation": "the opener ran once and was out of quota; the text above says when it resets"
+}
