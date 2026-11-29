@@ -730,8 +730,8 @@ def run_shard(job, deadline, stall=None):
 def run_shards(jobs, count, serial, timeout, stall=None):
     """`jobs` (dicts with module / argv / cwd / env / out) in their order: the non-serial ones at
     most `count` at once, then the `serial` modules one at a time. A shard gets what is left of
-    `timeout`; the run stops nobody early but a shard whose log has not grown for `stall` seconds
-— every shard's outcome is reported."""
+    `timeout`; the run stops nobody early but a shard whose log has not grown for `stall`
+    seconds — every shard's outcome is reported."""
     deadline = time.monotonic() + timeout - stop_margin(timeout)
     first = [job for job in jobs if job["module"] not in serial]
     with ThreadPoolExecutor(max_workers=max(1, count)) as pool:

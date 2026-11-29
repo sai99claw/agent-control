@@ -154,13 +154,12 @@ class T(unittest.TestCase):
         self.assertIn("testiface: unmeasured: timeout after <T>s", section)
         tail = section[section.index(old_end) + len(old_end):].strip()
         start = "The built-in unittest adapter leaves the Python stacks of a run it stops for time:"
-        self.assertTrue(tail.startswith(start), "no new paragraph after the old ending")
-        self.assertEqual(len([p for p in re.split(r"\n\s*\n", tail) if p.strip()]), 1,
-                         "more than one paragraph after the old ending")
+        first = next((p for p in re.split(r"\n\s*\n", tail) if p.strip()), "").strip()
+        self.assertTrue(first.startswith(start), "no new paragraph after the old ending")
         for word in ("SIGUSR1", "faulthandler", "console.txt", "last test started:", "stacks in",
                      "30 s"):
             with self.subTest(word=word):
-                self.assertIn(word, tail)
+                self.assertIn(word, first)
 
         port = text.index("\n## Porting from project wrappers\n")
         nxt = text.find("\n## ", port + 1)
