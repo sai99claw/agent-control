@@ -158,7 +158,7 @@ def fix(cfg, pool, gid, report, live=None, rnd=None, report_path=None):
         "result_path": os.path.join(run_dir, "result.json"),
         "index": os.path.join(tree, cfg.index_path) if cfg.index_path else "(no code index)",
         "test_cmd": "python3 %s <ids>" % os.path.join(LOOP, "run_tests.py"),
-        "memory": memory.for_prompt(cfg, "fixer", agents._model(cfg.agent("fixer"))),
+        "memory": agents.MEMORY_MARK,
         "project_memory": memory.project_path(cfg),
     }
     start, known = g.sha("HEAD"), g.all_ref_shas()

@@ -1283,7 +1283,7 @@ memory in its own repository. In a git checkout `memory_keeper.py` writes a cons
 commit on the checked-out branch, fast-forwarded and pushed to the remote when there is one; a failed
 push is a decision page. The working state stays in the pool: `memory/inbox/` (waiting lessons),
 `memory/state.json` (last consolidation, runs and tokens) and `memory/discussions/`.
-Agents start with their role and model memory in the prompt (project memory by path). They never
+Agents start with their role and model memory in the prompt (project memory by path); the model memory is that of the command actually started, so a chain fall-through to another model sends that model's file (#37), and each attempt's prompt is kept as `prompt-<n>.md` beside `agent-<n>.log`. They never
 edit memory; a hand-in may carry `"lessons": [{"layer", "text"}]`, which the scripts put in
 `memory/inbox/`. The controller starts `memory_keeper.py` for one file at a time once 5 lessons wait
 (or the oldest waited 3 days, at most once per 24 h per file); the consolidator agent rewrites the file. The consolidator is told the file's readers (the models of the role's command chains in the config, the model itself for a model file, the reading roles' models for `project.md`) and sizes the file for them, with no length cap (D-101). What
