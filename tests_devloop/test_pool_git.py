@@ -71,7 +71,9 @@ class FirstTicketId(unittest.TestCase):
             self.assertEqual(snap({"tickets": {}, "first_ticket_id": bad}).next_ticket_id(), "1")
 
 
-class PoolRules(GitIsolatedCase):
+class TwoClones(GitIsolatedCase):
+    """two clones (a, b) of one bare pool remote"""
+
     def setUp(self):
         super().setUp()
         self.tmp = tempfile.mkdtemp(prefix="loop-pool-")
@@ -89,6 +91,8 @@ class PoolRules(GitIsolatedCase):
         git(path, "config", "user.email", name + "@t")
         return Pool(path, remote="origin")
 
+
+class PoolRules(TwoClones):
     def test_a_rejected_push_reapplies_the_change_on_fresh_data(self):
         calls = []
 
@@ -107,6 +111,95 @@ class PoolRules(GitIsolatedCase):
     def test_a_write_counts_only_once_pushed(self):
         self.a.update(lambda tx: tx.write("tickets/5.json", {"id": "5"}), "a")
         self.assertIn("5", self.b.snapshot().tickets)
+
+
+class SnapshotCache(TwoClones):
+    """#40: reads are parsed once per HEAD sha and synced once per controller tick"""
+
+    def counting(self, pool):
+        counts = {"fetch": 0, "read_all": 0}
+        run, read_all = pool.git.run, pool._read_all
+
+        def counted_run(*args, **kw):
+            if args and args[0] == "fetch":
+                counts["fetch"] += 1
+            return run(*args, **kw)
+
+        def counted_read_all():
+            counts["read_all"] += 1
+            return read_all()
+        pool.git.run = counted_run
+        pool._read_all = counted_read_all
+        return counts
+
+    def test_one_sync_per_tick(self):
+        counts = self.counting(self.a)
+        for _ in range(3):
+            self.a.begin_tick()
+            for _ in range(5):
+                self.a.snapshot()
+        self.assertEqual(counts["fetch"], 3)
+
+    def test_without_ticks_every_read_syncs(self):
+        counts = self.counting(self.a)
+        for _ in range(4):
+            self.a.snapshot()
+        self.assertEqual(counts["fetch"], 4)
+
+    def test_writes_keep_syncing_inside_a_tick(self):
+        counts = self.counting(self.a)
+        self.a.begin_tick()
+        self.a.snapshot()
+        self.b.update(lambda tx: tx.write("tickets/7.json", {"id": "7"}), "b")
+        seen = []
+        self.a.update(lambda tx: seen.append("7" in tx.data.tickets), "a reads in a write")
+        self.assertEqual(seen, [True], "a write acts on fresh data")
+        self.assertEqual(counts["fetch"], 2)
+
+    def test_cached_read_equals_fresh_read_and_is_a_copy(self):
+        self.a.update(lambda tx: tx.write("tickets/1.json", {"id": "1", "state": "ready", "history": [{"e": 1}]}), "a")
+        counts = self.counting(self.a)
+        first = self.a.snapshot()
+        second = self.a.snapshot()
+        self.assertEqual(first.raw, second.raw)
+        self.assertEqual(second.raw, self.a._read_all())
+        first.tickets["1"]["state"] = "mutated"
+        first.tickets["1"]["history"].append({"e": 2})
+        first.dag["9"] = {"depends_on": []}
+        third = self.a.snapshot()
+        self.assertEqual(third.tickets["1"], {"id": "1", "state": "ready", "history": [{"e": 1}]})
+        self.assertNotIn("9", third.dag)
+        self.assertEqual(counts["read_all"], 2, "three snapshots, one parse (plus the direct call)")
+
+    def test_another_process_commit_is_seen_at_the_next_tick(self):
+        self.a.begin_tick()
+        self.assertNotIn("3", self.a.snapshot().tickets)
+        self.b.update(lambda tx: tx.write("tickets/3.json", {"id": "3"}), "b")   # another machine
+        self.a.begin_tick()
+        self.assertIn("3", self.a.snapshot().tickets)
+
+    def test_a_local_commit_by_another_process_is_seen_without_a_sync(self):
+        self.a.begin_tick()
+        self.a.snapshot()
+        other = Pool(self.a.path, remote="origin")   # another process on the same working copy
+        other.update(lambda tx: tx.write("tickets/4.json", {"id": "4"}), "other")
+        self.assertIn("4", self.a.snapshot().tickets, "HEAD moved, so the cache is not used")
+
+    def test_own_write_is_seen_in_the_same_tick(self):
+        self.a.begin_tick()
+        self.a.snapshot()
+        self.a.update(lambda tx: tx.write("tickets/6.json", {"id": "6"}), "a")
+        self.assertIn("6", self.a.snapshot().tickets)
+
+    def test_a_failed_change_drops_the_cache(self):
+        self.a.snapshot()
+
+        def bad(tx):
+            tx.write("tickets/8.json", {"id": "8"})
+            raise RuntimeError("boom")
+        with self.assertRaises(RuntimeError):
+            self.a.update(bad, "bad")
+        self.assertIsNone(self.a._cache)
 
 
 class SnapshotCost(GitIsolatedCase):
@@ -157,14 +250,20 @@ class SnapshotCost(GitIsolatedCase):
                 res = fn()
                 out.append(time.perf_counter() - t0)
             return out, res
-        snaps, snap = timed(pool.snapshot)
+        snaps, snap = timed(pool.snapshot)   # HEAD unchanged: the cached parse, copied (#40)
+
+        def cold():
+            pool._cache = None
+            return pool.snapshot()
+        colds, _ = timed(cold)
         reads, _ = timed(pool._read_all)
         size = sum(os.path.getsize(os.path.join(d, f)) for d, _, fs in os.walk(path)
                    if ".git" not in d.split(os.sep) for f in fs if f.endswith(".json"))
         sys.stderr.write("snapshot cost: 550 tickets, 160 groups, 300 pages, %.1f MB of json, "
-                         "snapshot median %.3f s max %.3f s, read part median %.3f s, %s cores\n"
-                         % (size / 1e6, statistics.median(snaps), max(snaps), statistics.median(reads),
-                            os.cpu_count()))
+                         "snapshot median %.3f s max %.3f s (cached), uncached median %.3f s, read part median %.3f s, "
+                         "%s cores\n"
+                         % (size / 1e6, statistics.median(snaps), max(snaps), statistics.median(colds),
+                            statistics.median(reads), os.cpu_count()))
         self.assertEqual(len(snap.tickets), 550)
         self.assertEqual(len(snap.groups), 160)
         self.assertEqual(len(snap.inbox), 300)
