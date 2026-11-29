@@ -1,7 +1,0 @@
-{
-  "layer": "role",
-  "name": "worker",
-  "text": "When an acceptance item lists literals a doc must contain, check each one against the wrapped text: a hard line break inside a literal, or an inflected word ('exits 86' for 'exit 86'), fails a substring check.",
-  "source": "#191 r2 worker",
-  "at": "2026-11-29T00:59:02Z"
-}

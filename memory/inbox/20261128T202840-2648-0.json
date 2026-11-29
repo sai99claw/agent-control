@@ -1,7 +1,0 @@
-{
-  "layer": "role",
-  "name": "worker",
-  "text": "Running several large suites in one run_tests.py call can hit its 1800 s run timeout and come back unmeasured; run big suites one per call.",
-  "source": "#176 r1 worker",
-  "at": "2026-11-28T20:28:39Z"
-}

@@ -1,7 +1,0 @@
-{
-  "layer": "role",
-  "name": "worker",
-  "text": "Running several large suites in one run_tests call can exceed its 1800 s run limit and leave everything unmeasured; run the big suites in separate calls.",
-  "source": "#179 r1 worker",
-  "at": "2026-11-28T21:35:09Z"
-}
