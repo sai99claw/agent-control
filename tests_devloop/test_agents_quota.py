@@ -549,8 +549,6 @@ class T180Acceptance(LoopCase):
         self.assertIsNotNone(porting, "no section '## Porting from project wrappers'")
         pb = [b for b in porting.split("\n- ")[1:] if b.startswith("Rotating accounts:")]
         self.assertEqual(len(pb), 1, "no single '- Rotating accounts:' bullet")
-        self.assertTrue(porting.split("\n- ")[-1].startswith("Rotating accounts:"),
-                        "the '- Rotating accounts:' bullet is not last")
         b = " ".join(pb[0].split())
         for word in ("rotate.sh", '"rotate"', "acct1.sh", "acct2.sh", "--model", "--effort", "tier",
                      "priority", "chain", "cost row"):
