@@ -1,0 +1,65 @@
+{
+  "title": "A red check that ends unmeasured is a free round",
+  "objective": "A round whose red check ended unmeasured does not count toward devloop.max_rounds (its feedback event carries free \"unmeasured\") and its text stays in the feedback.",
+  "outline": "ticket_issuer.py: red_check's UNMEASURED branch (~line 813) sets self._free; free_rounds' dict and docstring (~line 225); rounds_text (~line 1145); the module docstring (lines 4-10). README: the overview block (lines 13-20) and the porting bullet. tests_devloop/fake_tests.py is the verifier's (acceptance 5): the implementer does not edit it. Do not touch the import lines or _outcome (new-2) or rebase_round (new-1).",
+  "test_plan": "Verifier writes tests_devloop/test_unmeasured_red.py, class T<id>Acceptance(LoopCase), and the fake branch of acceptance 5. (a) Acceptance 4: self.config(max_rounds=1); write 'u' to os.path.join(self.proj, '.red-unmeasured'); self.add(1); res = self.controller(); the assertions as written. Today (measured by the opener with an equivalent command that exits 2 in every red-t tree): #1 stuck with reason 'rounds' after round 1, text '1 rounds used and still not passing (1 real red, 0 free: ...'. (b) Acceptances 2 and 3: a unit case calling ticket_issuer.free_rounds and rounds_text on the fixture of acceptance 3 with its two expected values (today: no 'unmeasured' key, and '2 real red, 1 free'). (c) Acceptance 6: split '## Porting from project wrappers' on '\\n- ': the bullet after the one starting 'Holding releases:' starts with 'Unmeasured red checks:' and contains 'rc 2' and 'result.json'. Implementer: acceptance 7 (old cases), the docstrings, and in tests_devloop/test_unmeasured_red_units.py a unit test that an unmeasured red check replaces an earlier agent_env or revision free reason of the round. Run: python3 \"$AC_HOME/devloop/run_tests.py\" test_unmeasured_red test_unmeasured_red_units test_issuer.T100Acceptance test_issuer.BlockedCheckUnits test_issuer.RedCheck",
+  "notes": "Group new-g1 (one request with new-1, new-2 and new-4). new-4 depends on this ticket: it extends the same UNMEASURED branch of red_check and reads the free value this ticket writes. Measured by the opener on today's code: an unmeasured red check (test command exit 2 in red-t1) is counted as a real red; the test interface keeps that run's output in <worktrees>/runs/<id>/red-check/run.log and the feedback detail already names that log. Inferred: the same holds for a timeout and for an invalid result.json (all three are testrun.UNMEASURED). Test ids for run_tests.py are module ids relative to the unittest roots (test_x or test_x.Class), never tests_devloop.test_x. Loop cases strip every DEVLOOP_* key from self.env in setUp (and from os.environ, under a mock.patch.dict started in setUp, when the case builds Config or an Issuer in-process); otherwise a run from inside an agent exercises the inherited path. Do not name the project that reported the issue in code, tests or comments (tests/test_no_project_names.py).",
+  "acceptance": [
+    "Issuer.red_check, when testrun.run returns status testrun.UNMEASURED, sets self._free = \"unmeasured\" (replacing a free reason set earlier in the same round, such as agent_env or revision) and returns the same text as today, 'the cases could not be run on the code before the change (<detail>)': the round's feedback is 'round <r>: verifier: the cases could not be run on the code before the change (<detail>)' and its 'feedback' history event carries \"free\": \"unmeasured\".",
+    "ticket_issuer.free_rounds(t) returns the four keys \"merge\", \"revision\", \"agent_env\" and \"unmeasured\", each counted by today's rule (feedback events of the current run, after the last 'round start' with round 1, whose free is that key and whose round <= t['round']); Issuer.go's gate subtracts all four, and the bound of 2 x devloop.max_rounds rounds in all is unchanged.",
+    "ticket_issuer.rounds_text(t): real red = rounds - merge - revision - agent_env - unmeasured, free = the sum of the four; after '<V> revision' comes ', <A> agent environment' when A > 0, then ', <U> unmeasured red check' when U > 0. For t = {\"round\": 3, \"feedback\": [\"round 3: last\"], \"history\": [{\"event\": \"round start\", \"round\": 1}, {\"event\": \"feedback\", \"round\": 1, \"free\": \"unmeasured\"}, {\"event\": \"feedback\", \"round\": 2, \"free\": \"agent_env\"}, {\"event\": \"feedback\", \"round\": 3}]}: free_rounds(t) == {\"merge\": 0, \"revision\": 0, \"agent_env\": 1, \"unmeasured\": 1} and rounds_text(t) == '3 rounds used and still not passing (1 real red, 2 free: 0 merge conflict, 0 revision, 1 agent environment, 1 unmeasured red check); last feedback:\\nround 3: last'.",
+    "End to end (loop harness): devloop.max_rounds 1, the red-check marker of acceptance 5 written as $AC_ROOT/.red-unmeasured = 'u', one ticket #1 with the default plan: the controller exits 0; #1 is landed with round 2; its history has exactly one 'feedback' event and it has round 1 and free 'unmeasured'; its cost rows' (role, round) are [('worker', 1), ('verifier', 1), ('verifier', 2)]; the round-1 feedback text, read from the pool commit '#1: round 1 feedback' (merging empties t['feedback']; test_issuer.RedCheck._round_two shows how), contains 'could not be run on the code before the change' and 'tests.run exited 2'.",
+    "tests_devloop/fake_tests.py gets one branch, written by the verifier with a comment naming this ticket, placed immediately before the line `if cmd == \"run\":` that writes the case rows: when cmd == 'run', os.path.basename(os.getcwd()) starts with 'red-t' and $AC_ROOT/.red-unmeasured exists, it reads the file's stripped text, writes back everything after the first letter (deleting the file when nothing is left), and on the letter 'u' prints 'fake: the red check cannot run here' and exits 2; on any other letter it goes on to the normal run. Without the file nothing changes.",
+    "Docs: the ticket_issuer.py module docstring's list of free rounds, and the round bullet of devloop/README.md's overview block (the lines ending '(agent environment) does not count, at most' / '2 x max_rounds rounds in all)'), also name a red check that ended unmeasured (the test interface could not run the cases). '## Porting from project wrappers' gets a bullet starting '- Unmeasured red checks:' immediately after the '- Holding releases:' bullet (before '- agy (agy.sh):'), saying that a project whose own test wrapper turns a run that could not measure (rc 2, a timeout, no valid result.json) into a red or a green, or whose main session retries tickets that ran out of rounds that way, lets rc 2 through instead: devloop does not count such a red check as a round and keeps its text in the feedback.",
+    "Old cases changed in place, nothing else in them: tests_devloop/test_issuer.py T100Acceptance.test_5_free_rounds_counts_free_feedback_events_since_the_last_round_one: each of its five expected dicts (lines 115, 118, 121, 123, 124) gains \"unmeasured\": 0; BlockedCheckUnits.test_rounds_text_names_agent_environment_only_when_there_is_one: its free_rounds expected dict (line 3401) gains \"unmeasured\": 0, its rounds_text strings stay as they are."
+  ],
+  "needs_verifier": true,
+  "complexity": "simple",
+  "token_estimate": 2000000,
+  "token_basis": "about 10 changed lines in ticket_issuer.py, two doc places, six expected dicts in old cases; three verifier cases (one ~1 s loop run with a ten-line fake branch). Calibrated on landed simple tickets: #183 1.3M, #186 1.5M, #193 1.0M, #195 1.3M.",
+  "vision": "VISION 'Purpose and success metrics' (目的與成功指標): 'how many times each ticket needs me' goes down: a ticket whose red check could not run no longer ends 'stuck (rounds)' needing a retry (measured: with max_rounds 1 or 2 every round was counted '1 real red' / '2 real red' and the ticket stopped); and 'tokens and time per landed ticket' stop including rounds that tested nothing.",
+  "removes": "none: the request adds no gate; it removes the counting of a round in which the test interface could not run at all",
+  "id": "199",
+  "state": "ready",
+  "round": 0,
+  "created": "2026-11-29T03:31:00Z",
+  "request": "Issues #25 and #26 (from DuckDump via tabby_pool, 2026-11-29; read both issues in full on GitHub sai99claw/agent-control for the evidence).\n\n#25. A leftover throwaway folder stops the ticket. core/gitx.py detached() calls _remove_worktree, which runs `git worktree remove --force` only when the path exists and that does nothing for a plain folder git does not know; then `worktree add --detach` fails with \"already exists\" and the ticket goes stuck (reason error). Seen with red-t<id> after a timed-out test command left servers writing into it, and after an issuer was stopped mid red check.\n1. detached() and every other throwaway tree devloop makes under <worktrees> (red-t*, regression-*, fix-*, release-*, main-*, nrv-*, index-* or whatever the current names are): when the path still exists after remove --force + prune and is not a registered worktree, delete it (it is devloop's own throwaway path, only under the worktree root; never delete anything outside it), then add. Print one line naming what was removed.\n2. If it still cannot be removed (something keeps writing into it), the ticket stops as env (not error) with the path and, when available, the pids holding it.\n\n#26. An unmeasured red check burns a real round. ticket_issuer.py red_check returns ordinary feedback for testrun.UNMEASURED; only agent_env / merge / revision rounds are free. A project whose test interface could not run (rc 2, timeout, no valid result.json) used all its rounds without the cases ever running, and ended \"stuck (rounds)\".\n1. A red check that ends unmeasured is not a round: free, like agent_env; its text stays in the feedback.\n2. Two unmeasured red checks in a row for the same ticket stop it as env with an env page, not stuck (rounds) and not a loop.\n3. That env page names the red-check log path and its last lines, as release-failed pages do.\n\nGeneral rule for these tickets (decision D-105, user: \"A 是一個通用方案 要留給T porting 的地方 介面要乾淨\"): agent-control is a generic tool. Nothing project-specific (account names, paths under a home, model names, thresholds) is hard-coded in A: such values come from the project config (board/config.json devloop.*) with documented defaults. Each feature documents its config shape in devloop/README.md, and a section \"Porting from project wrappers\" says how a project that does this today in its own scripts (e.g. tabby_pool board/agents/rotate.sh, agy.sh, claude-api/claude) switches to the A feature. Interfaces are small and stable: one config key per concept, CLI commands with --reason/--by like the existing ones.\n\nvision: environment faults stop as env pages that say where to look; they never cost a ticket its rounds or a human cleanup of devloop's own folders.\nremoves: nothing.\n",
+  "feedback": [],
+  "cases": null,
+  "history": [
+    {
+      "at": "2026-11-29T03:31:00Z",
+      "event": "opened"
+    }
+  ],
+  "cost": [
+    {
+      "role": "creator",
+      "model": "opus",
+      "effort": "xhigh",
+      "command": "claude",
+      "round": null,
+      "seconds": 303.175,
+      "at": "2026-11-29T03:30:58Z",
+      "outcome": "tickets",
+      "run_dir": "/home/user/agent-control-devloop/runs/creator/2026-11-29T031045Z-a1",
+      "input_tokens": 39,
+      "output_tokens": 30571,
+      "cache_read_tokens": 3588347,
+      "cache_write_tokens": 78000,
+      "usd": 1.9532554499999997,
+      "session_id": "eed9a2ee-ca9b-4284-8ef3-55d6c297cfee",
+      "subagent_input_tokens": 0,
+      "subagent_output_tokens": 0,
+      "subagent_cache_read_tokens": 0,
+      "subagent_cache_write_tokens": 0,
+      "split_over": [
+        "197",
+        "198",
+        "199",
+        "200"
+      ]
+    }
+  ],
+  "group": "g30"
+}

@@ -1,0 +1,64 @@
+{
+  "title": "devloop.max_unmeasured_red_checks unmeasured red checks in a row stop a ticket as env with the red-check log",
+  "objective": "When a ticket's red check has ended unmeasured in devloop.max_unmeasured_red_checks rounds in a row, the issuer stops the ticket with reason env and one env page that names the red-check log and its last lines.",
+  "outline": "core/config.py: the DEFAULTS entry and one validation block next to the other whole-number checks (e.g. after quota_retry_seconds). ticket_issuer.py, red_check's UNMEASURED branch as new-3 leaves it: a helper (e.g. module-level unmeasured_streak(t, r)) and the Stuck text, using logtail (already imported) and the literal 15 or a module constant; do not edit the import lines (new-2 edits the `from core.gitx import` line in the same group). README: the paragraph and the bullet sentence. The page options come from the existing stuck_ask for reason env (retry / revise / cancel); no new page action.",
+  "test_plan": "Verifier writes tests_devloop/test_unmeasured_env.py, class T<id>Acceptance(LoopCase). (a) Acceptance 4 and (b) acceptance 5 as loop cases using the fake branch new-3 added (marker file in self.proj, written before self.controller()). On the code before this ticket (new-3 merged) (a) runs every round free until 2 x max_rounds and ends stuck 'rounds' at round 6, and (b) lands at round 2 (inferred from new-3's rules, not measured). Do not assert cost rows of round 2: a round that ends in Stuck records no cost rows (stuck() writes none); count the verifier's runs with the fake agent's counter file. (c) Acceptance 1: for v in 0, -1, True, '2', 1.5, None (subTest each): self.config(max_unmeasured_red_checks=v), then core.config.Config(self.proj) raises osx.OSFailure whose text contains 'devloop.max_unmeasured_red_checks'; without the key Config(self.proj).values.get('max_unmeasured_red_checks') == 2 (fails by assertion today); with 3 it is 3. (d) Acceptance 6: in Project settings (split on blank lines) the paragraph after the one starting '`devloop.handoff_wait_minutes`' starts with '`devloop.max_unmeasured_red_checks` (default `2`' and contains 'env' and 'runs/<id>/red-check/run.log'; the porting bullet starting 'Unmeasured red checks:' contains 'devloop.max_unmeasured_red_checks'. Implementer (tests_devloop/test_unmeasured_env_units.py): a broken streak (marker 'umum', plan verifier ['ok', 'weak', 'ok'], max_rounds 2) lands with no env stop; N = 3 with marker 'uu' lands; a missing or empty run.log gives '(the log is missing or empty)'; the helper ignores feedback events before a later 'round start' with round 1 (a retry). Run: python3 \"$AC_HOME/devloop/run_tests.py\" test_unmeasured_env test_unmeasured_env_units test_unmeasured_red",
+  "notes": "Group new-g1 (one request with new-1..new-3); depends on new-3 (same branch of red_check, reads its free value and uses its fake branch). D-105: the count is a threshold, so it is a devloop.* key with a documented default, not a constant. The env page is written by the existing stuck() path (pool.report('env', ...)); its options come from stuck_ask for reason env. Measured by the opener: the test interface writes the red check's whole output to <worktrees>/runs/<id>/red-check/run.log (the command's printed line was there). Inferred, out of scope: a round that ends in Stuck records no cost rows for its agents (stuck() writes none; only interrupts collect round_costs). Test ids for run_tests.py are module ids relative to the unittest roots (test_x or test_x.Class), never tests_devloop.test_x. Loop cases strip every DEVLOOP_* key from self.env in setUp (and from os.environ, under a mock.patch.dict started in setUp, when the case builds Config or an Issuer in-process); otherwise a run from inside an agent exercises the inherited path. Do not name the project that reported the issue in code, tests or comments.",
+  "acceptance": [
+    "core/config.py DEFAULTS gains \"max_unmeasured_red_checks\": 2 with a comment; Config refuses (osx.OSFailure) any value that is not a whole number >= 1 (bool, null, strings, floats and numbers below 1 included) with the text 'board/config.json devloop.max_unmeasured_red_checks must be a whole number >= 1, not <repr>'. Without the key Config(root).max_unmeasured_red_checks == 2; the value 3 gives 3.",
+    "In Issuer.red_check, on testrun.UNMEASURED in round r with N = self.cfg.max_unmeasured_red_checks: k is the number of rounds r-1, r-2, ... (counting down, stopping at the first round that fails) whose newest 'feedback' event in the ticket's current run (the window free_rounds reads: after the last 'round start' with round 1, round <= t['round']) carries free 'unmeasured'. When k + 1 >= N, red_check raises Stuck('env', text): round r gets no feedback, and the existing stuck path writes the ticket stuck with reason env and one env page. Otherwise it behaves as ticket new-3 says (a free round, its text in the feedback).",
+    "text is these lines joined by '\\n': 'the red check ended unmeasured in each of the last <N> round(s) (devloop.max_unmeasured_red_checks): the test interface could not run the verifier's cases on the code before the change (<detail>)'; 'red-check log: <log>' where <log> is os.path.join(out.log_dir, 'run.log'), i.e. the absolute <worktrees>/runs/<id>/red-check/run.log the test interface writes for a `run`; 'last 15 lines of the red-check log:' (15 as on the release-failed page, core/release.py FAILURE_TAIL_LINES); then logtail.tail(<log>, 15), or '(the log is missing or empty)' when that is ''.",
+    "End to end, default config: devloop.max_rounds 3, $AC_ROOT/.red-unmeasured = 'uuuuuu' (the fake branch of ticket new-3), one ticket #1 with the default plan: #1 is stuck with reason 'env' and round 2; t['stuck']['text'] starts with 'the red check ended unmeasured in each of the last 2 round(s) (devloop.max_unmeasured_red_checks)' and contains 'red-check log: ' + os.path.join(self.tmp, 'wt', 'runs', '1', 'red-check', 'run.log'), 'last 15 lines of the red-check log:' and 'fake: the red check cannot run here'; the inbox has exactly one page with ref '1' and kind 'env', whose text contains the same 'red-check log: ...' line, and no page with ref '1' and kind 'decision'; #1's history has exactly one 'feedback' event, with round 1 and free 'unmeasured'; the fake agent's counter file <tmp>/plan/count-verifier-1 reads '2'.",
+    "End to end with devloop.max_unmeasured_red_checks 1, marker 'u', devloop.max_rounds 3: #1 is stuck with reason 'env' and round 1, its stuck text starts with 'the red check ended unmeasured in each of the last 1 round(s)', and its history has no 'feedback' event.",
+    "devloop/README.md: in '## Project settings' a paragraph immediately after the paragraph starting '`devloop.handoff_wait_minutes`', starting '`devloop.max_unmeasured_red_checks` (default `2`, a whole number >= 1)', saying that a red check that ends unmeasured is a free round and that when it has ended unmeasured in that many rounds in a row the ticket is stuck with reason `env` with one env page naming the red-check log `<worktrees>/runs/<id>/red-check/run.log` and its last 15 lines; and the porting bullet '- Unmeasured red checks:' (ticket new-3) gains a sentence naming devloop.max_unmeasured_red_checks as where a project puts its own count."
+  ],
+  "needs_verifier": true,
+  "complexity": "complex",
+  "token_estimate": 3500000,
+  "token_basis": "one config key with validation, a streak helper and a four-part Stuck text in ticket_issuer.py, a README paragraph and one sentence; about 5 verifier cases (two ~1-2 s loop runs, config subTests, README) and a few unit tests. Calibrated on landed complex tickets: #179 3.9M (handoff_wait_minutes, a comparable config key plus issuer behaviour), #190 3.7M.",
+  "vision": "VISION 'Purpose and success metrics' (目的與成功指標): 'tokens and time per landed ticket' and 'how many times each ticket needs me' go down: a test interface that cannot run stops after 2 rounds as one env page that already shows the log (today it runs to max_rounds and then needs a retry and a hunt for the cause; measured: 2 counted rounds and a decision page with max_rounds 2).",
+  "removes": "none: the request adds no gate (the count is a new stop that replaces looping to 2 x max_rounds and 'stuck (rounds)'); it removes the main session's retry of a ticket whose test interface cannot run here",
+  "id": "200",
+  "state": "ready",
+  "round": 0,
+  "created": "2026-11-29T03:31:00Z",
+  "request": "Issues #25 and #26 (from DuckDump via tabby_pool, 2026-11-29; read both issues in full on GitHub sai99claw/agent-control for the evidence).\n\n#25. A leftover throwaway folder stops the ticket. core/gitx.py detached() calls _remove_worktree, which runs `git worktree remove --force` only when the path exists and that does nothing for a plain folder git does not know; then `worktree add --detach` fails with \"already exists\" and the ticket goes stuck (reason error). Seen with red-t<id> after a timed-out test command left servers writing into it, and after an issuer was stopped mid red check.\n1. detached() and every other throwaway tree devloop makes under <worktrees> (red-t*, regression-*, fix-*, release-*, main-*, nrv-*, index-* or whatever the current names are): when the path still exists after remove --force + prune and is not a registered worktree, delete it (it is devloop's own throwaway path, only under the worktree root; never delete anything outside it), then add. Print one line naming what was removed.\n2. If it still cannot be removed (something keeps writing into it), the ticket stops as env (not error) with the path and, when available, the pids holding it.\n\n#26. An unmeasured red check burns a real round. ticket_issuer.py red_check returns ordinary feedback for testrun.UNMEASURED; only agent_env / merge / revision rounds are free. A project whose test interface could not run (rc 2, timeout, no valid result.json) used all its rounds without the cases ever running, and ended \"stuck (rounds)\".\n1. A red check that ends unmeasured is not a round: free, like agent_env; its text stays in the feedback.\n2. Two unmeasured red checks in a row for the same ticket stop it as env with an env page, not stuck (rounds) and not a loop.\n3. That env page names the red-check log path and its last lines, as release-failed pages do.\n\nGeneral rule for these tickets (decision D-105, user: \"A 是一個通用方案 要留給T porting 的地方 介面要乾淨\"): agent-control is a generic tool. Nothing project-specific (account names, paths under a home, model names, thresholds) is hard-coded in A: such values come from the project config (board/config.json devloop.*) with documented defaults. Each feature documents its config shape in devloop/README.md, and a section \"Porting from project wrappers\" says how a project that does this today in its own scripts (e.g. tabby_pool board/agents/rotate.sh, agy.sh, claude-api/claude) switches to the A feature. Interfaces are small and stable: one config key per concept, CLI commands with --reason/--by like the existing ones.\n\nvision: environment faults stop as env pages that say where to look; they never cost a ticket its rounds or a human cleanup of devloop's own folders.\nremoves: nothing.\n",
+  "feedback": [],
+  "cases": null,
+  "history": [
+    {
+      "at": "2026-11-29T03:31:00Z",
+      "event": "opened"
+    }
+  ],
+  "cost": [
+    {
+      "role": "creator",
+      "model": "opus",
+      "effort": "xhigh",
+      "command": "claude",
+      "round": null,
+      "seconds": 303.175,
+      "at": "2026-11-29T03:30:58Z",
+      "outcome": "tickets",
+      "run_dir": "/home/user/agent-control-devloop/runs/creator/2026-11-29T031045Z-a1",
+      "input_tokens": 39,
+      "output_tokens": 30571,
+      "cache_read_tokens": 3588347,
+      "cache_write_tokens": 78000,
+      "usd": 1.9532554499999997,
+      "session_id": "eed9a2ee-ca9b-4284-8ef3-55d6c297cfee",
+      "subagent_input_tokens": 0,
+      "subagent_output_tokens": 0,
+      "subagent_cache_read_tokens": 0,
+      "subagent_cache_write_tokens": 0,
+      "split_over": [
+        "197",
+        "198",
+        "199",
+        "200"
+      ]
+    }
+  ],
+  "group": "g30"
+}

@@ -1,0 +1,63 @@
+{
+  "title": "A throwaway path devloop cannot clear stops the ticket as env, naming the path and the pids holding it",
+  "objective": "When a leftover folder at a throwaway path is still there after devloop deleted it, devloop raises one error that names the path and the processes holding it, and an issuer that meets it stops its ticket with reason env instead of error.",
+  "outline": "core/gitx.py: class TreeInUse(GitError); holders(path) and HOLDERS_TIMEOUT; in detached() and worktree() note inside the lock that the folder survived delete_leftover, skip the add, and raise after the `with` block. ticket_issuer.py: import TreeInUse on the existing `from core.gitx import Git, GitError` line and one except clause in _outcome placed before `except osx.OSFailure` (no other line of ticket_issuer.py: new-3 and new-4 edit red_check, free_rounds and rounds_text in the same group). README: sentences inside new-1's paragraph. Regression, release, fixer and controller callers are not changed; their reports carry the TreeInUse text.",
+  "test_plan": "Verifier writes tests_devloop/test_tree_in_use.py, class T<id>Acceptance (on loop_harness.LoopCase, using self.proj as the repo and root = os.path.join(self.tmp, 'wt')); each case first asserts hasattr(gitx, 'TreeInUse') (and hasattr(gitx, 'holders') where used), so it fails by assertion today. (a) Acceptances 1-3 on detached: leftover folder <root>/red-t9/sub/x; a child subprocess.Popen(['sleep', '30'], cwd=<root>/red-t9/sub), stopped in addCleanup with terminate() then wait(10); with mock.patch.object(gitx, 'delete_leftover', lambda p: None) and stderr redirected to a StringIO: Git(self.proj).detached(path, 'HEAD', root=root) raises gitx.TreeInUse; isinstance(exc, gitx.GitError); exc.path == path; child.pid in exc.pids; str(exc).startswith('cannot clear %s: it is not a git worktree and is still there after deleting it; held by pids ' % path) and str(child.pid) in str(exc); sub/x still exists; `git worktree list --porcelain` names no worktree at path; the captured stderr is empty. The same on Git(self.proj).worktree(<root>/fix-g9, 'side', root=root) after `git branch side`. (b) Acceptance 1: with gitx.holders patched as well, to return None: exc.pids is None and str(exc) ends with 'the processes holding it could not be listed'; to return []: ends with 'no process holding it was found'; str(gitx.TreeInUse('/x', [12, 3])) ends with 'held by pids 3, 12'. (c) Acceptance 3: gitx.holders(folder) contains the child's pid while the child runs with its cwd in a subfolder; for a fresh folder no process uses, gitx.holders(folder) == []. (d) Acceptance 4: issuer = mock.Mock(); issuer.id = '7'; exc = gitx.TreeInUse('/w/red-t7', [4242]); issuer.go.side_effect = exc; with stderr captured: ticket_issuer._outcome(issuer) == 1; issuer.stop_agents.assert_called_once_with(); issuer.stuck.call_args[0][:2] == ('env', str(exc)); the captured stderr contains 'ticket_issuer: #7 stuck (env): cannot clear /w/red-t7'. (e) Acceptance 5: the README paragraph starting 'A leftover folder at one of devloop's throwaway paths' contains 'cannot clear <path>', '`env`', '/proc' and 'lsof'. Implementer: tests_devloop/test_tree_in_use_units.py: _outcome with a plain GitError still gives reason 'error'; holders with /proc absent and lsof missing gives None (patch the /proc check and the lsof call); lsof stdout parsing with a non-zero exit code; holders runs after the lock is released. Run: python3 \"$AC_HOME/devloop/run_tests.py\" test_tree_in_use test_tree_in_use_units test_leftover_trees test_leftover_trees_units",
+  "notes": "Group new-g1 (same group as new-1, which it depends on: both change Git.detached and Git.worktree). Measured by the opener on this Linux machine: /proc/<pid>/cwd finds a child whose cwd is in a subfolder (3 ms over 88 processes); `lsof -t +D <dir>` printed that pid and exited 1. Not measured: lsof on macOS (check there with: mkdir -p /tmp/h/sub && (cd /tmp/h/sub && sleep 30 &) && lsof -t +D /tmp/h; echo rc=$?). A real 'cannot delete' cannot be produced deterministically here (the tests run as root and a deleted file stays deletable while open), hence the delete_leftover seam. Out of scope: regression, release, fixer and controller merges keep their present handling of a GitError. Write no added line (code, tests, comments, README) that matches a pattern of board/config.json hard_block.patterns: this ticket's subject (processes that hold a folder, child processes in tests) sits near them. Stop a test's child process with Popen.terminate() then wait(). Before handing in, this prints nothing: git diff <target>...HEAD | grep '^+' | grep -E -f <(python3 -c 'import json; print(\"\\n\".join(json.load(open(\"board/config.json\"))[\"hard_block\"][\"patterns\"]))'). Do not name the project that reported the issue, or any earlier project, in code, tests or comments (tests/test_no_project_names.py), and write no absolute home path. Test ids for run_tests.py are module ids relative to the unittest roots (test_x or test_x.Class), never tests_devloop.test_x. Loop cases strip every DEVLOOP_* key from self.env in setUp (and from os.environ, under a mock.patch.dict started in setUp, when the case builds Config or an Issuer in-process); otherwise a run from inside an agent exercises the inherited path.",
+  "acceptance": [
+    "core.gitx.TreeInUse(path, pids) is a subclass of core.gitx.GitError with attributes path and pids (a list of ints, or None when the holders could not be listed). str(exc) is exactly 'cannot clear <path>: it is not a git worktree and is still there after deleting it; ' followed by 'held by pids <p1>, <p2>' (ascending, joined by ', ') when pids is non-empty, 'no process holding it was found' when pids == [], and 'the processes holding it could not be listed' when pids is None.",
+    "In Git.detached and Git.worktree with root given (ticket new-1's rule), when the folder still exists after delete_leftover(path), no `git worktree add` runs: TreeInUse(path, holders(path)) is raised, holders(path) being called after the worktree lock is released; the folder is left as it is, no worktree is registered at path, and nothing is printed.",
+    "core.gitx.holders(path) returns the ascending list of pids whose current directory or any open file descriptor is the folder or lies under it. Where /proc exists it reads /proc/<pid>/cwd and /proc/<pid>/fd/* (realpath comparison; a process that cannot be read is skipped). Elsewhere it takes the integer lines of the stdout of `lsof -t +D <path>` whatever lsof's exit code, within HOLDERS_TIMEOUT = 30 seconds (a module constant). It returns None when it cannot tell: no /proc and lsof missing, not starting, or past the time limit.",
+    "ticket_issuer._outcome: a gitx.TreeInUse raised by issuer.go() stops the agents (issuer.stop_agents()), records the ticket stuck with reason 'env' through issuer.stuck('env', str(exc)) inside _safe (the existing stuck path writes one env page), prints 'ticket_issuer: #<id> stuck (env): <text>' to stderr and returns 1. Every other osx.OSFailure keeps reason 'error' as today.",
+    "devloop/README.md: the paragraph ticket new-1 adds (starting 'A leftover folder at one of devloop's throwaway paths') gets, before its closing 'No `devloop.*` key.', sentences saying that when the folder is still there after deleting it (something keeps writing into it) no worktree is added; that for an issuer the ticket is stuck with reason `env` (an env page) whose text starts `cannot clear <path>` and names the pids holding it when they can be listed (from /proc on Linux, from lsof elsewhere); and that the other runs (regression, release, fixer, the controller's merges) report it as they report any git failure."
+  ],
+  "needs_verifier": true,
+  "complexity": "complex",
+  "token_estimate": 3000000,
+  "token_basis": "one exception class, one holders function (/proc scan, lsof fallback), a flag in two gitx methods, one except clause in ticket_issuer._outcome, three README sentences; about 7 unit verifier cases with a real child process and a few unit tests. Calibrated on landed complex tickets of similar size: #176 2.6M, #184 2.9M, #190 3.7M.",
+  "vision": "VISION 'Purpose and success metrics' (目的與成功指標): 'how many times each ticket needs me' goes down: a folder devloop cannot delete stops as env with the path and the pids, so the one intervention left is the right one (end the holder) instead of reading an 'error' page and guessing; no change to the other metrics.",
+  "removes": "none: the request adds no gate or rule; it removes the misleading 'error' stop (whose only real answer was a hand deletion) for a folder something keeps writing into",
+  "id": "198",
+  "state": "ready",
+  "round": 0,
+  "created": "2026-11-29T03:31:00Z",
+  "request": "Issues #25 and #26 (from DuckDump via tabby_pool, 2026-11-29; read both issues in full on GitHub sai99claw/agent-control for the evidence).\n\n#25. A leftover throwaway folder stops the ticket. core/gitx.py detached() calls _remove_worktree, which runs `git worktree remove --force` only when the path exists and that does nothing for a plain folder git does not know; then `worktree add --detach` fails with \"already exists\" and the ticket goes stuck (reason error). Seen with red-t<id> after a timed-out test command left servers writing into it, and after an issuer was stopped mid red check.\n1. detached() and every other throwaway tree devloop makes under <worktrees> (red-t*, regression-*, fix-*, release-*, main-*, nrv-*, index-* or whatever the current names are): when the path still exists after remove --force + prune and is not a registered worktree, delete it (it is devloop's own throwaway path, only under the worktree root; never delete anything outside it), then add. Print one line naming what was removed.\n2. If it still cannot be removed (something keeps writing into it), the ticket stops as env (not error) with the path and, when available, the pids holding it.\n\n#26. An unmeasured red check burns a real round. ticket_issuer.py red_check returns ordinary feedback for testrun.UNMEASURED; only agent_env / merge / revision rounds are free. A project whose test interface could not run (rc 2, timeout, no valid result.json) used all its rounds without the cases ever running, and ended \"stuck (rounds)\".\n1. A red check that ends unmeasured is not a round: free, like agent_env; its text stays in the feedback.\n2. Two unmeasured red checks in a row for the same ticket stop it as env with an env page, not stuck (rounds) and not a loop.\n3. That env page names the red-check log path and its last lines, as release-failed pages do.\n\nGeneral rule for these tickets (decision D-105, user: \"A 是一個通用方案 要留給T porting 的地方 介面要乾淨\"): agent-control is a generic tool. Nothing project-specific (account names, paths under a home, model names, thresholds) is hard-coded in A: such values come from the project config (board/config.json devloop.*) with documented defaults. Each feature documents its config shape in devloop/README.md, and a section \"Porting from project wrappers\" says how a project that does this today in its own scripts (e.g. tabby_pool board/agents/rotate.sh, agy.sh, claude-api/claude) switches to the A feature. Interfaces are small and stable: one config key per concept, CLI commands with --reason/--by like the existing ones.\n\nvision: environment faults stop as env pages that say where to look; they never cost a ticket its rounds or a human cleanup of devloop's own folders.\nremoves: nothing.\n",
+  "feedback": [],
+  "cases": null,
+  "history": [
+    {
+      "at": "2026-11-29T03:31:00Z",
+      "event": "opened"
+    }
+  ],
+  "cost": [
+    {
+      "role": "creator",
+      "model": "opus",
+      "effort": "xhigh",
+      "command": "claude",
+      "round": null,
+      "seconds": 303.175,
+      "at": "2026-11-29T03:30:58Z",
+      "outcome": "tickets",
+      "run_dir": "/home/user/agent-control-devloop/runs/creator/2026-11-29T031045Z-a1",
+      "input_tokens": 39,
+      "output_tokens": 30571,
+      "cache_read_tokens": 3588347,
+      "cache_write_tokens": 78000,
+      "usd": 1.9532554499999997,
+      "session_id": "eed9a2ee-ca9b-4284-8ef3-55d6c297cfee",
+      "subagent_input_tokens": 0,
+      "subagent_output_tokens": 0,
+      "subagent_cache_read_tokens": 0,
+      "subagent_cache_write_tokens": 0,
+      "split_over": [
+        "197",
+        "198",
+        "199",
+        "200"
+      ]
+    }
+  ],
+  "group": "g30"
+}
