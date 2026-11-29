@@ -4,23 +4,39 @@ import os
 import time
 
 from .gitx import Git
+from .osx import OSFailure
 
 STAMP = "agent-control-fetched"
 FETCH_EVERY = 600       # seconds between fetches
 FETCH_TIMEOUT = 20
 
 
+def head(home):
+    """The full sha of `git rev-parse HEAD` in `home` when `home` is the top folder of a git work
+    tree, else None (not a checkout, a git error)."""
+    home = os.path.realpath(home)
+    git = Git(home)
+    try:
+        top = git.run("rev-parse", "--show-toplevel", check=False)
+        res = git.run("rev-parse", "HEAD", check=False)
+    except OSFailure:
+        return None
+    if not top.ok or os.path.realpath(top.out.strip()) != home or not res.ok:
+        return None
+    sha = res.out.strip()
+    return sha if len(sha) == 40 else None
+
+
 def check(home):
     """(first line, [(warning text, fix or None)]) for the agent-control folder `home`."""
     home = os.path.realpath(home)
     git = Git(home)
-    top = git.run("rev-parse", "--show-toplevel", check=False)
-    head = git.run("rev-parse", "HEAD", check=False)
-    if (not top.ok or os.path.realpath(top.out.strip()) != home or not head.ok):
+    sha = head(home)
+    if sha is None:
         return ("agent-control unknown at %s" % home,
                 [("agent-control at %s is not a git checkout: its commit and whether it is behind "
                   "are unknown" % home, None)])
-    line = "agent-control %s at %s" % (head.out.strip()[:12], home)
+    line = "agent-control %s at %s" % (sha[:12], home)
     branch = git.run("symbolic-ref", "--quiet", "--short", "HEAD", check=False)
     name = branch.out.strip() if branch.ok else "detached HEAD"
     up = git.run("rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}", check=False)

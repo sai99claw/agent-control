@@ -351,7 +351,8 @@ class PidLock:
         except OSFailure:
             return {}
 
-    def acquire(self):
+    def acquire(self, extra=None):
+        """Take the lock and write the stamp; `extra` (a dict) adds fields beside the stamp's."""
         makedirs(os.path.dirname(os.path.abspath(self.path)))
         try:
             fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o644)
@@ -372,7 +373,7 @@ class PidLock:
                 raise OSFailure("already running (pid %s on %s since %s); lock %s" % (
                     holder.get("pid"), holder.get("host"), holder.get("started"), self.path))
             os.ftruncate(fd, 0)
-            os.pwrite(fd, json.dumps(stamp()).encode(), 0)
+            os.pwrite(fd, json.dumps(dict(stamp(), **(extra or {}))).encode(), 0)
             os.fsync(fd)
         except OSFailure:
             os.close(fd)
