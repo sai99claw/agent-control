@@ -32,6 +32,12 @@
     {
       "at": "2026-11-28T18:31:36Z",
       "event": "opened"
+    },
+    {
+      "at": "2026-11-29T00:02:09Z",
+      "event": "dag: moved from g27 to g29",
+      "by": "main-session",
+      "why": "g27 deadlock: main conflicts with int/g27 while open, so #181 (landed dep #180) can never start and #191 keeps g27 open; move both out so g27 goes to pr and the fixer merges main"
     }
   ],
   "cost": [
@@ -58,5 +64,6 @@
       ]
     }
   ],
-  "group": "g27"
+  "group": "g29",
+  "target": null
 }

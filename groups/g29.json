@@ -1,0 +1,19 @@
+{
+  "id": "g29",
+  "branch": "int/g29",
+  "state": "open",
+  "members": [
+    "181"
+  ],
+  "fix_round": 0,
+  "job": null,
+  "created": "2026-11-29T00:02:09Z",
+  "history": [
+    {
+      "at": "2026-11-29T00:02:09Z",
+      "event": "dag: member #181 moved in from g27",
+      "by": "main-session",
+      "why": "g27 deadlock: main conflicts with int/g27 while open, so #181 (landed dep #180) can never start and #191 keeps g27 open; move both out so g27 goes to pr and the fixer merges main"
+    }
+  ]
+}

@@ -3,7 +3,6 @@
   "branch": "int/g27",
   "state": "open",
   "members": [
-    "181",
     "182",
     "183",
     "190",
@@ -41,6 +40,12 @@
     {
       "at": "2026-11-28T22:03:05Z",
       "event": "main moved to 9e0bd8c68737: it conflicts with int/g27; not merged"
+    },
+    {
+      "at": "2026-11-29T00:02:09Z",
+      "event": "dag: member #181 moved to g29",
+      "by": "main-session",
+      "why": "g27 deadlock: main conflicts with int/g27 while open, so #181 (landed dep #180) can never start and #191 keeps g27 open; move both out so g27 goes to pr and the fixer merges main"
     }
   ],
   "base": "93b50db628ff5acc320db5a3b7898f356f5054e3",
