@@ -2198,6 +2198,359 @@ class AgyAdapterUnits(unittest.TestCase):
 
 # ---- per-account parks: acceptance ----
 
+class T188Acceptance(LoopCase):
+    """#188: an adapter command's quota, needs_login and needs_human records, rows and pages use its
+    account id. Expected values come from the ticket's acceptance items 1-6 and 8, not from the code."""
+
+    ADAPTERS = os.path.join(LOOP, "adapters")
+    FMT = "%Y-%m-%dT%H:%M:%SZ"
+    SAYS = {"quota": "Claude AI usage limit reached, resets in 2h",
+            "login": "Not logged in · Please run /login",
+            "credit": "Credit balance is too low"}
+    FAKE = r'''
+import json, os, sys
+tmp, says = %r, %r
+conf = os.environ.get("CLAUDE_CONFIG_DIR", "")
+with open(os.path.join(tmp, "ran.txt"), "a") as fh:
+    fh.write(os.path.basename(conf) + "\n")
+sys.stdin.read()
+try:
+    with open(os.path.join(conf, "behave")) as fh:
+        mode = (fh.read().split() or ["done"])[0]
+except OSError:
+    mode = "done"
+usage = {"input_tokens": 0, "output_tokens": 0, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0}
+if mode in says:
+    print(json.dumps({"type": "result", "subtype": "success", "is_error": True, "result": says[mode],
+                      "session_id": "s1", "total_cost_usd": 0, "usage": usage}))
+    sys.exit(1)
+with open(os.environ["DEVLOOP_RESULT"], "w") as fh:
+    json.dump({"kind": "done"}, fh)
+print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": "ok",
+                  "session_id": "s1", "total_cost_usd": 0, "usage": usage}))
+'''
+
+    def setUp(self):
+        super().setUp()
+        patch = mock.patch.dict(os.environ)
+        patch.start()
+        self.addCleanup(patch.stop)
+        os.environ.pop("DEVLOOP_SLOT", None)
+        os.environ["AC_ROOT"] = self.proj
+        self.env.pop("DEVLOOP_TICKET", None)
+        self.env.pop("DEVLOOP_GROUP", None)
+        self.cool = os.environ["AC_COOLDOWN_FILE"]
+        self.reg = os.path.join(self.tmp, "reg")
+        self.env["AC_ACCOUNTS_DIR"] = os.environ["AC_ACCOUNTS_DIR"] = self.reg
+        for name in ("a1", "a2"):
+            d = os.path.join(self.reg, "claude", name)
+            os.makedirs(d)
+            with open(os.path.join(d, "account.json"), "w") as fh:
+                json.dump({"cli": "claude", "kind": "login", "priority": 1}, fh)
+            with open(os.path.join(d, ".credentials.json"), "w") as fh:
+                fh.write("{}")
+        fakebin = os.path.join(self.tmp, "fakebin")
+        os.makedirs(fakebin)
+        fake = os.path.join(fakebin, "claude")
+        with open(fake, "w") as fh:
+            fh.write("#!" + sys.executable + "\n" + self.FAKE % (self.tmp, self.SAYS))
+        os.chmod(fake, 0o755)
+        self.env["PATH"] = fakebin + os.pathsep + self.env["PATH"]
+        os.environ["PATH"] = self.env["PATH"]
+        self.ran_path = os.path.join(self.tmp, "ran.txt")
+        self.A1 = self.cmd("claude", "claude/a1", "-p", "--model", "m")
+        self.A2 = self.cmd("claude", "claude/a2", "-p", "--model", "m")
+
+    # ---------------------------------------------------------------- helpers
+
+    def cmd(self, cli, ident, *rest):
+        return [os.path.join(self.ADAPTERS, cli), "--account", ident] + list(rest)
+
+    def behave(self, name, mode):
+        with open(os.path.join(self.reg, "claude", name, "behave"), "w") as fh:
+            fh.write(mode + "\n")
+
+    def ran(self):
+        try:
+            with open(self.ran_path) as fh:
+                return [line.strip() for line in fh if line.strip()]
+        except FileNotFoundError:
+            return []
+
+    def cooldown(self):
+        from core import cooldown
+        return cooldown
+
+    def write_records(self, commands):
+        osx.write_json(self.cool, {"version": 1, "commands": commands})
+
+    def rec(self, state, **extra):
+        r = {"state": state, "since": time.strftime(self.FMT, time.gmtime()), "text": "x",
+             "project": "other", "role": "worker"}
+        r.update(extra)
+        return r
+
+    def chain(self, chain, **more):
+        with open(os.path.join(self.proj, "board", "config.json")) as fh:
+            ag = json.load(fh)["devloop"]["agents"]
+        self.config(agents=dict(ag, worker=chain, worker_simple=chain), **more)
+
+    def finish(self, run, on_quota=None):
+        from core import agents
+        from core.config import Config
+        try:
+            p = agents.start(Config(self.proj), "worker", "go", self.proj, os.path.join(self.tmp, run), 30,
+                             on_quota=on_quota)
+            self.addCleanup(p.stop)
+            return p.finish()
+        except osx.OSFailure as exc:
+            self.fail(str(exc))
+
+    def pages(self, kind, ref):
+        return [r for r in self.snap().inbox.values() if r.get("kind") == kind and r.get("ref") == ref]
+
+    def refs(self):
+        return sorted((r.get("kind"), r.get("ref")) for r in self.snap().inbox.values())
+
+    # ---------------------------------------------------------------- item 1
+
+    def test_1_keys(self):
+        cooldown = self.cooldown()
+        self.assertEqual(cooldown.key(self.cmd("claude", "claude/a1", "-p", "--model", "opus")), "claude/a1 opus")
+        self.assertEqual(cooldown.key(self.cmd("agy", "agy/b2")), "agy/b2")
+        self.assertEqual(cooldown.key(self.cmd("claude", "claude/a1", "-p")), "claude/a1")
+        other = os.path.join(self.tmp, "bin", "claude")
+        self.assertEqual(cooldown.key([other, "-p", "--model", "opus"]), "claude opus")
+        a1 = self.cmd("claude", "claude/a1", "-p")
+        a1m = self.cmd("claude", "claude/a1", "-p", "--model", "opus")
+        a2 = self.cmd("claude", "claude/a2", "-p")
+        now = time.time()
+        later = time.strftime(self.FMT, time.gmtime(now + 3600))
+        # records under the CLI's old keys do not block an adapter command
+        self.write_records({"claude": self.rec("needs_login"), "claude opus": self.rec("quota", until=later),
+                            os.path.join(self.ADAPTERS, "claude"): self.rec("needs_human")})
+        self.assertIsNone(cooldown.blocking(a1, now), "a needs_login record under 'claude' blocks claude/a1")
+        self.assertIsNone(cooldown.blocking(a1m, now), "old keys block claude/a1 --model opus")
+        # but they still block other commands as today
+        self.assertEqual((cooldown.blocking([other, "-p"], now) or {}).get("state"), "needs_login")
+        self.write_records({"claude opus": self.rec("quota", until=later),
+                            other: self.rec("needs_human")})
+        self.assertEqual((cooldown.blocking([other, "-p"], now) or {}).get("state"), "needs_human")
+        self.write_records({"claude opus": self.rec("quota", until=later)})
+        self.assertEqual((cooldown.blocking([other, "--model", "opus"], now) or {}).get("state"), "quota")
+        # records under the account id block that account only
+        for k, state, extra in (("claude/a1", "needs_login", {}), ("claude/a1", "needs_human", {}),
+                                ("claude/a1 opus", "quota", {"until": later})):
+            self.write_records({k: self.rec(state, **extra)})
+            argv = a1m if state == "quota" else a1
+            self.assertEqual((cooldown.blocking(argv, now) or {}).get("state"), state, (k, state))
+            self.assertIsNone(cooldown.blocking(a2, now), "%s under %s blocks claude/a2" % (state, k))
+        # record_login / record_human store under the id
+        self.write_records({})
+        cooldown.record_login(a1m, "t", "proj", "worker")
+        self.assertEqual(sorted(cooldown.records()), ["claude/a1"])
+        self.assertEqual(cooldown.records()["claude/a1"].get("state"), "needs_login")
+        self.write_records({})
+        self.assertTrue(hasattr(cooldown, "record_human"), "cooldown.record_human does not exist")
+        cooldown.record_human(a1m, "t", "proj", "worker")
+        self.assertEqual(sorted(cooldown.records()), ["claude/a1"])
+        self.assertEqual(cooldown.records()["claude/a1"].get("state"), "needs_human")
+
+    # ---------------------------------------------------------------- items 2, 3a
+
+    def test_3a_quota_parks_only_its_account(self):
+        self.chain([self.A1, self.A2])
+        self.behave("a1", "quota")
+        hand = self.finish("run-a")
+        self.assertEqual(self.ran(), ["a1", "a2"], "the second account did not run after the first's quota")
+        self.assertEqual(hand.result, {"kind": "done"}, (hand.why, hand.cooling))
+        recs = self.cooldown().records()
+        self.assertIn("claude/a1 m", recs, "no quota record under 'claude/a1 m': %s" % sorted(recs))
+        self.assertEqual(recs["claude/a1 m"].get("state"), "quota")
+        self.assertNotIn("claude m", recs)
+        self.assertEqual(hand.cost.get("command"), "claude/a2", hand.cost)
+        self.assertEqual(hand.cost.get("fell_back_from"),
+                         [{"command": "claude/a1", "model": "m", "outcome": "out of quota"}])
+        until = recs["claude/a1 m"]["until"]
+        os.unlink(self.ran_path)
+        hand = self.finish("run-b")
+        self.assertEqual(self.ran(), ["a2"], "the cooling account ran again")
+        self.assertEqual(hand.result, {"kind": "done"}, (hand.why, hand.cooling))
+        self.assertEqual(hand.cost.get("command"), "claude/a2", hand.cost)
+        self.assertEqual(hand.cost.get("fell_back_from"),
+                         [{"command": "claude/a1", "model": "m", "outcome": "cooling", "until": until}])
+
+    # ---------------------------------------------------------------- items 2, 3b
+
+    def test_3b_login_parks_only_its_account(self):
+        self.chain([self.A1, self.A2])
+        self.behave("a1", "login")
+        hand = self.finish("run-a")
+        self.assertEqual(self.ran(), ["a1", "a2"], "the second account did not run after the first's login")
+        self.assertEqual(hand.result, {"kind": "done"}, (hand.why, hand.cooling))
+        recs = self.cooldown().records()
+        self.assertEqual((recs.get("claude/a1") or {}).get("state"), "needs_login", sorted(recs))
+        self.assertNotIn("claude", recs)
+        self.assertEqual(hand.cost.get("command"), "claude/a2", hand.cost)
+        self.assertEqual(hand.cost.get("fell_back_from"),
+                         [{"command": "claude/a1", "model": "m", "outcome": "needs login"}])
+        got = self.pages("env", "login-claude/a1")
+        self.assertEqual(len(got), 1, self.refs())
+        self.assertEqual(got[0].get("text"),
+                         "claude/a1 needs a new login\nNot logged in · Please run /login\ndevloop skips claude/a1 "
+                         "in every project on this machine until you log in again and run "
+                         "`actl tickets login-ok claude/a1`")
+        self.chain([self.A1])
+        hand = self.finish("run-b")
+        self.assertEqual(self.ran(), ["a1", "a2"], "the parked account ran again")
+        self.assertIsNone(hand.result)
+        self.assertEqual((hand.cooling or {}).get("command"), "claude/a1", hand.cooling)
+        self.assertEqual(hand.why, "every command of worker is parked: claude/a1 needs a new login")
+
+    # ---------------------------------------------------------------- items 2, 3c
+
+    def test_3c_credit_parks_only_its_account(self):
+        self.chain([self.A1, self.A2])
+        self.behave("a1", "credit")
+        hand = self.finish("run-a")
+        self.assertEqual(self.ran(), ["a1", "a2"], "the second account did not run after the first's credit")
+        self.assertEqual(hand.result, {"kind": "done"}, (hand.why, hand.cooling))
+        recs = self.cooldown().records()
+        self.assertEqual((recs.get("claude/a1") or {}).get("state"), "needs_human", sorted(recs))
+        self.assertEqual(hand.cost.get("command"), "claude/a2", hand.cost)
+        self.assertEqual(hand.cost.get("fell_back_from"),
+                         [{"command": "claude/a1", "model": "m", "outcome": "needs human"}])
+        got = self.pages("env", "human-claude/a1")
+        self.assertEqual(len(got), 1, self.refs())
+        self.assertEqual(got[0].get("text"),
+                         "claude/a1 needs a human\nCredit balance is too low\ndevloop skips claude/a1 in every "
+                         "project on this machine until you fix its account (a credit balance that is too low: "
+                         "add credit) and run `actl tickets login-ok claude/a1`")
+
+    # ---------------------------------------------------------------- item 2: wait text, live record
+
+    def test_2_parked_wait_and_live_record_name_the_account(self):
+        from core import inflight
+        from core.config import Config
+        self.chain([self.A1], quota_retry_seconds=600)
+        self.write_records({"claude/a1": self.rec("needs_login")})
+        seen = []
+
+        def hook(phase, row=None, until=None, text=None):
+            if phase == "wait":
+                live = [r for _, r in inflight.records(Config(self.proj)) if r.get("role") == "worker"]
+                seen.append({"text": text, "live": [r.get("command") for r in live], "ran": self.ran()})
+                self.write_records({})      # the login is back: the wait ends
+        hand = self.finish("run", on_quota=hook)
+        self.assertEqual(len(seen), 1, "the parked account did not wait (ran: %s)" % self.ran())
+        self.assertEqual(seen[0]["ran"], [], "the parked account ran before the wait")
+        self.assertEqual(seen[0]["text"], "claude/a1 needs a new login (actl tickets login-ok claude/a1)")
+        self.assertEqual(seen[0]["live"], ["claude/a1"])
+        self.assertEqual(hand.result, {"kind": "done"})
+        self.assertEqual(hand.cost.get("command"), "claude/a1", hand.cost)
+
+    # ---------------------------------------------------------------- item 4
+
+    def test_4_page_file_of_a_ref_with_a_slash(self):
+        from core.pool import Pool
+        p = Pool(os.path.join(self.tmp, "pool4"), remote=None).init()
+        name = p.report("env", "login-claude/a1", "x")
+        self.assertTrue(name.endswith("-env-login-claude_a1"), name)
+        self.assertTrue(os.path.isfile(os.path.join(self.tmp, "pool4", "inbox", name + ".json")), name)
+        inbox = p.snapshot().inbox
+        self.assertIn(name, inbox)
+        self.assertEqual(inbox[name].get("ref"), "login-claude/a1")
+
+    # ---------------------------------------------------------------- item 5
+
+    def login_ok(self, *args):
+        try:
+            return self.run_py("tickets.py", "login-ok", *args, timeout=60)
+        except subprocess.TimeoutExpired:
+            self.fail("tickets.py login-ok %s timed out" % (args,))
+
+    def test_5_login_ok_takes_the_id_whole(self):
+        self.write_records({"claude/a1": self.rec("needs_login"), "a1": self.rec("needs_login"),
+                            "claude/a2": self.rec("needs_human")})
+        p1 = self.pool.report("env", "login-claude/a1", "x")
+        p2 = self.pool.report("env", "human-claude/a2", "y")
+        res = self.login_ok("claude/a1")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(res.stdout.strip(), "claude/a1: login marked ok")
+        self.assertEqual(sorted(self.cooldown().records()), ["a1", "claude/a2"])
+        inbox = self.snap().inbox
+        self.assertIn(p1, inbox, sorted(inbox))
+        self.assertEqual((inbox[p1].get("acked"), inbox[p1].get("acked_by")), (True, "tickets login-ok"))
+        self.assertIn(p2, inbox, sorted(inbox))
+        self.assertFalse(inbox[p2].get("acked"), "a page of another account was acked")
+        res = self.login_ok("claude/a2", "--by", "me")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(res.stdout.strip(), "claude/a2: login marked ok")
+        self.assertEqual(sorted(self.cooldown().records()), ["a1"])
+        inbox = self.snap().inbox
+        self.assertEqual((inbox[p2].get("acked"), inbox[p2].get("acked_by")), (True, "me"))
+
+    def test_5_login_ok_without_a_record(self):
+        self.write_records({"claude/a1": self.rec("needs_login"), "claude/a2": self.rec("needs_human")})
+        with open(self.cool, "rb") as fh:
+            before = fh.read()
+        head = git(self.pool_path, "rev-parse", "HEAD")
+        res = self.login_ok("claude/a3")
+        self.assertEqual(res.returncode, 2, res.stdout + res.stderr)
+        self.assertIn("tickets: claude/a3 is not waiting for a login or a human (waiting for a login: claude/a1; "
+                      "needs a human: claude/a2)", res.stderr.splitlines())
+        with open(self.cool, "rb") as fh:
+            self.assertEqual(fh.read(), before)
+        self.assertEqual(git(self.pool_path, "rev-parse", "HEAD"), head)
+
+    # ---------------------------------------------------------------- item 6
+
+    def test_6_the_opener_names_the_account(self):
+        for k in [k for k in self.env if k.startswith("DEVLOOP_")]:
+            del self.env[k]
+        with open(os.path.join(self.proj, "board", "config.json")) as fh:
+            ag = json.load(fh)["devloop"]["agents"]
+        self.config(agents=dict(ag, creator=[self.cmd("claude", "claude/a1", "-p")]))
+        self.behave("a1", "login")
+        try:
+            res = self.run_py("ticket_creator.py", "--request", "x", timeout=120)
+        except subprocess.TimeoutExpired:
+            self.fail("ticket_creator.py timed out")
+        self.assertEqual(res.returncode, 1, res.stdout[-2000:] + res.stderr[-2000:])
+        rows = sorted((name, r) for name, r in self.snap().inbox.items()
+                      if r.get("kind") == "decision" and r.get("ref") == "request")
+        self.assertEqual(len(rows), 1, self.refs())
+        self.assertEqual(rows[-1][1].get("text"),
+                         "the opener could not run: claude/a1 needs a new login; nothing was opened:\n"
+                         "Not logged in · Please run /login\nlog in again, run `actl tickets login-ok claude/a1`, "
+                         "then send the request again with `actl new --request`")
+
+    # ---------------------------------------------------------------- item 8
+
+    def test_8_readme(self):
+        with open(os.path.join(HOME, "devloop", "README.md")) as fh:
+            text = fh.read()
+        secs = {s.split("\n", 1)[0].strip(): s for s in text.split("\n## ")}
+        sec = secs.get("Agents, models and tests (D-084)")
+        self.assertIsNotNone(sec, "no section '## Agents, models and tests (D-084)'")
+        bullets = sec.split("\n- ")
+        at = [i for i, b in enumerate(bullets) if b.startswith("Needs a human (machine-wide)")]
+        self.assertEqual(len(at), 1, "no single '- Needs a human (machine-wide)' bullet")
+        self.assertTrue(at[0] + 1 < len(bullets) and bullets[at[0] + 1].startswith("Per account:"),
+                        "the bullet after '- Needs a human (machine-wide)' does not start with '- Per account:'")
+        b = bullets[at[0] + 1]
+        for want in ("devloop/adapters/", "claude/a1 opus", "login-claude/a1", "actl tickets login-ok claude/a1"):
+            self.assertIn(want, b)
+        runs = secs.get("What the main session runs")
+        self.assertIsNotNone(runs)
+        rows = [line for line in runs.splitlines() if line.startswith("| `")]
+        i = [n for n, r in enumerate(rows) if r.startswith("| `python3 devloop/tickets.py login-ok ")]
+        self.assertEqual(len(i), 1, "no single login-ok row")
+        self.assertTrue(rows[i[0] - 1].startswith("| `python3 devloop/tickets.py wait "), "the login-ok row moved")
+        self.assertIn("<cli>/<name>", rows[i[0]])
+        self.assertIn("whole", rows[i[0]])
+
+
 # ---- per-account parks: unit tests ----
 
 # ---- account chains: acceptance ----
