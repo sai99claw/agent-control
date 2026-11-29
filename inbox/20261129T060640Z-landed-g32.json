@@ -1,0 +1,7 @@
+{
+  "kind": "landed",
+  "ref": "g32",
+  "text": "group g32 landed and released: #205, #206, #207 (2c3439fa3574); release log: /home/user/agent-control-devloop/runs/release/g32.log\nflaky (passed when run again): test_issuer.T20Acceptance.test_1_a_revision_during_a_verifier_round_lands_in_round_two (AssertionError: Tuples differ: ('stuck', 2) != ('landed', 2)) - fix ticket: #228",
+  "at": "2026-11-29T06:06:41Z",
+  "acked": false
+}
