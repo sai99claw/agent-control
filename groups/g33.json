@@ -1,7 +1,7 @@
 {
   "id": "g33",
   "branch": "int/g33",
-  "state": "verified",
+  "state": "landed",
   "members": [
     "208",
     "209",
@@ -97,10 +97,17 @@
     {
       "at": "2026-11-29T07:48:43Z",
       "event": "code map refreshed, release record written"
+    },
+    {
+      "at": "2026-11-29T07:48:46Z",
+      "event": "landed"
     }
   ],
   "base": "2a4f44e6510059e7e266ef19d100d5003019793e",
   "main_tried": "e9d0aed7afb40f9ec776e81a50f13567e9ff2078",
   "last_regression": "green",
-  "verified_sha": "e265d3e0da73cae846097404bda4b52f10635197"
+  "verified_sha": "e265d3e0da73cae846097404bda4b52f10635197",
+  "landed_sha": "e265d3e0da73cae846097404bda4b52f10635197",
+  "release": "pending",
+  "release_log": "/home/user/agent-control-devloop/runs/release/g33.log"
 }
