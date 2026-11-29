@@ -58,6 +58,39 @@ class MarkExplained(unittest.TestCase):
         self.assertIn("unittest", bullet)
 
 
+class NeighbourPinSentence(unittest.TestCase):
+    S = ("A documentation check asserts that a bullet is in its named section and what it says, and an order "
+         "only among bullets the same ticket adds; never which bullet sits before or after it or where it "
+         "stands in a shared list (first, last, n-th), because other groups add bullets to the same lists.")
+
+    def read(self, *parts):
+        with open(os.path.join(LOOP, "prompts", *parts)) as f:
+            return f.read()
+
+    def test_item1_creator_rules_bullet(self):
+        text = self.read("creator", "02-rules.md")
+        section = text.split("# Rules for a ticket", 1)[1].split("\n# ", 1)[0]
+        flat = " ".join(section.split())
+        self.assertIn(self.S, flat)
+        self.assertIn("- " + self.S, flat)
+        self.assertGreater(flat.index(self.S), flat.index("- `test_plan`"))
+        self.assertLess(flat.index(self.S), flat.index("- Acceptance and test_plan never ask"))
+
+    def step_one(self, name):
+        text = self.read(name)
+        return " ".join(text.split("\n1. ", 1)[1].split("\n2. ", 1)[0].split())
+
+    def test_item2_verifier_step_one(self):
+        step = self.step_one("verifier.md")
+        self.assertIn(self.S, step)
+        self.assertGreater(step.index(self.S), step.index("Helpers that only this ticket's cases use"))
+
+    def test_item3_worker_step_one(self):
+        step = self.step_one("worker.md")
+        self.assertIn(self.S, step)
+        self.assertGreater(step.index(self.S), step.index("{tests_rule}"))
+
+
 class VerifierNegativeChecks(unittest.TestCase):
     SENTENCE = ("A negative check (hidden, absent, not shown, does not happen) also passes on code that "
                 "lacks the feature, so on its own it tests nothing: anchor it on a positive check in the "
