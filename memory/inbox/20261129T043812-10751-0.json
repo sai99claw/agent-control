@@ -1,0 +1,7 @@
+{
+  "layer": "role",
+  "name": "creator",
+  "text": "When a request lets you signal a state reached mid-run either by an exit code or by an output marker, prefer the marker printed when the state is reached: every later way the run can end (a set -e failure, a timeout, a stop signal) then keeps the state, while an exit code depends on the script mapping each later failure to it.",
+  "source": "request (opener)",
+  "at": "2026-11-29T04:38:11Z"
+}

@@ -1,0 +1,7 @@
+{
+  "layer": "role",
+  "name": "creator",
+  "text": "Before giving a shared function a new result, grep the tests for unpackings of its return value and for mocks that replace it with fixed parameters; when they are many, carry the new result in a record next to an existing one (a file beside the log) read by one helper, instead of changing the return shape.",
+  "source": "request (opener)",
+  "at": "2026-11-29T04:38:11Z"
+}
