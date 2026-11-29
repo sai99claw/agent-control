@@ -1920,7 +1920,8 @@ class TimeoutGraceUnits(unittest.TestCase):
         names = [b.split(":", 1)[0] for b in bullets]
         i = names.index("Changing a chain")
         self.assertEqual(names[i + 1], "Stopping test servers")
-        self.assertEqual(names[i + 2], "Handing a ticket over")
+        self.assertEqual(names[i + 2], "Restarting a ticket from its target's head")
+        self.assertEqual(names[i + 3], "Handing a ticket over")
         self.assertIn("tests.timeout_grace_seconds", bullets[i + 1])
 
 
