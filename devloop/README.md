@@ -721,7 +721,11 @@ which lies outside every repository so that no key or login file is ever committ
   unmeasured) quick ends the regression with a summary starting `quick: ` and full does not run;
   undeclared it is a built-in no-op. `run <id>...` must accept every id that `full` or `quick`
   reports in result.json, because the issuer re-runs the verifier's cases by id (red check, case
-  runs) and the regression reruns a red stage's failing ids.
+  runs) and the regression reruns a red stage's failing ids. When the red check finds acceptance cases that already pass before the change, the
+  verifier's feedback quotes for each of the first three the row's `message` and `file`/`line` from
+  result.json when the test interface fills them for a passing row, the lines of the red check's run log
+  that contain the case id, and the case's Python definition on the verifier's branch; a test interface
+  that knows what a passing subtest checked can say it in that row's `message`, with no new field.
 - Flaky cases (#109): when quick or full ends red with 1 to 5 failing rows, the regression runs exactly
   those ids once more (one `run <ids>`, same worktree and slot, within the time left; logs in
   `runs/regression/<branch>/<stage>-rerun`). An id is flaky when that rerun answered (rc 0 or 1) and

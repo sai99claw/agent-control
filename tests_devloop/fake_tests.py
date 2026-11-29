@@ -79,7 +79,12 @@ def case_row(i):
     if os.path.exists("cases/case_%s.xfail" % n):   # #166: a case row reported as xfail
         status = "xfail"
     mark = "Unnamed" if os.path.exists("cases/case_%s.unnamed" % n) else "T%sAcceptance" % n
-    return {"id": "%s.%s.test_it" % (i, mark), "status": status}
+    row = {"id": "%s.%s.test_it" % (i, mark), "status": status}
+    passmsg = "cases/case_%s.passmsg" % n
+    if os.path.exists(passmsg):   # #202: a row that says what it checked, also printed into run.log
+        row["message"] = open(passmsg).read().strip()
+        print("%s: %s" % (row["id"], row["message"]))
+    return row
 
 
 if cmd == "run" and not any(i.startswith("case_") for i in ids):   # #109: a regression's rerun of failed ids

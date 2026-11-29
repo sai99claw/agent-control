@@ -1648,6 +1648,66 @@ class RevisedSinceRoundStart(unittest.TestCase):
                                        {"event": "feedback"}]}))
 
 
+class PassingDetailUnits(LoopCase):
+    """#202: the feedback for cases that already pass quotes their rows, log lines and source."""
+
+    def setUp(self):
+        super().setUp()
+        self.repo = os.path.join(self.tmp, "pd")
+        os.makedirs(self.repo)
+        git(self.repo, "init", "-q")
+
+    def _commit(self, files):
+        for rel, text in files.items():
+            os.makedirs(os.path.dirname(os.path.join(self.repo, rel)), exist_ok=True)
+            with open(os.path.join(self.repo, rel), "w") as fh:
+                fh.write(text)
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "c")
+        return git(self.repo, "rev-parse", "HEAD")
+
+    def _detail(self, sha, rows, log=None, mark="T9Acceptance"):
+        import ticket_issuer
+        from core.gitx import Git
+        path = os.path.join(self.tmp, "run.log")
+        if log is not None:
+            with open(path, "w") as fh:
+                fh.write(log)
+        return ticket_issuer.passing_detail(Git(self.repo), sha, "t/9-cases", mark, rows, path)
+
+    def test_three_blocks_and_message_and_at(self):
+        rows = [{"id": "m.T9Acceptance.test_%d" % i, "status": "pass"} for i in range(4)]
+        rows[0].update(message="  hi there\nmore", file="a.py", line=3)
+        rows[1].update(file="b.py", line=True)
+        out = self._detail(None, rows, "")
+        self.assertEqual(sum(1 for l in out if l.startswith("- ")), 4)  # caller slices to 3
+        self.assertIn("  message (result.json): hi there", out)
+        self.assertIn("  at (result.json): a.py:3", out)
+        self.assertIn("  at (result.json): b.py", out)
+        self.assertIn("  no message, log line or source was found for this case", out)
+
+    def test_source_truncated_and_class_without_method(self):
+        body = "".join("        x = %d\n" % i for i in range(39))
+        sha = self._commit({"t.py": "class T9Acceptance:\n    def test_a(self):\n" + body})
+        out = self._detail(sha, [{"id": "m.T9Acceptance.test_a"}])
+        self.assertIn("  source t.py:2-41 (T9Acceptance.test_a on t/9-cases):", out)
+        self.assertIn("    ... (10 more lines)", out)
+        self.assertEqual(len([l for l in out if l.startswith("            x")]), 29)
+        out = self._detail(sha, [{"id": "m.T9Acceptance.test_zz"}])
+        self.assertEqual(out[-1], "  no message, log line or source was found for this case")
+
+    def test_function_unparsable_file_and_logs(self):
+        sha = self._commit({"a.py": "T9Acceptance (\n", "b.py": "def T9Acceptance_f():\n    return 1  \n"})
+        log = "".join("line %d m.T9Acceptance_f\n" % i for i in range(7))
+        out = self._detail(sha, [{"id": "m.T9Acceptance_f"}], log)
+        self.assertEqual(len([l for l in out if l.startswith("  log: ")]), 5)
+        self.assertIn("  source b.py:1-2 (T9Acceptance_f on t/9-cases):", out)
+        self.assertEqual(out[-1], "        return 1")
+        os.remove(os.path.join(self.tmp, "run.log"))
+        out = self._detail(sha, [{"id": "m.T9Acceptance_f"}], None)
+        self.assertFalse([l for l in out if l.startswith("  log: ")])
+
+
 class RevisedMidRound(LoopCase):
     """#157: a revision of the brief (or with cases_wrong) made while a round runs ends that round."""
 
@@ -2661,6 +2721,57 @@ class RedCheck(LoopCase):
 
     def test_the_unnamed_message_points_at_result_json(self):
         self._round_two("unnamed", "result.json")
+
+
+class T202Acceptance(LoopCase):
+    """#202: cases that already pass before the change are quoted with what they reported and their source."""
+
+    FIRST = ("round 1: verifier: these cases already pass before the change, so they do not test the ticket: "
+             "case_1.T1Acceptance.test_it")
+
+    def setUp(self):
+        super().setUp()
+        for name in [k for k in self.env if k.startswith("DEVLOOP_")]:
+            del self.env[name]
+
+    def _round_one_feedback(self, action):
+        self.add(1)
+        self.plan(verifier={"1": [action, "ok"]})
+        res = self.controller()
+        self.assertEqual(res.returncode, 0, res.stderr)
+        t = self.snap().ticket("1")
+        self.assertEqual((t["state"], t["round"]), ("landed", 2))
+        log = git(self.pool_path, "log", "--format=%H", "--grep", "#1: round 1 feedback")
+        self.assertTrue(log.strip(), "no round 1 feedback commit in the pool")
+        old = json.loads(git(self.pool_path, "show", "%s:tickets/1.json" % log.split()[0]))
+        return old["feedback"][-1]
+
+    def test_a4_a_passing_case_is_quoted_with_message_log_line_and_source(self):
+        # the fixture of the fake verifier's 'weak_py' (tests_devloop/fake_agent.py), lines 5-8
+        source = ["    def test_it(self):",
+                  "        for engine in (\"chrome\", \"firefox\"):",
+                  "            with self.subTest(engine=engine):",
+                  "                self.assertFalse(False, \"menu hidden\")"]
+        lines = [self.FIRST,
+                 "- case_1.T1Acceptance.test_it",
+                 "  message (result.json): checked: menu hidden",
+                 "  log: case_1.T1Acceptance.test_it: checked: menu hidden",
+                 "  source cases/test_case_1.py:5-8 (T1Acceptance.test_it on t/1-cases):"]
+        lines += ["    " + x for x in source]
+        self.assertEqual(self._round_one_feedback("weak_py"), "\n".join(lines))
+
+    def test_a5_a_passing_case_with_nothing_to_quote_says_so(self):
+        self.assertEqual(self._round_one_feedback("weak"),
+                         self.FIRST + "\n- case_1.T1Acceptance.test_it"
+                         "\n  no message, log line or source was found for this case")
+
+    def test_a7_readme_bullet_says_what_the_feedback_quotes(self):
+        text = open(os.path.join(HOME, "devloop", "README.md")).read()
+        parts = [p for p in text.split("\n- ") if p.startswith("devloop calls only")]
+        self.assertEqual(len(parts), 1, "no bullet starting '- devloop calls only'")
+        bullet = " ".join(parts[0].split())
+        for words in ("already pass", "`message`", "run log", "no new field"):
+            self.assertIn(words, bullet)
 
 
 class T166Acceptance(LoopCase):
