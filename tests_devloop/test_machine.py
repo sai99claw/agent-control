@@ -109,7 +109,8 @@ class ExclusiveRegression(LoopCase):
         self.assertTrue(run and run.held)
         self.assertEqual(os.path.basename(run.path), "slot-1")
         run.release()
-        self.assertEqual(sorted(os.listdir(self.slot_dir)), ["exclusive", "slot-0", "slot-1", "tests"])
+        self.assertEqual(sorted(n for n in os.listdir(self.slot_dir) if not n.endswith(".holder")),
+                         ["exclusive", "slot-0", "slot-1", "tests"])
 
     def test_a_machine_take_waits_for_test_runs_in_flight_and_gives_up_cleanly(self):
         import fcntl

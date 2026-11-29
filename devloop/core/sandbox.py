@@ -46,7 +46,8 @@ def mode_of(cfg):
         return None
     values = getattr(cfg, "values", None)
     mode = values.get("sandbox") if isinstance(values, dict) else getattr(cfg, "sandbox", None)
-    return None if mode in OFF else mode
+    # Config validates the type; anything that is not a string (a stand-in cfg in tests) is off.
+    return None if mode in OFF or not isinstance(mode, str) else mode
 
 
 def backend_for(mode, platform=None):

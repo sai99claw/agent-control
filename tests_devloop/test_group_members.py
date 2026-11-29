@@ -209,7 +209,8 @@ class T118Acceptance(LoopCase):
                               "%s still reads verify" % name)
         import ticket_creator
         text = ticket_creator.chain()
-        self.assertNotIn('"verify"', text)
+        # the DAG entry has no verify field (a ticket's own `verify` field is #45's, not the DAG's)
+        self.assertNotIn('"verify"', text.split('"dag":', 1)[1].split("\n", 1)[0])
         self.assertNotIn("why_alone", text)
 
     def test_the_ticket_table_has_no_verify_column(self):
