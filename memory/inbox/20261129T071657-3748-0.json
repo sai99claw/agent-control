@@ -1,0 +1,7 @@
+{
+  "layer": "role",
+  "name": "verifier",
+  "text": "run_tests.py takes ids relative to the test roots (e.g. test_rehearse.T217Acceptance), not dotted from the repo root (tests_devloop.test_rehearse...), which reports an ImportError.",
+  "source": "#217 r1 verifier",
+  "at": "2026-11-29T07:16:56Z"
+}
