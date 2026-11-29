@@ -390,6 +390,95 @@ class ReleaseJobUnit(LoopCase):
         osx.kill_tree(kill.call_args[0][0])   # the real stop of the command the mock let run
 
 
+class DeployedStageUnits(LoopCase):
+    """Ticket #209 pieces: release.deployed(), an ok release that printed the deployed stage line,
+    and the README text of the deployed stage."""
+    MARK = "devloop-" + "stage:"
+
+    def setUp(self):
+        super().setUp()
+        for key in [k for k in self.env if k.startswith("DEVLOOP_")]:
+            del self.env[key]
+        self.sha = git(self.proj, "rev-parse", "main").strip()
+        self.add(1, state="landed", group="g1", landed_sha=self.sha)
+        self.log = os.path.join(self.tmp, "wt", "runs", "release", "g1.log")
+        self.pool.update(lambda tx: tx.put_group({
+            "id": "g1", "state": "landed", "landed_sha": self.sha, "branch": "int/g1", "members": ["1"],
+            "release": "pending", "release_log": self.log, "job": None, "fix_round": 0}), "test: g1 landed")
+
+    def write(self, path, text):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as fh:
+            fh.write(text)
+        return path
+
+    def test_deployed_reads_the_deployed_stage_line(self):
+        from core import release
+        self.assertEqual(release.DEPLOYED_STAGE, "deployed")
+        fn = getattr(release, "deployed", None)
+        self.assertTrue(callable(fn))
+        self.assertTrue(fn(self.write(os.path.join(self.tmp, "a.log"), "x\n%s deployed\ny\n" % self.MARK)))
+        self.assertFalse(fn(self.write(os.path.join(self.tmp, "b.log"), "x\n%s deploy\ny\n" % self.MARK)))
+        self.assertFalse(fn(self.write(os.path.join(self.tmp, "c.log"), "deployed\n")))
+        self.assertFalse(fn(os.path.join(self.tmp, "missing.log")))
+
+    def test_ok_release_with_the_deployed_line_keeps_the_landed_page(self):
+        import ticket_controller
+        from core.config import Config
+        self.write(self.log, "%s deployed\n%s verify\nV\n" % (self.MARK, self.MARK))
+        out = os.path.join(self.tmp, "out-ok.json")
+        with open(out, "w") as fh:
+            json.dump({"ok": True, "text": "x", "sha": self.sha}, fh)
+        c = ticket_controller.Controller(Config(self.proj), self.pool)
+        c.forever = False
+        c.after_release("g1", {"kind": "release", "out": out}, 0)
+        g = self.snap().groups["g1"]
+        self.assertEqual((g["release"], g["job"]), ("ok", None))
+        pages = [r for r in self.snap().inbox.values() if r["ref"] == "g1"]
+        self.assertEqual([r["kind"] for r in pages], ["landed"], pages)
+        self.assertEqual(pages[0]["text"], "group g1 landed and released: #1 (%s); release log: %s" % (
+            self.sha[:12], self.log))
+
+    def readme(self):
+        with open(os.path.join(LOOP, "README.md")) as fh:
+            return fh.read()
+
+    def test_readme_deployed_section_and_contract_bullet(self):
+        text = self.readme()
+        self.assertNotIn("<!-- release contract: deployed -->", text)
+        lines = text.split("\n")
+        self.assertEqual(lines.count("### Deployed"), 1)
+        i = lines.index("### Deployed")
+        head = max(k for k in range(i) if lines[k].startswith("## "))
+        self.assertEqual(lines[head], "## Release contract")
+        j = next(k for k in range(i + 1, len(lines)) if lines[k].startswith("#"))
+        body = " ".join(" ".join(lines[i + 1:j]).split())
+        for lit in ["`devloop-stage: deployed`", "post-deploy verification", "timeout", "no fix ticket",
+                    "not run again", "prod has it", "rc 1", "never prints it"]:
+            self.assertIn(lit, body)
+        flat = " ".join(text.split())
+        bullet = flat[flat.index("**Release exit codes**:"):]
+        bullet = bullet[:bullet.index(" - **")]
+        for lit in ["0 released", "1 the product failed a check", "86 the environment", "count as 86",
+                    "`devloop-stage: deployed`"]:
+            self.assertIn(lit, bullet)
+        sent = flat[flat.index("A release that exits 1 at landing"):]
+        sent = sent[:sent.index(") has the opener")]
+        self.assertIn("does not apply after it printed `devloop-stage: deployed`", sent)
+
+    def test_readme_porting_bullet_sits_after_accounts_that_need_a_human(self):
+        porting = [p for p in re.split(r"(?m)^## ", self.readme()) if p.startswith("Porting from project wrappers")]
+        self.assertEqual(len(porting), 1)
+        bullets = [b.strip() for b in porting[0].split("\n- ")]
+        idx = [i for i, b in enumerate(bullets) if b.startswith("Release outcomes:")]
+        self.assertEqual(len(idx), 1)
+        self.assertTrue(bullets[idx[0] - 1].startswith("Accounts that need a human:"), bullets[idx[0] - 1][:80])
+        self.assertTrue(bullets[idx[0] + 1].startswith("Changing a chain:"), bullets[idx[0] + 1][:80])
+        flat = " ".join(bullets[idx[0]].split())
+        self.assertIn("`devloop-stage: deployed`", flat)
+        self.assertIn("no `devloop.*` key", flat)
+
+
 class T21Acceptance(LoopCase):
     """Nothing a release produces is thrown away: the log and DEVLOOP_RELEASE_DIR (ticket #21)."""
 

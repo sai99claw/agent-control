@@ -791,6 +791,10 @@ change in the wrapper.
   configured, so two wrappers with one basename are parked apart (quota cooldowns stay keyed by
   basename and `--model`). In the wrapper, let the CLI's credit error ("Credit balance is too
   low") through and exit non-zero; once the account is fixed, run `actl tickets login-ok <command>`.
+- Release outcomes: a project whose release script guards against a second deploy itself (a marker of
+  the deployed sha, or exiting 0 after deploying so devloop does not run it once more) prints
+  `devloop-stage: deployed` right after deploying and lets a failed post-deploy check exit non-zero;
+  devloop then opens no fix ticket and does not run it again. There is no `devloop.*` key for it.
 - Changing a chain: edit board/config.json devloop.agents; every waiting run (issuer, fixer,
   memory keeper) picks the new chain up at its next restart or poll, with no controller restart
   and no stopping issuers by hand.
@@ -833,10 +837,6 @@ change in the wrapper.
 - Repeated red-check rejections: a main session that revises a ticket's test plan by hand after the
   red check sent the same case back for several rounds, or retries tickets that ran out of rounds that
   way, leaves it to devloop. A project wanting another count puts it in `devloop.max_same_red_checks`.
-- Release outcomes: a project whose release script guards against a second deploy itself (a marker of
-  the deployed sha, or exiting 0 after deploying so devloop does not run it once more) prints
-  `devloop-stage: deployed` right after deploying and lets a failed post-deploy check exit non-zero;
-  devloop then opens no fix ticket and does not run it again. There is no `devloop.*` key for it.
 - agy (agy.sh): a wrapper such as board/agents/agy.sh that swaps HOME to ~/.agy-accounts/<account>
   is replaced by `actl accounts add agy <name> --kind login|api_key` and
   [<agent-control>/devloop/adapters/agy, --account, agy/<name>, --model, <model>, --max-effort,
