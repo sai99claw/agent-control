@@ -1,0 +1,7 @@
+{
+  "kind": "landed",
+  "ref": "g27",
+  "text": "group g27 landed and released: #182, #183, #190, #192 (4b01a009e50a); release log: /home/user/agent-control-devloop/runs/release/g27.log",
+  "at": "2026-11-29T00:47:36Z",
+  "acked": false
+}
