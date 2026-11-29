@@ -3197,6 +3197,12 @@ class SameRedCheckUnits(LoopCase):
         self.assertEqual(fed[0].get("free"), "unmeasured")
         self.assertNotIn("red_check", fed[0])
 
+    def test_a_question_of_the_opener_stops_the_ticket_with_one_page(self):
+        t, fed = self.run_one(verifier={"1": ["weak"]}, creator={"1": ["question"]})
+        self.assertEqual((t["state"], t["stuck"]["reason"], t["round"]), ("stuck", "decision", 2))
+        self.assertEqual(t["stuck"]["text"], self.HEAD % 2 + " and the opener asked the main session: B2B or B2C?")
+        self.assertEqual([(h["round"], h.get("free")) for h in fed], [(1, "red_check")])
+
     def test_a_worker_revise_prompt_keeps_its_text(self):
         t, _ = self.run_one(worker={"1": ["revise_handin", "ok"]}, creator={"1": ["unchanged"]})
         runs = os.path.join(self.tmp, "wt", "runs", "1")
