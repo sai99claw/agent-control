@@ -115,6 +115,9 @@ DEFAULTS = {
     "delegate_model": "haiku",       # #181: the subagent's model (claude: CLAUDE_CODE_SUBAGENT_MODEL)
     "agy_efforts": {},               # #189: agy model -> the highest effort it offers (adapter --max-effort)
     "agy_chrome_shim": None,         # #189: absolute path of the Chrome program agy accounts wrap; null = none
+    "sandbox": None,                 # #44: null/"off" | "auto" | "bwrap" | "sandbox-exec": agents write only
+                                     # their cwd, run dir, temp dir and account folder (core/sandbox.py)
+    "sandbox_writable": [],          # #44: more paths sandboxed agents may write (absolute or ~/...)
     "agents": DEFAULT_AGENTS,
 }
 
@@ -254,6 +257,15 @@ class Config:
         if shim is not None and not (isinstance(shim, str) and os.path.isabs(shim)):
             raise osx.OSFailure("board/config.json devloop.agy_chrome_shim must be null or the absolute "
                                 "path of the Chrome program to wrap, not %r" % (shim,))
+        box = self.values.get("sandbox")
+        if box not in ("off", "auto", "bwrap", "sandbox-exec") and box is not None:
+            raise osx.OSFailure('board/config.json devloop.sandbox must be null, "off", "auto", "bwrap" '
+                                'or "sandbox-exec", not %r' % (box,))
+        writable = self.values.get("sandbox_writable")
+        if not (isinstance(writable, list) and all(
+                isinstance(p, str) and (os.path.isabs(p) or p.startswith("~/")) for p in writable)):
+            raise osx.OSFailure("board/config.json devloop.sandbox_writable must be a list of absolute "
+                                "paths or paths starting with ~/, not %r" % (writable,))
         hb = raw.get("hard_block") or {}
         self.hard_paths = list(hb.get("paths") or [])
         self.hard_patterns = list(hb.get("patterns") or [])

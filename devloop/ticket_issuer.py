@@ -91,7 +91,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from core import agents, chain, cooldown, inflight, logtail, memory, osx, pages, slots, testrun, ticketlock, worktrees  # noqa: E402
+from core import agents, chain, cooldown, inflight, logtail, memory, osx, pages, sandbox, slots, testrun, ticketlock, worktrees  # noqa: E402
 from core.cases import case_definitions, case_mark, changed_definitions  # noqa: E402,F401
 from core.config import Config, pool_for  # noqa: E402
 from core.gitx import Git, GitError, TreeInUse  # noqa: E402
@@ -1042,6 +1042,8 @@ class Issuer:
         first = 0
         if role == "worker":
             first, self.next_worker = self.next_worker, 0
+        # devloop.sandbox on but unusable (#44): an env page, never an unsandboxed agent
+        sandbox_check(self.cfg)
         p = agents.start(self.cfg, role, agents.render(template, values), cwd, run_dir, timeout,
                          extra_env={"DEVLOOP_TICKET": self.id, "AC_CODE_ROOT": cwd},
                          effort=t.get("effort") if role == "worker" else None, round_no=r,
@@ -1535,6 +1537,14 @@ def _outcome(issuer):
         _safe(lambda: issuer.stuck("error", str(exc)))
         print("ticket_issuer: #%s stuck (error): %s" % (issuer.id, exc), file=sys.stderr)
         return 1
+
+
+def sandbox_check(cfg):
+    """Raise Stuck("env") when devloop.sandbox is on but cannot be used (#44)."""
+    try:
+        sandbox.resolve(cfg)
+    except sandbox.Unavailable as exc:
+        raise Stuck("env", str(exc))
 
 
 def _safe(fn):

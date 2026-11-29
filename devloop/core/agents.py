@@ -73,7 +73,7 @@ import subprocess
 import sys
 import time
 
-from . import accounts, cooldown, inflight, osx, rotation, slots
+from . import accounts, cooldown, inflight, osx, rotation, sandbox, slots
 
 PROMPTS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "prompts")
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
@@ -285,6 +285,8 @@ def start(cfg, role, prompt, cwd, run_dir, timeout, extra_env=None, effort=None,
     `limit_name`: what set `timeout`, named in a timed-out run's problem text (None =
     devloop.agent_timeout_seconds)."""
     osx.makedirs(run_dir)
+    # devloop.sandbox on but unusable (#44): refuse before waiting for a slot or starting anything
+    sandbox.resolve(cfg, path=os.environ.get("PATH"))
     result_path = os.path.join(run_dir, "result.json")
     delegate = None
     if role in getattr(cfg, "delegate_reading", []) or chain_role in getattr(cfg, "delegate_reading", []):
@@ -488,9 +490,10 @@ class Pending:
                 if account is not None and accounts.find_cli(
                         account.split("/")[0], (os.environ if run_env is None else run_env).get("PATH", "")) is None:
                     raise osx.OSFailure("%s is not on PATH" % account.split("/")[0])
-                self.proc = osx.spawn(argv, cwd=self.cwd, env=run_env,
+                boxed = sandbox.wrap_for(self.cfg, argv, self.cwd, self.run_dir, run_env)
+                self.proc = osx.spawn(boxed, cwd=self.cwd, env=run_env,
                                       log_path=self.log, stdin_text=prompt)
-            except osx.CwdMissing:
+            except (osx.CwdMissing, sandbox.Unavailable):
                 raise
             except osx.OSFailure as exc:
                 self.tried.append({"command": command_name(argv, True), "model": model_of(argv), "outcome": "not found"})

@@ -50,7 +50,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from core import agents, cases as casediff, chain, inflight, memory, osx, pages, worktrees  # noqa: E402
+from core import agents, cases as casediff, chain, inflight, memory, osx, pages, sandbox, worktrees  # noqa: E402
 from core.pool import event  # noqa: E402
 from core.config import Config, pool_for  # noqa: E402
 from core.gitx import Git  # noqa: E402
@@ -126,8 +126,9 @@ def fix(cfg, pool, gid, report, live=None, rnd=None, report_path=None):
     repo = Git(cfg.root)
     tree = os.path.join(cfg.worktree_root, "fix-" + gid)
     try:
+        sandbox.resolve(cfg)   # devloop.sandbox on but unusable (#44): an env page, no fixer
         round_start(cfg, pool, gid, repo, tree, branch)
-    except worktrees.SetupFailed as exc:
+    except (worktrees.SetupFailed, sandbox.Unavailable) as exc:
         pool.report("env", gid, str(exc))
         return 86
     g = Git(tree)

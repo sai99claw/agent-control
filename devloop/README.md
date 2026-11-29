@@ -357,6 +357,7 @@ PATH: put first the folder of every agent command the project uses (`dirname "$(
 `memory` (D-088: the folder of the memory files; default `<pool>/memory`, a relative path is against the project root; see Memory).
 The default `pool` is named after the project folder, so two projects whose folders share a name would share it; the first devloop command records the project root in `<pool>/.git/devloop-root` and a command from another root refuses the pool, naming both roots; give one project its own `pool` (`devloop.pool`). The default pool lies inside agent-control's checkout and is gitignored there, so `git clean -x` in agent-control deletes a pool that has no remote, with its tickets and memory; give the pool a remote or a folder outside agent-control (`actl doctor` warns).
 `accounts_dir` (#184: the accounts registry; null = `~/.agent-control/accounts`; an absolute path or one starting with `~/`, outside every repository; see Accounts and keys).
+`sandbox` (#44: null/`"off"` (default), `"auto"`, `"bwrap"` or `"sandbox-exec"`: agents write only their working directory, run dir, temp dir and account folder) and `sandbox_writable` (more writable paths, absolute or `~/...`; default `[]`); see Write sandbox.
 Tests run through the project's existing test interface (`tests.preflight`, optional `tests.quick`, `tests.run`, `tests.full`; `scripts/testiface.py`).
 `hard_block.paths` / `patterns`: a ticket whose own change touches them stops before merging (what it merged in from main does not count). The opener's prompt lists them; a ticket whose outline, test_plan or acceptance matches a pattern is opened only with `hard_block_approval` (why it needs the user's approval at merge), which the created page shows; the main session records that approval with `tickets.py approve N --page P`, which lets exactly the listed change merge. The stop's page and the ticket's `stuck.hard_block` list each hit path and each matching added line (file, text, patterns) and the fingerprint of the ticket's own change (sha256 over its inspected paths, added and removed lines), which a replay onto a newer target (D-098) does not change.
 
@@ -957,6 +958,52 @@ which lies outside every repository so that no key or login file is ever committ
   succeed (exit 0 and `"status": "SUCCESS"`). Refusals are as the claude adapter's, with the add
   hint `actl accounts add agy <name> --kind login|api_key`.
 
+## Write sandbox (`devloop.sandbox`, #44)
+
+Off by default. Without it nothing limits what a running agent writes outside its worktree:
+`hard_block` only checks the diff before the merge, and the adapters turn the CLIs' own sandboxes
+off (codex `--sandbox danger-full-access`, agy `enableTerminalSandbox: false`). With
+`devloop.sandbox` on, every agent process devloop starts (worker, verifier, reviewer, fixer,
+opener, consolidator: everything core/agents.py spawns) runs under an OS sandbox that lets it
+read the whole file system but write only to:
+
+- its working directory (the ticket's worktree, the fixer's tree, the opener's project root, the
+  consolidator's pool clone) and, when that is a git worktree, its git folder and the
+  repository's common git folder (a commit writes objects and refs there);
+- its run dir (prompt, agent log, result.json);
+- the system temp dir (`$TMPDIR` of the agent's environment, else `tempfile.gettempdir()`);
+- the account folder the command uses: an adapter command's `<registry>/<cli>/<name>` (the
+  CLAUDE_CONFIG_DIR, CODEX_HOME or agy HOME); a plain `claude` command's `$CLAUDE_CONFIG_DIR`,
+  else `~/.claude` and `~/.claude.json`; a plain `codex` command's `$CODEX_HOME`, else `~/.codex`;
+- every path in `devloop.sandbox_writable` (a list of absolute paths or `~/...`, default `[]`).
+
+The pool is not on the list: agents hand their results in through result.json and the scripts
+write the pool. Paths that do not exist when the agent starts are left out. The network is kept.
+
+Values: `null` or `"off"` (the default: the command is spawned exactly as before), `"bwrap"`,
+`"sandbox-exec"`, or `"auto"` (bwrap on Linux, sandbox-exec on macOS, refused elsewhere). When
+the sandbox is on and its program is not on PATH, no agent starts: the issuer stops the ticket
+with an `env` page, the auto_fixer reports an `env` page for the group, the opener and the
+memory keeper exit with the error. devloop never falls back to running unsandboxed. `actl doctor`
+prints one row with the setting and the program it found (`info: devloop.sandbox: auto -> bwrap
+(/usr/bin/bwrap)`), an error row when the program is missing.
+
+Platform notes:
+- Linux: `bwrap --ro-bind / / --dev /dev --proc /proc --unshare-pid --bind <p> <p> ... -- <command>`
+  (install bubblewrap; it needs unprivileged user namespaces, so a container or a distribution
+  that turns them off makes every agent fail at start: check with `bwrap --ro-bind / / true`).
+  The agent has its own pid namespace (needed for the fresh /proc); devloop still stops it by its
+  process group.
+- macOS: `sandbox-exec -p <profile> <command>` with a generated profile: `(allow default)`,
+  `(deny file-write*)`, then `file-write*` allowed under each writable folder (`subpath`), at each
+  writable file (`literal`) and under /dev. sandbox-exec is deprecated by Apple but still ships in
+  /usr/bin; paths are resolved with realpath (/var -> /private/var).
+- Cache folders a CLI writes besides its account folder (for example `~/.cache`, `~/.npm`, a
+  plain `agy` command's folders, a project's build cache) fail under the sandbox; add them to
+  `devloop.sandbox_writable`. A plain `claude` without CLAUDE_CONFIG_DIR saves `~/.claude.json`
+  by renaming a temp file next to it in `~`, which the sandbox refuses: use an account (its folder
+  holds `.claude.json`) or set CLAUDE_CONFIG_DIR.
+
 ## Agents, models and tests (D-084)
 
 - `agents.<role>` is one command or a chain of commands; the next one is tried when a command is
@@ -1282,6 +1329,10 @@ change in the wrapper.
   those roles in devloop.delegate_reading, puts the model in devloop.delegate_model and drops its
   own copy; a chain that mixes CLIs (codex first, claude as fallback) needs nothing more: the line
   reaches every command and only the claude one gets the flag and the variable.
+- Write sandbox: a wrapper that runs its agent under bwrap, firejail or sandbox-exec drops that
+  part and sets `devloop.sandbox` (`"auto"`) instead; the paths its wrapper bound besides the
+  worktree, run dir, temp dir and account folder go into `devloop.sandbox_writable` (see
+  '## Write sandbox').
 
 ## Memory
 
