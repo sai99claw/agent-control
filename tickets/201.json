@@ -17,7 +17,7 @@
   "vision": "VISION '目的與成功指標': '一次就過測試的比例' up: a verifier writing per-engine or per-parameter variants learns before the red check that a negative check alone passes on the base; in the reporting project such a variant cost a ticket 3 rounds, a stuck page and 7 held groups (issue #24).",
   "removes": "none: one prompt sentence and one porting bullet; no gate is added, and the reporting project can drop its own copy of the rule from its verifier memory",
   "id": "201",
-  "state": "ready",
+  "state": "running",
   "round": 0,
   "created": "2026-11-29T03:56:45Z",
   "request": "Issue #24 (from tabby_pool, 2026-11-28; read it in full on GitHub sai99claw/agent-control). A verifier's browser case had a firefox variant with only a negative check (\"#hdMenu is hidden\"), vacuously true on a base that lacks #hdMenu; the red check correctly said it already passes before the change; the verifier kept the same variant three rounds, the ticket went stuck and held 7 groups.\n1. Verifier prompt (devloop/prompts/verifier.md): a negative check (hidden / absent / not shown / does not happen) is vacuously green on a base that lacks the feature; anchor it on a positive presence check in the same subtest, and every variant that runs (each engine, each parameter) must have an assertion that fails on base. Keep it generic (no project names).\n2. When the red check says a case already passes before the change, the feedback to the verifier quotes the passing subtest id and, when the test interface reports them, the assertions or the test body lines that ran in it (not only the id). Use what result.json and the run log already carry; do not require a new field from projects.\n3. The same red-check failure on the same case id in two consecutive verifier rounds is not a product problem: it goes to the opener as a revise of the test plan (the existing revise path) instead of burning the next round, and those rounds do not count against the worker.\n\nGeneral rule for these tickets (decision D-105, user: \"A 是一個通用方案 要留給T porting 的地方 介面要乾淨\"): agent-control is a generic tool. Nothing project-specific (account names, paths under a home, model names, thresholds) is hard-coded in A: such values come from the project config (board/config.json devloop.*) with documented defaults. Each feature documents its config shape in devloop/README.md, and a section \"Porting from project wrappers\" says how a project that does this today in its own scripts (e.g. tabby_pool board/agents/rotate.sh, agy.sh, claude-api/claude) switches to the A feature. Interfaces are small and stable: one config key per concept, CLI commands with --reason/--by like the existing ones.\n\nvision: a verifier that keeps writing a case that cannot fail on base is stopped by devloop and the plan is fixed, instead of burning rounds and blocking later groups.\nremoves: nothing.\n",
@@ -27,6 +27,11 @@
     {
       "at": "2026-11-29T03:56:45Z",
       "event": "opened"
+    },
+    {
+      "at": "2026-11-29T03:56:49Z",
+      "event": "dispatched",
+      "target": "int/g31"
     }
   ],
   "cost": [
@@ -58,5 +63,8 @@
       ]
     }
   ],
-  "group": "g31"
+  "group": "g31",
+  "target": "int/g31",
+  "run": null,
+  "claimed_at": "2026-11-29T03:56:49Z"
 }
