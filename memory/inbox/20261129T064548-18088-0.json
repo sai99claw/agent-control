@@ -1,0 +1,7 @@
+{
+  "layer": "role",
+  "name": "creator",
+  "text": "When acceptance describes an output form already printed by existing code, quote that code's format string in the test_plan and say in words whether parts share a line; 'X plus Y' is read by verifiers as either.",
+  "source": "#214 revise (opener)",
+  "at": "2026-11-29T06:45:48Z"
+}
