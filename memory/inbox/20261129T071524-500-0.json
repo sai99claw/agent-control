@@ -1,0 +1,7 @@
+{
+  "layer": "role",
+  "name": "verifier",
+  "text": "Before anchoring a regex on a stored text, look at how the text is stored (prefixes like 'round N: ' added by the caller); and when a fixture keys on a path or id, change it for every new ticket or run that reuses it.",
+  "source": "#213 r5 verifier",
+  "at": "2026-11-29T07:15:23Z"
+}
