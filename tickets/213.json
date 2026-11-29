@@ -21,16 +21,11 @@
   "vision": "每張票需要我介入幾次 (down): the reporting project raised its agent and issuer limits by guess after a page that did not say which limit fired; with the limit and the waits on the page the main session raises the right key the first time",
   "removes": "none: it changes texts and adds no gate or rule; the old one-line 'ran out of time and was stopped' text is replaced, not kept beside the new one",
   "id": "213",
-  "state": "running",
+  "state": "merged",
   "round": 5,
   "created": "2026-11-29T05:08:45Z",
   "request": "Issue #27 (from brain-dump/DuckDump via tabby_pool, 2026-11-29; read it in full on GitHub sai99claw/agent-control). A new project lost about 5 hours to environment problems found only after tickets burned rounds.\n1. Rehearse the agent environment: `actl doctor --rehearse` makes a throwaway worktree, runs the project's worktree setup, then for each configured agent environment (each account's HOME/config folder from the accounts registry, and plain commands) runs tests preflight and one `run <id>` per declared layer; it warns about gitignored files that build or tests read (.env* and similar found by `git check-ignore` on files the test command opens, or simply gitignored .env* files present in the main checkout but absent from the worktree) and about fixed ports in the test config when cheap to detect. Report per environment, pass/fail, no ticket needed.\n2. Know which A you run: `actl doctor` and `actl run` print A's own commit and warn when it is behind its origin (fetch failures are a warning, not an error).\n3. `actl doctor` checks that each command in devloop.agents (including adapter paths and accounts entries) exists and is executable.\n4. Restart a running ticket from its target's newest head: one command (extend `actl tickets handoff N` with a flag such as `--fresh`, or the closest existing command; reuse D-098's replay where it applies) that stops the issuer cleanly, keeps backup refs of the ticket's branches under refs/devloop/dropped, clears its worktree and leftover throwaway folders, and starts the ticket again from the target branch's head.\n5. Timeout pages say which timeout fired (agent_timeout, issuer timeout, test timeout), how long it ran, and how long of that was spent waiting for a slot or a lock; README suggests higher timeout defaults for projects with a browser layer.\n\nGeneral rule for these tickets (decision D-105, user: \"A 是一個通用方案 要留給T porting 的地方 介面要乾淨\"): agent-control is a generic tool. Nothing project-specific (account names, paths under a home, model names, thresholds) is hard-coded in A: such values come from the project config (board/config.json devloop.*) with documented defaults. Each feature documents its config shape in devloop/README.md, and a section \"Porting from project wrappers\" says how a project that does this today in its own scripts (e.g. tabby_pool board/agents/rotate.sh, agy.sh, claude-api/claude) switches to the A feature. Interfaces are small and stable: one config key per concept, CLI commands with --reason/--by like the existing ones.\n\nvision: a new project finds its environment problems before the first ticket, and always knows which A it is running.\nremoves: nothing.\n",
-  "feedback": [
-    "round 1: the ticket was revised during this round and the revision threw out the verifier's cases (cases_wrong); the verifier writes them again next round and the worker works on the revised ticket",
-    "round 2: the ticket was revised during this round and the revision threw out the verifier's cases (cases_wrong); the verifier writes them again next round and the worker works on the revised ticket",
-    "round 3: verifier cases: 4 failing:\n- test_issuer.T213Acceptance.test_item1_2_4_6_worker_stopped_by_issuers_time_left AssertionError \n- test_issuer.T213Acceptance.test_item1_2_worker_past_agent_timeout_names_its_key AssertionError \n- test_issuer.T213Acceptance.test_item3_slot_wait_is_reported_and_not_counted AssertionError \n- test_issuer.T213Acceptance.test_item5_red_check_on_issuers_time_left_says_so AssertionError ",
-    "round 4: the ticket was revised during this round and the revision threw out the verifier's cases (cases_wrong); the verifier writes them again next round and the worker works on the revised ticket"
-  ],
+  "feedback": [],
   "cases": {
     "branch": "t/213-cases",
     "run": [
@@ -164,6 +159,11 @@
     {
       "at": "2026-11-29T07:16:16Z",
       "event": "cases ready"
+    },
+    {
+      "at": "2026-11-29T07:18:10Z",
+      "event": "merged",
+      "target": "int/g34"
     }
   ],
   "cost": [
@@ -428,16 +428,74 @@
       "subagent_output_tokens": 0,
       "subagent_cache_read_tokens": 0,
       "subagent_cache_write_tokens": 0
+    },
+    {
+      "role": "worker",
+      "model": "opus",
+      "effort": "medium",
+      "command": "claude",
+      "round": 5,
+      "seconds": 61.6,
+      "at": "2026-11-29T07:14:54Z",
+      "outcome": "done",
+      "run_dir": "/home/user/agent-control-devloop/runs/213/r5-worker",
+      "input_tokens": 18,
+      "output_tokens": 3310,
+      "cache_read_tokens": 505364,
+      "cache_write_tokens": 32647,
+      "usd": 0.4285207999999999,
+      "session_id": "a1b024c3-8daa-4b0a-a1e5-d62e05e9bd91",
+      "subagent_input_tokens": 0,
+      "subagent_output_tokens": 0,
+      "subagent_cache_read_tokens": 0,
+      "subagent_cache_write_tokens": 0
+    },
+    {
+      "role": "verifier",
+      "model": "opus",
+      "effort": "medium",
+      "command": "claude",
+      "round": 5,
+      "seconds": 91.3,
+      "at": "2026-11-29T07:15:23Z",
+      "outcome": "cases",
+      "run_dir": "/home/user/agent-control-devloop/runs/213/r5-verifier",
+      "input_tokens": 16,
+      "output_tokens": 3347,
+      "cache_read_tokens": 444082,
+      "cache_write_tokens": 35126,
+      "usd": 0.43682839999999995,
+      "session_id": "93918deb-8371-4b0a-bb95-2a39e3a74c69",
+      "subagent_input_tokens": 0,
+      "subagent_output_tokens": 0,
+      "subagent_cache_read_tokens": 0,
+      "subagent_cache_write_tokens": 0
+    },
+    {
+      "role": "reviewer",
+      "model": "opus",
+      "effort": "medium",
+      "command": "claude",
+      "round": 5,
+      "seconds": 49.2,
+      "at": "2026-11-29T07:17:08Z",
+      "outcome": "review",
+      "run_dir": "/home/user/agent-control-devloop/runs/213/r5-reviewer",
+      "input_tokens": 18,
+      "output_tokens": 3478,
+      "cache_read_tokens": 516950,
+      "cache_write_tokens": 38423,
+      "usd": 0.48040599999999994,
+      "session_id": "d28cf6d8-baff-4b8b-8576-db712f608886",
+      "subagent_input_tokens": 0,
+      "subagent_output_tokens": 0,
+      "subagent_cache_read_tokens": 0,
+      "subagent_cache_write_tokens": 0
     }
   ],
   "group": "g34",
   "target": "int/g34",
-  "run": {
-    "pid": 500,
-    "host": "vm",
-    "boot": "45162423-20c3-4aee-860d-32cc98842c5a",
-    "started": "2026-11-29T06:22:12Z"
-  },
+  "run": null,
   "claimed_at": "2026-11-29T06:22:10Z",
   "branch_base": {
     "t/213-cases": "0d024113a57bae460733d965b6b823505ca4d6c3",
