@@ -26,13 +26,14 @@ class HeldParts(LoopCase):
         argv = ["/x/claude", "--model", "opus"]
         self.assertEqual(cooldown.record_key(argv, {"state": "needs_login"}), "claude")
         self.assertEqual(cooldown.record_key(argv, {"state": "quota"}), "claude opus")
-        self.assertEqual(cooldown.record_key(argv, {"state": "needs_human"}), "/x/claude")
+        self.assertEqual(cooldown.record_key(argv, {"state": "no_credit"}), "/x/claude --model opus")
         self.assertEqual(cooldown.held_part(argv, {"state": "quota", "until": "2026-01-01T00:00:00Z"}),
                          "claude opus until 2026-01-01T00:00:00Z")
         self.assertEqual(cooldown.held_part(argv, {"state": "needs_login"}),
                          "claude needs a login (actl tickets login-ok claude)")
-        self.assertEqual(cooldown.held_part(argv, {"state": "needs_human"}),
-                         "/x/claude needs a human (actl tickets login-ok /x/claude)")
+        self.assertEqual(cooldown.held_part(argv, {"state": "no_credit", "until": "2026-01-01T00:00:00Z"}),
+                         "/x/claude --model opus has no credit, re-checked after 2026-01-01T00:00:00Z "
+                         "(actl tickets login-ok '/x/claude --model opus')")
 
 
 class HandoffWaitConfig(LoopCase):

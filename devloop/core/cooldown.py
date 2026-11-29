@@ -14,15 +14,29 @@ A program whose login is missing or expired has the record {"state": "needs_logi
 parks every --model of that program until the record is removed (`actl tickets login-ok`). It
 replaces a quota record of the same key; a quota hit never replaces it.
 
-A command whose account needs a human (a credit balance that is too low) has the record
-{"state": "needs_human", "since", "text", "project", "role"} (no until) under its argv[0] exactly
-as the chain configures it (a path stays a path): it parks only that command, every --model of it,
-until `actl tickets login-ok` removes the record. It replaces a quota record of the same key; a
-quota hit never replaces it, and a needs_login record of the same key stays as it is.
+A command whose account has no credit left (a credit balance that is too low) has the record
+{"state": "no_credit", "since", "until", "text", "project", "role", "command", "member", "page"}
+under credit_key(argv): its account id, else the whole command as configured minus its --effort
+pair, so a wrapper's other argument lists, other wrappers and other projects' commands are never
+parked by it. `until` is the next re-check (devloop.no_credit_recheck_hours after the failure):
+until then every chain start skips that exact command; after it the command is tried once more, and
+a failure that says no credit again only moves `until` on. A run of that command that writes a
+hand-in, or `actl tickets login-ok`, removes the record. A no_credit record replaces a quota record
+of the same key and is replaced by one (the command ran and said quota); a needs_login record of
+the same key stays as it is.
+
+A member of a wrapper (a wrapper line "<member>: ..." such as "claude-api:opus: Credit balance is
+too low", agents.member_of) that says no credit has the record {"state": "no_credit", "since",
+"until": null, "text", "project", "role", "command", "member", "page"} under the member's name: it
+parks nothing (the wrapper picks its members), it only keeps the one page per member and is listed
+until `actl tickets login-ok <member>` (or the wrapper's command) removes it.
+
+A "needs_human" record written by an older devloop (keyed by argv[0] alone) no longer parks
+anything and is dropped at the next write.
 
 An adapter command (`devloop/adapters/<cli> --account <cli>/<name> ...`, accounts.account_of) is
 keyed by its account id instead (#188): quota under "<id>" plus " <model>" ("claude/a1 opus"),
-needs_login and needs_human under "<id>" alone, so one account's quota, login or credit parks
+needs_login and no_credit under "<id>" alone, so one account's quota, login or credit parks
 only that account, never another account of the same CLI.
 
 The lock is a separate file, <path>.lock (created when missing, never deleted or replaced): the
@@ -66,9 +80,22 @@ def login_key(argv):
     return accounts.account_of(argv) or os.path.basename(argv[0])
 
 
-def human_key(argv):
-    """The key of argv's needs_human record: its account id, else argv[0] as configured."""
-    return accounts.account_of(argv) or argv[0]
+def credit_key(argv):
+    """The key of argv's no_credit record: its account id, else the command as configured without
+    its --effort pair, joined by spaces."""
+    aid = accounts.account_of(argv)
+    if aid is not None:
+        return aid
+    out, skip = [], False
+    for i, item in enumerate(argv):
+        if skip:
+            skip = False
+            continue
+        if item == "--effort" and i > 0 and i + 1 < len(argv):
+            skip = True
+            continue
+        out.append(item)
+    return " ".join(out)
 
 
 def epoch(ts):
@@ -81,12 +108,12 @@ def epoch(ts):
 
 def record_key(argv, rec):
     """The key `rec` (a record blocking argv) is stored under: login_key for needs_login, key(argv)
-    for quota, else human_key."""
+    for quota, else credit_key."""
     if rec.get("state") == "needs_login":
         return login_key(argv)
     if rec.get("state") == "quota":
         return key(argv)
-    return human_key(argv)
+    return credit_key(argv)
 
 
 def part(command, state, until):
@@ -95,7 +122,15 @@ def part(command, state, until):
         return "%s until %s" % (command, until)
     if state == "needs_login":
         return "%s needs a login (actl tickets login-ok %s)" % (command, command)
-    return "%s needs a human (actl tickets login-ok %s)" % (command, command)
+    if state == "no_credit":
+        return "%s has no credit, re-checked after %s (actl tickets login-ok %s)" % (command, until, quoted(command))
+    return "%s is parked (%s)" % (command, state)
+
+
+def quoted(name):
+    """`name` as one shell word."""
+    import shlex
+    return shlex.quote(name)
 
 
 def held_part(argv, rec):
@@ -121,19 +156,26 @@ def _cooling(rec, now):
 
 
 def _kept(rec, now):
-    return _cooling(rec, now) or rec.get("state") in ("needs_login", "needs_human")
+    return _cooling(rec, now) or rec.get("state") in ("needs_login", "no_credit")
+
+
+def _no_credit_until(rec, now):
+    """Whether no_credit record `rec` parks its command at `now` (its re-check is still ahead)."""
+    when = epoch(rec.get("until"))
+    return rec.get("state") == "no_credit" and when is not None and when > now
 
 
 def blocking(argv, now):
     """The record that keeps `argv` from starting at `now` (its needs_login record under login_key,
-    else its needs_human record under human_key, else its own cooling record), or None."""
+    else its no_credit record under credit_key while its re-check is ahead, else its own cooling
+    record), or None."""
     recs = records()
     login = recs.get(login_key(argv))
     if login is not None and login.get("state") == "needs_login":
         return login
-    human = recs.get(human_key(argv))
-    if human is not None and human.get("state") == "needs_human":
-        return human
+    credit = recs.get(credit_key(argv))
+    if credit is not None and _no_credit_until(credit, now):
+        return credit
     rec = recs.get(key(argv))
     return rec if rec is not None and _cooling(rec, now) else None
 
@@ -162,11 +204,15 @@ def _rewrite(name, change):
 
 def record_quota(argv, until, text, project, role):
     """Set the record of argv's key (quota until epoch `until`), dropping expired records; a
-    needs_login or needs_human record of that key stays as it is."""
+    needs_login record of that key stays as it is, and argv's own no_credit record is dropped (the
+    command ran and said quota, not credit)."""
     def change(commands, now):
         old = commands.get(key(argv))
-        if old is not None and old.get("state") in ("needs_login", "needs_human"):
+        if old is not None and old.get("state") == "needs_login":
             return False
+        own = commands.get(credit_key(argv))
+        if own is not None and own.get("state") == "no_credit" and own.get("until") is not None:
+            del commands[credit_key(argv)]
         commands[key(argv)] = {"state": "quota", "until": time.strftime(FMT, time.gmtime(until)),
                                "since": time.strftime(FMT, time.gmtime(now)), "text": text[:200],
                                "project": project, "role": role}
@@ -189,39 +235,70 @@ def record_login(argv, text, project, role):
     return bool(_rewrite(program, change))
 
 
-def record_human(argv, text, project, role):
-    """Park human_key(argv) (its account id, else argv[0] as configured) as needs_human. True when
-    this call made the transition (no needs_human or needs_login record under that key before, read
-    under the lock)."""
-    name = human_key(argv)
+def record_credit(argv, text, project, role, until=None, member=None):
+    """Write a no_credit record: with `until` (an epoch) argv's own record under credit_key(argv),
+    which parks argv until then; with `until` None the record of wrapper member `member` under its
+    name, which parks nothing. `member` is the wrapper member that reported it (None = argv itself).
+    A needs_login record of that key stays as it is. True when this call made the transition (no
+    no_credit record under that key before, read under the lock): that run sends the one page."""
+    name = credit_key(argv) if until is not None else member
+    page = member or (accounts.account_of(argv) or os.path.basename(argv[0]))
 
     def change(commands, now):
         old = commands.get(name)
-        if old is not None and old.get("state") in ("needs_login", "needs_human"):
+        if old is not None and old.get("state") == "needs_login":
             return False
-        commands[name] = {"state": "needs_human", "since": time.strftime(FMT, time.gmtime(now)),
-                          "text": text[:200], "project": project, "role": role}
-        return True
-    return bool(_rewrite(name, change))
+        fresh = old is None or old.get("state") != "no_credit"
+        commands[name] = {"state": "no_credit", "since": (old or {}).get("since") if not fresh
+                          else time.strftime(FMT, time.gmtime(now)),
+                          "until": time.strftime(FMT, time.gmtime(until)) if until is not None else None,
+                          "text": text[:200], "project": project, "role": role,
+                          "command": accounts.account_of(argv) or argv[0], "member": member, "page": page}
+        return "new" if fresh else "again"
+    return _rewrite(name, change) == "new"
 
 
-def human_names():
-    """The sorted keys with a needs_human record."""
-    return sorted(k for k, v in records().items() if v.get("state") == "needs_human")
+def credit_names():
+    """The sorted keys with a no_credit record."""
+    return sorted(k for k, v in records().items() if v.get("state") == "no_credit")
 
 
-def clear_human(command, exact=False):
-    """Remove, under the lock, every needs_human record whose key is `command` or (unless `exact`)
-    has its basename. True when it removed one."""
-    base = os.path.basename(command)
+def clear_credit(name, exact=False):
+    """Remove, under the lock, every no_credit record whose key, member or command is `name` or
+    (unless `exact`) whose command has its basename. Returns the page names of the removed records
+    (their "page" field), [] when none was removed."""
+    base = os.path.basename(name)
+    gone = []
+
+    def matches(k, v):
+        if k == name or v.get("member") == name or v.get("command") == name:
+            return True
+        return not exact and isinstance(v.get("command"), str) and os.path.basename(v["command"]) == base
 
     def change(commands, now):
-        gone = [k for k, v in commands.items() if v.get("state") == "needs_human"
-                and (k == command or (not exact and os.path.basename(k) == base))]
-        for k in gone:
+        for k in [k for k, v in commands.items() if v.get("state") == "no_credit" and matches(k, v)]:
+            gone.append(commands[k].get("page") or k)
             del commands[k]
         return bool(gone)
-    return bool(_rewrite(command, change))
+    _rewrite(name, change)
+    return sorted(set(gone))
+
+
+def credit_ok(argv):
+    """argv wrote a hand-in: remove its own no_credit record, if it has one (read without the lock
+    first, so a run with no record writes nothing)."""
+    name = credit_key(argv)
+    rec = records().get(name)
+    if rec is None or rec.get("state") != "no_credit" or rec.get("until") is None:
+        return
+
+    def change(commands, now):
+        old = commands.get(name)
+        if old is None or old.get("state") != "no_credit" or old.get("until") is None:
+            return False
+        del commands[name]
+        return True
+    _rewrite(name, change)
 
 
 def login_names():

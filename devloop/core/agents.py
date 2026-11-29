@@ -27,20 +27,26 @@ A run that ends with no hand-in, not timed out and a non-zero exit code, whose C
 a LOGIN_SIGNS phrase, is a login failure (checked before quota): its program is parked machine-wide
 as needs_login (fell_back_from / cost outcome "needs login") until `actl tickets login-ok`, and the
 first such failure sends one env page "login-<program>". A chain whose every command is parked
-(needs_login, needs_human or cooling) waits like a cooling one, re-reading the file every
+(needs_login, no_credit or cooling) waits like a cooling one, re-reading the file every
 devloop.poll_seconds.
 
-A run that fails the same way with a HUMAN_SIGNS phrase instead (checked after login, before quota)
-needs a human: its command (argv[0] as configured) is parked machine-wide as needs_human (outcome
-"needs human", no quota record) until `actl tickets login-ok`, and the first such failure sends one
-env page "human-<basename>".
+A run that fails the same way with a CREDIT_SIGNS phrase instead (checked after login, before quota)
+has no credit (#33). Each credit line a wrapper member reported ("<member>: ...", member_of) gives
+that member a no_credit record that parks nothing, and the member's first such failure sends one env
+page "credit-<member>". When the rest of the text says quota (another member's quota line), the run
+counts as out of quota and its reset is the earliest one among the members (reset_of, #32).
+Otherwise the command itself, exactly as configured (cooldown.credit_key), is no_credit (outcome
+"no credit") until its re-check devloop.no_credit_recheck_hours later; its first failure sends the
+one env page "credit-<member or name>". A parked chain whose commands are only no_credit or cooling
+waits and is never handed off because of the no_credit ones.
 
 An adapter command (accounts.account_of) is named and parked by its account id instead (#188):
-rows, the live record, fell_back_from, Hand.cooling and the pages "login-<id>" / "human-<id>".
+rows, the live record, fell_back_from, Hand.cooling and the pages "login-<id>" / "credit-<id>".
 
 A caller that passes `handoff_after` (seconds; the issuer passes devloop.handoff_wait_minutes) does
 not wait on a parked chain whose earliest quota reset is further away than that or that has no
-quota record (needs_login / needs_human never reset): finish() raises LongWait instead.
+quota record (needs_login never resets; no_credit records do not count): finish() raises LongWait
+instead.
 
 Cost (D-045, D-084): every run records role, model, effort, seconds, tokens (input, output, cache
 read, cache write), dollars, session id, outcome and run dir. A run that was stopped (timeout)
@@ -76,7 +82,8 @@ LOGIN_SIGNS = ("not logged in", "please run /login", "run /login", "claude auth 
                "invalid api key", "invalid auth token", "failed to authenticate", "authentication required",
                "sign in again", "log in again", "reached its time limit", "refresh token has expired",
                "no codex credentials", "run codex login")
-HUMAN_SIGNS = ("credit balance is too low", "credit balance too low")
+CREDIT_SIGNS = ("credit balance is too low", "credit balance too low")
+NO_CREDIT_RECHECK_HOURS = 6   # default of devloop.no_credit_recheck_hours
 
 
 # Roles that start without a machine slot (issue #7): the opener (also when revising) and memory
@@ -98,8 +105,8 @@ class Hand:
         self.log, self.cost, self.why = log, cost, why
         self.stopped = stopped   # finish()'s watch stopped the run
         # nothing ran, every command was parked: {"until": epoch, "text", "command": key,
-        # "state": "quota" | "needs_login" | "needs_human"}; a login park has the program as
-        # command, a human park argv[0] as configured (an adapter command: its account id), both
+        # "state": "quota" | "needs_login" | "no_credit"}; a login park has the program as
+        # command, a no_credit park its credit_key (an adapter command: its account id), both
         # the record's text
         self.cooling = cooling
 
@@ -343,6 +350,7 @@ class Pending:
         self.began = self.started   # when start() was called; self.started restarts after a quota wait
         self.limit_name = limit_name
         self.proc = self.argv = self.log = self.slot = None
+        self.chain_argv = None   # the running command as the chain gave it (before with_delegate)
         self.cooling = self.cooling_argv = None   # set when the last start found only parked commands
         self.parked = []         # the commands that start found parked
         # seconds spent waiting for a machine slot (every launch adds) or for a quota reset
@@ -424,11 +432,12 @@ class Pending:
             self.popped += 1
             rec = cooldown.blocking(argv, time.time())
             if rec is not None:
-                if rec.get("state") in ("needs_login", "needs_human"):
+                if rec.get("state") == "needs_login":
                     self.tried.append({"command": command_name(argv, True), "model": model_of(argv),
                                        "outcome": rec["state"].replace("_", " ")})
                 else:
-                    self.tried.append({"command": command_name(argv, True), "model": model_of(argv), "outcome": "cooling",
+                    self.tried.append({"command": command_name(argv, True), "model": model_of(argv),
+                                       "outcome": "cooling" if rec.get("state") == "quota" else "no credit",
                                        "until": rec["until"]})
                 parked.append((argv, rec))
                 continue
@@ -441,6 +450,7 @@ class Pending:
             self.logs += 1
             self.log = os.path.join(self.run_dir, "agent-%d.log" % self.logs)
             self.attempt_started = time.time()
+            self.chain_argv = argv   # as the chain gives it (no_credit records are keyed by it)
             argv, more = with_delegate(argv, self.delegate)
             run_env = dict(env, **more) if more else env
             try:
@@ -495,8 +505,8 @@ class Pending:
                     if self.cooling["state"] == "needs_login":
                         why = "every command of %s is parked: %s needs a new login" % (
                             self.chain_role or self.role, self.cooling["command"])
-                    elif self.cooling["state"] == "needs_human":
-                        why = "every command of %s is parked: %s needs a human" % (
+                    elif self.cooling["state"] == "no_credit":
+                        why = "every command of %s is parked: %s has no credit" % (
                             self.chain_role or self.role, self.cooling["command"])
                     else:
                         why = "every command of %s is cooling after a quota hit (%s until %s)" % (
@@ -521,13 +531,18 @@ class Pending:
             if result is not None and not isinstance(result, dict):
                 result = None
             login = result is None and not timed_out and _says_login(self.log, rc)
-            human = result is None and not timed_out and not login and _says_human(self.log, rc)
-            out_of_quota = result is None and not timed_out and not login and not human and _says_quota(self.log)
-            parked = "needs login" if login else "needs human" if human else None
+            credit = result is None and not timed_out and not login and _says_credit(self.log, rc)
+            if credit:
+                # a wrapper's other members said quota: wait for their earliest reset instead (#32)
+                out_of_quota = _says_quota_text(*without_credit(cli_error(self.log)))
+                self._park_credit(blocks=not out_of_quota)
+            else:
+                out_of_quota = result is None and not timed_out and not login and _says_quota(self.log)
+            parked = "needs login" if login else "no credit" if credit and not out_of_quota else None
             if login:
                 self._park_login()
-            if human:
-                self._park_human()
+            if result is not None and self.chain_argv is not None:
+                cooldown.credit_ok(self.chain_argv)
             if out_of_quota:
                 self._cool()
             if (parked or out_of_quota) and self.chain:
@@ -567,19 +582,16 @@ class Pending:
 
     def _park_of(self, parked, now):
         """(the Hand's cooling dict, the argv it names) for [(argv, record)] that are all parked:
-        the earliest cooling record, else the first needs_login program or needs_human command in
-        chain order with the quota_retry_seconds horizon."""
+        the earliest cooling or no_credit record (its re-check), else the first needs_login program
+        in chain order with the quota_retry_seconds horizon."""
         cool = [(cooldown.epoch(rec["until"]), rec, argv) for argv, rec in parked
-                if rec.get("state") == "quota"]
+                if rec.get("state") in ("quota", "no_credit")]
         if cool:
             until, rec, argv = min(cool, key=lambda c: c[0])
-            return {"until": until, "text": rec.get("text") or "", "command": cooldown.key(argv),
-                    "state": "quota"}, argv
+            return {"until": until, "text": rec.get("text") or "", "command": cooldown.record_key(argv, rec),
+                    "state": rec["state"]}, argv
         argv, rec = parked[0]
         retry = getattr(self.cfg, "quota_retry_seconds", None) or 1800
-        if rec.get("state") == "needs_human":
-            return {"until": now + retry, "text": rec.get("text") or "", "command": cooldown.human_key(argv),
-                    "state": "needs_human"}, argv
         return {"until": now + retry, "text": rec.get("text") or "", "command": cooldown.login_key(argv),
                 "state": "needs_login"}, argv
 
@@ -609,8 +621,8 @@ class Pending:
         text = park["text"] if park else ""
         if park and park["state"] == "needs_login":
             text = "%s needs a new login (actl tickets login-ok %s)" % (park["command"], park["command"])
-        elif park and park["state"] == "needs_human":
-            text = "%s needs a human (actl tickets login-ok %s)" % (park["command"], park["command"])
+        elif park and park["state"] == "no_credit":
+            text = cooldown.part(park["command"], "no_credit", time.strftime(cooldown.FMT, time.gmtime(until)))
         self._live("quota", osx.stamp(), argv, until=until)
         self.on_quota("wait", row=row, until=until, text=text)
         self.sleeping = True     # from here on the row is the caller's: stop() returns None
@@ -631,8 +643,11 @@ class Pending:
 
     def _long_wait(self, row, recs, now):
         """Raise LongWait when handoff_after is set and the parked `recs` ([(argv, record)]) have no
-        quota record or their earliest reset is more than handoff_after away."""
+        quota record or their earliest reset is more than handoff_after away. no_credit records do
+        not count (#33): a chain parked only by them, or by them and near resets, waits."""
         if self.handoff_after is None:
+            return
+        if all(rec.get("state") == "no_credit" for _, rec in recs):
             return
         resets = [cooldown.epoch(rec["until"]) for _, rec in recs if rec.get("state") == "quota"]
         until = min(resets) if resets else None
@@ -660,27 +675,47 @@ class Pending:
         except Exception as exc:
             print("agents: cannot write the login page for %s (%s)" % (program, exc), file=sys.stderr)
 
-    def _park_human(self):
-        """A needs-human failure parks argv[0] (as configured) machine-wide; the run that makes the
-        transition sends the one env page (a page that cannot be written prints one line)."""
-        name = cooldown.human_key(self.argv)
-        text = human_line(cli_error(self.log)[0])
-        if not cooldown.record_human(self.argv, text, getattr(self.cfg, "name", None),
-                                     self.chain_role or self.role) or self.cfg is None:
+    def _park_credit(self, blocks):
+        """A no-credit failure (#33): every wrapper member that reported it gets its no_credit record
+        (parks nothing); with `blocks` the command itself (credit_key of the chain's argv) is parked
+        until devloop.no_credit_recheck_hours from now. The run that makes a record's transition sends
+        its one env page "credit-<member or name>" (a page that cannot be written prints one line)."""
+        reports = credit_reports(cli_error(self.log)[0])
+        project, role = getattr(self.cfg, "name", None), self.chain_role or self.role
+        hours = getattr(self.cfg, "no_credit_recheck_hours", None) or NO_CREDIT_RECHECK_HOURS
+        until = time.time() + hours * 3600
+        name = cooldown.credit_key(self.chain_argv)
+        pages_ = []
+        members = [(m, line) for m, line in reports if m is not None]
+        for member, line in members:
+            if cooldown.record_credit(self.chain_argv, line, project, role, member=member):
+                pages_.append((member, line))
+        if blocks:
+            member, line = (members or reports or [(None, credit_line(cli_error(self.log)[0]))])[0]
+            if cooldown.record_credit(self.chain_argv, line, project, role, until=until, member=member) \
+                    and not members:
+                pages_.append((None, line))
+        if self.cfg is None:
             return
         from .config import pool_for
-        try:
-            pool_for(self.cfg).report("env", "human-" + command_name(self.argv), (
-                "%s needs a human\n%s\ndevloop skips %s in every project on this machine until you fix its "
-                "account (a credit balance that is too low: add credit) and run `actl tickets login-ok %s`")
-                % (name, text, name, name))
-        except Exception as exc:
-            print("agents: cannot write the needs-human page for %s (%s)" % (name, exc), file=sys.stderr)
+        for member, line in pages_:
+            who = member or command_name(self.chain_argv)
+            if member is not None:
+                what = ("%s (a member of %s) has no credit\n%s\n%s skips it and tries its other members; add "
+                        "credit, then run `actl tickets login-ok %s`" % (member, name, line, name, member))
+            else:
+                what = ("%s has no credit\n%s\ndevloop skips exactly this command (every chain start of every "
+                        "project on this machine) and tries it again after %s hours; add credit, then run "
+                        "`actl tickets login-ok %s` to try it at once" % (name, line, hours, cooldown.quoted(name)))
+            try:
+                pool_for(self.cfg).report("env", "credit-" + who, what)
+            except Exception as exc:
+                print("agents: cannot write the no-credit page for %s (%s)" % (who, exc), file=sys.stderr)
 
     def _cool(self):
         """An out-of-quota run whose message names a reset cools its command machine-wide."""
-        text, at = cli_error(self.log)
-        if quota_reset(text, at) is None:
+        text, at = without_credit(cli_error(self.log))
+        if reset_of(text, at) is None:
             return
         now = time.time()
         retry = getattr(self.cfg, "quota_retry_seconds", None) or 1800
@@ -698,7 +733,7 @@ class Pending:
         if self._all_parked(self.full_chain, now) is not None:
             self._wait_parked(row, self.full_chain)
             return
-        text, at = cli_error(self.log)
+        text, at = without_credit(cli_error(self.log))
         retry = getattr(self.cfg, "quota_retry_seconds", None) or 1800
         until = now + quota_wait(text, at, now, retry)
         own = cooldown.key(self.argv)
@@ -870,9 +905,12 @@ def cli_error(log):
 
 
 def _says_quota(log):
-    text, at = cli_error(log)
+    return _says_quota_text(*cli_error(log))
+
+
+def _says_quota_text(text, at):
     low = text.lower().replace("_", " ")
-    return any(sign in low for sign in QUOTA_SIGNS) or quota_reset(text, at) is not None
+    return any(sign in low for sign in QUOTA_SIGNS) or reset_of(text, at) is not None
 
 
 def _says_login(log, rc):
@@ -883,20 +921,67 @@ def _says_login(log, rc):
     return any(sign in low for sign in LOGIN_SIGNS)
 
 
-def _says_human(log, rc):
-    """A run with a non-zero exit code whose CLI error text holds a HUMAN_SIGNS phrase."""
+def _says_credit(log, rc):
+    """A run with a non-zero exit code whose CLI error text holds a CREDIT_SIGNS phrase."""
     if not rc:
         return False
     low = cli_error(log)[0].lower()
-    return any(sign in low for sign in HUMAN_SIGNS)
+    return any(sign in low for sign in CREDIT_SIGNS)
 
 
-def human_line(text, limit=200):
-    """The first line of `text` that holds a HUMAN_SIGNS phrase, at most `limit` characters."""
+def credit_line(text, limit=200):
+    """The first line of `text` that holds a CREDIT_SIGNS phrase, at most `limit` characters."""
     for line in text.splitlines():
-        if any(sign in line.lower() for sign in HUMAN_SIGNS):
+        if any(sign in line.lower() for sign in CREDIT_SIGNS):
             return line.strip()[:limit]
     return text.strip()[:limit]
+
+
+# A wrapper that tries several members (accounts, CLIs) prints each member's own line behind the
+# member's name: "<member>: text", "<member> | text" or "[<member>] text", where <member> is
+# "<word>:<word>" (e.g. "claude-api:opus", "agy:acct1"; a word is letters, digits, ".", "_", "-",
+# "/" or "@", the first starting with a letter, the second not with "/").
+_MEMBER = re.compile(r"^\s*\[?([A-Za-z][\w.\-/@]*:[\w.\-@][\w.\-/@]*)\]?\s*(?::|\|)?\s+\S")
+
+
+def member_of(line):
+    """The member name a wrapper line starts with, or None."""
+    m = _MEMBER.match(line)
+    return m.group(1) if m else None
+
+
+def credit_reports(text, limit=200):
+    """[(member or None, line)] for every line of `text` that holds a CREDIT_SIGNS phrase, each
+    member once (its first line), lines at most `limit` characters."""
+    out, seen = [], set()
+    for line in text.splitlines():
+        if not any(sign in line.lower() for sign in CREDIT_SIGNS):
+            continue
+        member = member_of(line)
+        if member in seen:
+            continue
+        seen.add(member)
+        out.append((member, line.strip()[:limit]))
+    return out
+
+
+def without_credit(said):
+    """(text, at) with the lines that hold a CREDIT_SIGNS phrase left out."""
+    text, at = said
+    return "\n".join(l for l in text.splitlines()
+                     if not any(sign in l.lower() for sign in CREDIT_SIGNS)), at
+
+
+def reset_of(text, at):
+    """The reset devloop waits for (#32): the lines of each wrapper member (member_of) read on their
+    own and the lines of no member together, each by quota_reset; the earliest of them, or None.
+    A text with no member lines gives quota_reset(text, at)."""
+    groups = {}
+    for line in (text or "").splitlines():
+        groups.setdefault(member_of(line), []).append(line)
+    found = [quota_reset("\n".join(lines), at) for lines in groups.values()]
+    found = [f for f in found if f is not None]
+    return min(found) if found else None
 
 
 def login_line(text, limit=200):
@@ -908,7 +993,9 @@ def login_line(text, limit=200):
 
 
 def _excerpt(text, limit=200):
-    """The part of the CLI's message that says quota, at most `limit` characters."""
+    """The part of the CLI's message that says quota, at most `limit` characters (lines that say
+    no credit left out)."""
+    text = without_credit((text, None))[0] or text
     low = text.lower().replace("_", " ")
     hits = [low.rfind(sign) for sign in QUOTA_SIGNS + ("reset",)]
     hits = [h for h in hits if h >= 0]
@@ -1013,7 +1100,7 @@ def quota_reset(text, at):
 def quota_wait(text, at, now, retry_seconds):
     """Seconds to wait before running again: until a minute after the reset the text names (at
     least 60), else retry_seconds."""
-    reset = quota_reset(text, at)
+    reset = reset_of(text, at)
     if reset is None:
         return retry_seconds
     return max(60, reset + 60 - now)

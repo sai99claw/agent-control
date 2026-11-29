@@ -2150,8 +2150,8 @@ class HeldTicketUnits(LoopCase):
         lines = ticket_controller.idle_lines(self.snapshot(self.ticket()), self.ctl().cfg)
         self.assertEqual(lines, ["#1 ready, held until a worker_simple command is free: agy.sh m1 until %s; "
                                  "claude needs a login (actl tickets login-ok claude)" % until])
-        self.assertEqual(ticket_controller.held_part(self.b, {"state": "odd"}),
-                         "api/claude needs a human (actl tickets login-ok api/claude)")
+        self.assertEqual(ticket_controller.held_part(self.b, {"state": "no_credit", "until": until}),
+                         "api/claude has no credit, re-checked after %s (actl tickets login-ok api/claude)" % until)
 
     def test_idle_lines_of_a_stand_in_snapshot_read_the_config_itself(self):
         import ticket_controller

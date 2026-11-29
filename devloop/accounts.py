@@ -65,8 +65,8 @@ def state(account, recs, now):
     parts = []
     if (recs.get(aid) or {}).get("state") == "needs_login":
         parts.append("needs login")
-    if (recs.get(aid) or {}).get("state") == "needs_human":
-        parts.append("needs human")
+    if (recs.get(aid) or {}).get("state") == "no_credit":
+        parts.append("no credit (re-checked after %s)" % recs[aid].get("until"))
     for k in sorted(recs):
         rec = recs[k]
         if not (k == aid or k.startswith(aid + " ")) or rec.get("state") != "quota":

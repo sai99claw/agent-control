@@ -1449,15 +1449,15 @@ class Controller:
 
     def open_has_work(self, snap, g):
         """tick(): an open group is work while a member runs or a ready member can start now; a
-        held member (held()) only while one of its records is a quota record cooling into the
-        future (its reset comes; a login or other park waits for a human)."""
+        held member (held()) only while one of its records is a quota or no_credit record cooling
+        into the future (its reset or re-check comes; a login park waits for a human)."""
         for i in g.get("members") or []:
             t = snap.tickets.get(i) or {}
             if t.get("state") == "running":
                 return True
             if t.get("state") == "ready" and t.get("group") == g["id"] and self.can_start_now(snap, i, g):
                 recs = self.held(t, self.chains_now(snap), time.time())
-                if recs is None or any(rec.get("state") == "quota" for _, rec in recs):
+                if recs is None or any(rec.get("state") in ("quota", "no_credit") for _, rec in recs):
                     return True
         return False
 
