@@ -25,7 +25,9 @@
   "round": 1,
   "created": "2026-11-28T19:26:19Z",
   "request": "Source: GitHub issue sai99claw/agent-control#22 part 1 (from tabby_pool). Part 2 (a stopped release leaves the landing\nunrecorded) is already fixed by #142 (landed is written before the release).\n\nGeneral rule for these tickets (decision D-105, user: \"A 是一個通用方案 要留給T porting 的地方 介面要乾淨\"): agent-control is a generic tool. Nothing project-specific (account names, paths under a home, model names, thresholds) is hard-coded in A: such values come from the project config (board/config.json devloop.*) with documented defaults. Each feature documents its config shape in devloop/README.md, and a section \"Porting from project wrappers\" says how a project that does this today in its own scripts (e.g. tabby_pool board/agents/rotate.sh, agy.sh, claude-api/claude) switches to the A feature. Interfaces are small and stable: one config key per concept, CLI commands with --reason/--by like the existing ones.\n\nRelease pause switch: `actl release pause [--reason R] [--by NAME]` and `actl release resume [--by NAME]`. State is\nkept in the pool (one write with an event) and shown on the board. While paused, landings continue as now; the release\nstep records the group's release as \"held\" (not failed) and one page is written for the pause (not one per group).\n`resume` releases the newest landed sha once (older held groups are marked superseded, not released);\n`actl tickets release gN` still releases one group on purpose while paused. No config edit and no controller restart\nis needed to pause or resume.\n\nvision: the owner can say \"no release until I agree\" with one command, and landing does not stop.\nremoves: nothing.\n",
-  "feedback": [],
+  "feedback": [
+    "round 1: verifier cases: 1 failing:\n- test_release_resume.T191Acceptance.test_i_docs_name_resume AssertionError "
+  ],
   "cases": {
     "branch": "t/191-cases",
     "run": [
@@ -62,6 +64,11 @@
     {
       "at": "2026-11-29T00:54:22Z",
       "event": "cases ready"
+    },
+    {
+      "at": "2026-11-29T00:55:24Z",
+      "event": "feedback",
+      "round": 1
     }
   ],
   "cost": [
@@ -86,6 +93,69 @@
         "191",
         "192"
       ]
+    },
+    {
+      "role": "worker",
+      "model": "opus",
+      "effort": "medium",
+      "command": "claude",
+      "round": 1,
+      "seconds": 399.9,
+      "at": "2026-11-29T00:54:08Z",
+      "outcome": "done",
+      "run_dir": "/home/user/agent-control-devloop/runs/191/r1-worker",
+      "input_tokens": 58,
+      "output_tokens": 17612,
+      "cache_read_tokens": 2232822,
+      "cache_write_tokens": 63294,
+      "usd": 1.3053884000000002,
+      "session_id": "6aee0c21-3230-4205-ace2-a37ec6c366c3",
+      "subagent_input_tokens": 0,
+      "subagent_output_tokens": 0,
+      "subagent_cache_read_tokens": 0,
+      "subagent_cache_write_tokens": 0
+    },
+    {
+      "role": "verifier",
+      "model": "opus",
+      "effort": "medium",
+      "command": "claude",
+      "round": 1,
+      "seconds": 399.9,
+      "at": "2026-11-29T00:54:08Z",
+      "outcome": "cases",
+      "run_dir": "/home/user/agent-control-devloop/runs/191/r1-verifier",
+      "input_tokens": 20,
+      "output_tokens": 12006,
+      "cache_read_tokens": 702186,
+      "cache_write_tokens": 58272,
+      "usd": 0.8468132,
+      "session_id": "0de036d5-f09e-4e5f-997e-624061eb7e4a",
+      "subagent_input_tokens": 0,
+      "subagent_output_tokens": 0,
+      "subagent_cache_read_tokens": 0,
+      "subagent_cache_write_tokens": 0
+    },
+    {
+      "role": "reviewer",
+      "model": "opus",
+      "effort": "medium",
+      "command": "claude",
+      "round": 1,
+      "seconds": 42.6,
+      "at": "2026-11-29T00:55:07Z",
+      "outcome": "review",
+      "run_dir": "/home/user/agent-control-devloop/runs/191/r1-reviewer",
+      "input_tokens": 16,
+      "output_tokens": 3195,
+      "cache_read_tokens": 463337,
+      "cache_write_tokens": 41295,
+      "usd": 0.48699139999999996,
+      "session_id": "e053ff8f-80c8-44bc-90d3-c5b87e0465c1",
+      "subagent_input_tokens": 0,
+      "subagent_output_tokens": 0,
+      "subagent_cache_read_tokens": 0,
+      "subagent_cache_write_tokens": 0
     }
   ],
   "target": "int/g29",
