@@ -1481,6 +1481,596 @@ class CodexAdapterUnits(unittest.TestCase):
 
 # ---- agy adapter: acceptance ----
 
+class T187Acceptance(LoopCase):
+    """#187: devloop/adapters/agy --account agy/<name> [own options] <agy arguments> runs the agy CLI
+    found on PATH with the account's folder as HOME and the prompt as its -p argument, and restates
+    agy's usage and errors as codex events. Expected values come from acceptance items 1-7."""
+
+    ADAPTER = os.path.join(LOOP, "adapters", "agy")
+    SECRET = "sk-fixture-SECRET-1"
+    CRED = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "OPENAI_API_KEY",
+            "CODEX_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY")
+    SETTINGS = '{"enableTerminalSandbox": false}'
+    OK = {"status": "SUCCESS", "conversation_id": "c-1",
+          "usage": {"input_tokens": 100, "cache_read_tokens": 900, "output_tokens": 50}}
+    QUOTA = "RESOURCE_EXHAUSTED: You have exhausted your capacity on this model. Resets in 2h14m."
+    LOGIN = "Authentication required · Sign in again to continue"
+    CREDIT = "Credit balance is too low"
+
+    FAKE = r'''
+import json, os, sys
+tmp = %r
+data = sys.stdin.read()
+with open(os.path.join(tmp, "agy-got.jsonl"), "a") as fh:
+    fh.write(json.dumps({"argv": sys.argv[1:], "env": dict(os.environ), "stdin": data, "cwd": os.getcwd()}) + "\n")
+mode = os.environ.get("FAKE_AGY", "ok")
+lines = {"quota": %r, "login": %r, "credit": %r}
+if mode == "ok":
+    res = os.environ.get("DEVLOOP_RESULT")
+    if res:
+        with open(res, "w") as fh:
+            json.dump({"kind": "done"}, fh)
+    print(json.dumps(%r))
+    sys.exit(0)
+if mode in lines:
+    sys.stderr.write(lines[mode] + "\n")
+    sys.exit(1)
+if mode == "error":
+    print(json.dumps({"status": "ERROR"}))
+    sys.exit(0)
+if mode == "custom":
+    with open(os.environ["FAKE_AGY_OUT"]) as fh:
+        sys.stdout.write(fh.read())
+    with open(os.environ["FAKE_AGY_ERR"]) as fh:
+        sys.stderr.write(fh.read())
+    sys.exit(int(os.environ["FAKE_AGY_RC"]))
+sys.exit(97)
+'''
+
+    CHROME = r'''
+import json, os, sys
+with open(os.path.join(%r, "chrome-got.json"), "w") as fh:
+    json.dump(sys.argv[1:], fh)
+'''
+
+    def setUp(self):
+        super().setUp()
+        patch = mock.patch.dict(os.environ)
+        patch.start()
+        self.addCleanup(patch.stop)
+        os.environ.pop("DEVLOOP_SLOT", None)
+        os.environ["AC_ROOT"] = self.proj
+        self.env.pop("DEVLOOP_TICKET", None)
+        self.env.pop("DEVLOOP_GROUP", None)
+        for n in ("FAKE_AGY", "CHROME_BIN"):
+            self.env.pop(n, None)
+            os.environ.pop(n, None)
+        self.reg = os.path.join(self.tmp, "reg")
+        self.env["AC_ACCOUNTS_DIR"] = os.environ["AC_ACCOUNTS_DIR"] = self.reg
+        self.a1 = self.account("agy", "a1", {"cli": "agy", "kind": "login", "priority": 1})
+        self.k1 = self.account("agy", "k1", {"cli": "agy", "kind": "api_key", "priority": 2})
+        self.key(self.k1, self.SECRET + "\n", 0o600)
+        self.fakebin = os.path.join(self.tmp, "fakebin")
+        os.makedirs(self.fakebin)
+        fake = os.path.join(self.fakebin, "agy")
+        with open(fake, "w") as fh:
+            fh.write("#!" + sys.executable + "\n" + self.FAKE % (self.tmp, self.QUOTA, self.LOGIN, self.CREDIT, self.OK))
+        os.chmod(fake, 0o755)
+        chrome_dir = os.path.join(self.tmp, "chrome dir")     # a space: the shim must quote the path
+        os.makedirs(chrome_dir)
+        self.chrome = os.path.join(chrome_dir, "fakechrome")
+        with open(self.chrome, "w") as fh:
+            fh.write("#!" + sys.executable + "\n" + self.CHROME % self.tmp)
+        os.chmod(self.chrome, 0o755)
+        self.got_path = os.path.join(self.tmp, "agy-got.jsonl")
+        self.fakehome = os.path.join(self.tmp, "fakehome")
+        os.makedirs(self.fakehome)
+        self.run_dir = os.path.join(self.tmp, "runs", "r1")
+        os.makedirs(self.run_dir)
+        self.cwd = os.path.join(self.tmp, "cwd")
+        os.makedirs(self.cwd)
+        self.py = os.path.join(self.tmp, "py")
+        os.makedirs(self.py)
+        os.symlink(sys.executable, os.path.join(self.py, "python3"))
+
+    # ---------------------------------------------------------------- helpers
+
+    def account(self, cli, name, data):
+        d = os.path.join(self.reg, cli, name)
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, "account.json"), "w") as fh:
+            json.dump(data, fh)
+        return d
+
+    def key(self, d, text, mode):
+        p = os.path.join(d, "key")
+        with open(p, "w") as fh:
+            fh.write(text)
+        os.chmod(p, mode)
+        return p
+
+    def acc(self):
+        self.assertIsNotNone(importlib.util.find_spec("core.accounts"), "devloop/core/accounts.py is missing")
+        from core import accounts
+        return accounts
+
+    def need_adapter(self):
+        self.assertTrue(os.path.isfile(self.ADAPTER), "devloop/adapters/agy is missing")
+
+    def pw_home(self):
+        return pwd.getpwuid(os.getuid()).pw_dir
+
+    def path(self, *first):
+        return os.pathsep.join(list(first) + [self.fakebin, self.env["PATH"]])
+
+    def base_env(self, **extra):
+        return dict(self.env, PATH=self.path(), DEVLOOP_RUN_DIR=self.run_dir, **extra)
+
+    def adapter(self, *args, env=None, inp="the prompt"):
+        self.need_adapter()
+        try:
+            return subprocess.run([self.ADAPTER] + list(args), input=inp, cwd=self.cwd,
+                                  env=env if env is not None else self.base_env(),
+                                  capture_output=True, text=True, timeout=30)
+        except subprocess.TimeoutExpired:
+            self.fail("the adapter %s timed out" % (args,))
+
+    def got(self):
+        self.assertTrue(os.path.exists(self.got_path), "the fake agy did not run")
+        with open(self.got_path) as fh:
+            rows = [json.loads(line) for line in fh if line.strip()]
+        self.assertEqual(len(rows), 1, "the fake agy ran %d times" % len(rows))
+        return rows[0]
+
+    def clear(self):
+        if os.path.exists(self.got_path):
+            os.unlink(self.got_path)
+
+    def agy_argv(self, model, others, add_dir=True, prompt="the prompt"):
+        return ((["--model", model] if model is not None else [])
+                + ["--dangerously-skip-permissions", "--settings", self.SETTINGS]
+                + (["--add-dir", self.run_dir] if add_dir else [])
+                + list(others) + ["--output-format", "json", "-p", prompt])
+
+    def custom(self, out, err, rc):
+        o, e = os.path.join(self.tmp, "fake-out.txt"), os.path.join(self.tmp, "fake-err.txt")
+        with open(o, "w") as fh:
+            fh.write(out)
+        with open(e, "w") as fh:
+            fh.write(err)
+        return self.base_env(FAKE_AGY="custom", FAKE_AGY_OUT=o, FAKE_AGY_ERR=e, FAKE_AGY_RC=str(rc))
+
+    def expect_out(self, res, agy_lines, thread, usage, error, rc):
+        """Item 3: agy's lines prefixed 'agy| ', then thread.started, turn.completed (usage not None)
+        and error (error not None); the exit code rc."""
+        self.assertEqual(res.returncode, rc, res.stdout + res.stderr)
+        lines = res.stdout.split("\n")
+        self.assertEqual(lines[-1], "", "stdout does not end with a newline: %r" % res.stdout)
+        lines = lines[:-1]
+        n = len(agy_lines)
+        self.assertEqual(lines[:n], ["agy| " + s for s in agy_lines], res.stdout)
+        events = []
+        for line in lines[n:]:
+            try:
+                events.append(json.loads(line))
+            except ValueError:
+                self.fail("not a JSON event line: %r (stdout %r)" % (line, res.stdout))
+        want = [{"type": "thread.started", "thread_id": thread}]
+        if usage is not None:
+            want.append({"type": "turn.completed", "usage": {"input_tokens": usage[0] + usage[1],
+                                                             "cached_input_tokens": usage[1],
+                                                             "output_tokens": usage[2]}})
+        if error is not None:
+            want.append({"type": "error", "message": error})
+        self.assertEqual(events, want, res.stdout)
+
+    # ---------------------------------------------------------------- item 1
+
+    def test_1_interface_file(self):
+        self.need_adapter()
+        with open(self.ADAPTER) as fh:
+            self.assertEqual(fh.readline().rstrip("\n"), "#!/usr/bin/env python3")
+        mode = git(HOME, "ls-files", "-s", "devloop/adapters/agy")
+        self.assertTrue(mode.startswith("100755 "), "git mode of devloop/adapters/agy: %r" % mode)
+
+    def test_1_agy_argv_stdin_and_cwd(self):
+        self.need_adapter()
+        cases = [
+            # the item's examples
+            (["--model", "claude-x", "--effort", "max", "--max-effort", "high"], "claude-x-high", []),
+            (["--model", "gem-x", "--effort", "medium", "--max-effort", "xhigh"], "gem-x-medium", []),
+            (["--model", "gem-x", "--effort", "high"], "gem-x", []),
+            ([], None, []),
+            # own options anywhere, the other arguments in order
+            (["--x1", "--max-effort", "low", "a b", "--model", "m", "--y", "--effort", "xhigh", "z"],
+             "m-low", ["--x1", "a b", "--y", "z"]),
+            (["p", "--max-effort", "high", "q", "--model", "m"], "m", ["p", "q"]),
+            (["--effort", "low", "--model", "m", "-v"], "m", ["-v"]),
+            (["--chrome-shim", self.chrome, "--foo", "bar"], None, ["--foo", "bar"]),
+        ]
+        for e in ("low", "medium", "high", "xhigh", "max"):
+            for t in ("low", "medium", "high", "xhigh", "max"):
+                first = min(e, t, key=("low", "medium", "high", "xhigh", "max").index)
+                cases.append((["--effort", e, "--model", "g", "--max-effort", t], "g-" + first, []))
+        for args, model, others in cases:
+            self.clear()
+            res = self.adapter("--account", "agy/a1", *args)
+            self.assertEqual(res.returncode, 0, "%s: %s %s" % (args, res.stdout, res.stderr))
+            row = self.got()
+            self.assertEqual(row["argv"], self.agy_argv(model, others), args)
+            self.assertEqual(row["stdin"], "", "%s: agy's stdin is not empty" % (args,))
+            self.assertEqual(os.path.realpath(row["cwd"]), os.path.realpath(self.cwd), args)
+
+    def test_1_no_add_dir_without_run_dir(self):
+        self.need_adapter()
+        for value in (None, ""):
+            env = self.base_env()
+            if value is None:
+                env.pop("DEVLOOP_RUN_DIR")
+            else:
+                env["DEVLOOP_RUN_DIR"] = value
+            self.clear()
+            res = self.adapter("--account", "agy/a1", "--model", "m", "-q", env=env, inp="multi\nline prompt\n")
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            self.assertEqual(self.got()["argv"], self.agy_argv("m", ["-q"], add_dir=False,
+                                                               prompt="multi\nline prompt\n"), repr(value))
+
+    def test_1_bad_arguments_exit_2(self):
+        self.need_adapter()
+        # positive control on the same setup
+        res = self.adapter("--account", "agy/a1")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        for args in ([], ["--account"], ["-q"], ["-q", "--account", "agy/a1"], ["--acount", "agy/a1"],
+                     ["--account", "claude/a1"], ["--account", "codex/a1", "-q"], ["--account", "a1"],
+                     ["--account", "agy/"]):
+            self.clear()
+            res = self.adapter(*args)
+            self.assertEqual(res.returncode, 2, "%s: %s" % (args, res.stderr))
+            lines = res.stderr.splitlines()
+            self.assertEqual(len(lines), 1, "%s: %r" % (args, res.stderr))
+            self.assertTrue(lines[0].startswith("agy adapter: "), "%s: %r" % (args, res.stderr))
+            self.assertFalse(os.path.exists(self.got_path), "%s: agy ran" % (args,))
+
+    def test_1_program_is_the_first_agy_on_path_besides_the_adapter(self):
+        self.need_adapter()
+        adapters = os.path.dirname(self.ADAPTER)
+        link, noexec, folder = (os.path.join(self.tmp, n) for n in ("linkbin", "noexec", "dirbin"))
+        for d in (link, noexec, folder):
+            os.makedirs(d)
+        os.symlink(self.ADAPTER, os.path.join(link, "agy"))
+        with open(os.path.join(noexec, "agy"), "w") as fh:
+            fh.write("#!/bin/sh\nexit 96\n")
+        os.chmod(os.path.join(noexec, "agy"), 0o644)
+        os.makedirs(os.path.join(folder, "agy"))
+        res = self.adapter("--account", "agy/a1", "-q",
+                           env=dict(self.base_env(), PATH=self.path(adapters, link, noexec, folder)))
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(self.got()["argv"], self.agy_argv(None, ["-q"]))
+
+    def test_1_no_agy_on_path_exits_127(self):
+        self.need_adapter()
+        res = self.adapter("--account", "agy/a1", "-q", env=dict(self.base_env(), PATH=self.py))
+        self.assertEqual(res.returncode, 127, res.stdout + res.stderr)
+        self.assertEqual(res.stderr.splitlines(), ["agy adapter: no agy program on PATH (besides this adapter)"])
+        self.assertFalse(os.path.exists(self.got_path))
+
+    def test_1_start_failure_exits_1(self):
+        self.need_adapter()
+        bad = os.path.join(self.tmp, "badbin")
+        os.makedirs(bad)
+        prog = os.path.join(bad, "agy")
+        with open(prog, "w") as fh:
+            fh.write("#!%s\n" % os.path.join(self.tmp, "no-such-interpreter"))
+        os.chmod(prog, 0o755)
+        res = self.adapter("--account", "agy/a1", "-q", env=dict(self.base_env(), PATH=self.path(bad)))
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        lines = res.stderr.splitlines()
+        self.assertEqual(len(lines), 1, res.stderr)
+        self.assertTrue(lines[0].startswith("agy adapter: cannot start %s: " % prog), res.stderr)
+        self.assertGreater(len(lines[0]), len("agy adapter: cannot start %s: " % prog), "no error text")
+
+    # ---------------------------------------------------------------- item 2
+
+    def parent(self, **extra):
+        env = self.base_env(HOME=self.fakehome, CHROME_BIN="/parent/chrome",
+                            DEVLOOP_RESULT=os.path.join(self.tmp, "res.json"), OTHER_VAR_T187="kept", **extra)
+        env.update({n: "parent" for n in self.CRED})
+        return env
+
+    def expected_env(self, parent, remove, add):
+        want = {k: v for k, v in parent.items() if k not in remove}
+        if "GIT_CONFIG_GLOBAL" not in parent:
+            gc = os.path.join(self.pw_home(), ".gitconfig")
+            if os.path.exists(gc):
+                want["GIT_CONFIG_GLOBAL"] = gc
+        want.update(add)
+        return want
+
+    def same_env(self, got, want, what):
+        got = {k: v for k, v in got.items() if k != "LC_CTYPE"}     # PEP 538 coercion of the interpreter
+        want = {k: v for k, v in want.items() if k != "LC_CTYPE"}
+        extra = sorted(set(got) - set(want))
+        missing = sorted(set(want) - set(got))
+        changed = sorted(k for k in set(got) & set(want) if got[k] != want[k])
+        self.assertEqual((extra, missing, changed), ([], [], []),
+                         "%s: agy's environment differs (extra, missing, changed names)" % what)
+
+    def test_2_login_account_environment(self):
+        self.need_adapter()
+        for drop_gc in (False, True):
+            parent = self.parent()
+            if drop_gc:
+                parent.pop("GIT_CONFIG_GLOBAL", None)
+            else:
+                self.assertIn("GIT_CONFIG_GLOBAL", parent, "the harness sets GIT_CONFIG_GLOBAL")
+            self.clear()
+            res = self.adapter("--account", "agy/a1", "-q", env=parent)
+            self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+            env = self.got()["env"]
+            self.assertEqual(env.get("HOME"), self.a1)
+            self.assertEqual(env.get("CHROME_BIN"), "/parent/chrome")
+            self.assertEqual([n for n in self.CRED if n in env], [])
+            self.same_env(env, self.expected_env(parent, set(self.CRED), {"HOME": self.a1}),
+                          "login, GIT_CONFIG_GLOBAL %s" % ("unset" if drop_gc else "set"))
+
+    def test_2_api_key_account_environment(self):
+        self.need_adapter()
+        parent = self.parent()
+        res = self.adapter("--account", "agy/k1", "-q", env=parent)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        env = self.got()["env"]
+        self.assertEqual(env.get("GEMINI_API_KEY"), self.SECRET)
+        self.assertEqual(env.get("HOME"), self.k1)
+        self.same_env(env, self.expected_env(parent, set(self.CRED),
+                                             {"HOME": self.k1, "GEMINI_API_KEY": self.SECRET}), "api_key")
+        self.assertNotIn(self.SECRET, res.stdout + res.stderr)
+        # key_env
+        self.account("agy", "k1", {"cli": "agy", "kind": "api_key", "priority": 2, "key_env": "MY_KEY_VAR"})
+        parent = self.parent(MY_KEY_VAR="parent")
+        parent.pop("GIT_CONFIG_GLOBAL", None)
+        self.clear()
+        res = self.adapter("--account", "agy/k1", "-q", env=parent)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        env = self.got()["env"]
+        self.assertEqual(env.get("MY_KEY_VAR"), self.SECRET)
+        self.assertEqual([n for n in self.CRED if n in env], [])
+        self.same_env(env, self.expected_env(parent, set(self.CRED) | {"MY_KEY_VAR"},
+                                             {"HOME": self.k1, "MY_KEY_VAR": self.SECRET}), "api_key with key_env")
+        self.assertNotIn(self.SECRET, res.stdout + res.stderr)
+
+    def test_2_chrome_shim(self):
+        self.need_adapter()
+        shim = os.path.join(self.a1, ".agent-control-chrome-shim")
+        # a stale shim is replaced
+        with open(shim, "w") as fh:
+            fh.write("#!/bin/sh\nexit 95\n")
+        os.chmod(shim, 0o644)
+        old_ino = os.stat(shim).st_ino
+        parent = self.parent()
+        res = self.adapter("--account", "agy/a1", "--chrome-shim", self.chrome, "-q", env=parent)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        env = self.got()["env"]
+        self.assertEqual(env.get("CHROME_BIN"), shim)
+        self.same_env(env, self.expected_env(parent, set(self.CRED), {"HOME": self.a1, "CHROME_BIN": shim}),
+                      "with --chrome-shim")
+        with open(shim) as fh:
+            self.assertEqual(fh.read(), "#!/bin/sh\nexec " + shlex.quote(self.chrome) + ' --use-mock-keychain "$@"\n')
+        st = os.stat(shim)
+        self.assertEqual(stat.S_IMODE(st.st_mode), 0o700)
+        self.assertNotEqual(st.st_ino, old_ino, "the shim was rewritten in place, not replaced")
+        try:
+            run = subprocess.run([shim, "x"], capture_output=True, text=True, timeout=30)
+        except subprocess.TimeoutExpired:
+            self.fail("the shim timed out")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        with open(os.path.join(self.tmp, "chrome-got.json")) as fh:
+            self.assertEqual(json.load(fh), ["--use-mock-keychain", "x"])
+        # every run writes it again
+        other = os.path.join(self.tmp, "other-chrome")
+        self.clear()
+        res = self.adapter("--account", "agy/a1", "-q", "--chrome-shim", other, env=parent)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(self.got()["argv"], self.agy_argv(None, ["-q"]))
+        with open(shim) as fh:
+            self.assertEqual(fh.read(), "#!/bin/sh\nexec " + shlex.quote(other) + ' --use-mock-keychain "$@"\n')
+
+    # ---------------------------------------------------------------- item 3
+
+    def test_3_success_output(self):
+        res = self.adapter("--account", "agy/a1", "--model", "m")
+        self.expect_out(res, [json.dumps(self.OK)], "c-1", (100, 900, 50), None, 0)
+
+    def test_3_output_cases(self):
+        self.need_adapter()
+        first = {"status": "SUCCESS", "conversation_id": "c-a",
+                 "usage": {"input_tokens": 1, "cache_read_tokens": 2, "output_tokens": 3}}
+        last = {"conversation_id": "c-b", "usage": {"input_tokens": 10, "cache_read_tokens": "x", "output_tokens": 7}}
+        pretty = json.dumps({"status": "SUCCESS", "conversation_id": "c-p",
+                             "usage": {"input_tokens": 5, "cache_read_tokens": 6, "output_tokens": 7}}, indent=2)
+        ok_line = json.dumps(self.OK)
+        long_err = "E" * 3000 + "Z" * 2000
+        cases = [
+            # several objects: the last with a usage gives usage and conversation_id; SUCCESS in any object;
+            # a non-integer count is 0; stdout lines then stderr lines
+            ("plain\n[1]\n" + json.dumps(first) + "\n" + json.dumps(last) + "\n", "warn\n", 0,
+             ["plain", "[1]", json.dumps(first), json.dumps(last), "warn"], "c-b", (10, 0, 7), None, 0),
+            # the whole stdout as one object
+            (pretty + "\n", "", 0, pretty.split("\n"), "c-p", (5, 6, 7), None, 0),
+            # no usage: no turn.completed, thread_id null
+            ('{"status": "SUCCESS"}\n', "", 0, ['{"status": "SUCCESS"}'], None, None, None, 0),
+            # missing counts are 0
+            (json.dumps({"status": "SUCCESS", "usage": {"output_tokens": 4}}) + "\n", "", 0,
+             [json.dumps({"status": "SUCCESS", "usage": {"output_tokens": 4}})], None, (0, 0, 4), None, 0),
+            # a non-zero exit with SUCCESS: failed, agy's exit code
+            (ok_line + "\n", "boom\n", 3, [ok_line, "boom"], "c-1", (100, 900, 50),
+             ("boom\n" + "\n" + ok_line + "\n").strip(), 3),
+            # exit 0 without SUCCESS: failed, exit 1
+            (json.dumps({"status": "DONE", "usage": {"input_tokens": 1}}) + "\n", "", 0,
+             [json.dumps({"status": "DONE", "usage": {"input_tokens": 1}})], None, (1, 0, 0),
+             json.dumps({"status": "DONE", "usage": {"input_tokens": 1}}), 1),
+            # the error message is the last 4000 characters
+            ("", long_err + "\n", 1, [long_err], None, None, long_err[-4000:], 1),
+        ]
+        for out, err, rc, agy_lines, thread, usage, error, want_rc in cases:
+            self.clear()
+            res = self.adapter("--account", "agy/a1", env=self.custom(out, err, rc))
+            with self.subTest(out=out[:60], err=err[:20], rc=rc):
+                self.expect_out(res, agy_lines, thread, usage, error, want_rc)
+
+    # ---------------------------------------------------------------- item 4
+
+    def test_4_cost_row_through_devloop(self):
+        self.need_adapter()
+        from core import agents
+        from core.config import Config
+        os.environ["PATH"] = self.path()
+        os.environ["HOME"] = self.fakehome
+        chain = [[self.ADAPTER, "--account", "agy/a1", "--model", "m-x"]]
+        with open(os.path.join(self.proj, "board", "config.json")) as fh:
+            ag = json.load(fh)["devloop"]["agents"]
+        self.config(agents=dict(ag, worker=chain, worker_simple=chain),
+                    prices={"m-x": {"input": 1, "cached_input": 0.1, "output": 10}})
+        try:
+            hand = agents.start(Config(self.proj), "worker", "go", self.proj, os.path.join(self.tmp, "run4"),
+                                30).finish()
+        except osx.OSFailure as exc:
+            self.fail(str(exc))
+        argv = self.got()["argv"]
+        self.assertIn("-p", argv, argv)
+        self.assertEqual(argv[argv.index("-p") + 1:], ["go"], argv)
+        self.assertEqual(hand.result, {"kind": "done"})
+        self.assertIsInstance(hand.cost, dict)
+        got = {k: hand.cost.get(k) for k in ("model", "input_tokens", "cache_read_tokens", "output_tokens",
+                                             "session_id")}
+        self.assertEqual(got, {"model": "m-x", "input_tokens": 100, "cache_read_tokens": 900, "output_tokens": 50,
+                               "session_id": "c-1"}, hand.cost)
+        usd = hand.cost.get("usd")
+        self.assertIsNotNone(usd, hand.cost)
+        self.assertAlmostEqual(usd, (100 * 1 + 900 * 0.1 + 50 * 10) / 1e6, delta=1e-9)
+
+    # ---------------------------------------------------------------- item 5
+
+    def log_of(self, mode, name):
+        res = self.adapter("--account", "agy/a1", "--model", "m", env=self.base_env(FAKE_AGY=mode))
+        log = os.path.join(self.tmp, name)
+        with open(log, "w") as fh:
+            fh.write(res.stdout)
+        return res, log
+
+    def test_5_quota(self):
+        self.need_adapter()
+        from core import agents
+        res, log = self.log_of("quota", "agy-quota.log")
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        text = agents.cli_error(log)[0]
+        self.assertIn(self.QUOTA, text)
+        self.assertTrue(agents._says_quota(log), text)
+        at = 1800000000
+        self.assertEqual(agents.quota_reset(text, at), at + 2 * 3600 + 14 * 60)
+
+    def test_5_login(self):
+        self.need_adapter()
+        from core import agents
+        res, log = self.log_of("login", "agy-login.log")
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        self.assertIn(self.LOGIN, agents.cli_error(log)[0])
+        self.assertTrue(agents._says_login(log, 1))
+
+    def test_5_credit(self):
+        self.need_adapter()
+        from core import agents
+        res, log = self.log_of("credit", "agy-credit.log")
+        self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
+        low = agents.cli_error(log)[0].lower()
+        self.assertTrue(any(s in low for s in agents.HUMAN_SIGNS), low)
+
+    def test_5_status_error(self):
+        self.need_adapter()
+        res, log = self.log_of("error", "agy-error.log")
+        self.expect_out(res, ['{"status": "ERROR"}'], None, None, '{"status": "ERROR"}', 1)
+
+    # ---------------------------------------------------------------- item 6
+
+    def test_6_refusals(self):
+        self.need_adapter()
+        accounts = self.acc()
+        from core import agents
+        # positive control on the same registry: k1 runs
+        res = self.adapter("--account", "agy/k1")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertNotIn(self.SECRET, res.stdout + res.stderr)
+        self.clear()
+        off = self.account("agy", "off", {"cli": "agy", "kind": "login", "priority": 3, "enabled": False})
+        k2 = self.account("agy", "k2", {"cli": "agy", "kind": "api_key", "priority": 4})
+        self.key(k2, "", 0o600)
+        bad = self.account("agy", "bad", {"cli": "agy", "kind": "weird"})
+        problems = {a["id"]: a["problem"] for a in accounts.load_all(self.reg)}
+        self.assertTrue(problems.get("agy/bad"), "load_all finds no problem with agy/bad")
+        self.assertIn(bad, problems["agy/bad"])
+
+        def key_problem(d):
+            with self.assertRaises(accounts.KeyProblem) as cm:
+                accounts.read_key({"id": "x", "cli": "agy", "kind": "api_key", "dir": d, "key_env": None})
+            return str(cm.exception)
+
+        cases = [("agy/none", "no account folder %s; add it with actl accounts add agy none --kind login|api_key"
+                  % os.path.join(self.reg, "agy", "none")),
+                 ("agy/bad", problems["agy/bad"]),
+                 ("agy/off", '%s has "enabled": false' % os.path.join(off, "account.json")),
+                 ("agy/k2", key_problem(k2))]
+        for ident, problem in cases + [("agy/k1", None)]:
+            if ident == "agy/k1":
+                os.chmod(os.path.join(self.k1, "key"), 0o644)
+                problem = key_problem(self.k1)
+            self.clear()
+            res = self.adapter("--account", ident, "--model", "m")
+            line = "%s is not logged in: %s; then run `actl tickets login-ok %s`" % (ident, problem, ident)
+            self.assertEqual(res.returncode, 1, "%s: %s" % (ident, res.stderr))
+            self.assertEqual(res.stdout, line + "\n", ident)
+            self.assertFalse(os.path.exists(self.got_path), "%s: agy ran" % ident)
+            self.assertNotIn(self.SECRET, res.stdout + res.stderr, ident)
+            log = os.path.join(self.tmp, "refusal-%s.log" % ident.replace("/", "-"))
+            with open(log, "w") as fh:
+                fh.write(res.stdout)
+            self.assertTrue(agents._says_login(log, 1), "%s: devloop does not read it as a login failure" % ident)
+
+    # ---------------------------------------------------------------- item 7
+
+    def readme_sections(self):
+        with open(os.path.join(LOOP, "README.md")) as fh:
+            text = fh.read()
+        return {s.split("\n", 1)[0].strip(): s for s in text.split("\n## ")}
+
+    def test_7_readme_accounts_bullet(self):
+        sec = self.readme_sections().get("Accounts and keys")
+        self.assertIsNotNone(sec, "no '## Accounts and keys'")
+        bullets = sec.split("\n- ")
+        at = [i for i, b in enumerate(bullets) if b.startswith("codex:")]
+        self.assertEqual(len(at), 1, "one '- codex:' bullet")
+        self.assertTrue(at[0] + 1 < len(bullets), "no bullet after the '- codex:' bullet")
+        b = bullets[at[0] + 1]
+        self.assertTrue(b.startswith("agy:"), b[:80])
+        for s in ("devloop/adapters/agy", "HOME", "GEMINI_API_KEY", "key_env", "--max-effort", "--chrome-shim",
+                  "--use-mock-keychain", "CHROME_BIN", "enableTerminalSandbox", "SUCCESS", "-p", "codex"):
+            self.assertIn(s, b, s)
+
+    def test_7_readme_porting_bullet(self):
+        sec = self.readme_sections().get("Porting from project wrappers")
+        self.assertIsNotNone(sec, "no '## Porting from project wrappers'")
+        bullets = sec.split("\n- ")
+        at = [i for i, b in enumerate(bullets) if b.startswith("API-key Claude (claude-api/claude):")]
+        self.assertEqual(len(at), 1, "one '- API-key Claude (claude-api/claude):' bullet")
+        self.assertGreater(at[0], 1, "no bullet before the API-key Claude bullet")
+        b = bullets[at[0] - 1]
+        self.assertTrue(b.startswith("agy (agy.sh):"), b[:80])
+        for s in ("agy.sh", ".agy-accounts", "actl accounts add agy", "devloop/adapters/agy", "--model",
+                  "--max-effort"):
+            self.assertIn(s, b, s)
+        # #185 and #181 keep their places: API-key Claude right before Delegating, Delegating last
+        self.assertEqual(at[0] + 2, len(bullets), "the API-key Claude bullet is not second to last")
+        self.assertTrue(bullets[-1].startswith("Delegating bulk reading:"), bullets[-1][:80])
+        self.assertEqual(sum(b.startswith("agy (agy.sh):") for b in bullets), 1, "one '- agy (agy.sh):' bullet")
+
 # ---- agy adapter: unit tests ----
 
 class AgyAdapterUnits(unittest.TestCase):
