@@ -2866,7 +2866,7 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "re
 
     def tier(self, key):
         try:
-            with open(os.path.join(self.tmp, "wt", "rotation.json")) as fh:
+            with open(os.path.join(self.tmp, "machine", "rotation.json")) as fh:
                 return (json.load(fh).get("tiers") or {}).get(key)
         except (OSError, ValueError):
             return None
@@ -3087,11 +3087,11 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "re
         hand = self.start(1)
         self.assertEqual(self.new_ran(), ["a1"])
         self.assertEqual(hand.result, {"kind": "done"}, (hand.why, hand.cooling))
-        self.assertEqual(self.tier("worker/0"), {"last": 0})
+        self.assertEqual(self.tier('["claude/a1 m", "claude/a2 m"]'), {"last": 0})
         hand = self.start(2)
         self.assertEqual(self.new_ran(), ["a2"])
         self.assertEqual(hand.result, {"kind": "done"}, (hand.why, hand.cooling))
-        self.assertEqual(self.tier("worker/0"), {"last": 1})
+        self.assertEqual(self.tier('["claude/a1 m", "claude/a2 m"]'), {"last": 1})
         for name in ("a1", "a2"):
             with open(os.path.join(self.reg, "claude", name, "behave"), "w") as fh:
                 fh.write("quota\n")
@@ -3109,7 +3109,7 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "re
         hand = self.start(4)
         self.assertEqual(self.new_ran(), ["a1", "b1"])
         self.assertEqual(hand.cost.get("command"), "claude/b1", hand.cost)
-        self.assertEqual(self.tier("worker/0"), {"last": 0}, "a one-account level took a rotation step")
+        self.assertEqual(self.tier('["claude/a1 m", "claude/a2 m"]'), {"last": 0}, "a one-account level took a rotation step")
         # a3 added: the tier [a1, a3] steps to (0 + 1) % 2 = 1
         self.account("claude", "a3", priority=1)
         hand = self.start(5)

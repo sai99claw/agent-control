@@ -226,7 +226,7 @@ def chain_order(cfg, role, effort, first=0):
     out, base = [], 0
     for e, members in enumerate(cfg.agent_entries(role)):
         n = len(members)
-        s = rotation.step(cfg, "%s/%d" % (role, e), n) if first == 0 and n >= 2 else 0
+        s = rotation.step(cfg, json.dumps([cooldown.key(m) for m in members]), n) if first == 0 and n >= 2 else 0
         out.extend((base + j, with_effort(members[j], effort)) for j in list(range(s, n)) + list(range(s)))
         base += n
     return out[first:]

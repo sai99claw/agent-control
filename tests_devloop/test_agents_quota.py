@@ -145,7 +145,7 @@ class T180Acceptance(LoopCase):
         self.env.pop("DEVLOOP_TICKET", None)
         self.env.pop("DEVLOOP_GROUP", None)
         self.cool = os.environ["AC_COOLDOWN_FILE"]
-        self.rot = os.path.join(self.tmp, "wt", "rotation.json")
+        self.rot = os.path.join(self.tmp, "machine", "rotation.json")
         self.starts = 0
 
     # ---------------------------------------------------------------- helpers
@@ -330,12 +330,12 @@ class T180Acceptance(LoopCase):
         d = [self.done("d%d" % i) for i in (1, 2, 3)]
         self.set_agents(worker=[{"rotate": [[x] for x in d]}])
         osx.makedirs(os.path.dirname(self.rot))
-        osx.write_json(self.rot, {"version": 1, "tiers": {"worker/0": {"last": 4}}})
+        osx.write_json(self.rot, {"version": 1, "tiers": {'["d1.sh", "d2.sh", "d3.sh"]': {"last": 4}}})
         _, hand = self.go()
         self.assertEqual(hand.result, {"kind": "done"})
         self.assertEqual(hand.cost["command"], "d3.sh")
         self.assertFalse(self.ran("d1") or self.ran("d2"))
-        self.assertEqual(self.tiers()["worker/0"], {"last": 2})
+        self.assertEqual(self.tiers()['["d1.sh", "d2.sh", "d3.sh"]'], {"last": 2})
 
     def test_item3_a_broken_file_starts_at_the_first_member(self):
         self.ready()
@@ -346,20 +346,18 @@ class T180Acceptance(LoopCase):
             fh.write("not json")
         _, hand = self.go()
         self.assertEqual(hand.cost["command"], "d1.sh")
-        self.assertEqual(self.tiers()["worker/0"], {"last": 0})
+        self.assertEqual(self.tiers()['["d1.sh", "d2.sh", "d3.sh"]'], {"last": 0})
 
-    def test_item3_other_keys_are_kept_and_simple_counts_apart(self):
+    def test_item3_other_keys_are_kept_and_simple_shares_the_workers_counter(self):
         self.ready()
         d = [self.done("d1"), self.done("d2")]
         self.set_agents(worker=[{"rotate": [[x] for x in d]}], worker_simple=None)
         osx.makedirs(os.path.dirname(self.rot))
-        osx.write_json(self.rot, {"version": 1, "tiers": {"other/3": {"last": 7}}})
+        osx.write_json(self.rot, {"version": 1, "tiers": {'["o1.sh", "o2.sh"]': {"last": 7}}})
         _, hand = self.go(chain_role="worker_simple")
         self.assertEqual(hand.cost["command"], "d1.sh")
         tiers = self.tiers()
-        self.assertEqual(tiers.get("worker_simple/0"), {"last": 0}, tiers)
-        self.assertNotIn("worker/0", tiers)
-        self.assertEqual(tiers.get("other/3"), {"last": 7})
+        self.assertEqual(tiers, {'["d1.sh", "d2.sh"]': {"last": 0}, '["o1.sh", "o2.sh"]': {"last": 7}})
         with open(self.rot) as fh:
             self.assertEqual(json.load(fh).get("version"), 1)
 
@@ -407,7 +405,7 @@ class T180Acceptance(LoopCase):
         self.assertEqual(hand.cost["fell_back_from"][0],
                          {"command": c1, "model": "c1.sh", "outcome": "cooling", "until": until})
         self.assertFalse(self.ran("c1"), "the cooling member ran")
-        self.assertEqual(self.tiers()["worker/0"], {"last": 0})
+        self.assertEqual(self.tiers()['["c1.sh", "d2.sh"]'], {"last": 0})
 
     def test_item4_another_failure_ends_the_run(self):
         self.ready()
@@ -448,7 +446,7 @@ class T180Acceptance(LoopCase):
             self.assertEqual(hand.result, {"kind": "done"})
             self.assertEqual(hand.cost["command"], name + ".sh")
             self.assertEqual(p.index, index)
-            self.assertEqual(self.tiers().get("worker/1"), {"last": last})
+            self.assertEqual(self.tiers().get('["d1.sh", "d2.sh"]'), {"last": last})
 
     def test_item6_first_takes_no_step(self):
         self.ready()
@@ -458,7 +456,7 @@ class T180Acceptance(LoopCase):
             p, hand = self.go(first=first)
             self.assertEqual(hand.cost["command"], name + ".sh", first)
             self.assertEqual(p.index, index, first)
-            self.assertEqual(self.tiers()["worker/0"], {"last": last}, first)
+            self.assertEqual(self.tiers()['["d1.sh", "d2.sh", "d3.sh"]'], {"last": last}, first)
 
     # ---------------------------------------------------------------- item 7
 
@@ -482,7 +480,7 @@ class T180Acceptance(LoopCase):
         self.assertEqual(calls, ["wait", "over"])
         self.assertEqual(hand.cost.get("fell_back_from"),
                          [{"command": q2, "model": "q2.sh", "outcome": "out of quota"}])
-        self.assertEqual(self.tiers()["worker/0"], {"last": 1})
+        self.assertEqual(self.tiers()['["q1.sh", "q2.sh"]'], {"last": 1})
 
     def test_item7_a_parked_wait_restart_takes_a_step(self):
         self.ready()
@@ -494,7 +492,7 @@ class T180Acceptance(LoopCase):
         self.config(quota_retry_seconds=600)
         self.set_agents(worker=[{"rotate": [[p1], [p2]]}])
         osx.makedirs(os.path.dirname(self.rot))
-        osx.write_json(self.rot, {"version": 1, "tiers": {"worker/0": {"last": 0}}})
+        osx.write_json(self.rot, {"version": 1, "tiers": {'["p1.sh", "p2.sh"]': {"last": 0}}})
         calls = []
 
         def hook(phase, row=None, until=None, text=None):
@@ -504,7 +502,7 @@ class T180Acceptance(LoopCase):
         time.sleep(2)
         self.assertNotIn("error", out)
         self.assertEqual(calls, ["wait"])
-        self.assertEqual(self.tiers()["worker/0"], {"last": 1})
+        self.assertEqual(self.tiers()['["p1.sh", "p2.sh"]'], {"last": 1})
         self.assertFalse(self.ran("p1") or self.ran("p2"), "a parked member ran")
         self.assertTrue(th.is_alive(), "the parked wait ended")
         self.write_cool({})
@@ -515,7 +513,7 @@ class T180Acceptance(LoopCase):
         self.assertEqual(hand.result, {"kind": "done"})
         self.assertEqual(hand.cost["command"], "p1.sh")
         self.assertEqual(calls, ["wait", "over"])
-        self.assertEqual(self.tiers()["worker/0"], {"last": 0})
+        self.assertEqual(self.tiers()['["p1.sh", "p2.sh"]'], {"last": 0})
         self.assertFalse(self.ran("p2"), "P2 ran")
 
     # ---------------------------------------------------------------- item 8
@@ -548,7 +546,7 @@ class T180Acceptance(LoopCase):
             self.assertEqual(len(rows), 1, (ident, rows))
             commands.add(rows[0]["command"])
         self.assertEqual(commands, {"w1.sh", "w2.sh"})
-        self.assertEqual(self.tiers()["worker_simple/0"], {"last": 1})
+        self.assertEqual(self.tiers()['["w1.sh", "w2.sh"]'], {"last": 1})
 
     # ---------------------------------------------------------------- item 9
 
@@ -564,7 +562,7 @@ class T180Acceptance(LoopCase):
         self.assertTrue(bullets[1].startswith("Quota cooldown"), bullets[1][:80])
         self.assertTrue(bullets[2].startswith("Expired login"), bullets[2][:80])
         first = " ".join(bullets[0].split())
-        for word in ('{"rotate": [', "<worktrees>/rotation.json", "cooldown key"):
+        for word in ('{"rotate": [', "<machine folder>/rotation.json", "cooldown key"):
             self.assertIn(word, first)
         low = first.lower()
         for pat in (r"\bturns?\b", r"chain start|start of (the|a|its) chain", r"counter", r"chain role", r"entr(y|ies)",
@@ -2546,10 +2544,10 @@ class RotationUnits(LoopCase):
         super().setUp()
         self.wt = os.path.join(self.tmp, "rot")
         self.cfg = self.Cfg(self.wt)
-        self.file = os.path.join(self.wt, "rotation.json")
+        self.file = os.path.join(self.tmp, "machine", "rotation.json")
 
     def write(self, data):
-        os.makedirs(self.wt, exist_ok=True)
+        os.makedirs(os.path.dirname(self.file), exist_ok=True)
         with open(self.file, "w") as fh:
             fh.write(data if isinstance(data, str) else json.dumps(data))
 
@@ -2631,17 +2629,17 @@ class RotationUnits(LoopCase):
         from core import agents
         cfg = self.set_worker([["a.sh"], {"rotate": [["m1.sh"], ["m2.sh"], ["claude", "--effort", "x"]]},
                                {"rotate": [["z.sh"]]}])
-        path = os.path.join(cfg.worktree_root, "rotation.json")
+        path = self.file
         self.assertEqual(agents.chain_order(cfg, "worker", "low", 2),
                          [(2, ["m2.sh"]), (3, ["claude", "--effort", "low"]), (4, ["z.sh"])])
         self.assertFalse(os.path.exists(path))
         agents.chain_order(cfg, "worker", None)
         self.assertEqual([i for i, _ in agents.chain_order(cfg, "worker", None)], [0, 2, 3, 1, 4])
         with open(path) as fh:
-            self.assertEqual(json.load(fh)["tiers"], {"worker/1": {"last": 1}})
+            self.assertEqual(json.load(fh)["tiers"], {'["m1.sh", "m2.sh", "claude"]': {"last": 1}})
         agents.chain_order(cfg, "worker_simple", None)
         with open(path) as fh:
-            self.assertEqual(json.load(fh)["tiers"], {"worker/1": {"last": 1}, "worker_simple/1": {"last": 0}})
+            self.assertEqual(json.load(fh)["tiers"], {'["m1.sh", "m2.sh", "claude"]': {"last": 2}})
 
     def test_a_plain_chain_creates_no_file_and_index_counts_as_before(self):
         from core import agents
@@ -2655,7 +2653,7 @@ class RotationUnits(LoopCase):
             p.finish()
         self.assertEqual(p.index, 0)
         self.assertEqual(p.indexes, [0, 1])
-        self.assertFalse(os.path.exists(os.path.join(cfg.worktree_root, "rotation.json")))
+        self.assertFalse(os.path.exists(self.file))
         bare = agents.Pending("worker", [["a"], ["b"]], "go", self.proj, {}, self.tmp, "r", 30, None, first=2)
         self.assertIsNone(bare.indexes)
         self.assertEqual(bare.configured, [["a"], ["b"]])
@@ -2689,8 +2687,8 @@ class RotationUnits(LoopCase):
         got = self.starts(cfg, [0, 0, 1, 2])
         self.assertEqual([g[:2] for g in got], [(1, "d1.sh"), (2, "d2.sh"), (1, "d1.sh"), (2, "d2.sh")])
         self.assertEqual(got[1][2], [a, d1, d2])
-        with open(os.path.join(cfg.worktree_root, "rotation.json")) as fh:
-            self.assertEqual(json.load(fh)["tiers"], {"worker/1": {"last": 1}})
+        with open(self.file) as fh:
+            self.assertEqual(json.load(fh)["tiers"], {'["d1.sh", "d2.sh"]': {"last": 1}})
 
     def test_a_parked_wait_restarts_with_one_more_step(self):
         from core import agents, cooldown
@@ -2713,8 +2711,8 @@ class RotationUnits(LoopCase):
             th = threading.Thread(target=lambda: out.append(p.finish()), daemon=True)
             th.start()
             time.sleep(1)
-            with open(os.path.join(cfg.worktree_root, "rotation.json")) as fh:
-                self.assertEqual(json.load(fh)["tiers"], {"worker/0": {"last": 0}})
+            with open(self.file) as fh:
+                self.assertEqual(json.load(fh)["tiers"], {'["p1.sh", "p2.sh"]': {"last": 0}})
             self.assertEqual(phases, ["wait"])
             osx.write_json(cdf, {"version": 1, "commands": {}})
             th.join(10)
@@ -2722,8 +2720,8 @@ class RotationUnits(LoopCase):
         self.assertEqual(out[0].cost["command"], "p2.sh")
         self.assertEqual(p.index, 1)
         self.assertEqual(phases, ["wait", "over"])
-        with open(os.path.join(cfg.worktree_root, "rotation.json")) as fh:
-            self.assertEqual(json.load(fh)["tiers"], {"worker/0": {"last": 1}})
+        with open(self.file) as fh:
+            self.assertEqual(json.load(fh)["tiers"], {'["p1.sh", "p2.sh"]': {"last": 1}})
 
 
 class CooldownUnits(LoopCase):
