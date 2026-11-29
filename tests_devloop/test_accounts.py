@@ -1483,6 +1483,129 @@ class CodexAdapterUnits(unittest.TestCase):
 
 # ---- agy adapter: unit tests ----
 
+class AgyAdapterUnits(unittest.TestCase):
+    """devloop/adapters/agy: option parsing, the model id, the restated events, one real run."""
+
+    def load(self):
+        import importlib.machinery
+        path = os.path.join(LOOP, "adapters", "agy")
+        loader = importlib.machinery.SourceFileLoader("agy_adapter_unit", path)
+        spec = importlib.util.spec_from_loader("agy_adapter_unit", loader)
+        mod = importlib.util.module_from_spec(spec)
+        loader.exec_module(mod)
+        return mod
+
+    def test_own_options_anywhere(self):
+        mod = self.load()
+        own, other = mod.split_options(["x", "--max-effort", "high", "y", "--model", "m", "--chrome-shim", "/c",
+                                        "--effort", "low", "z"])
+        self.assertEqual(own, {"--max-effort": "high", "--model": "m", "--chrome-shim": "/c", "--effort": "low"})
+        self.assertEqual(other, ["x", "y", "z"])
+
+    def test_bad_options(self):
+        mod = self.load()
+        for rest in (["--model"], ["--effort", "huge"], ["--max-effort", "x"]):
+            with self.assertRaises(mod.Usage, msg=rest):
+                mod.split_options(rest)
+
+    def test_model_id(self):
+        mod = self.load()
+        self.assertEqual(mod.model_id({"--model": "m", "--effort": "max", "--max-effort": "high"}), "m-high")
+        self.assertEqual(mod.model_id({"--model": "m", "--effort": "low", "--max-effort": "xhigh"}), "m-low")
+        self.assertEqual(mod.model_id({"--model": "m", "--max-effort": "xhigh"}), "m")
+        self.assertIsNone(mod.model_id({"--effort": "low", "--max-effort": "xhigh"}))
+
+    def test_args_without_run_dir_or_model(self):
+        mod = self.load()
+        self.assertEqual(mod.agy_args({}, ["a"], "p", ""), [
+            "--dangerously-skip-permissions", "--settings", '{"enableTerminalSandbox": false}', "a",
+            "--output-format", "json", "-p", "p"])
+
+    def test_pretty_printed_stdout(self):
+        mod = self.load()
+        out = json.dumps({"status": "SUCCESS", "conversation_id": "c", "usage": {
+            "input_tokens": 3, "cache_read_tokens": 4, "output_tokens": 5}}, indent=2)
+        lines, code = mod.events(0, out, "")
+        self.assertEqual(code, 0)
+        self.assertEqual([json.loads(x) for x in lines], [
+            {"type": "thread.started", "thread_id": "c"},
+            {"type": "turn.completed", "usage": {"input_tokens": 7, "cached_input_tokens": 4, "output_tokens": 5}}])
+
+    def test_no_usage_and_last_usage_wins(self):
+        mod = self.load()
+        lines, code = mod.events(0, '{"status": "SUCCESS"}\nnot json\n', "")
+        self.assertEqual([json.loads(x) for x in lines], [{"type": "thread.started", "thread_id": None}])
+        self.assertEqual(code, 0)
+        out = '{"usage": {"input_tokens": 1}, "conversation_id": "a"}\n' \
+              '{"status": "SUCCESS", "usage": {"output_tokens": 2}, "conversation_id": "b"}\n'
+        lines, _ = mod.events(0, out, "")
+        self.assertEqual(json.loads(lines[0])["thread_id"], "b")
+        self.assertEqual(json.loads(lines[1])["usage"], {"input_tokens": 0, "cached_input_tokens": 0, "output_tokens": 2})
+
+    def test_counts_that_are_not_integers(self):
+        mod = self.load()
+        out = json.dumps({"status": "SUCCESS", "usage": {"input_tokens": "10", "cache_read_tokens": True,
+                                                         "output_tokens": 2.5}})
+        lines, _ = mod.events(0, out, "")
+        self.assertEqual(json.loads(lines[1])["usage"], {"input_tokens": 0, "cached_input_tokens": 0, "output_tokens": 0})
+
+    def test_non_zero_exit_with_success(self):
+        mod = self.load()
+        lines, code = mod.events(3, '{"status": "SUCCESS"}', "boom\n")
+        self.assertEqual(code, 3)
+        self.assertEqual(json.loads(lines[-1]), {"type": "error", "message": 'boom\n\n{"status": "SUCCESS"}'})
+        _, code = mod.events(0, '{"status": "ERROR"}', "")
+        self.assertEqual(code, 1)
+
+    def test_error_message_is_the_last_4000_characters(self):
+        mod = self.load()
+        lines, _ = mod.events(2, "", "x" * 5000 + "END\n")
+        self.assertEqual(json.loads(lines[-1])["message"], ("x" * 5000 + "END")[-4000:])
+
+    def test_key_env(self):
+        from core import accounts
+        self.assertEqual(accounts.KEY_ENV["agy"], "GEMINI_API_KEY")
+
+    def test_run_with_api_key_and_shim(self):
+        import tempfile
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, tmp, True)
+        acct = os.path.join(tmp, "reg", "agy", "k1")
+        os.makedirs(acct)
+        with open(os.path.join(acct, "account.json"), "w") as fh:
+            json.dump({"cli": "agy", "kind": "api_key", "key_env": "MY_KEY"}, fh)
+        with open(os.path.join(acct, "key"), "w") as fh:
+            fh.write("sk-fixture-SECRET-1\n")
+        os.chmod(os.path.join(acct, "key"), 0o600)
+        fakebin = os.path.join(tmp, "fakebin")
+        os.makedirs(fakebin)
+        got = os.path.join(tmp, "got.json")
+        with open(os.path.join(fakebin, "agy"), "w") as fh:
+            fh.write("#!%s\nimport json, os, sys\n"
+                     "json.dump({'argv': sys.argv[1:], 'stdin': sys.stdin.read(), 'env': {k: os.environ.get(k) for k in "
+                     "('HOME', 'CHROME_BIN', 'MY_KEY', 'GEMINI_API_KEY')}}, open(%r, 'w'))\n"
+                     "print('{\"status\": \"SUCCESS\"}')\n" % (sys.executable, got))
+        os.chmod(os.path.join(fakebin, "agy"), 0o755)
+        env = {"PATH": fakebin + os.pathsep + os.environ.get("PATH", ""), "AC_ACCOUNTS_DIR": os.path.join(tmp, "reg"),
+               "GEMINI_API_KEY": "leak", "GIT_CONFIG_GLOBAL": os.devnull}
+        res = subprocess.run([os.path.join(LOOP, "adapters", "agy"), "--account", "agy/k1", "--chrome-shim",
+                              "/opt/c d/chrome", "--extra"], input="hi", capture_output=True, text=True, env=env,
+                             timeout=30)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(res.stdout.splitlines()[0], 'agy| {"status": "SUCCESS"}')
+        with open(got) as fh:
+            rec = json.load(fh)
+        shim = os.path.join(acct, ".agent-control-chrome-shim")
+        self.assertEqual(rec["env"], {"HOME": acct, "CHROME_BIN": shim, "MY_KEY": "sk-fixture-SECRET-1",
+                                      "GEMINI_API_KEY": None})
+        self.assertEqual(rec["argv"], ["--dangerously-skip-permissions", "--settings", '{"enableTerminalSandbox": false}',
+                                       "--extra", "--output-format", "json", "-p", "hi"])
+        self.assertEqual(rec["stdin"], "")
+        self.assertEqual(stat.S_IMODE(os.stat(shim).st_mode), 0o700)
+        with open(shim) as fh:
+            self.assertEqual(fh.read(), "#!/bin/sh\nexec '/opt/c d/chrome' --use-mock-keychain \"$@\"\n")
+
+
 # ---- per-account parks: acceptance ----
 
 # ---- per-account parks: unit tests ----
