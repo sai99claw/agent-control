@@ -65,10 +65,14 @@ def _set_up_or_remove(cfg, repo, path):
         raise
 
 
-def branch_tree(cfg, repo, path, branch, start=None):
-    """Git.worktree, then the setup when the worktree is new (removed again if it fails)."""
+def branch_tree(cfg, repo, path, branch, start=None, clear_leftover=False):
+    """Git.worktree, then the setup when the worktree is new (removed again if it fails). With
+    clear_leftover, a folder git does not know at `path` is deleted first (Git.worktree's root)."""
     existed = _exists(path)
-    repo.worktree(path, branch, start=start)
+    if clear_leftover:
+        repo.worktree(path, branch, start=start, root=cfg.worktree_root)
+    else:
+        repo.worktree(path, branch, start=start)
     if not existed:
         _set_up_or_remove(cfg, repo, path)
     return path
@@ -76,6 +80,6 @@ def branch_tree(cfg, repo, path, branch, start=None):
 
 def detached_tree(cfg, repo, path, ref):
     """Git.detached (always a fresh worktree), then the setup (removed again if it fails)."""
-    repo.detached(path, ref)
+    repo.detached(path, ref, root=cfg.worktree_root)
     _set_up_or_remove(cfg, repo, path)
     return path

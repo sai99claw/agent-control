@@ -56,10 +56,11 @@ LOOP = os.path.dirname(os.path.abspath(__file__))
 
 def round_start(cfg, pool, gid, repo, tree, branch):
     """Put `tree` on `branch` at its current head with no tracked changes, whatever an earlier
-    round or a ref move left behind. A missing worktree is created; a path that is not a git
-    worktree stays untouched (GitError)."""
+    round or a ref move left behind. A missing worktree is created; a leftover folder at `tree`
+    that git does not know as a worktree is deleted first (core/gitx.py), and a regular file there
+    stays untouched (GitError)."""
     if not worktrees._exists(tree):
-        return worktrees.branch_tree(cfg, repo, tree, branch)
+        return worktrees.branch_tree(cfg, repo, tree, branch, clear_leftover=True)
     g = Git(tree)
     for op in ("merge", "rebase", "cherry-pick", "revert"):
         g.run(op, "--abort", check=False)
@@ -78,7 +79,7 @@ def round_start(cfg, pool, gid, repo, tree, branch):
             pool.update(change, "group %s: fix worktree back on %s" % (gid, branch))
         else:
             repo.remove_worktree(tree)
-            return worktrees.branch_tree(cfg, repo, tree, branch)
+            return worktrees.branch_tree(cfg, repo, tree, branch, clear_leftover=True)
     g.run("reset", "--hard")
     return tree
 

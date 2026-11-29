@@ -467,7 +467,7 @@ class Controller:
             return ("ff", main_sha) if self.repo.move_ref(g["branch"], main_sha, head) else (LOST, None)
         tree = os.path.join(self.cfg.worktree_root, "main-" + g["id"])
         try:
-            self.repo.detached(tree, head)
+            self.repo.detached(tree, head, root=self.cfg.worktree_root)
             t = Git(tree)
             res = t.run("-c", "user.name=devloop", "-c", "user.email=devloop@localhost", "merge",
                         "--no-ff", "--no-edit", main_sha, check=False)
@@ -1170,7 +1170,7 @@ class Controller:
             return None
         tree = os.path.join(self.cfg.worktree_root, "nrv-" + g["id"])
         try:
-            self.repo.detached(tree, sha)
+            self.repo.detached(tree, sha, root=self.cfg.worktree_root)
             t = Git(tree)
             res = t.run("-c", "user.name=devloop", "-c", "user.email=devloop@localhost", "merge",
                         "--no-ff", "--no-edit", main_sha, check=False)
@@ -1207,7 +1207,7 @@ class Controller:
             return sha
         tree = os.path.join(self.cfg.worktree_root, "index-" + gid)
         try:
-            self.repo.detached(tree, sha)
+            self.repo.detached(tree, sha, root=self.cfg.worktree_root)
             t = Git(tree)
             subject, what = "devloop: release record for group %s" % gid, "release record written"
             if rel:

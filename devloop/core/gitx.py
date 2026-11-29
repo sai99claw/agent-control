@@ -4,6 +4,8 @@ import contextlib
 import fcntl
 import os
 import shlex
+import shutil
+import sys
 import tempfile
 
 from .osx import OSFailure, run
@@ -20,6 +22,11 @@ def _header_path(rest, prefix):
     if rest == "/dev/null":
         return None
     return rest[len(prefix):] if rest.startswith(prefix) else rest
+
+
+def delete_leftover(path):
+    """Delete a leftover folder (Git._clear_leftover looks this up at call time)."""
+    shutil.rmtree(path, ignore_errors=True)
 
 
 class Git:
@@ -203,7 +210,7 @@ class Git:
                "GIT_COMMITTER_NAME": name, "GIT_COMMITTER_EMAIL": email}
         return self.run("commit-tree", tree, "-p", parent, "-m", message, env=who).out.strip()
 
-    def worktree(self, path, branch, start=None):
+    def worktree(self, path, branch, start=None, root=None):
         """Make sure `path` is a worktree on `branch` (created from `start` if new)."""
         if os.path.isdir(os.path.join(path, ".git")) or os.path.isfile(os.path.join(path, ".git")):
             here = Git(path).out("rev-parse", "--abbrev-ref", "HEAD")
@@ -212,18 +219,39 @@ class Git:
             return path
         with self._worktree_lock():
             self.run("worktree", "prune", check=False)
+            if root is not None:
+                self._clear_leftover(path, root)
             if self.sha("refs/heads/" + branch):
                 self.run("worktree", "add", path, branch)
             else:
                 self.run("worktree", "add", "-b", branch, path, start or "HEAD")
         return path
 
-    def detached(self, path, ref):
+    def detached(self, path, ref, root=None):
         """A throwaway worktree at `ref` (replaced if it exists)."""
         with self._worktree_lock():
             self._remove_worktree(path)
+            if root is not None:
+                self._clear_leftover(path, root)
             self.run("worktree", "add", "--detach", path, ref)
         return path
+
+    def _clear_leftover(self, path, root):
+        """Delete a folder at `path` that git does not list as a worktree, when its parent is
+        `root` or lies under it; a file, a symlink or a registered worktree stays untouched."""
+        if not os.path.isdir(path) or os.path.islink(path):
+            return
+        parent = os.path.realpath(os.path.dirname(os.path.abspath(path)))
+        top = os.path.realpath(root)
+        if parent != top and not parent.startswith(top.rstrip(os.sep) + os.sep):
+            return
+        real = os.path.realpath(path)
+        for line in self.out("worktree", "list", "--porcelain").splitlines():
+            if line.startswith("worktree ") and os.path.realpath(line[len("worktree "):]) == real:
+                return
+        delete_leftover(path)
+        if not os.path.exists(path):
+            print("gitx: removed leftover folder %s (not a git worktree)" % path, file=sys.stderr)
 
     def remove_worktree(self, path):
         with self._worktree_lock():

@@ -426,6 +426,16 @@ ticket event "worktree made again" (path, branch; uncommitted work in it is lost
 is gone or making it fails, the ticket is stuck with reason `env` and a text that starts
 `worktree missing: <path>`.
 
+A leftover folder at one of devloop's throwaway paths under `<worktrees>` (`red-t<id>`,
+`rebase-t<id>-cases`, `regression-<branch>`, `fix-<group>`, `release-<group>`, `main-<group>`,
+`nrv-<group>`, `index-<group>`) is deleted right before devloop adds the worktree there, and the
+log of the process that adds it gets one line
+`gitx: removed leftover folder <path> (not a git worktree)`; so a folder an earlier run could not
+remove no longer stops a ticket, a regression, a fix round, a merge or a release. Only a folder
+inside `<worktrees>` that git does not list as a worktree is deleted; a file or a symlink at the
+path is left alone (the add fails as before), and the ticket trees `t<id>` and `t<id>-cases` are
+never deleted this way. No `devloop.*` key.
+
 `devloop.prices` (default null; `{}` is the same): maps a model name (the row's `model`: the value
 after `--model`, else the command's file name) to `{"input": n, "cached_input": n, "output": n}`,
 US dollars per million tokens, each a number >= 0. A codex agent run's cost row sums the
@@ -775,6 +785,10 @@ change in the wrapper.
   reset is far" logic: drop it from the wrapper and put the project's threshold (in minutes) in that
   key; an issuer whose chain is parked longer than that hands its ticket off and the controller
   starts it again once a command is free.
+- Leftover worktree folders: a project that deletes devloop's leftover folders in its own scripts
+  (a wrapper, or `devloop.worktree_setup`) drops that, because devloop deletes them itself with no
+  `devloop.*` key; a test runner that starts servers in process groups of their own should still
+  end them when it ends.
 - Rotating accounts: a wrapper that picks the account itself (e.g. board/agents/rotate.sh) is
   replaced by one command per account, each with its own program name (e.g. acct1.sh and acct2.sh
   that exec the CLI with that account's login or key, carrying the CLI's own --model and --effort
