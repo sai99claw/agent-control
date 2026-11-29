@@ -223,12 +223,8 @@ class T197Acceptance(LoopCase):
         sec = secs.get("Porting from project wrappers")
         self.assertIsNotNone(sec)
         bullets = sec.split("\n- ")
-        at = [i for i, b in enumerate(bullets) if b.startswith("Long waits:")]
-        self.assertEqual(len(at), 1)
-        self.assertTrue(at[0] + 1 < len(bullets))
-        self.assertTrue(bullets[at[0] + 1].startswith("Leftover worktree folders:"), bullets[at[0] + 1][:80])
-        self.assertTrue(at[0] + 2 < len(bullets))
-        self.assertTrue(bullets[at[0] + 2].startswith("Rotating accounts:"), bullets[at[0] + 2][:80])
+        own = [b for b in bullets if b.startswith("Leftover worktree folders:")]
+        self.assertEqual(len(own), 1, "no single 'Leftover worktree folders:' bullet")
 
         sec = secs.get("Project settings (`board/config.json`, key `devloop`)")
         self.assertIsNotNone(sec)

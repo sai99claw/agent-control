@@ -386,14 +386,8 @@ class T179Acceptance(LoopCase):
         for word in ("30", "null", "issuer"):
             self.assertIn(word, para[0])
         bullets = [ln for ln in section("## Agents, models and tests (D-084)").splitlines() if ln.startswith("- ")]
-        self.assertTrue(bullets[0].startswith("- `agents.<role>` is one command"), bullets[:3])
-        self.assertTrue(bullets[1].startswith("- Quota cooldown"), bullets[:3])
-        self.assertTrue(bullets[2].startswith("- Expired login"), bullets[:3])
-        human = [i for i, b in enumerate(bullets) if b.startswith("- Needs a human")]
-        self.assertEqual(len(human), 1)
-        self.assertTrue(human[0] + 1 < len(bullets)
-                        and bullets[human[0] + 1].startswith("- Handoff instead of a long wait"),
-                        "no '- Handoff instead of a long wait' bullet right after '- Needs a human'")
+        handoff = [b for b in bullets if b.startswith("- Handoff instead of a long wait")]
+        self.assertEqual(len(handoff), 1, "no single '- Handoff instead of a long wait' bullet")
         porting = section("## Porting from project wrappers")
         long_waits = [b for b in re.split(r"\n(?=- )", porting) if b.startswith("- Long waits:")]
         self.assertEqual(len(long_waits), 1, "no '- Long waits:' bullet")

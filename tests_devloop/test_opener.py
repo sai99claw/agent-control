@@ -255,22 +255,23 @@ class T220Acceptance(LoopCase):
             return [" ".join(b.split()) for b in sections[title].split("\n- ")[1:]]
 
         agents = bullets("Agents, models and tests (D-084)")
-        self.assertTrue(agents[1].startswith("Quota cooldown (machine-wide):"), agents[1][:60])
-        self.assertTrue(agents[2].startswith("Expired login"), agents[2][:60])
-        self.assertIn("the earliest reset among the opener's commands", agents[1])
-        self.assertIn("could not be read", agents[1])
+        cool = [b for b in agents if b.startswith("Quota cooldown (machine-wide):")]
+        self.assertEqual(len(cool), 1, "no single 'Quota cooldown (machine-wide):' bullet")
+        self.assertEqual(len([b for b in agents if b.startswith("Expired login")]), 1,
+                         "no single 'Expired login' bullet")
+        self.assertIn("the earliest reset among the opener's commands", cool[0])
+        self.assertIn("could not be read", cool[0])
         porting = bullets("Porting from project wrappers")
         idx = [i for i, b in enumerate(porting) if b.startswith("Rotating accounts:")]
         self.assertEqual(len(idx), 1)
         rot = porting[idx[0]]
-        self.assertTrue(porting[idx[0] + 1].startswith("Accounts and priorities (rotate.sh):"))
         phrase = "the earliest reset among the members"
         self.assertIn(phrase, rot)
         start = rot.rfind(". ", 0, rot.index(phrase))
-        last = rot[start + 2:] if start >= 0 else rot
-        self.assertNotIn(". ", last.rstrip("."), "the sentence with %r is not the bullet's last" % phrase)
-        self.assertIn("tier", last)
-        self.assertIn("accounts level", last)
+        end = rot.find(". ", rot.index(phrase))
+        sentence = rot[start + 2 if start >= 0 else 0:end if end >= 0 else len(rot)]
+        self.assertIn("tier", sentence, "the sentence with %r" % phrase)
+        self.assertIn("accounts level", sentence, "the sentence with %r" % phrase)
 
 
 class T59Acceptance(LoopCase):

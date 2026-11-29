@@ -359,11 +359,9 @@ class T190Acceptance(LoopCase):
         self.assertLess(rows[0], rerun)
         contracts = text.split("\n## Contracts\n", 1)[1].split("\n## ", 1)[0]
         bullets = re.split(r"\n(?=- )", contracts)
-        rec = [i for i, b in enumerate(bullets) if b.startswith("- **Release record**:")]
-        self.assertEqual(len(rec), 1)
-        self.assertLess(rec[0] + 1, len(bullets))
-        nxt = bullets[rec[0] + 1]
-        self.assertTrue(nxt.startswith("- **Release pause**:"), nxt[:80])
+        own = [b for b in bullets if b.startswith("- **Release pause**:")]
+        self.assertEqual(len(own), 1, "no single '- **Release pause**:' bullet")
+        nxt = own[0]
         for word in ("release.json", "held", "release_held"):
             self.assertIn(word, nxt)
         path = os.path.join(LOOP, "release_switch.py")

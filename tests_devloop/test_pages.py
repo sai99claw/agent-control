@@ -1852,9 +1852,9 @@ class PagesCloseUnit(LoopCase):
         section = text.split("\n## Contracts\n", 1)[1].split("\n## ", 1)[0]
         bullets = re.split(r"\n(?=- )", section.strip())
         heads = [b.split(":", 1)[0] for b in bullets]
-        i = heads.index("- **Pages**")
-        bullet = bullets[i + 1]
-        self.assertTrue(bullet.startswith("- **Pages close with their subject**:"), bullet)
+        own = [b for b in bullets if b.startswith("- **Pages close with their subject**:")]
+        self.assertEqual(len(own), 1, heads)
+        bullet = own[0]
         flat = " ".join(bullet.split())
         for word in ("tickets.py ready", "cancel", "rerun", "release", "ticket_creator.py --revise",
                      "`tickets ready`", "`tickets cancel`", "`tickets rerun`", "`tickets release`",

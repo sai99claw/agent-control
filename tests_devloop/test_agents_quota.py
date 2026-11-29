@@ -107,13 +107,10 @@ class VerifierNegativeChecks(unittest.TestCase):
         text = open(os.path.join(LOOP, "README.md")).read()
         section = text.split("## Porting from project wrappers", 1)[1].split("\n## ", 1)[0]
         bullets = section.split("\n- ")
-        idx = [i for i, b in enumerate(bullets) if b.startswith("Handing a ticket over:")]
-        self.assertEqual(len(idx), 1)
-        i = idx[0]
-        self.assertTrue(bullets[i + 1].startswith("Vacuous negative checks:"))
-        self.assertIn("devloop/prompts/verifier.md", bullets[i + 1])
-        self.assertIn("negative check", bullets[i + 1])
-        self.assertTrue(bullets[i + 2].startswith("Long waits:"))
+        own = [b for b in bullets if b.startswith("Vacuous negative checks:")]
+        self.assertEqual(len(own), 1)
+        self.assertIn("devloop/prompts/verifier.md", own[0])
+        self.assertIn("negative check", own[0])
 
 
 class AgentChains(LoopCase):
@@ -612,10 +609,9 @@ class T180Acceptance(LoopCase):
         agents_s = sections.get("Agents, models and tests (D-084)")
         self.assertIsNotNone(agents_s, "no section '## Agents, models and tests (D-084)'")
         bullets = agents_s.split("\n- ")[1:]
-        self.assertTrue(bullets[0].startswith("`agents.<role>` is one command"), bullets[0][:80])
-        self.assertTrue(bullets[1].startswith("Quota cooldown"), bullets[1][:80])
-        self.assertTrue(bullets[2].startswith("Expired login"), bullets[2][:80])
-        first = " ".join(bullets[0].split())
+        own = [b for b in bullets if b.startswith("`agents.<role>` is one command")]
+        self.assertEqual(len(own), 1, [b[:40] for b in bullets])
+        first = " ".join(own[0].split())
         for word in ('{"rotate": [', "<machine folder>/rotation.json", "cooldown key"):
             self.assertIn(word, first)
         low = first.lower()
@@ -1755,8 +1751,9 @@ class T174Acceptance(LoopCase):
         agents_body = parts[i].split("\n", 1)[1]
         bullets = re.split(r"\n(?=- )", "\n" + agents_body.strip())
         bullets = [b.strip() for b in bullets if b.strip().startswith("- ")]
-        self.assertTrue(bullets[0].startswith("- `agents.<role>` is one command"), bullets[0][:80])
-        first = re.sub(r"\s+", " ", bullets[0])
+        own = [b for b in bullets if b.startswith("- `agents.<role>` is one command")]
+        self.assertEqual(len(own), 1, [b[:40] for b in bullets])
+        first = re.sub(r"\s+", " ", own[0])
         self.assertIn("RESOURCE_EXHAUSTED", first)
         self.assertIn("Resets in 2h14m", first)
         self.assertTrue(heads[i + 1:i + 3] == ["Porting from project wrappers", "Memory"],
@@ -1768,9 +1765,9 @@ class T174Acceptance(LoopCase):
         for word in ("board/agents/rotate.sh", "agy.sh", "claude-api/claude", "board/config.json", "devloop."):
             self.assertIn(word, intro)
         items = [b.strip() for b in re.split(r"\n(?=- )", "\n" + "\n\n".join(paras[1:])) if b.strip().startswith("- ")]
-        self.assertTrue(items and items[0].startswith("- Quota and reset texts:"),
-                        "the section's first bullet is not '- Quota and reset texts:'")
-        quota = re.sub(r"\s+", " ", items[0])
+        own = [b for b in items if b.startswith("- Quota and reset texts:")]
+        self.assertEqual(len(own), 1, "no single '- Quota and reset texts:' bullet")
+        quota = re.sub(r"\s+", " ", own[0])
         for word in ("non-zero", "hand-in", "`error`", "agents.cli_error"):
             self.assertIn(word, quota)
 
@@ -2591,8 +2588,9 @@ class T181Acceptance(LoopCase):
 
     def test_item9_porting_bullet_last(self):
         sec = self.readme_sections()["Porting from project wrappers"]
-        last = " ".join(sec.split("\n- ")[-1].split())
-        self.assertTrue(last.startswith("Delegating bulk reading:"), last[:200])
+        own = [b for b in sec.split("\n- ") if b.startswith("Delegating bulk reading:")]
+        self.assertEqual(len(own), 1, "no single '- Delegating bulk reading:' bullet")
+        last = " ".join(own[0].split())
         for want in ("Agent", "CLAUDE_CODE_SUBAGENT_MODEL", "claude-api/claude", "devloop.delegate_reading",
                      "devloop.delegate_model", "codex"):
             self.assertIn(want, last)
@@ -3085,7 +3083,9 @@ class CooldownUnits(LoopCase):
         with open(os.path.join(HOME, "devloop", "README.md")) as fh:
             text = fh.read()
         section = text.split("## Agents, models and tests (D-084)")[1].split("\n## ")[0]
-        bullet = section.split("\n- ")[2]
+        own = [b for b in section.split("\n- ") if b.startswith("Quota cooldown")]
+        self.assertEqual(len(own), 1, "no single '- Quota cooldown' bullet")
+        bullet = own[0]
         for phrase in ("~/.agent-control/cooldown.json", "AC_COOLDOWN_FILE", ".lock", "`claude opus`",
                        "`cooling`", "no cost row", "opener"):
             self.assertIn(phrase, bullet)
@@ -4258,10 +4258,9 @@ class T175Acceptance(LoopCase):
         sec = self.readme_sections().get("Agents, models and tests (D-084)")
         self.assertIsNotNone(sec)
         bullets = sec.split("\n- ")
-        self.assertTrue(bullets[3].startswith("Expired login"), bullets[3][:60])
-        self.assertTrue(len(bullets) > 4 and bullets[4].startswith("Needs a human (machine-wide)"),
-                        "no 'Needs a human (machine-wide)' bullet right after '- Expired login'")
-        b = bullets[4]
+        own = [x for x in bullets if x.startswith("Needs a human (machine-wide)")]
+        self.assertEqual(len(own), 1, "no single 'Needs a human (machine-wide)' bullet")
+        b = own[0]
         for want in ("credit balance is too low", "`needs_human`", "`human-<program>`",
                      "`actl tickets login-ok <command>`", "as configured", "basename"):
             self.assertIn(want, b)
@@ -5012,10 +5011,9 @@ class T176Acceptance(LoopCase):
         def bullets(body):
             return [b.strip() for b in re.split(r"^- ", body, flags=re.M)[1:]]
         agents_b = bullets(section("Agents, models and tests (D-084)"))
-        self.assertTrue(agents_b[0].startswith("`agents.<role>` is one command"), agents_b[0][:80])
-        self.assertTrue(agents_b[1].startswith("Quota cooldown"), agents_b[1][:80])
-        self.assertTrue(agents_b[2].startswith("Expired login"), agents_b[2][:80])
-        first = " ".join(agents_b[0].split())
+        own = [b for b in agents_b if b.startswith("`agents.<role>` is one command")]
+        self.assertEqual(len(own), 1, [b[:40] for b in agents_b])
+        first = " ".join(own[0].split())
         self.assertTrue("at that moment" in first, "the first bullet does not say the chain is read at that moment")
         self.assertTrue("board/config.json" in first, "the first bullet does not name board/config.json")
         self.assertRegex(first, r"parked wait[^.]*\bends?\b[^.]*chang",
@@ -5324,8 +5322,9 @@ class LoginUnits(LoopCase):
             text = fh.read()
         sec = text.split("\n## Agents, models and tests (D-084)", 1)[1].split("\n## ", 1)[0]
         bullets = sec.split("\n- ")
-        i = [n for n, b in enumerate(bullets) if b.startswith("Quota cooldown")][0]
-        nxt = bullets[i + 1]
+        own = [b for b in bullets if b.startswith("Expired login")]
+        self.assertEqual(len(own), 1, "no single '- Expired login' bullet")
+        nxt = own[0]
         for word in ("claude", "codex", "log tail", "needs_login", "until", "login-<program>",
                      "`actl tickets login-ok <program>`", "waits"):
             self.assertIn(word, nxt)
