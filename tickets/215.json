@@ -19,7 +19,7 @@
   "vision": "每張票需要我介入幾次 and 等我處理的事 (down): the reporting project ran an agent-control copy 142 commits behind origin for hours without noticing; the warning now shows at every doctor and controller start",
   "removes": "none: two report lines that gate nothing; it replaces checking `git -C <agent-control> status` by hand, which the reporting project never did while it ran a copy 142 commits behind",
   "id": "215",
-  "state": "running",
+  "state": "merged",
   "round": 1,
   "created": "2026-11-29T05:08:45Z",
   "request": "Issue #27 (from brain-dump/DuckDump via tabby_pool, 2026-11-29; read it in full on GitHub sai99claw/agent-control). A new project lost about 5 hours to environment problems found only after tickets burned rounds.\n1. Rehearse the agent environment: `actl doctor --rehearse` makes a throwaway worktree, runs the project's worktree setup, then for each configured agent environment (each account's HOME/config folder from the accounts registry, and plain commands) runs tests preflight and one `run <id>` per declared layer; it warns about gitignored files that build or tests read (.env* and similar found by `git check-ignore` on files the test command opens, or simply gitignored .env* files present in the main checkout but absent from the worktree) and about fixed ports in the test config when cheap to detect. Report per environment, pass/fail, no ticket needed.\n2. Know which A you run: `actl doctor` and `actl run` print A's own commit and warn when it is behind its origin (fetch failures are a warning, not an error).\n3. `actl doctor` checks that each command in devloop.agents (including adapter paths and accounts entries) exists and is executable.\n4. Restart a running ticket from its target's newest head: one command (extend `actl tickets handoff N` with a flag such as `--fresh`, or the closest existing command; reuse D-098's replay where it applies) that stops the issuer cleanly, keeps backup refs of the ticket's branches under refs/devloop/dropped, clears its worktree and leftover throwaway folders, and starts the ticket again from the target branch's head.\n5. Timeout pages say which timeout fired (agent_timeout, issuer timeout, test timeout), how long it ran, and how long of that was spent waiting for a slot or a lock; README suggests higher timeout defaults for projects with a browser layer.\n\nGeneral rule for these tickets (decision D-105, user: \"A 是一個通用方案 要留給T porting 的地方 介面要乾淨\"): agent-control is a generic tool. Nothing project-specific (account names, paths under a home, model names, thresholds) is hard-coded in A: such values come from the project config (board/config.json devloop.*) with documented defaults. Each feature documents its config shape in devloop/README.md, and a section \"Porting from project wrappers\" says how a project that does this today in its own scripts (e.g. tabby_pool board/agents/rotate.sh, agy.sh, claude-api/claude) switches to the A feature. Interfaces are small and stable: one config key per concept, CLI commands with --reason/--by like the existing ones.\n\nvision: a new project finds its environment problems before the first ticket, and always knows which A it is running.\nremoves: nothing.\n",
@@ -54,6 +54,11 @@
     {
       "at": "2026-11-29T06:52:16Z",
       "event": "cases ready"
+    },
+    {
+      "at": "2026-11-29T06:52:25Z",
+      "event": "merged",
+      "target": "int/g35"
     }
   ],
   "cost": [
@@ -87,16 +92,53 @@
         "217",
         "218"
       ]
+    },
+    {
+      "role": "worker",
+      "model": "sonnet",
+      "effort": "medium",
+      "command": "claude",
+      "round": 1,
+      "seconds": 196.0,
+      "at": "2026-11-29T06:52:12Z",
+      "outcome": "done",
+      "run_dir": "/home/user/agent-control-devloop/runs/215/r1-worker",
+      "input_tokens": 36,
+      "output_tokens": 7420,
+      "cache_read_tokens": 1058461,
+      "cache_write_tokens": 34369,
+      "usd": 0.31759410000000005,
+      "session_id": "fe5210c3-b25f-4e85-a459-4cc2da9ed25d",
+      "subagent_input_tokens": 0,
+      "subagent_output_tokens": 0,
+      "subagent_cache_read_tokens": 0,
+      "subagent_cache_write_tokens": 0
+    },
+    {
+      "role": "verifier",
+      "model": "opus",
+      "effort": "medium",
+      "command": "claude",
+      "round": 1,
+      "seconds": 196.0,
+      "at": "2026-11-29T06:52:12Z",
+      "outcome": "cases",
+      "run_dir": "/home/user/agent-control-devloop/runs/215/r1-verifier",
+      "input_tokens": 38,
+      "output_tokens": 13430,
+      "cache_read_tokens": 1259884,
+      "cache_write_tokens": 49534,
+      "usd": 0.9170008000000001,
+      "session_id": "1d4da650-6cca-4fbf-a83f-7f0414f8fadc",
+      "subagent_input_tokens": 0,
+      "subagent_output_tokens": 0,
+      "subagent_cache_read_tokens": 0,
+      "subagent_cache_write_tokens": 0
     }
   ],
   "group": "g35",
   "target": "int/g35",
-  "run": {
-    "pid": 21544,
-    "host": "vm",
-    "boot": "45162423-20c3-4aee-860d-32cc98842c5a",
-    "started": "2026-11-29T06:48:45Z"
-  },
+  "run": null,
   "claimed_at": "2026-11-29T06:48:44Z",
   "branch_base": {
     "t/215-cases": "02210b5b27fc26cecf302e8315f46d7eaa67900c",
