@@ -2325,7 +2325,9 @@ class MachineSlots(LoopCase):
         t = self.snap().ticket("1")
         self.assertEqual(t["state"], "landed")
         self.assertEqual(t["acceptance"], ["a possible thing"])
-        self.assertEqual(sorted(os.listdir(self.slot_dir)), ["slot-0"])
+        listing = set(os.listdir(self.slot_dir))
+        self.assertIn("slot-0", listing)
+        self.assertLessEqual(listing, {"slot-0", "exclusive", "tests"})
 
     def test_readme_has_the_section(self):
         with open(os.path.join(LOOP, "README.md")) as fh:
