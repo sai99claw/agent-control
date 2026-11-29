@@ -15,6 +15,11 @@
   The worker runs only the verifier's cases, its own unit tests and the base set.
   Every check you give the worker or the verifier must finish well within one agent call (see "Time limits" below).
 - `needs_verifier`: true unless the change is so small that the implementer's own tests are enough.
+- `verify` (optional): `"tests"` (the default when left out) or `"manual"`. Set `"manual"` only when the
+  request asks for it or its result has no check a program can make (layout, visuals, feel,
+  exploration): the ticket then has no verifier and no red check (`needs_verifier` must be false),
+  the group's regression still runs, and the group lands only after the user has looked at it on
+  a decision page and answered it. Acceptance still lists what the user will check.
 - `complexity`: `"simple"` or `"complex"`. A complex ticket is reviewed once it is done (someone
   reads the code against the ticket); a simple ticket goes to a cheaper implementer model.
 - `effort` (optional): `"low"`, `"medium"`, `"high"`, `"xhigh"` or `"max"` - only when this ticket

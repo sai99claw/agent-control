@@ -87,6 +87,9 @@ DEFAULTS = {
     "notify_remind_max": 3,          # at most this many reminders per page
     "worktree_setup": None,          # D-091 item 10: shell command run in every new worktree devloop
                                      # makes (cwd = the worktree, AC_ROOT = the project); null = nothing
+    "preview_command": None,         # #45: shell command run (60 s limit) in a worktree at the verified sha of a
+                                     # group with a verify "manual" ticket; what it prints (a URL or a file
+                                     # path) is shown on the group's manual-check page; null = no preview
     "base_tests": None,              # D-073 ①: ids of the ~1 minute base set; default tests.unittest.base
     "rehearse_ids": None,            # #216: actl doctor --rehearse's layers, {layer name: one test id};
                                      # null = one layer `base` (the base ids)
@@ -154,6 +157,10 @@ class Config:
         if setup is not None and not (isinstance(setup, str) and setup):
             raise osx.OSFailure("board/config.json devloop.worktree_setup must be null or a shell "
                                 "command (a non-empty string), not %r" % (setup,))
+        preview = self.values.get("preview_command")
+        if preview is not None and not (isinstance(preview, str) and preview):
+            raise osx.OSFailure("board/config.json devloop.preview_command must be null or a shell "
+                                "command (a non-empty string), not %r" % (preview,))
         rehearse = self.values.get("rehearse_ids")
         if rehearse is not None and not (isinstance(rehearse, dict) and rehearse and all(
                 isinstance(k, str) and k and isinstance(v, str) and v for k, v in rehearse.items())):

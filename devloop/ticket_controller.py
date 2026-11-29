@@ -86,6 +86,9 @@ FIX_GROUP_LINE = ("Group: put the fix ticket into an open group of the chain (on
 HOLD = "hold-memory"   # #145: the live record kept while memory is short
 RESTART = "restart"    # #227: run()'s result when agent-control moved and this controller's jobs ended
 GIB = 2 ** 30
+PREVIEW_TIMEOUT = 60    # #45: seconds devloop.preview_command may take
+PREVIEW_MAX = 2000      # #45: characters of its output shown on the page
+MANUAL_STAT_LINES = 40  # #45: diff --stat lines shown on the manual page
 
 
 def under_paths(path, entries):
@@ -913,6 +916,8 @@ class Controller:
             self.set_group(gid, None, why, main_tried=old)
             self.fix_main_moved(self.pool.snapshot().groups[gid])
             return
+        if self.manual_wait(g, sha, old):
+            return
         snap = self.pool.snapshot()
         ids = [i for i in g.get("members") or []
                if (snap.tickets.get(i) or {}).get("state") == "merged"
@@ -967,11 +972,87 @@ class Controller:
             return mark, first
         mark, first = self.pool.update(change, "group %s landed" % gid)
         self.repo.remove_worktree(os.path.join(self.cfg.worktree_root, "fix-" + gid))
+        self.repo.remove_worktree(os.path.join(self.cfg.worktree_root, "preview-" + gid))
         if mark is not None:
             self.release_held(gid, sha, ids, mark, first, "group %s landed: #%s (%s); its release is held "
                               "because releases are paused" % (gid, ", #".join(ids), sha[:12]))
             return
         self.start_release(gid, sha, ids)
+
+    def manual_ok(self, g, sha, main_sha):
+        """The user's approval of a manual group (`manual_ok`, the sha they looked at) still holds
+        at `sha`: it is that sha, or every commit since it that main lacks is a merge commit (main
+        merged in after the look, nothing of the group's own)."""
+        ok = g.get("manual_ok")
+        if not ok:
+            return False
+        if ok == sha:
+            return True
+        return self.repo.is_ancestor(ok, sha) and not self.repo.out(
+            "rev-list", "--no-merges", "%s..%s" % (ok, sha), "^" + main_sha)
+
+    def manual_wait(self, g, sha, main_sha):
+        """#45: a verified group with a merged member whose ticket says verify "manual" lands only
+        after the user looked at it. Without a valid approval (manual_ok) the group becomes stuck
+        with manual_wait = sha and one decision page: the diff summary against main and, when
+        devloop.preview_command is set, its output. `actl tickets ready gN` approves it and the
+        group lands. Returns True when the group waits."""
+        gid, snap = g["id"], self.pool.snapshot()
+        manual = [i for i in g.get("members") or []
+                  if (snap.tickets.get(i) or {}).get("state") == "merged"
+                  and snap.tickets[i].get("group") == gid and snap.tickets[i].get("verify") == "manual"]
+        if not manual or self.manual_ok(g, sha, main_sha):
+            return False
+        stat = self.repo.run("diff", "--stat", "%s..%s" % (main_sha, sha), check=False).out.rstrip()
+        stat_lines = stat.splitlines()
+        if len(stat_lines) > MANUAL_STAT_LINES:
+            stat = "\n".join(stat_lines[:MANUAL_STAT_LINES - 1] + ["  ... " + stat_lines[-1].strip()])
+        titles = ", ".join("#%s %s" % (i, snap.tickets[i].get("title") or "") for i in manual)
+        text = ("group %s is green and waits for your look before it lands (verify: manual): %s.\n"
+                "Diff against %s (%s..%s):\n%s\n%s\n"
+                "Land it: `actl tickets ready %s`. To change it, cancel the group (`actl tickets cancel %s "
+                "--why ...`) and open a new ticket (`actl new --request \"...\"`)."
+                % (gid, titles, self.cfg.main_branch, main_sha[:12], sha[:12], stat or "  (no changes)",
+                   self.preview(gid, sha), gid, gid))
+        self.set_group(gid, "stuck", "waits for the user's manual check of #%s" % ", #".join(manual),
+                       manual_wait=sha)
+        self.pool.report("decision", gid, text, **pages.ask(
+            "%s is green and needs your look (verify: manual): land it, or cancel it?" % gid,
+            [pages.option("group-ready", "%s lands at %s and is released; nothing is verified again" % (gid, sha[:12])),
+             pages.option("group-cancel", self.cancel_consequence(gid))],
+            "land it when the change looks right; the regression is green, so only your look is left"))
+        return True
+
+    def preview(self, gid, sha):
+        """The page line for devloop.preview_command: run with sh in the worktree preview-<gid> at
+        `sha` (kept until the group lands, so a file path it prints stays valid), with
+        PREVIEW_TIMEOUT seconds; its output is what it printed (a URL or a file path)."""
+        cmd = self.cfg.values.get("preview_command")
+        if not cmd:
+            return "Preview: none (devloop.preview_command is not set)."
+        tree = os.path.join(self.cfg.worktree_root, "preview-" + gid)
+        log = os.path.join(self.cfg.runs_dir("preview", gid), "preview.log")
+        try:
+            self.repo.detached(tree, sha, root=self.cfg.worktree_root)
+            try:
+                os.unlink(log)
+            except OSError:
+                pass
+            proc = osx.spawn(["sh", "-c", cmd], cwd=tree, env=self.cfg.env(), log_path=log)
+            rc, timed_out = osx.wait(proc, PREVIEW_TIMEOUT)
+        except osx.OSFailure as exc:
+            return "Preview: devloop.preview_command did not run: %s" % exc
+        try:
+            with open(log, errors="replace") as fh:
+                out = fh.read().strip()[-PREVIEW_MAX:]
+        except OSError:
+            out = ""
+        if timed_out:
+            return "Preview: devloop.preview_command ran past %d s and was stopped (log %s)%s" % (
+                PREVIEW_TIMEOUT, log, ": " + out if out else ".")
+        if rc != 0:
+            return "Preview: devloop.preview_command failed (rc %s, log %s)%s" % (rc, log, ": " + out if out else ".")
+        return "Preview: %s" % (out or "(the preview command printed nothing)")
 
     def release_held(self, gid, sha, ids, mark, first, head):
         """After a write that held gid's release under the pause `mark`: the flaky fix as after a

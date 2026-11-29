@@ -203,6 +203,12 @@ def brief_revised(t):
     return changed
 
 
+def has_verifier(t):
+    """True when the ticket gets a verifier and a red check: needs_verifier (default true) and not
+    verify "manual" (#45: the user looks at the change on a decision page before its group lands)."""
+    return bool(t.get("needs_verifier", True)) and t.get("verify", "tests") != "manual"
+
+
 APPROVAL_ENDS = ("hard_block approved", "round start", "revised", "set ready by main")
 
 
@@ -438,8 +444,8 @@ class Issuer:
 
     def _round(self, t, r):
         costs = self.round_costs = []
-        need_cases = t.get("needs_verifier", True) and not (t.get("cases") or {}).get("run")
-        had_cases = t.get("needs_verifier", True) and bool((t.get("cases") or {}).get("run"))
+        need_cases = has_verifier(t) and not (t.get("cases") or {}).get("run")
+        had_cases = has_verifier(t) and bool((t.get("cases") or {}).get("run"))
         if need_cases:
             try:
                 worktrees.branch_tree(self.cfg, self.repo, self.cwt, self.cases_branch,
@@ -868,7 +874,7 @@ class Issuer:
     def run_cases(self, t):
         ids = (t.get("cases") or {}).get("run") or []
         if not ids:
-            if t.get("needs_verifier", True):
+            if has_verifier(t):
                 return ("the ticket needs a verifier and has no acceptance cases; it is not "
                         "merged untested")
             return None
@@ -1031,9 +1037,11 @@ class Issuer:
                 "acceptance cases - one per acceptance item - belong to the verifier: do not write or "
                 "change those, and never name a test of yours with %s, the verifier's mark."
                 % case_mark(self.id)
-                if t.get("needs_verifier", True) else
+                if has_verifier(t) else
                 "This ticket has no verifier: write unit tests for your code and the acceptance cases "
-                "yourself, in the project's existing test modules."),
+                "yourself, in the project's existing test modules."
+                + (" The user checks the result by eye before it lands (verify: manual): test what a "
+                   "test can check, and leave the look and feel to the user." if t.get("verify") == "manual" else "")),
             "memory": agents.MEMORY_MARK,
             "project_memory": memory.project_path(self.cfg),
         }
@@ -1434,7 +1442,7 @@ def _case_source(git, rev, branch, mark, ident):
 
 
 BRIEF_KEYS = ("id", "title", "objective", "acceptance", "outline", "test_plan", "needs_verifier",
-              "complexity", "effort", "notes")
+              "verify", "complexity", "effort", "notes")
 
 
 def _brief(t):
