@@ -17,7 +17,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.join(os.path.dirname(HERE), "scripts")]
 
 import project_config  # noqa: E402
-from core import accounts, config, osx  # noqa: E402
+from core import accounts, config, home_version, osx  # noqa: E402
 
 ROLES = ("creator", "worker", "worker_simple", "verifier", "reviewer", "fixer", "consolidator",
          "consolidator_peer")
@@ -97,7 +97,10 @@ def main(argv):
     except osx.OSFailure as exc:
         sys.stderr.write("doctor: %s\n" % exc)
         return 2
+    line, warnings = home_version.check(config.AC_HOME)
+    print(line)
     rows = project_config.doctor_rows(root)
+    rows = [("warning", text, fix) for text, fix in warnings] + rows
     return project_config.print_rows(rows + agent_rows(root, rows, os.environ.get("PATH", "")))
 
 

@@ -65,6 +65,18 @@ Run them from the project (or set `AC_ROOT` to it).
 
 ## Doctor (`actl doctor`)
 
+Which agent-control runs: the first stdout line of `actl doctor` is `agent-control <sha12> at <AC_HOME>`
+(the first 12 characters of `git rev-parse HEAD` in the agent-control folder actl runs from), or
+`agent-control unknown at <AC_HOME>` plus a warning row when that folder is not the top folder of a git
+work tree. When its branch has an upstream, doctor runs `git fetch --quiet` there (at most 20 s) only
+when the file `agent-control-fetched` in the git common dir is missing or older than 600 s, and sets that
+file's modification time before each attempt; then it warns `agent-control is <n> commit[s] behind
+<upstream> (<sha12>)` with the fix `git -C <AC_HOME> pull, then restart actl run`. A failed or timed-out
+fetch, a detached HEAD and a branch without an upstream are warning rows too, never errors. Every
+controller start (`actl run`, with or without --forever) prints the same line and each warning on
+stderr once, as `ticket_controller: agent-control <sha12> at <AC_HOME>` and
+`ticket_controller: warning: <text>`; they change nothing else.
+
 `actl doctor` runs `devloop/doctor.py` (`python3 devloop/doctor.py` with `AC_ROOT` set does the
 same). It prints one row per finding, `<severity>: <text>` plus `  -> fix: <fix>` when there is
 one, `actl doctor: no findings` when there is none, and exits 1 when any row is an error, else 0.
@@ -911,6 +923,9 @@ change in the wrapper.
 - Changing a chain: edit board/config.json devloop.agents; every waiting run (issuer, fixer,
   memory keeper) picks the new chain up at its next restart or poll, with no controller restart
   and no stopping issuers by hand.
+- Knowing which agent-control runs: a project that compares its agent-control copy with origin by hand,
+  or keeps a copy that is not a git checkout, uses a clone and these lines (`actl doctor`'s first line
+  and the controller's stderr lines) instead.
 - Stopping test servers: a project whose test adapter starts servers (emulators, a dev server) in
   a session of their own, or cleans up leftover servers after a timeout in its own scripts, keeps
   them in the test command's process group and stops them on SIGTERM instead; the time it gets is

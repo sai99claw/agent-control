@@ -904,6 +904,66 @@ class T80Acceptance(LoopCase):
         self.check("request", row, ["ack"])
 
 
+class HomeVersionUnit(unittest.TestCase):
+    """core.home_version.check: the first line, no upstream, ahead-only, the fetch stamp."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t",
+                        GIT_COMMITTER_EMAIL="t@t")
+
+    def g(self, cwd, *args):
+        return subprocess.run(["git"] + list(args), cwd=cwd, env=self.env, check=True, text=True,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout.strip()
+
+    def repo(self, name):
+        path = os.path.join(self.tmp, name)
+        os.makedirs(path)
+        self.g(path, "init", "-q", "-b", "main")
+        self.g(path, "commit", "-q", "--allow-empty", "-m", "one")
+        return path
+
+    def clone_of(self, origin):
+        path = os.path.join(self.tmp, "clone")
+        self.g(self.tmp, "clone", "-q", origin, path)
+        return path
+
+    def test_no_upstream_and_no_fetch(self):
+        from core import home_version
+        path = self.repo("a")
+        line, warnings = home_version.check(path)
+        self.assertEqual(line, "agent-control %s at %s" % (self.g(path, "rev-parse", "HEAD")[:12], os.path.realpath(path)))
+        self.assertEqual([w[0] for w in warnings],
+                         ["agent-control: main has no upstream, so whether it is behind is unknown"])
+        self.assertFalse(os.path.exists(os.path.join(path, ".git", "agent-control-fetched")))
+
+    def test_not_a_checkout(self):
+        from core import home_version
+        path = os.path.join(self.tmp, "plain")
+        os.makedirs(path)
+        line, warnings = home_version.check(path)
+        self.assertEqual(line, "agent-control unknown at %s" % os.path.realpath(path))
+        self.assertIn("is not a git checkout", warnings[0][0])
+
+    def test_ahead_only_gives_no_row_and_stamp_limits_fetch(self):
+        from core import home_version
+        origin = self.repo("origin")
+        path = self.clone_of(origin)
+        self.g(path, "commit", "-q", "--allow-empty", "-m", "local")
+        self.assertEqual(home_version.check(path)[1], [])
+        stamp = os.path.join(path, ".git", "agent-control-fetched")
+        self.assertTrue(os.path.exists(stamp))
+        self.g(origin, "commit", "-q", "--allow-empty", "-m", "two")
+        self.assertEqual(home_version.check(path)[1], [])          # fresh stamp: no fetch, not behind
+        old = time.time() - 700
+        os.utime(stamp, (old, old))
+        warnings = home_version.check(path)[1]
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("agent-control is 1 commit behind origin/main (", warnings[0][0])
+        self.assertIn("pull, then restart actl run", warnings[0][1])
+
+
 class T36Acceptance(LoopCase):
     """Ticket #36: devloop.worktree_setup runs in every worktree devloop creates, right after it is
     created; a failure is an environment problem, not a red. Expected values from D-091 item 10."""
