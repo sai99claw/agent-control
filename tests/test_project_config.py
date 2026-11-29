@@ -381,7 +381,6 @@ class A5DogfoodAndInit(ConfigSandbox):
         self.assertEqual(digest(path), before)
 
 
-
 class DoctorAgentRowsUnit(unittest.TestCase):
     """devloop/doctor.py's agent_rows / program_problem on a temp project, PATH passed in."""
 
@@ -432,6 +431,7 @@ class DoctorAgentRowsUnit(unittest.TestCase):
     def test_an_error_row_before_stops_the_check(self):
         rows = self.rows({"worker": [["nope-cli"]]}, before=[("error", "x", None)])
         self.assertEqual(rows, [self.doctor.NOT_CHECKED])
+
 
 class T184CoexistenceAndRelease(ConfigSandbox):
     """#184: the retired control dir (RETIRED_DIR) is a warning during the coexistence window.
