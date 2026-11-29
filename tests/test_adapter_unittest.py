@@ -1081,6 +1081,64 @@ class T2Acceptance(ParallelFixture):
         self.assert_sized(line, avail // MIB)
 
 
+# Ticket #230 unit fixtures (the acceptance cases are in test_adapter_stall).
+HANG_AFTER_PASS = '''import time
+import unittest
+
+
+class T(unittest.TestCase):
+    def test_a_ok(self):
+        pass
+
+    def test_b_hang(self):
+        time.sleep(600)
+'''
+PRINTS_EVERY_SECOND = '''import time
+import unittest
+
+
+class T(unittest.TestCase):
+    def test_prints(self):
+        for index in range(8):
+            print("tick %d" % index)
+            time.sleep(1)
+'''
+
+
+class StallLimitUnits(ParallelFixture):
+    """#230 items 5, 7, 8: what the stall limit leaves alone."""
+
+    def test_null_key_leaves_the_time_limit(self):
+        """Item 7: key null → a hung shard is stopped at the run's limit, exit 2."""
+        self.put("test_a.py", TWO_GREEN)
+        self.put("test_hang.py", HANG_AFTER_PASS)
+        self.config(shard_stall_seconds=None)
+        done, _ = self.full(env=self.env(AC_TEST_TIMEOUT="12", **self.cgroup))
+        self.assertEqual(done.returncode, 2, done.stdout + done.stderr)
+        self.assertIn("stopped 1s before the run's limit of 12s", done.stdout)
+        self.assertNotIn("stalled", done.stdout)
+        self.assertFalse(self.has_result())
+
+    def test_a_test_that_keeps_printing_is_not_stalled(self):
+        """Item 5: unflushed prints a second apart for 8 s each grow run.log; limit 3 s → exit 0."""
+        self.put("test_a.py", TWO_GREEN)
+        self.put("test_print.py", PRINTS_EVERY_SECOND)
+        self.config(shard_stall_seconds=3)
+        done, _ = self.full(env=self.env(AC_TEST_TIMEOUT="60", **self.cgroup))
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(self.rows()["test_print.T.test_prints"], "pass")
+
+    def test_in_process_full_ignores_the_key(self):
+        """Item 8: `full` as one process (tests.parallel 1) is not stopped by a 2 s stall limit."""
+        self.put("test_a.py", TWO_GREEN)
+        self.put("test_hang.py", HANG_AFTER_PASS)
+        self.config(parallel=1, shard_stall_seconds=2)
+        with self.assertRaises(subprocess.TimeoutExpired):
+            subprocess.run([sys.executable, ADAPTER, "full"], cwd=self.code,
+                           env=self.env(AC_TEST_TIMEOUT="60", **self.cgroup),
+                           capture_output=True, text=True, timeout=10)
+
+
 # Ticket #55 fixtures. The marker phrases live only in these strings and constants: a failing
 # assertion of the cases below must never quote one (its own row would become a machine suspect).
 T55_EMFILE_MARKER = "too many open files"

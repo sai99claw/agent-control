@@ -502,6 +502,17 @@ M seconds before L gets SIGUSR1, on which its `faulthandler` writes every thread
 (`none` when it started no test). An in-process run (`run`, or `full` as one process) writes its
 stacks to its stderr, which reaches its log, M seconds before L.
 
+`tests.shard_stall_seconds` (default 600, null turns it off) stops a shard of the built-in
+adapter's parallel `full` whose `<out>/shard-<k>/run.log` has not grown for that many seconds (from
+the shard's start or its last growth), with its stacks the same way. The run goes on: the other
+shards finish and merge, and the stalled module becomes one error row under its module id,
+`stalled: run.log did not grow for <S>s (tests.shard_stall_seconds); last test started: <id>; stacks in <path of its console.txt>`,
+with its console.txt as the traceback, so the run is red (rc 1), or rc 86 when its log declares an
+environment suspect, instead of unmeasured. The regression's second look reruns that module with
+`run <module>`: a rerun that passes makes it flaky, one that hangs again leaves the stage red. Any
+other value than null or an integer >= 1 makes `full` exit 2 before it runs a test. An in-process
+run, `tests.adapter` junit and a declared `tests.full` ignore the key.
+
 ### Ids
 
 - An id is an opaque string. `run <id>` must accept any one id alone.
@@ -898,6 +909,8 @@ change in the wrapper.
   them in the test command's process group and stops them on SIGTERM instead; the time it gets is
   `tests.timeout_grace_seconds`. A project whose test wrapper dumps the stacks of a stuck run itself
   (a `faulthandler` timer or signal of its own) drops that: the built-in unittest adapter does it.
+  A project that stops hung test files or shards in its own scripts drops that and puts its limit
+  in `tests.shard_stall_seconds`.
 - Handing a ticket over: `actl tickets handoff N [--reason R]` replaces stopping an issuer by hand
   to move a ticket to another agent: change the chain in board/config.json, then hand the ticket
   off; its work is kept as a WIP commit and the next run starts on the new chain with the note.
