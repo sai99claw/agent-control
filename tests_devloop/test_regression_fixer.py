@@ -1836,6 +1836,65 @@ class TimeoutGraceUnits(unittest.TestCase):
         self.addCleanup(osx.kill_tree, child.pid, 1.0)
         self.assertFalse(mod.stop_group(child, 5))
 
+    def test_b6_stop_during_the_grace_is_a_stop(self):
+        """A SIGTERM to testiface while a timeout waits out its grace still stops the group
+        within STOP_GRACE, logs the stopped line and exits 2."""
+        with tempfile.TemporaryDirectory() as tmp:
+            proj, out = os.path.join(tmp, "p"), os.path.join(tmp, "out")
+            mark = os.path.join(tmp, "mark")
+            os.makedirs(os.path.join(proj, "board"))
+            os.makedirs(out)
+            script = os.path.join(tmp, "ignore.sh")
+            with open(script, "w") as fh:
+                fh.write("trap '' TERM\necho $$ >> \"$MARK\"\nsleep 30 &\necho $! >> \"$MARK\"\n"
+                         "wait\n")
+            with open(os.path.join(proj, "board", "config.json"), "w") as fh:
+                json.dump({"tests": {"run": "sh %s" % script, "timeout_grace_seconds": 30}}, fh)
+            env = {k: v for k, v in os.environ.items()
+                   if not k.startswith("DEVLOOP_") and not k.startswith("AC_")}
+            env.update({"AC_ROOT": proj, "AC_CODE_ROOT": proj, "AC_TEST_OUT": out,
+                        "AC_TEST_TIMEOUT": "1", "MARK": mark})
+            errpath = os.path.join(tmp, "stderr")
+            with open(errpath, "w") as err:
+                proc = subprocess.Popen(
+                    [sys.executable, os.path.join(HOME, "scripts", "testiface.py"), "run", "x"],
+                    cwd=proj, env=env, stdout=subprocess.DEVNULL, stderr=err,
+                    start_new_session=True)
+            self.addCleanup(osx.kill_tree, proc.pid, 1.0)
+            pids = []
+            for _ in range(100):   # both fixture pids recorded
+                try:
+                    with open(mark) as fh:
+                        pids = [int(p) for p in fh.read().split()]
+                except (OSError, ValueError):
+                    pids = []
+                if len(pids) == 2:
+                    break
+                time.sleep(0.05)
+            self.assertEqual(len(pids), 2, "fixture never recorded its pids")
+            for pid in pids:
+                pgid = T207Acceptance.pgid(pid)
+                if pgid is not None:
+                    self.addCleanup(osx.kill_tree, pgid, 1.0)
+            time.sleep(2.5)   # past the 1 s timeout, inside the 30 s grace
+            self.assertIsNone(proc.poll(), "testiface ended before the stop")
+            proc.terminate()
+            try:
+                rc = proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                rc = None
+            self.assertEqual(rc, 2)
+            line = "testiface: stopped by SIGTERM; the test command's process group was stopped"
+            with open(errpath) as fh:
+                errtext = fh.read()
+            self.assertEqual(errtext.strip().splitlines()[-1], line, errtext)
+            with open(os.path.join(out, "run.log")) as fh:
+                self.assertIn(line, fh.read())
+            deadline = time.monotonic() + 5
+            while any(osx.alive(p) for p in pids) and time.monotonic() < deadline:
+                time.sleep(0.05)
+            self.assertFalse([p for p in pids if osx.alive(p)])
+
     def test_timeout_line_forms(self):
         mod = self.testiface()
         head = "timeout: SIGTERM sent to the test command's process group; "

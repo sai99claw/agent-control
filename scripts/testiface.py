@@ -237,8 +237,8 @@ def launch(cmd, args, env, cwd, out, command, timeout, stdin_text, split, grace)
     Output goes to files, not pipes: a grandchild that outlives the timeout cannot hold a pipe
     open. The child gets its own session, so a timeout stops the whole group this call started:
     TERM, then KILL for what is left after `grace` seconds.
-    SIGTERM, SIGINT or SIGHUP while it runs stops that group too (TERM, then KILL after
-    STOP_GRACE), logs `testiface: stopped by <SIGNAME>; …` and exits 2 (unmeasured).
+    SIGTERM, SIGINT or SIGHUP while it runs, or during that grace, stops that group too (TERM,
+    then KILL after STOP_GRACE), logs `testiface: stopped by <SIGNAME>; …` and exits 2 (unmeasured).
     `split` keeps stdout and stderr apart (select / preflight read stdout); otherwise they share
     one file in the order they were written."""
     scratch = tempfile.mkdtemp(prefix="testiface-")   # outside AC_TEST_OUT: it stays empty
@@ -258,7 +258,11 @@ def launch(cmd, args, env, cwd, out, command, timeout, stdin_text, split, grace)
             try:
                 rc = child.wait(timeout=timeout)
             except subprocess.TimeoutExpired:
-                killed = stop_group(child, grace)
+                try:
+                    killed = stop_group(child, grace)
+                except Stopped as exc:   # stopped during the grace: stop as on any stop
+                    stopped = exc.signum
+                    stop_group(child)
             except Stopped as exc:
                 stopped = exc.signum
                 stop_group(child)
