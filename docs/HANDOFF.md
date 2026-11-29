@@ -709,4 +709,10 @@ Source: `sai99claw/tabby_pool` default branch, commit 7a5c0cfb (read 2026-10-21 
 
 ## 2026-11-29 D-106 直接改 CLAUDE.md
 - 使用者說「直接改就好」:主線直接改了 `CLAUDE.md`(e539fc4)。之前開的 #196 已經做完、合進 int/g28 才取消，所以它那條 commit(cab8e18)還在 int/g28。
-- **待辦**:g28 落地後 `CLAUDE.md` 會有兩條同義的 D-106 規矩(位置不同，合併不衝突),主線要直接刪掉 #196 那條(hard_block 那行後面那條),只留一條。
+- g28 落地後 `CLAUDE.md` 果然有兩條 D-106,已刪掉 #196 那條(已完成)。
+
+## 2026-11-29 g28 落地:D-105 的票全部進 main(f0835f5)
+- g28:#184 帳號資料夾(`actl accounts add/list`)、#185–#187 claude/codex/agy 轉接器、#188 額度/登入紀錄跟著帳號、#189 `{"accounts": [...]}` 依優先度。
+- 主線查 A/T 的角色卡(實測):`devloop/prompts/` 與主線契約 A、T 共用;`memory/` 各一份(D-088)。T 的 memory 是 11-16 T 主線手動 commit 的(6628afc),
+  沒跑過 `actl tickets init`,所以缺 `memory/role/consolidator.md`、`memory/model/fable.md`;要 T 跑一次 init(只補不蓋)。
+- 問了使用者:A 之後的角色記憶要不要回流給 T(現在 D-088 是 init 複製一次後不同步)。等回覆。
