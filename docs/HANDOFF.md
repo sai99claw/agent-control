@@ -706,3 +706,7 @@ Source: `sai99claw/tabby_pool` default branch, commit 7a5c0cfb (read 2026-10-21 
 - g27 落地並發版(#182 #183 #190 #192,main 4b01a00)。g29 現在是 #181 #191 與修卡死的 #193–#195;之後 g28。
 - 2026-11-29 controller 曾因 `git fetch origin`(票庫)一次性失敗停下(decision 頁),重試成功、已 ack 並重啟。
 - g29 落地並發版(#181 #191 #193–#195,main 2c0cc63):卡死修正已在 main。剩 g28(帳號與轉接器 #184–#189)。
+
+## 2026-11-29 D-106 直接改 CLAUDE.md
+- 使用者說「直接改就好」:主線直接改了 `CLAUDE.md`(e539fc4)。之前開的 #196 已經做完、合進 int/g28 才取消，所以它那條 commit(cab8e18)還在 int/g28。
+- **待辦**:g28 落地後 `CLAUDE.md` 會有兩條同義的 D-106 規矩(位置不同，合併不衝突),主線要直接刪掉 #196 那條(hard_block 那行後面那條),只留一條。
