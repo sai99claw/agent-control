@@ -13,7 +13,8 @@
     "memory/role/creator.md": "2026-11-29T00:33:15Z",
     "memory/role/fixer.md": "2026-11-24T03:26:31Z",
     "memory/role/worker.md": "2026-11-29T00:59:49Z",
-    "memory/role/reviewer.md": "2026-11-28T00:29:29Z"
+    "memory/role/reviewer.md": "2026-11-28T00:29:29Z",
+    "memory/role/verifier.md": "2026-11-29T04:31:38Z"
   },
   "runs": [
     {
@@ -338,6 +339,35 @@
           "cache_write_tokens": 17992,
           "usd": 0.46356719999999996,
           "session_id": "227e4d53-a431-4658-aa28-35e028d4c617",
+          "subagent_input_tokens": 0,
+          "subagent_output_tokens": 0,
+          "subagent_cache_read_tokens": 0,
+          "subagent_cache_write_tokens": 0
+        }
+      ]
+    },
+    {
+      "path": "memory/role/verifier.md",
+      "at": "2026-11-29T04:31:38Z",
+      "ok": true,
+      "lessons": 5,
+      "cost": [
+        {
+          "role": "consolidator",
+          "model": "fable",
+          "effort": "medium",
+          "command": "claude",
+          "round": null,
+          "seconds": 29.2,
+          "at": "2026-11-29T04:31:34Z",
+          "outcome": "memory",
+          "run_dir": "/home/user/agent-control-devloop/runs/memory/role-verifier-2026-11-29T043105Z",
+          "input_tokens": 4,
+          "output_tokens": 2921,
+          "cache_read_tokens": 46614,
+          "cache_write_tokens": 49192,
+          "usd": 0.9132668,
+          "session_id": "e789a08c-bc4c-4ef1-8685-a169acd3d70f",
           "subagent_input_tokens": 0,
           "subagent_output_tokens": 0,
           "subagent_cache_read_tokens": 0,
