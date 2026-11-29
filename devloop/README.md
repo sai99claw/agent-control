@@ -774,6 +774,11 @@ change in the wrapper.
   flags), listed as one tier `{"rotate": [["acct1.sh"], ["acct2.sh"]]}` in devloop.agents.<role>.
   Accounts of one priority form a tier, and tiers and plain commands in priority order form the
   chain; cost rows then name each account's command.
+- Accounts and priorities (rotate.sh): a project whose wrappers pick accounts and fall back
+  between them (e.g. board/agents/rotate.sh) registers each account with `actl accounts add`,
+  gives the accounts of one tier one priority and the fallback tier a higher number, and replaces
+  the role's wrapper commands and rotate.sh tiers by one accounts entry per role,
+  e.g. `{"accounts": ["claude/*", "agy/*"], "model": {"agy": "<model>"}}`.
 - Holding releases: a project that stops releases by replacing devloop.release with a command that
   runs exit 86 (a board/config.json commit that sends every waiting group through another regression,
   a controller restart, and restoring the saved command by hand later) runs
@@ -791,11 +796,6 @@ change in the wrapper.
   `actl accounts add claude <name> --kind api_key`, put the key into the account's key file and use
   [<agent-control>/devloop/adapters/claude, --account, claude/<name>, <the usual claude arguments>]
   (`devloop/adapters/claude --account claude/<name> ...`) where the wrapper was (or an accounts entry, see '## Accounts and keys').
-- Accounts and priorities (rotate.sh): a project whose wrappers pick accounts and fall back
-  between them (e.g. board/agents/rotate.sh) registers each account with `actl accounts add`,
-  gives the accounts of one tier one priority and the fallback tier a higher number, and replaces
-  the role's wrapper commands and rotate.sh tiers by one accounts entry per role,
-  e.g. `{"accounts": ["claude/*", "agy/*"], "model": {"agy": "<model>"}}`.
 - Delegating bulk reading: a project that does this in its own wrapper or prompt rules (adds the
   Agent tool to a claude command, sets CLAUDE_CODE_SUBAGENT_MODEL in a wrapper such as
   claude-api/claude, writes a "use a cheap subagent for reading" rule into its agent rules) lists

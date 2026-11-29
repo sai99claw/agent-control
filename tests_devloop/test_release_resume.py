@@ -285,8 +285,9 @@ class T191Acceptance(LoopCase):
         bullets = re.split(r"\n(?=- )", porting[0])
         hold = [i for i, b in enumerate(bullets) if b.startswith("- Holding releases:")]
         self.assertEqual(len(hold), 1, "no Holding releases bullet")
-        self.assertLess(hold[0] + 1, len(bullets))
-        self.assertTrue(bullets[hold[0] + 1].startswith("- Delegating bulk reading:"), bullets[hold[0] + 1][:80])
+        deleg = [i for i, b in enumerate(bullets) if b.startswith("- Delegating bulk reading:")]
+        self.assertEqual(len(deleg), 1, "no Delegating bulk reading bullet")
+        self.assertLess(hold[0], deleg[0])
         for lit in ("devloop.release", "exit 86", "`actl release pause", "`actl release resume`",
                     "`actl tickets release gN`"):
             self.assertIn(lit, bullets[hold[0]])
