@@ -1,0 +1,7 @@
+{
+  "layer": "project",
+  "name": "project",
+  "text": "osx.kill_tree waited only for the group's leader: other processes of the group (an agent's git) can outlive it under load. A test fixture that must see a stopped group really gone needs a member that ends slowly on SIGTERM; and an orphaned zombie of the group lasts until init reaps it, so a 'group gone' check must count zombies as ended.",
+  "source": "request (opener)",
+  "at": "2026-11-29T06:06:28Z"
+}

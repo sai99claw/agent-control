@@ -1,0 +1,7 @@
+{
+  "layer": "role",
+  "name": "creator",
+  "text": "For a flaky loop test whose record shows only a stuck reason, reproduce it in a loop on a scratch worktree under CPU load with a one-line traceback print in the issuer's handler: the stuck text and the raising line come out in minutes, and a fixture that holds the racing step open on purpose then makes it deterministic.",
+  "source": "request (opener)",
+  "at": "2026-11-29T06:06:28Z"
+}
