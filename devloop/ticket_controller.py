@@ -239,6 +239,8 @@ def release_ask(gid, main, sha12):
 
 
 class Controller:
+    restart_to = None               # #227 default, also for Controllers built without __init__ in tests
+
     def __init__(self, cfg, pool, ac_sha=None):
         self.cfg, self.pool = cfg, pool
         self.ac_sha = ac_sha        # #227: agent-control's HEAD at start (None: unknown)
