@@ -1,0 +1,19 @@
+{
+  "id": "g34",
+  "branch": "int/g34",
+  "state": "open",
+  "members": [
+    "211",
+    "212",
+    "213"
+  ],
+  "fix_round": 0,
+  "job": null,
+  "created": "2026-11-29T05:08:45Z",
+  "history": [
+    {
+      "at": "2026-11-29T05:08:45Z",
+      "event": "opened by the opener for #211, #212, #213"
+    }
+  ]
+}

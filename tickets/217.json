@@ -1,0 +1,66 @@
+{
+  "title": "`actl doctor --rehearse` warns about gitignored files such as .env* that the main checkout has and a devloop worktree lacks",
+  "objective": "A gitignored file that the main checkout has and devloop's worktrees lack after devloop.worktree_setup (an .env* file by default) is named by the rehearsal before any ticket runs without it.",
+  "outline": "devloop/core/rehearse.py: one step after the setup that runs `git ls-files -z --others --ignored --exclude-standard --directory` in cfg.root (core.gitx.Git(cfg.root).out or run), filters with fnmatch, checks os.path.exists in the rehearsal worktree, and hands the rows to doctor's printer. devloop/core/config.py: DEFAULTS rehearse_ignored_files [\".env*\"] and its check. README at the named spots.",
+  "test_plan": "Verifier, in tests_devloop/test_rehearse.py as a new class after the rehearsal ticket's class, on the same kind of fixture (a passing plain environment so the rest of the output is quiet): commit a .gitignore with `.env*` and `node_modules/`, write the untracked files `web/.env.development.local`, `.env` and `node_modules/x/.env` in the project. Item 2: `doctor.py --rehearse` prints exactly two rows of the item's form, for `.env` and `web/.env.development.local` (git's order), none for node_modules, and rc 0. Item 3: devloop.worktree_setup `mkdir -p web && cp \"$AC_ROOT/web/.env.development.local\" web/` (web/ has no tracked file, so the worktree has no web/ folder of its own) -> only the `.env` row; devloop.rehearse_ignored_files [] -> no such row; [\"web/*.local\"] -> only the web row; rehearse_ignored_files \"x\" -> rc 2 and a line containing `devloop.rehearse_ignored_files`. Item 4: README text checks. Measured 2026-11-29 in a scratch repo with that .gitignore: `git ls-files --others --ignored --exclude-standard --directory` printed `.env`, `node_modules/`, `web/.env.development.local`. Expected values from this ticket. Implementer: unit tests of the matching rule in tests_devloop/test_rehearse_units.py after the rehearsal ticket's unit class.",
+  "notes": "Source: GitHub issue #27 (a new project lost about 5 hours to environment problems found only after tickets burned rounds); D-105 (user: 'A 是一個通用方案 要留給T porting 的地方 介面要乾淨'): nothing project-specific is hard-coded in A, each feature documents its config shape in devloop/README.md and how a project switches from its own scripts in '## Porting from project wrappers'. The request offered two mechanisms: `git check-ignore` on the files the test command opens, or gitignored .env* files present in the main checkout but absent from the worktree. This ticket takes the second: the first needs tracing the test command's file opens (strace or dtruss, different on Linux and macOS, slow and not deterministic in a case). tests/test_no_project_names.py forbids the earlier project's name and the machine user's name in code, tests and comments, and absolute home paths everywhere (README included): refer to the reporting project generically ('a project with a browser layer'). README structure pinned by existing tests (do not break): '## Test interface (`tests.*`)' is directly followed by '## Machine slots'; '## Roles' -> '## Accounts and keys' -> '## Agents, models and tests (D-084)' -> '## Porting from project wrappers' -> '## Memory' are adjacent in that order; in the porting list '- Quota and reset texts:' is first, '- Test adapters (junit):' sits between it and '- Accounts that need a human:', '- Handing a ticket over:' -> '- Vacuous negative checks:' -> '- Long waits:' are adjacent, '- Unmeasured red checks:' -> '- Repeated red-check rejections:' -> '- agy (agy.sh):' are adjacent, and '- Delegating bulk reading:' is last. Put your text only at the spots named here. Group: new-g2; depends on the rehearsal ticket (it adds a step to that rehearsal).",
+  "acceptance": [
+    "New key devloop.rehearse_ignored_files: a list of non-empty fnmatch patterns, default [\".env*\"], [] turns the check off; a pattern containing `/` is matched against the file's path relative to the project root, one without `/` against the file's name; any other value makes devloop's config fail with a text containing `devloop.rehearse_ignored_files`.",
+    "After devloop.worktree_setup ran in the rehearsal worktree and before the first environment, every file that `git ls-files --others --ignored --exclude-standard --directory` lists in the main checkout (entries ending in `/` are skipped: ignored folders such as node_modules/ are not looked into) and that matches a pattern but does not exist at the same path in the rehearsal worktree gives one row `warning: <path> is gitignored and in the main checkout but not in devloop's worktrees after devloop.worktree_setup: builds and tests in agent worktrees run without it  -> fix: copy it in devloop.worktree_setup, or commit a default the tests can use`, in the order git lists them.",
+    "A matching file that devloop.worktree_setup copied into the worktree gives no row; a gitignored file that matches no pattern gives no row; these rows never change the exit code.",
+    "devloop/README.md: a paragraph in the `## Rehearsal` section naming the key, its default and the row; a porting bullet starting `- Gitignored env files:` between `- Long waits:` and `- Leftover worktree folders:` (a project that copies such files into worktrees in its own wrapper moves the copy into devloop.worktree_setup and lists its other local files in devloop.rehearse_ignored_files)."
+  ],
+  "needs_verifier": true,
+  "complexity": "simple",
+  "token_estimate": 1500000,
+  "token_basis": "One rehearsal step ~40 lines, a config key, README paragraph and bullet; verifier ~4 cases on the rehearsal fixture. Calibrated on #202/#203 (simple, recorded 1.0-1.2M) plus the rehearsal fixture.",
+  "vision": "每張票需要我介入幾次 (down): in the reported onboarding an emulator switch lived only in a gitignored web/.env.development.local, so every agent's e2e failed in its worktree while the main checkout's suite was green; this names such files before the first ticket",
+  "removes": "none: a warning row of a hand-run report; it replaces discovering by a failed agent e2e run that an emulator switch lived only in a gitignored env file of the main checkout",
+  "id": "217",
+  "state": "ready",
+  "round": 0,
+  "created": "2026-11-29T05:08:45Z",
+  "request": "Issue #27 (from brain-dump/DuckDump via tabby_pool, 2026-11-29; read it in full on GitHub sai99claw/agent-control). A new project lost about 5 hours to environment problems found only after tickets burned rounds.\n1. Rehearse the agent environment: `actl doctor --rehearse` makes a throwaway worktree, runs the project's worktree setup, then for each configured agent environment (each account's HOME/config folder from the accounts registry, and plain commands) runs tests preflight and one `run <id>` per declared layer; it warns about gitignored files that build or tests read (.env* and similar found by `git check-ignore` on files the test command opens, or simply gitignored .env* files present in the main checkout but absent from the worktree) and about fixed ports in the test config when cheap to detect. Report per environment, pass/fail, no ticket needed.\n2. Know which A you run: `actl doctor` and `actl run` print A's own commit and warn when it is behind its origin (fetch failures are a warning, not an error).\n3. `actl doctor` checks that each command in devloop.agents (including adapter paths and accounts entries) exists and is executable.\n4. Restart a running ticket from its target's newest head: one command (extend `actl tickets handoff N` with a flag such as `--fresh`, or the closest existing command; reuse D-098's replay where it applies) that stops the issuer cleanly, keeps backup refs of the ticket's branches under refs/devloop/dropped, clears its worktree and leftover throwaway folders, and starts the ticket again from the target branch's head.\n5. Timeout pages say which timeout fired (agent_timeout, issuer timeout, test timeout), how long it ran, and how long of that was spent waiting for a slot or a lock; README suggests higher timeout defaults for projects with a browser layer.\n\nGeneral rule for these tickets (decision D-105, user: \"A 是一個通用方案 要留給T porting 的地方 介面要乾淨\"): agent-control is a generic tool. Nothing project-specific (account names, paths under a home, model names, thresholds) is hard-coded in A: such values come from the project config (board/config.json devloop.*) with documented defaults. Each feature documents its config shape in devloop/README.md, and a section \"Porting from project wrappers\" says how a project that does this today in its own scripts (e.g. tabby_pool board/agents/rotate.sh, agy.sh, claude-api/claude) switches to the A feature. Interfaces are small and stable: one config key per concept, CLI commands with --reason/--by like the existing ones.\n\nvision: a new project finds its environment problems before the first ticket, and always knows which A it is running.\nremoves: nothing.\n",
+  "feedback": [],
+  "cases": null,
+  "history": [
+    {
+      "at": "2026-11-29T05:08:45Z",
+      "event": "opened"
+    }
+  ],
+  "cost": [
+    {
+      "role": "creator",
+      "model": "opus",
+      "effort": "xhigh",
+      "command": "claude",
+      "round": null,
+      "seconds": 227.4875,
+      "at": "2026-11-29T05:08:43Z",
+      "outcome": "tickets",
+      "run_dir": "/home/user/agent-control-devloop/runs/creator/2026-11-29T043823Z-a1",
+      "input_tokens": 29,
+      "output_tokens": 21951,
+      "cache_read_tokens": 3667529,
+      "cache_write_tokens": 51549,
+      "usd": 1.5850463999999995,
+      "session_id": "1a81e729-5aef-425f-a55a-896f4b54014b",
+      "subagent_input_tokens": 0,
+      "subagent_output_tokens": 0,
+      "subagent_cache_read_tokens": 0,
+      "subagent_cache_write_tokens": 0,
+      "split_over": [
+        "211",
+        "212",
+        "213",
+        "214",
+        "215",
+        "216",
+        "217",
+        "218"
+      ]
+    }
+  ],
+  "group": "g35"
+}

@@ -1,0 +1,67 @@
+{
+  "title": "`actl doctor --rehearse` runs each layer in two worktrees at once and reports a layer that fails only then",
+  "objective": "When devloop may run two test runs at the same time, the rehearsal shows whether a layer that passes alone fails while a second worktree runs it too (fixed ports, files outside the worktree that both use).",
+  "outline": "devloop/core/rehearse.py: one step after the environments; core/testrun.run blocks, so start the two runs of a layer in two threads (each with its own keep_dir under runs/rehearse/pair/) or spawn the test interface twice and wait on both; the second worktree through core/worktrees.detached_tree like the first and removed in the same finally. README at the named spots.",
+  "test_plan": "Verifier, in tests_devloop/test_rehearse.py as a new class after the ignored-files ticket's class. Fixture: a plain environment only, devloop.rehearse_ids {\"unit\": \"t_ok\"}, and a `tests.run` script that makes a folder <tmp>/shared-lock with os.mkdir (failing the run with a fail row for the id when it exists), sleeps 3 s, removes it and writes a pass row; alone it passes. Item 1-4: machine_slots null -> `two worktrees at once: failed: ` line, exactly one `  run unit (t_ok) in ` line naming one of the two worktree paths, the last line ending `; two worktrees at once failed`, rc 1, and neither `<worktrees>/rehearse` nor `<worktrees>/rehearse-2` exists afterwards; assert from the run script's own log (each run appends its start and end time to a file) that the two runs overlapped, so a pass cannot come from runs that happened one after the other; a `tests.run` without the shared folder -> `two worktrees at once: ok`, rc 0; machine_slots 1 -> the not-rehearsed line with its reason and rc 0; a run that fails alone -> `not rehearsed (a layer failed alone)`. Item 5: README text checks. Expected values from this ticket. Implementer: unit tests in tests_devloop/test_rehearse_units.py after the ignored-files ticket's unit class.",
+  "notes": "Source: GitHub issue #27 (a new project lost about 5 hours to environment problems found only after tickets burned rounds); D-105 (user: 'A 是一個通用方案 要留給T porting 的地方 介面要乾淨'): nothing project-specific is hard-coded in A, each feature documents its config shape in devloop/README.md and how a project switches from its own scripts in '## Porting from project wrappers'. The request asked to warn about fixed ports in the test config 'when cheap to detect'. A scan of board/config.json's test strings would not see the reported collision (the ports were in the project's own emulator and dev-server files, which a generic tool cannot parse), so this ticket rehearses what devloop will do instead: two worktrees running the same layer at once. It costs one more worktree setup and one concurrent run per layer, and it is skipped when devloop.machine_slots is 1, where devloop never runs two test runs at once. Not measured: the overlap of two runs started together (the case asserts it from the runs' own log). Words to avoid: every added line (code, tests, comments, README) is checked against board/config.json hard_block.patterns (process-stopping calls and shell commands). Stop processes only through the existing devloop/core/osx helpers or subprocess's own methods (terminate, send_signal), and write about stopping in plain words. Before handing in, this must print nothing: git diff <your base>...HEAD -U0 | grep '^+' | python3 -c 'import json,re,sys; p=json.load(open(\"board/config.json\"))[\"hard_block\"][\"patterns\"]; [print(l.rstrip()) for l in sys.stdin if any(re.search(x, l) for x in p)]' tests/test_no_project_names.py forbids the earlier project's name and the machine user's name in code, tests and comments, and absolute home paths everywhere (README included): refer to the reporting project generically ('a project with a browser layer'). README structure pinned by existing tests (do not break): '## Test interface (`tests.*`)' is directly followed by '## Machine slots'; '## Roles' -> '## Accounts and keys' -> '## Agents, models and tests (D-084)' -> '## Porting from project wrappers' -> '## Memory' are adjacent in that order; in the porting list '- Quota and reset texts:' is first, '- Test adapters (junit):' sits between it and '- Accounts that need a human:', '- Handing a ticket over:' -> '- Vacuous negative checks:' -> '- Long waits:' are adjacent, '- Unmeasured red checks:' -> '- Repeated red-check rejections:' -> '- agy (agy.sh):' are adjacent, and '- Delegating bulk reading:' is last. Put your text only at the spots named here. Group: new-g2; depends on the ignored-files ticket (same rehearsal function and README section).",
+  "acceptance": [
+    "After the environments, the rehearsal runs the two-worktree step when devloop.machine_slots is null or a number >= 2, there is at least one layer, and every layer passed in the first environment rehearsed; otherwise it prints `two worktrees at once: not rehearsed (<reason>)` with the reason `devloop.machine_slots is 1, so devloop never runs two test runs at once`, `no layer to run` or `a layer failed alone`.",
+    "The step makes a second throwaway worktree `<worktrees>/rehearse-2` at the same sha (devloop.worktree_setup run in it as in the first), and for each layer in order starts that layer's `run` in both worktrees before waiting for either, with the environment of the plain rehearsal (devloop's own agent environment); `<worktrees>/rehearse-2` is removed before the rehearsal exits, whatever the outcome.",
+    "It prints `two worktrees at once: ok`, or `two worktrees at once: failed: a layer that passes alone failed while another worktree ran it (fixed ports, or a file outside the worktree that both use)` followed by one line per failed run, `  run <layer> (<ids>) in <worktree path>: <first line of devloop's test summary> (log <dir>)`.",
+    "A failed two-worktree step makes the exit code 1, and the last line then ends with `; two worktrees at once failed` after the environment count.",
+    "devloop/README.md: a paragraph in the `## Rehearsal` section on the step, when it runs and what a failure means; a porting bullet starting `- Fixed ports:` between `- Holding releases:` and `- Unmeasured red checks:` (a project that serializes its own test runs because of fixed ports, or gives each worktree its own ports in its scripts, runs the rehearsal to see which it needs, and sets devloop.machine_slots 1 when its runs cannot share the machine)."
+  ],
+  "needs_verifier": true,
+  "complexity": "complex",
+  "token_estimate": 3000000,
+  "token_basis": "One rehearsal step ~70 lines with two concurrent runs and a second worktree, README paragraph and bullet; verifier ~4 cases with an overlap assertion. Calibrated on #197/#198 (complex worktree tickets, recorded 2.4-3.2M).",
+  "vision": "每張票需要我介入幾次 (down): in the reported onboarding fixed ports collided between two worktrees, which no single run in the main checkout could show; the rehearsal runs the collision on purpose before the first ticket",
+  "removes": "none: a report step of a hand-run command; it replaces finding fixed-port collisions between worktrees from failed agent runs",
+  "id": "218",
+  "state": "ready",
+  "round": 0,
+  "created": "2026-11-29T05:08:45Z",
+  "request": "Issue #27 (from brain-dump/DuckDump via tabby_pool, 2026-11-29; read it in full on GitHub sai99claw/agent-control). A new project lost about 5 hours to environment problems found only after tickets burned rounds.\n1. Rehearse the agent environment: `actl doctor --rehearse` makes a throwaway worktree, runs the project's worktree setup, then for each configured agent environment (each account's HOME/config folder from the accounts registry, and plain commands) runs tests preflight and one `run <id>` per declared layer; it warns about gitignored files that build or tests read (.env* and similar found by `git check-ignore` on files the test command opens, or simply gitignored .env* files present in the main checkout but absent from the worktree) and about fixed ports in the test config when cheap to detect. Report per environment, pass/fail, no ticket needed.\n2. Know which A you run: `actl doctor` and `actl run` print A's own commit and warn when it is behind its origin (fetch failures are a warning, not an error).\n3. `actl doctor` checks that each command in devloop.agents (including adapter paths and accounts entries) exists and is executable.\n4. Restart a running ticket from its target's newest head: one command (extend `actl tickets handoff N` with a flag such as `--fresh`, or the closest existing command; reuse D-098's replay where it applies) that stops the issuer cleanly, keeps backup refs of the ticket's branches under refs/devloop/dropped, clears its worktree and leftover throwaway folders, and starts the ticket again from the target branch's head.\n5. Timeout pages say which timeout fired (agent_timeout, issuer timeout, test timeout), how long it ran, and how long of that was spent waiting for a slot or a lock; README suggests higher timeout defaults for projects with a browser layer.\n\nGeneral rule for these tickets (decision D-105, user: \"A 是一個通用方案 要留給T porting 的地方 介面要乾淨\"): agent-control is a generic tool. Nothing project-specific (account names, paths under a home, model names, thresholds) is hard-coded in A: such values come from the project config (board/config.json devloop.*) with documented defaults. Each feature documents its config shape in devloop/README.md, and a section \"Porting from project wrappers\" says how a project that does this today in its own scripts (e.g. tabby_pool board/agents/rotate.sh, agy.sh, claude-api/claude) switches to the A feature. Interfaces are small and stable: one config key per concept, CLI commands with --reason/--by like the existing ones.\n\nvision: a new project finds its environment problems before the first ticket, and always knows which A it is running.\nremoves: nothing.\n",
+  "feedback": [],
+  "cases": null,
+  "history": [
+    {
+      "at": "2026-11-29T05:08:45Z",
+      "event": "opened"
+    }
+  ],
+  "cost": [
+    {
+      "role": "creator",
+      "model": "opus",
+      "effort": "xhigh",
+      "command": "claude",
+      "round": null,
+      "seconds": 227.4875,
+      "at": "2026-11-29T05:08:43Z",
+      "outcome": "tickets",
+      "run_dir": "/home/user/agent-control-devloop/runs/creator/2026-11-29T043823Z-a1",
+      "input_tokens": 29,
+      "output_tokens": 21951,
+      "cache_read_tokens": 3667529,
+      "cache_write_tokens": 51549,
+      "usd": 1.5850463999999995,
+      "session_id": "1a81e729-5aef-425f-a55a-896f4b54014b",
+      "subagent_input_tokens": 0,
+      "subagent_output_tokens": 0,
+      "subagent_cache_read_tokens": 0,
+      "subagent_cache_write_tokens": 0,
+      "split_over": [
+        "211",
+        "212",
+        "213",
+        "214",
+        "215",
+        "216",
+        "217",
+        "218"
+      ]
+    }
+  ],
+  "group": "g35"
+}

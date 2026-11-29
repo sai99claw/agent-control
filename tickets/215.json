@@ -1,0 +1,68 @@
+{
+  "title": "`actl doctor` and `actl run` print agent-control's own commit and warn when that checkout is behind its upstream",
+  "objective": "Every `actl doctor` and every controller start says which agent-control commit is running and warns when that checkout is behind its upstream branch.",
+  "outline": "New devloop/core/home_version.py (name is a suggestion): one function taking the home folder and returning (the first line, [warning texts]) with git through core.gitx.Git(home).run(check=False, timeout=...) and the stamp file next to the git common dir (`git rev-parse --path-format=absolute --git-common-dir`). devloop/doctor.py: print the line before the rows and add the warnings as warning rows (the behind row with its fix). devloop/ticket_controller.py main(): print the lines next to the existing `devloop.notify is not set` stderr line, after the lock is taken. The home is core.config.AC_HOME (cfg.home), the clone the running code lives in. devloop/README.md at the two spots.",
+  "test_plan": "Verifier. Fixture shared by the cases: a clone of the tree under test made with `git clone --bare <repo root> <tmp>/origin.git`; the tree under test may be on a detached HEAD (the red check's worktree), so create branch main in origin.git at the tree's HEAD sha and point origin.git's HEAD at refs/heads/main, then `git clone <tmp>/origin.git <tmp>/a` (measured 2026-11-29: about 1.6 s for both clones, and the clone tracks origin/main); a second clone pushes one commit to origin.git to make `a` 1 behind. Doctor cases in tests/test_project_config.py as a new class between class T170Acceptance and class T125RepairKeys, running `sh <tmp>/a/bin/actl doctor` with the ConfigSandbox env and cwd: item 1 the first stdout line equals `agent-control <sha12 of a's HEAD read with git in the test> at <realpath of a>`; item 2 a row containing `agent-control is 1 commit behind origin/main (`; item 3 push a second commit and run again -> still `1 commit behind` (no fetch within 600 s), then set `<tmp>/a/.git/agent-control-fetched`'s mtime 700 s back with os.utime -> `2 commits behind`; set a's origin URL to a missing path with the stamp old -> a row containing `agent-control: git fetch failed (` and the exit code equals that of the same doctor run with a reachable origin; item 4 `git -C a checkout --detach` -> the no-upstream row with `detached HEAD`; item 1's other half: a copy of a without .git (shutil.copytree ignoring .git) -> `agent-control unknown at <path>` and the not-a-checkout row. Controller case in tests_devloop/test_controller.py as a new class between class T160Acceptance and class T80Acceptance: run `python3 <tmp>/a/devloop/ticket_controller.py` on a LoopCase project (env self.env, DEVLOOP_* stripped as T160Acceptance does) with `a` 1 behind; assert stderr has `ticket_controller: agent-control <sha12> at <realpath of a>` once and a line starting `ticket_controller: warning: agent-control is 1 commit behind origin/main`, and the pool commit count and inbox are unchanged. Expected texts from this ticket. Implementer: unit tests of the home_version function (no upstream, ahead-only, the stamp) in tests_devloop/test_controller.py between class T80Acceptance and class T36Acceptance.",
+  "notes": "Source: GitHub issue #27 (a new project lost about 5 hours to environment problems found only after tickets burned rounds); D-105 (user: 'A 是一個通用方案 要留給T porting 的地方 介面要乾淨'): nothing project-specific is hard-coded in A, each feature documents its config shape in devloop/README.md and how a project switches from its own scripts in '## Porting from project wrappers'. Measured 2026-11-29: this clone's main tracks origin/main; a ticket worktree (branch t/<N>) and the regression's tree have no upstream, so devloop's own test runs never fetch; only runs in a checkout with an upstream do, at most once per 600 s, which keeps the doctor and controller cases of the suite off the network when it runs in a main checkout. `actl version` already prints ac_sha and stays as it is. tests/test_no_project_names.py forbids the earlier project's name and the machine user's name in code, tests and comments, and absolute home paths everywhere (README included): refer to the reporting project generically ('a project with a browser layer'). README structure pinned by existing tests (do not break): '## Test interface (`tests.*`)' is directly followed by '## Machine slots'; '## Roles' -> '## Accounts and keys' -> '## Agents, models and tests (D-084)' -> '## Porting from project wrappers' -> '## Memory' are adjacent in that order; in the porting list '- Quota and reset texts:' is first, '- Test adapters (junit):' sits between it and '- Accounts that need a human:', '- Handing a ticket over:' -> '- Vacuous negative checks:' -> '- Long waits:' are adjacent, '- Unmeasured red checks:' -> '- Repeated red-check rejections:' -> '- agy (agy.sh):' are adjacent, and '- Delegating bulk reading:' is last. Put your text only at the spots named here. Group: new-g2; depends on the doctor ticket because it prints through devloop/doctor.py and writes the first paragraph of that ticket's README section.",
+  "acceptance": [
+    "`actl doctor` prints as its first stdout line `agent-control <sha12> at <AC_HOME>`, where AC_HOME is the agent-control folder actl runs from (real path) and sha12 the first 12 characters of `git rev-parse HEAD` there when AC_HOME is the top folder of a git work tree; otherwise the line is `agent-control unknown at <AC_HOME>` and doctor has the row `warning: agent-control at <AC_HOME> is not a git checkout: its commit and whether it is behind are unknown`.",
+    "When AC_HOME's current branch has an upstream and HEAD is n >= 1 commits behind it (`git rev-list --count HEAD..@{upstream}`, after the fetch of the next item), doctor has the row `warning: agent-control is <n> commit[s] behind <upstream> (<upstream sha12>)  -> fix: git -C <AC_HOME> pull, then restart actl run` (`commit` for 1, `commits` otherwise); not behind gives no row.",
+    "Before comparing, doctor runs `git fetch --quiet` in AC_HOME (at most 20 s) only when the file `<AC_HOME's git common dir>/agent-control-fetched` is missing or was last modified more than 600 s ago, and sets that file's modification time right before each attempt. A fetch that fails or times out gives the row `warning: agent-control: git fetch failed (<git's last output line, or timeout>); compared with <upstream> as last fetched` and the comparison still runs; none of these rows is an error.",
+    "A detached HEAD or a branch without an upstream gives the row `warning: agent-control: <branch name, or detached HEAD> has no upstream, so whether it is behind is unknown` and no fetch.",
+    "Every controller start (`actl run`, `python3 devloop/ticket_controller.py`, with or without --forever) prints on stderr, once, `ticket_controller: agent-control <sha12> at <AC_HOME>` (or `unknown`) and each warning text of the items above as `ticket_controller: warning: <text>`; the controller's pool, pages and exit code do not change because of them.",
+    "devloop/README.md: a paragraph starting `Which agent-control runs:` as the first paragraph of the `## Doctor` section (right after its heading line), stating the line, the rows, the fetch rule and the controller's stderr lines; a porting bullet starting `- Knowing which agent-control runs:` between `- Changing a chain:` and `- Stopping test servers:` (a project that compares its agent-control copy with origin by hand, or keeps a copy that is not a git checkout, uses a clone and these lines)."
+  ],
+  "needs_verifier": true,
+  "complexity": "simple",
+  "token_estimate": 1800000,
+  "token_basis": "New module ~80 lines, two call sites, README paragraph and bullet; verifier builds a git fixture and ~6 cases. Calibrated on #194/#195 and #202 (simple tickets with fixtures, recorded 1.2-1.4M) plus the fixture work.",
+  "vision": "每張票需要我介入幾次 and 等我處理的事 (down): the reporting project ran an agent-control copy 142 commits behind origin for hours without noticing; the warning now shows at every doctor and controller start",
+  "removes": "none: two report lines that gate nothing; it replaces checking `git -C <agent-control> status` by hand, which the reporting project never did while it ran a copy 142 commits behind",
+  "id": "215",
+  "state": "ready",
+  "round": 0,
+  "created": "2026-11-29T05:08:45Z",
+  "request": "Issue #27 (from brain-dump/DuckDump via tabby_pool, 2026-11-29; read it in full on GitHub sai99claw/agent-control). A new project lost about 5 hours to environment problems found only after tickets burned rounds.\n1. Rehearse the agent environment: `actl doctor --rehearse` makes a throwaway worktree, runs the project's worktree setup, then for each configured agent environment (each account's HOME/config folder from the accounts registry, and plain commands) runs tests preflight and one `run <id>` per declared layer; it warns about gitignored files that build or tests read (.env* and similar found by `git check-ignore` on files the test command opens, or simply gitignored .env* files present in the main checkout but absent from the worktree) and about fixed ports in the test config when cheap to detect. Report per environment, pass/fail, no ticket needed.\n2. Know which A you run: `actl doctor` and `actl run` print A's own commit and warn when it is behind its origin (fetch failures are a warning, not an error).\n3. `actl doctor` checks that each command in devloop.agents (including adapter paths and accounts entries) exists and is executable.\n4. Restart a running ticket from its target's newest head: one command (extend `actl tickets handoff N` with a flag such as `--fresh`, or the closest existing command; reuse D-098's replay where it applies) that stops the issuer cleanly, keeps backup refs of the ticket's branches under refs/devloop/dropped, clears its worktree and leftover throwaway folders, and starts the ticket again from the target branch's head.\n5. Timeout pages say which timeout fired (agent_timeout, issuer timeout, test timeout), how long it ran, and how long of that was spent waiting for a slot or a lock; README suggests higher timeout defaults for projects with a browser layer.\n\nGeneral rule for these tickets (decision D-105, user: \"A 是一個通用方案 要留給T porting 的地方 介面要乾淨\"): agent-control is a generic tool. Nothing project-specific (account names, paths under a home, model names, thresholds) is hard-coded in A: such values come from the project config (board/config.json devloop.*) with documented defaults. Each feature documents its config shape in devloop/README.md, and a section \"Porting from project wrappers\" says how a project that does this today in its own scripts (e.g. tabby_pool board/agents/rotate.sh, agy.sh, claude-api/claude) switches to the A feature. Interfaces are small and stable: one config key per concept, CLI commands with --reason/--by like the existing ones.\n\nvision: a new project finds its environment problems before the first ticket, and always knows which A it is running.\nremoves: nothing.\n",
+  "feedback": [],
+  "cases": null,
+  "history": [
+    {
+      "at": "2026-11-29T05:08:45Z",
+      "event": "opened"
+    }
+  ],
+  "cost": [
+    {
+      "role": "creator",
+      "model": "opus",
+      "effort": "xhigh",
+      "command": "claude",
+      "round": null,
+      "seconds": 227.4875,
+      "at": "2026-11-29T05:08:43Z",
+      "outcome": "tickets",
+      "run_dir": "/home/user/agent-control-devloop/runs/creator/2026-11-29T043823Z-a1",
+      "input_tokens": 29,
+      "output_tokens": 21951,
+      "cache_read_tokens": 3667529,
+      "cache_write_tokens": 51549,
+      "usd": 1.5850463999999995,
+      "session_id": "1a81e729-5aef-425f-a55a-896f4b54014b",
+      "subagent_input_tokens": 0,
+      "subagent_output_tokens": 0,
+      "subagent_cache_read_tokens": 0,
+      "subagent_cache_write_tokens": 0,
+      "split_over": [
+        "211",
+        "212",
+        "213",
+        "214",
+        "215",
+        "216",
+        "217",
+        "218"
+      ]
+    }
+  ],
+  "group": "g35"
+}
