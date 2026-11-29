@@ -58,7 +58,7 @@ group complete (= one PR, a local mark) -> regression.py (preflight + quick, if 
 | `actl release resume [--by NAME]` | end the release pause (`devloop/release_switch.py`): one pool write to `release.json` with a `resumed` event; of the groups held, plus those of this pause whose release was run on purpose, the newest (by git ancestry of `landed_sha`) is released once by the controller at its next tick (start one with `actl run` when none runs); older held groups become `superseded` and are never released; nothing to release when the newest was released on purpose (`actl tickets release gN`). Not paused: exit 2, one stderr line, nothing written |
 | `python3 devloop/tickets.py rerun gN [--why …] [--by NAME] [--page P]` | the environment of a paused group (regression env or unmeasured, or its fixer's worktree setup failed) is fixed: the paused mark is removed, an 'environment fixed: verify again' event is written and `--page` is acked, in one write; a `--forever` controller picks the group up at its next tick; without `--forever`, run the controller again. Refused (exit 2, nothing written) unless the group is pr or fixing without a job |
 | `actl dag dep N --add M` / `--drop M` / `actl dag move N --to gK|new` (`--reason R` required, `[--by NAME]`, default main-session) | the main session reorders a ready ticket (`devloop/dag_edit.py`, checks in `devloop/core/dagedit.py`): `dep` adds or drops one entry of N's `depends_on`, `move` puts N in another open group or a new one (an old group left empty is cancelled); one pool write with `dag:` events on the ticket and the groups involved; `actl dag after gA --add gB` / `--drop gB` puts group gA after group gB (or drops that edge) in dag.json's `group_after`, also when gA's tickets are merged, with a `dag:` event on both groups; the last stdout line is `chain: ` and the group order after the change. Refused (exit 2, one stderr line, nothing written) as the paragraph after 'Groups form one chain' lists |
-| `python3 devloop/board.py serve [--port 8765] [--key-file F]` | the dashboard (or `board.py html --out F [--query Q]`) |
+| `python3 devloop/board.py serve [--port 8765] [--key-file F]` | the dashboard (or `board.py html --out F [--query Q]`); read-only JSON at `api/status`, `api/inbox`, `api/accounts`, `api/usage` (see Dashboard) |
 | `actl accounts list` / `actl accounts add <cli> <name> --kind login|api_key [--priority P]` | the accounts registry (`devloop/accounts.py`, see Accounts and keys): `list` prints `registry: <folder>` and one line per account (kind, priority, enabled, logged in or key usable, cooldown state), never a key; `add` creates the account folder and says which key file to write or which login command to run. Works outside a project. Refused (exit 2, one `accounts: ` line, nothing created) for a bad CLI, name, kind or priority, an existing account, or a registry inside a git work tree |
 
 Agents run their tests with `python3 devloop/run_tests.py <ids>` (output stays in their run directory).
@@ -1499,6 +1499,32 @@ DAG draws one lane per group; the lane's title is the group id, its state, what 
 last regression and the member count (`<n> 張`, `data-members`), and for a group in the chain
 (`core/chain.order()`: not landed or cancelled) its place in it, `鏈上第 <k> 個` (`data-place`), then,
 when an earlier group still holds the chain (`core/chain.waits_for()`), `等 <gM> 落地` (`data-waits`).
+
+Token ends with 依帳號: one row per account or command as the cost rows record it (`command`: an
+adapter's account id such as `claude/a1`, else the program's basename; rows without one as 未知), with
+its runs and tokens (input + output + cache read, 未知 when no row recorded them) over the last 5 hours,
+24 hours and 7 days, and what its records in the cooldown file (`core/cooldown.py`) wait for:
+額度用完(<model>),到 <reset>, 沒有額度,到 <re-check> 再試, or 要重新登入(actl tickets login-ok <name>).
+A reset still ahead is shown as its local time and the time left, `14:20(尚餘 1h 23m)` (`MM-DD HH:MM`
+when it is on another day); the same countdown follows 等到 in a group's state (票, the group
+detail, the DAG lane) and a ticket's quota note, and a 進行中 row in 額度用完,到 … gets it in its
+detail cell (`span.left`, `data-left`, also on the DAG line). A reset that has passed shows its stamp as before.
+
+The code is three modules: `board_data.py` (reads the pool, runs/, the cooldown file and the accounts
+registry into plain values), `board_render.py` (HTML and SVG from those values) and `board.py` (web
+inputs, Host/Origin and key checks, routes, the command line; it re-exports the other two). Behind the
+same key or cookie and the same Host rule as the page, `GET …/api/<name>` answers JSON (read only;
+routed by the last two path segments, so it works under a prefix as well):
+
+| endpoint | holds |
+|---|---|
+| `api/status` | project, the four numbers, tickets (`total`, `by_state`, one row each: id, title, state, round, group, deps, stuck category, quota `waiting` with `left_seconds`), groups (id, state, branch, members, fix round, release, paused, last regression, category, `waiting`), how many cards wait |
+| `api/inbox` | the unread pages, newest name first: name, kind, ref, at, text, and question / options / recommendation when valid |
+| `api/accounts` | every registry account (id, cli, name, kind, priority, enabled, model, key_env, problem, `files_present`, `state` one of broken / disabled / needs_login / no_credit / quota / ok, its cooldown records) and every cooldown record that still holds (command, model, state, since, until, `left_seconds`, project, role) |
+| `api/usage` | the windows (`5h`, `24h`, `7d`), cost rows summed per window in `total`, per account (with its cooldown records), per role and per model: runs, tokens, each token kind, subagent, usd (`null` when unknown), unknown_rows |
+
+No endpoint carries a key, a key file's or sign-in file's content, the board key, or a cooldown record's
+key or text (a no_credit key can be a whole configured command line).
 
 Every row that waits for a machine slot (state `slot`; a regression waiting for the whole machine
 is not one) shows its place in the queue, `等機器名額:第 k 個(共 n 個在等)` (`data-queue="k/n"`, ordered by
