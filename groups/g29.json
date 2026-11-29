@@ -10,7 +10,16 @@
     "195"
   ],
   "fix_round": 0,
-  "job": null,
+  "job": {
+    "kind": "regression",
+    "stamp": {
+      "pid": 2918,
+      "host": "vm",
+      "boot": "882b9794-1dbe-403f-9e22-1d536cd85665",
+      "started": "2026-11-29T01:00:14Z"
+    },
+    "out": "/home/user/agent-control-devloop/runs/regression/g29/result-1795914014.json"
+  },
   "created": "2026-11-29T00:02:09Z",
   "history": [
     {
@@ -68,6 +77,10 @@
     {
       "at": "2026-11-29T00:59:58Z",
       "event": "all tickets merged or stuck: PR ready"
+    },
+    {
+      "at": "2026-11-29T01:00:14Z",
+      "event": "regression started"
     }
   ],
   "base": "9e0bd8c68737f86e77b634fec86b8de5c3fdba99",
