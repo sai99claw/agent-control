@@ -1,8 +1,8 @@
 """`actl doctor --rehearse` (#216): before the first ticket, run the project's preflight and one test
 run per layer in a fresh devloop worktree under each environment devloop's agents run in.
 
-Steps, in order (rehearse()): take one test run of the machine (slots.take_test_run, waiting);
-make <worktrees>/rehearse detached at devloop.main_branch and run devloop.worktree_setup in it;
+Steps, in order (rehearse()): take one test run of the machine (slots.take_test_run, waiting at most
+devloop.slot_wait_seconds, else exit 1 naming the holders); make <worktrees>/rehearse detached at devloop.main_branch and run devloop.worktree_setup in it;
 name the gitignored files of the main checkout the worktree lacks (devloop.rehearse_ignored_files, #217);
 rehearse each environment; run each layer in two worktrees at once (#218); print the last line;
 remove the worktrees whatever happened.
@@ -21,6 +21,7 @@ import os
 import shlex
 import shutil
 import threading
+import time
 
 from . import accounts, osx, slots, testrun, worktrees
 from .config import DEFAULT_AGENTS, Config
@@ -228,7 +229,12 @@ def rehearse(cfg):
     tree = os.path.join(cfg.worktree_root, "rehearse")
     tree2 = os.path.join(cfg.worktree_root, "rehearse-2")
     out = os.path.join(cfg.worktree_root, "runs", "rehearse")
-    slot = slots.take_test_run(cfg, None)
+    began = time.time()
+    slot = slots.take_test_run(cfg, slots.wait_deadline(cfg, began), "actl doctor --rehearse")
+    if slot is None:
+        print("actl doctor --rehearse: did not start: %s" % slots.wait_busy(
+            cfg, time.time() - began))
+        return 1
     before = os.environ.get(slots.ENV)
     try:
         if slot.path:

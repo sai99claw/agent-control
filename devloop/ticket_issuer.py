@@ -1105,11 +1105,17 @@ class Issuer:
 
     def test_slot(self):
         """A test run (core/slots.take_test_run: a machine slot, and with devloop.regression_exclusive
-        no regression holding the machine), waiting as long as it takes; the wait is added to the
-        issuer's deadline."""
+        no regression holding the machine), waiting at most devloop.slot_wait_seconds (null = as long
+        as it takes); the wait is added to the issuer's deadline. Stuck env naming the holders when
+        nothing came free in time (#35)."""
         began = time.time()
-        slot = slots.take_test_run(self.cfg, None)
-        self.test_waited += time.time() - began
+        slot = slots.take_test_run(self.cfg, slots.wait_deadline(self.cfg, began),
+                                   "issuer test run ticket %s" % self.id)
+        took = time.time() - began
+        self.test_waited += took
+        if slot is None:
+            raise Stuck("env", "the issuer's test run did not start: " + (
+                slots.wait_busy(self.cfg, took)))
         return slot
 
     def check_time(self):
