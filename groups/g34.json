@@ -23,7 +23,12 @@
     {
       "at": "2026-11-29T06:16:49Z",
       "event": "branch int/g34 made from main ade9a6d06099"
+    },
+    {
+      "at": "2026-11-29T06:20:35Z",
+      "event": "main moved to e9d0aed7afb4: fast-forwarded int/g34 to it"
     }
   ],
-  "base": "ade9a6d06099a113ca69caf737483f9b09c29adc"
+  "base": "ade9a6d06099a113ca69caf737483f9b09c29adc",
+  "main_tried": "e9d0aed7afb40f9ec776e81a50f13567e9ff2078"
 }
