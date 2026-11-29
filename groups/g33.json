@@ -18,7 +18,12 @@
     {
       "at": "2026-11-29T04:38:21Z",
       "event": "branch int/g33 made from main 2a4f44e65100"
+    },
+    {
+      "at": "2026-11-29T04:43:47Z",
+      "event": "main moved to 2c3439fa3574: merged it into int/g33"
     }
   ],
-  "base": "2a4f44e6510059e7e266ef19d100d5003019793e"
+  "base": "2a4f44e6510059e7e266ef19d100d5003019793e",
+  "main_tried": "2c3439fa35747531826cc9308ab1084a67670085"
 }
