@@ -1,0 +1,7 @@
+{
+  "layer": "role",
+  "name": "reviewer",
+  "text": "When a verifier inserts a block of code by verbatim replace next to an existing block, compare the existing block's lines byte for byte with the base (git diff --patience). Moved-looking hunks can hide a whitespace edit to an untouched line.",
+  "source": "#228 r1 reviewer",
+  "at": "2026-11-29T06:19:47Z"
+}
