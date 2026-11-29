@@ -1,7 +1,7 @@
 {
   "id": "g27",
   "branch": "int/g27",
-  "state": "open",
+  "state": "pr",
   "members": [
     "182",
     "183",
@@ -51,6 +51,10 @@
       "event": "dag: member #191 moved to g29",
       "by": "main-session",
       "why": "g27 deadlock (see #181 move): #191 depends on #181, goes with it"
+    },
+    {
+      "at": "2026-11-29T00:02:33Z",
+      "event": "all tickets merged or stuck: PR ready"
     }
   ],
   "base": "93b50db628ff5acc320db5a3b7898f356f5054e3",
