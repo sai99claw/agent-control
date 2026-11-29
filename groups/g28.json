@@ -1,7 +1,7 @@
 {
   "id": "g28",
   "branch": "int/g28",
-  "state": "pr",
+  "state": "verified",
   "members": [
     "184",
     "185",
@@ -46,9 +46,14 @@
     {
       "at": "2026-11-29T02:02:07Z",
       "event": "regression green"
+    },
+    {
+      "at": "2026-11-29T02:02:09Z",
+      "event": "regression green"
     }
   ],
   "base": "2c0cc6353fd335b57b6081654a291126a5c76d1f",
   "main_tried": "77c5174f8587d180b9501118adf48cb2e68d8f1d",
-  "last_regression": "green"
+  "last_regression": "green",
+  "verified_sha": "0d46de311f1b9f9d3765d829ad69cc9fce175f30"
 }
