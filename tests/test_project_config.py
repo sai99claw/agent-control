@@ -341,6 +341,251 @@ class A4Keys(ConfigSandbox):
         self.assertNotIn("config_version", done.stderr)
 
 
+class T219Acceptance(ConfigSandbox):
+    """#219: `actl init` writes a starter devloop.agents built from the accounts registry;
+    `actl init --print-agents` prints it and writes nothing. Expected strings and STARTER are the
+    ticket's; registries are written raw here."""
+
+    @staticmethod
+    def _entry(model, effort):
+        return {"accounts": ["agy/g1", "claude/a1", "codex/c1"], "model": {"claude": model},
+                "effort": effort}
+
+    def _starter(self):
+        e = self._entry
+        return {
+            "creator": [e("opus", "xhigh")],
+            "worker": [e("opus", "medium")],
+            "worker_simple": [e("sonnet", "medium")],
+            "verifier": [e("opus", "medium")],
+            "reviewer": [e("opus", "medium")],
+            "fixer": [e("opus", "medium")],
+            "consolidator": [e("fable", "medium"), e("opus", "medium")],
+            "consolidator_peer": [e("opus", "medium")],
+        }
+
+    def _account(self, reg, ident, body):
+        folder = os.path.join(reg, *ident.split("/"))
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, "account.json"), "w", encoding="utf-8") as handle:
+            handle.write(body if isinstance(body, str) else json.dumps(body))
+
+    def _registry_r(self):
+        reg = os.path.join(self.home, "registry-r")
+        self._account(reg, "claude/a1", {"cli": "claude", "kind": "login", "priority": 10})
+        self._account(reg, "agy/g1", {"cli": "agy", "kind": "login", "priority": 10})
+        self._account(reg, "codex/c1", {"cli": "codex", "kind": "api_key", "priority": 20})
+        self._account(reg, "agy/off", {"cli": "agy", "kind": "login", "priority": 5,
+                                       "enabled": False})
+        self._account(reg, "claude/bad", "not json")
+        return reg
+
+    def _fresh(self, name):
+        fresh = os.path.join(self.home, name)
+        os.makedirs(fresh)
+        self.git("init", "-q", cwd=fresh)
+        return fresh
+
+    def _init(self, fresh, reg, *flags):
+        return self.actl("-C", fresh, "init", *flags, cwd=self.home, AC_ROOT="",
+                         AC_ACCOUNTS_DIR=reg)
+
+    def _load(self, path):
+        with open(path, encoding="utf-8") as handle:
+            return json.load(handle)
+
+    def _today_defaults(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "t219_project_config", os.path.join(ROOT, "scripts", "project_config.py"))
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module.defaults()
+
+    def test_items_2_3_init_writes_the_starter_block(self):
+        reg = self._registry_r()
+        fresh = self._fresh("fresh")
+        done = self._init(fresh, reg)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        path = os.path.join(fresh, "board", "config.json")
+        conf = self._load(path)
+        # item 2: today's keys plus devloop.agents = STARTER, nothing else under devloop
+        self.assertIn("devloop", conf, "init wrote no devloop key")
+        self.assertEqual(conf["devloop"], {"agents": self._starter()})
+        self.assertEqual(conf["config_version"], 2)
+        self.assertEqual(conf["tests"], {"adapter": "unittest"})
+        self.assertEqual(conf["hard_block"], {"paths": [], "dirs": [], "patterns": []})
+        rest = {k: v for k, v in conf.items() if k != "devloop"}
+        self.assertEqual(rest, self._today_defaults())
+        check = subprocess.run([sys.executable, self.script("scripts/project_config.py"),
+                                "check", fresh], env=self.env(), capture_output=True,
+                               text=True, timeout=TIMEOUT)
+        self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
+        self.assertEqual(check.stderr, "")
+        # item 3: exactly two stdout lines
+        ac_home = os.path.realpath(self.ac_home)
+        line = ("devloop.agents: written for every role from the accounts in %s: agy/g1, "
+                "claude/a1, codex/c1 (they run through agent-control's adapters in "
+                "%s/devloop/adapters; do not copy another project's agent wrappers)"
+                % (os.path.abspath(reg), ac_home))
+        self.assertEqual(done.stdout, path + "\n" + line + "\n")
+        # item 2: the chain devloop reads from it
+        loop = os.path.join(ROOT, "devloop")
+        if loop not in sys.path:
+            sys.path.insert(0, loop)
+        from unittest import mock
+        with mock.patch.dict(os.environ, {"AC_ACCOUNTS_DIR": reg}):
+            from core import config as core_config
+            chain = core_config.Config(fresh).agent_chain("worker")
+        self.assertEqual(len(chain), 3, chain)
+        expect = [["--account", "agy/g1"], ["--account", "claude/a1"], ["--account", "codex/c1"]]
+        self.assertEqual([list(c[1:3]) for c in chain], expect)
+        for argv, (_, ident) in zip(chain, expect):
+            self.assertEqual(os.path.basename(os.path.dirname(argv[0])), "adapters", argv[0])
+            pairs = list(zip(argv, argv[1:]))
+            self.assertEqual(("--model", "opus") in pairs, ident == "claude/a1", argv)
+
+    def test_item_4_init_without_any_account_writes_today_config(self):
+        reg = os.path.join(self.home, "no-such-registry")
+        fresh = self._fresh("fresh")
+        done = self._init(fresh, reg)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        path = os.path.join(fresh, "board", "config.json")
+        conf = self._load(path)
+        self.assertNotIn("devloop", conf)
+        self.assertEqual(conf, self._today_defaults())
+        line = ("devloop.agents: not written: no account in %s; add accounts with actl accounts "
+                "add <cli> <name> --kind login|api_key, then run actl init --print-agents for a "
+                "block to paste (agents run through agent-control's adapters; do not copy another "
+                "project's agent wrappers)" % os.path.abspath(reg))
+        self.assertEqual(done.stdout, path + "\n" + line + "\n")
+
+    def test_item_5_print_agents_writes_nothing(self):
+        reg = self._registry_r()
+        out = json.dumps(self._starter(), indent=2) + "\n"
+        # (a) fresh repository without board/config.json
+        fresh = self._fresh("fresh")
+        done = self._init(fresh, reg, "--print-agents")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(done.stdout, out)
+        self.assertEqual(done.stderr, "paste this block into board/config.json as devloop.agents "
+                                      "(nothing was written)\n")
+        self.assertFalse(os.path.exists(os.path.join(fresh, "board", "config.json")))
+        self.assertFalse(os.path.exists(os.path.join(fresh, "board")))
+        # a project whose board/config.json has no devloop.agents
+        self.assertNotIn("devloop", self.conf())
+        before = digest(self.config)
+        plain = self.actl("init", "--print-agents", AC_ACCOUNTS_DIR=reg)
+        self.assertEqual(plain.returncode, 0, plain.stdout + plain.stderr)
+        self.assertEqual(plain.stdout, out)
+        self.assertEqual(plain.stderr, "paste this block into board/config.json as devloop.agents "
+                                       "(nothing was written)\n")
+        self.assertEqual(digest(self.config), before)
+        # (b) a project that already has devloop.agents
+        self.edit_conf(devloop={"agents": {"worker": [["x"]]}})
+        before = digest(self.config)
+        has = self.actl("init", "--print-agents", AC_ACCOUNTS_DIR=reg)
+        self.assertEqual(has.returncode, 0, has.stdout + has.stderr)
+        self.assertEqual(has.stdout, out)
+        self.assertEqual(has.stderr, "board/config.json already has devloop.agents: paste the "
+                                     "parts you want (nothing was written)\n")
+        self.assertEqual(digest(self.config), before)
+
+    def test_item_6_print_agents_reads_the_project_registry(self):
+        reg2 = os.path.join(self.home, "registry-r2")
+        self._account(reg2, "claude/z9", {"cli": "claude", "kind": "login"})
+        self.edit_conf(devloop={"accounts_dir": reg2})
+        before = digest(self.config)
+        env = self.env()
+        self.assertNotIn("AC_ACCOUNTS_DIR", env)
+        done = self.actl("init", "--print-agents")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        block = json.loads(done.stdout)
+        self.assertEqual(list(block), list(self._starter()))
+        entries = [entry for chain in block.values() for entry in chain]
+        self.assertEqual(len(entries), 9)
+        for entry in entries:
+            self.assertEqual(entry["accounts"], ["claude/z9"], entry)
+        self.assertEqual(digest(self.config), before)
+
+    def test_item_7_print_agents_without_a_usable_account(self):
+        reg = os.path.join(self.home, "registry-dead")
+        self._account(reg, "agy/off", {"cli": "agy", "kind": "login", "priority": 5,
+                                       "enabled": False})
+        self._account(reg, "claude/bad", "not json")
+        fresh = self._fresh("fresh")
+        done = self._init(fresh, reg, "--print-agents")
+        self.assertEqual(done.returncode, 2, done.stdout + done.stderr)
+        self.assertEqual(done.stdout, "")
+        self.assertEqual(done.stderr, "project_config: no account in %s to build devloop.agents "
+                                      "from: add one with actl accounts add <cli> <name> --kind "
+                                      "login|api_key\n" % os.path.abspath(reg))
+        self.assertFalse(os.path.exists(os.path.join(fresh, "board")))
+
+    def test_item_8_init_refuses_an_existing_config(self):
+        reg = self._registry_r()
+        for agents in (None, {"worker": [["x"]]}):
+            with self.subTest(agents=agents):
+                self.edit_conf(devloop=None if agents is None else {"agents": agents})
+                before = digest(self.config)
+                done = self.actl("init", AC_ACCOUNTS_DIR=reg)
+                self.assertEqual(done.returncode, 2, done.stdout + done.stderr)
+                self.assertEqual(digest(self.config), before)
+                self.assertEqual(done.stderr, "project_config: %s exists - actl init writes a new "
+                                              "project only; see actl doctor, or actl init "
+                                              "--print-agents for a starter devloop.agents block "
+                                              "to paste\n" % self.config)
+
+    @staticmethod
+    def _bullets(rel, title):
+        with open(os.path.join(ROOT, rel), encoding="utf-8") as handle:
+            sections = handle.read().split("\n## ")
+        titles = [s.split("\n", 1)[0] for s in sections]
+        body = sections[titles.index(title)].split("\n", 1)[1]
+        return body, body.split("\n- ")[1:]
+
+    def test_item_10_readme_start_section(self):
+        body, _ = self._bullets("README.md", "開始用")
+        start = body.index("```sh\n")
+        end = body.index("\n```", start + 6)
+        lines = body[start + 6:end].split("\n")
+        idx = [i for i, l in enumerate(lines) if l.startswith("actl init ")]
+        self.assertEqual(len(idx), 1, lines)
+        i = idx[0]
+        self.assertTrue(i > 0 and lines[i - 1].startswith(
+            "actl accounts add <cli> <name> --kind login|api_key"), lines)
+        self.assertEqual(lines[i], "actl init            # 在你的專案寫 board/config.json:"
+                                   "測試指令、發版指令、禁區")
+        self.assertTrue(lines[i + 1].startswith("actl doctor          # 檢查設定"), lines)
+        after = body[end + 4:].strip("\n").split("\n\n")
+        self.assertTrue(len(after) >= 2, after)
+        para = after[0]
+        self.assertTrue(after[1].startswith("平常不用自己打這些"), after[:2])
+        for word in ("devloop/adapters/", "devloop.agents", "actl init --print-agents"):
+            self.assertIn(word, para)
+        self.assertTrue(any("一" <= ch <= "鿿" for ch in para), para)
+
+    def test_item_11_devloop_readme_bullets(self):
+        _, bullets = self._bullets(os.path.join("devloop", "README.md"), "Accounts and keys")
+        heads = [i for i, b in enumerate(bullets) if b.startswith("Starting a project (`actl init`):")]
+        self.assertEqual(len(heads), 1, [b[:40] for b in bullets])
+        i = heads[0]
+        self.assertTrue(bullets[i - 1].startswith("In a role's chain:"))
+        self.assertTrue(bullets[i + 1].startswith("`actl accounts list`"))
+        for word in ("DEFAULT_AGENTS", '"model": {"claude":', "(priority, id)",
+                     "actl init --print-agents", '"claude/*"'):
+            self.assertIn(word, bullets[i])
+        _, port = self._bullets(os.path.join("devloop", "README.md"), "Porting from project wrappers")
+        heads = [i for i, b in enumerate(port) if b.startswith("Copied agent wrappers (new projects):")]
+        self.assertEqual(len(heads), 1, [b[:40] for b in port])
+        i = heads[0]
+        self.assertTrue(port[i - 1].startswith("Accounts that need a human:"))
+        self.assertTrue(port[i + 1].startswith("Changing a chain:"))
+        for word in ("actl accounts add", "actl init", "actl init --print-agents",
+                     "devloop/adapters/<cli>", "rotate.sh", "agy.sh", "claude-api/claude"):
+            self.assertIn(word, port[i])
+
+
 class A5DogfoodAndInit(ConfigSandbox):
 
     def test_a5_a_own_config_is_version_2_and_runs(self):
