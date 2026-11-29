@@ -258,6 +258,12 @@ commit, the round not counted, event `handed off` with `auto` true) and marks it
 controller holds it `ready` until a command of that chain is free. A park that needs a login or a
 human also writes one `env` page. Only issuers hand off; auto_fixer and memory_keeper keep waiting.
 
+`devloop.max_unmeasured_red_checks` (default `2`, a whole number >= 1): a red check that ends
+unmeasured (the test interface could not run the verifier's cases on the code before the change) is
+a free round; when it has ended unmeasured in that many rounds in a row, the ticket is stuck with
+reason `env` and one `env` page that names the red-check log `<worktrees>/runs/<id>/red-check/run.log`
+and its last 15 lines.
+
 `devloop.notify_remind_hours` (default `2`, a number of hours > 0; `null` = no reminders) and
 `devloop.notify_remind_max` (default `3`): while a controller runs, every unread `decision` or `env`
 page is pushed again through `devloop.notify` once that many hours have passed since its last push
@@ -788,7 +794,8 @@ change in the wrapper.
 - Unmeasured red checks: a project whose own test wrapper turns a run that could not measure (rc 2, a
   timeout, no valid result.json) into a red or a green, or whose main session retries tickets that ran
   out of rounds that way, lets rc 2 through instead: devloop does not count such a red check as a
-  round and keeps its text in the feedback.
+  round and keeps its text in the feedback. A project that stopped after its own count of such runs
+  puts that count in `devloop.max_unmeasured_red_checks`.
 - agy (agy.sh): a wrapper such as board/agents/agy.sh that swaps HOME to ~/.agy-accounts/<account>
   is replaced by `actl accounts add agy <name> --kind login|api_key` and
   [<agent-control>/devloop/adapters/agy, --account, agy/<name>, --model, <model>, --max-effort,
