@@ -26,7 +26,12 @@
   "feedback": [
     "round 1: the ticket was revised during this round; the round was stopped and does not count, and the next round works on the revised ticket"
   ],
-  "cases": null,
+  "cases": {
+    "branch": "t/225-cases",
+    "run": [
+      "test_rotation_shared.T225Acceptance"
+    ]
+  },
   "history": [
     {
       "at": "2026-11-29T05:51:48Z",
@@ -67,6 +72,10 @@
       "at": "2026-11-29T07:44:30Z",
       "event": "round start",
       "round": 2
+    },
+    {
+      "at": "2026-11-29T07:45:50Z",
+      "event": "cases ready"
     }
   ],
   "cost": [
