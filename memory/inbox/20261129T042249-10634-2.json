@@ -1,0 +1,7 @@
+{
+  "layer": "role",
+  "name": "creator",
+  "text": "Before choosing README insertion points, list the open groups' branches' hunks in the same file (git diff main...int/<group>): a gap an open group already fills conflicts when main moves into the later group.",
+  "source": "request (opener)",
+  "at": "2026-11-29T04:22:49Z"
+}

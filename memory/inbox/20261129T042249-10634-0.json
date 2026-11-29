@@ -1,0 +1,7 @@
+{
+  "layer": "project",
+  "name": "project",
+  "text": "The test interface accepts a row whose id is a parent of a passed id as that id's result (covers() in scripts/testiface.py, measured 2026-11-29): a passing file row makes a test that never ran look green, so any adapter or fixture that reports a file-level row for test-level ids must be checked for this.",
+  "source": "request (opener)",
+  "at": "2026-11-29T04:22:49Z"
+}
