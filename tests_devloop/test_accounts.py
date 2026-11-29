@@ -3162,14 +3162,22 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "re
         port = secs.get("Porting from project wrappers")
         self.assertIsNotNone(port, "no section '## Porting from project wrappers'")
         bullets = port.split("\n- ")
-        at = [i for i, b in enumerate(bullets) if b.startswith("Delegating bulk reading:")]
-        self.assertEqual(len(at), 1, "no single '- Delegating bulk reading:' bullet")
-        self.assertTrue(at[0] >= 1 and bullets[at[0] - 1].startswith("Accounts and priorities (rotate.sh):"),
-                        "the bullet before '- Delegating bulk reading:' does not start with "
+        at = [i for i, b in enumerate(bullets) if b.startswith("Rotating accounts:")]
+        self.assertEqual(len(at), 1, "no single '- Rotating accounts:' bullet")
+        self.assertTrue(at[0] + 1 < len(bullets) and bullets[at[0] + 1].startswith("Accounts and priorities (rotate.sh):"),
+                        "the bullet after '- Rotating accounts:' does not start with "
                         "'- Accounts and priorities (rotate.sh):'")
-        b = bullets[at[0] - 1]
+        self.assertTrue(at[0] + 2 < len(bullets) and bullets[at[0] + 2].startswith("Holding releases:"),
+                        "the bullet after '- Accounts and priorities (rotate.sh):' does not start with "
+                        "'- Holding releases:'")
+        self.assertEqual(len([b for b in bullets if b.startswith("Accounts and priorities (rotate.sh):")]), 1)
+        b = bullets[at[0] + 1]
         for want in ("rotate.sh", '{"accounts":', "priority", "actl accounts add"):
             self.assertIn(want, b)
+        # the section's last three bullets stay as T185/T187 pin them
+        last = bullets[-1].split("\n\n", 1)[0]
+        self.assertEqual([x.split(":", 1)[0] for x in bullets[-3:-1]] + [last.split(":", 1)[0]],
+                         ["agy (agy.sh)", "API-key Claude (claude-api/claude)", "Delegating bulk reading"])
 
 
 # ---- account chains: unit tests ----
