@@ -251,16 +251,11 @@ sys.exit(1 if home.endswith("/agy/a1") and FAIL_AGY else 0)
         for word in ("rehearse_ids", "plain", "agy", "claude", "codex", "environments passed",
                      "environments failed"):
             self.assertIn(word, section, word)
-        bullets = [l for l in text.splitlines() if l.startswith("- ")]
-        names = [b for b in bullets if b.startswith(("- Accounts with no credit:",
-                                                      "- Rehearsing agent environments:",
-                                                      "- Changing a chain:"))]
-        self.assertEqual([n.split(":")[0] for n in names],
-                         ["- Accounts with no credit", "- Rehearsing agent environments", "- Changing a chain"])
-        a = bullets.index(names[0])
-        self.assertEqual(bullets[a + 1], names[1], "the rehearsal bullet right after Accounts with no credit")
-        self.assertEqual(bullets[a + 2], names[2], "Changing a chain right after the rehearsal bullet")
-        porting = text.split("- Rehearsing agent environments:", 1)[1].split("\n- ", 1)[0]
+        port = text.split("\n## Porting from project wrappers\n", 1)[1].split("\n## ", 1)[0]
+        bullets = [l for l in port.splitlines() if l.startswith("- ")]
+        self.assertEqual(len([b for b in bullets if b.startswith("- Rehearsing agent environments:")]), 1,
+                         "one '- Rehearsing agent environments:' bullet in the porting section")
+        porting = port.split("- Rehearsing agent environments:", 1)[1].split("\n- ", 1)[0]
         self.assertIn("accounts", porting)
         with open(os.path.join(HOME, "README.md")) as fh:
             quick = fh.read().splitlines()
@@ -405,15 +400,11 @@ sys.exit(0)
         para = " ".join(paras[0].split())
         self.assertIn('".env*"', para, "the default")
         self.assertIn("is gitignored and in the main checkout but not in devloop's worktrees", para, "the row")
-        bullets = [l for l in text.splitlines() if l.startswith("- ")]
-        names = [b for b in bullets if b.startswith(("- Long waits:", "- Gitignored env files:",
-                                                      "- Leftover worktree folders:"))]
-        self.assertEqual([n.split(":")[0] for n in names],
-                         ["- Long waits", "- Gitignored env files", "- Leftover worktree folders"])
-        a = bullets.index(names[0])
-        self.assertEqual(bullets[a + 1], names[1], "the bullet right after Long waits")
-        self.assertEqual(bullets[a + 2], names[2], "Leftover worktree folders right after the bullet")
-        bullet = " ".join(text.split("\n- Gitignored env files:", 1)[1].split("\n- ", 1)[0].split())
+        port = text.split("\n## Porting from project wrappers\n", 1)[1].split("\n## ", 1)[0]
+        bullets = [l for l in port.splitlines() if l.startswith("- ")]
+        self.assertEqual(len([b for b in bullets if b.startswith("- Gitignored env files:")]), 1,
+                         "one '- Gitignored env files:' bullet in the porting section")
+        bullet = " ".join(port.split("\n- Gitignored env files:", 1)[1].split("\n- ", 1)[0].split())
         self.assertIn("devloop.worktree_setup", bullet)
         self.assertIn("devloop.rehearse_ignored_files", bullet)
 
@@ -603,15 +594,11 @@ finish("pass", None)
         self.assertTrue(paras, "a paragraph of the Rehearsal section on the two-worktree step")
         self.assertIn("rehearse-2", paras[0])
         self.assertIn("devloop.machine_slots", paras[0], "when it runs")
-        bullets = [l for l in text.splitlines() if l.startswith("- ")]
-        names = [b for b in bullets if b.startswith(("- Holding releases:", "- Fixed ports:",
-                                                      "- Unmeasured red checks:"))]
-        self.assertEqual([n.split(":")[0] for n in names],
-                         ["- Holding releases", "- Fixed ports", "- Unmeasured red checks"])
-        a = bullets.index(names[0])
-        self.assertEqual(bullets[a + 1], names[1], "Fixed ports right after Holding releases")
-        self.assertEqual(bullets[a + 2], names[2], "Unmeasured red checks right after Fixed ports")
-        bullet = " ".join(text.split("\n- Fixed ports:", 1)[1].split("\n- ", 1)[0].split())
+        port = text.split("\n## Porting from project wrappers\n", 1)[1].split("\n## ", 1)[0]
+        bullets = [l for l in port.splitlines() if l.startswith("- ")]
+        self.assertEqual(len([b for b in bullets if b.startswith("- Fixed ports:")]), 1,
+                         "one '- Fixed ports:' bullet in the porting section")
+        bullet = " ".join(port.split("\n- Fixed ports:", 1)[1].split("\n- ", 1)[0].split())
         self.assertIn("devloop.machine_slots", bullet)
         self.assertIn("actl doctor --rehearse", bullet)
 

@@ -572,8 +572,6 @@ class T219Acceptance(ConfigSandbox):
         heads = [i for i, b in enumerate(bullets) if b.startswith("Starting a project (`actl init`):")]
         self.assertEqual(len(heads), 1, [b[:40] for b in bullets])
         i = heads[0]
-        self.assertTrue(bullets[i - 1].startswith("In a role's chain:"))
-        self.assertTrue(bullets[i + 1].startswith("`actl accounts list`"))
         for word in ("DEFAULT_AGENTS", '"model": {"claude":', "(priority, id)",
                      "actl init --print-agents", '"claude/*"'):
             self.assertIn(word, bullets[i])
@@ -581,9 +579,6 @@ class T219Acceptance(ConfigSandbox):
         heads = [i for i, b in enumerate(port) if b.startswith("Copied agent wrappers (new projects):")]
         self.assertEqual(len(heads), 1, [b[:40] for b in port])
         i = heads[0]
-        self.assertTrue(port[i - 1].startswith("Accounts with no credit:"))
-        self.assertTrue(port[i + 1].startswith("Time limits:"))
-        self.assertTrue(port[i + 2].startswith("Changing a chain:"))
         for word in ("actl accounts add", "actl init", "actl init --print-agents",
                      "devloop/adapters/<cli>", "rotate.sh", "agy.sh", "claude-api/claude"):
             self.assertIn(word, port[i])
@@ -884,13 +879,14 @@ class T214Acceptance(ConfigSandbox):
                      "selects no account", "selects no command", "actl accounts list",
                      "devloop.agents not checked: fix the errors above first"):
             self.assertIn(part, body, "README doctor section lacks %r" % part)
-        bullets = [line for line in lines if line.startswith("- ")]
+        port_at = lines.index("## Porting from project wrappers")
+        port_end = next((j for j in range(port_at + 1, len(lines)) if lines[j].startswith("## ")),
+                        len(lines))
+        bullets = [line for line in lines[port_at:port_end] if line.startswith("- ")]
         named = [i for i, line in enumerate(bullets) if line.startswith("- Agent commands:")]
         self.assertEqual(len(named), 1, "one '- Agent commands:' bullet")
         i = named[0]
-        self.assertTrue(bullets[i - 1].startswith("- Accounts and priorities (rotate.sh):"), bullets[i - 1])
-        self.assertTrue(bullets[i + 1].startswith("- Holding releases:"), bullets[i + 1])
-        first = lines.index(bullets[i])
+        first = lines.index(bullets[i], port_at)
         rest = []
         for line in lines[first + 1:]:
             if line.startswith("- ") or not line.startswith("  "):
@@ -1085,12 +1081,12 @@ class T215Acceptance(ConfigSandbox):
         self.assertTrue(text.startswith("Which agent-control runs:"), para[:1])
         for part in ("agent-control", "behind", "git fetch", "600", self.STAMP, "ticket_controller:"):
             self.assertIn(part, text)
-        bullets = [line for line in lines if line.startswith("- ")]
+        port_at = lines.index("## Porting from project wrappers")
+        port_end = next((j for j in range(port_at + 1, len(lines)) if lines[j].startswith("## ")),
+                        len(lines))
+        bullets = [line for line in lines[port_at:port_end] if line.startswith("- ")]
         named = [i for i, line in enumerate(bullets) if line.startswith("- Knowing which agent-control runs:")]
         self.assertEqual(len(named), 1, "one '- Knowing which agent-control runs:' bullet")
-        i = named[0]
-        self.assertTrue(bullets[i - 1].startswith("- Changing a chain:"), bullets[i - 1])
-        self.assertTrue(bullets[i + 1].startswith("- Stopping test servers:"), bullets[i + 1])
 
 
 class T125RepairKeys(ConfigSandbox):

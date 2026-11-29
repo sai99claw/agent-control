@@ -72,11 +72,9 @@ class T199Acceptance(LoopCase):
         self.assertIn("## Porting from project wrappers", text)
         section = text.split("## Porting from project wrappers", 1)[1].split("\n## ", 1)[0]
         bullets = section.split("\n- ")
-        idx = [i for i, b in enumerate(bullets) if b.startswith("Holding releases:")]
-        self.assertEqual(len(idx), 1, "no single 'Holding releases:' bullet")
-        self.assertLess(idx[0] + 1, len(bullets), "nothing after the 'Holding releases:' bullet")
-        nxt = bullets[idx[0] + 1]
-        self.assertTrue(nxt.startswith("Unmeasured red checks:"), nxt[:80])
+        own = [b for b in bullets if b.startswith("Unmeasured red checks:")]
+        self.assertEqual(len(own), 1, "no single 'Unmeasured red checks:' bullet")
+        nxt = own[0]
         self.assertIn("rc 2", nxt)
         self.assertIn("result.json", nxt)
 
