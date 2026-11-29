@@ -15,6 +15,10 @@ Rules (D-079): read = sync first; write = change, commit, push; a write counts o
 succeeded. A rejected push throws the local commit away, re-reads, and applies the change again,
 so a change is a function ("how to change"), never a saved diff. Processes on one machine share
 the working copy under an flock; processes on different machines meet at the remote.
+
+Reads are cached per process, keyed by the pool's HEAD sha (#40): while HEAD has not moved, a
+read returns a copy of the last parse. A loop that calls begin_tick() at the start of each pass
+(the controller) syncs with the remote on the first read of the pass only; writes always sync.
 """
 
 import fcntl
@@ -49,6 +53,8 @@ class Pool:
         self._remote = None
         self.notify = notify  # (shell command, cwd, log path) or None
         self.root = root  # realpath of the project root that uses this pool, or None (no record)
+        self._cache = None  # (HEAD sha, parsed data) of the last read; callers only get copies
+        self._tick_synced = None  # None: every read syncs; False/True: a tick began / has synced
         if root is not None and os.path.isdir(os.path.join(self.path, ".git")):
             self._check_root()
 
@@ -130,16 +136,35 @@ class Pool:
 
     # ------------------------------------------------------------ reading
 
+    def begin_tick(self):
+        """Start a loop pass: the next snapshot() syncs, later ones in the pass read the local copy
+        (which still shows every write made through this clone). Writes always sync."""
+        self._tick_synced = False
+
     def snapshot(self):
-        """Sync, then read everything once. Returns a Snapshot (plain data)."""
+        """Sync (once per tick after begin_tick()), then read everything. Returns a Snapshot (plain data)."""
         if not self.exists():
             raise PoolError("no ticket pool at %s - run `python3 devloop/tickets.py init`" % self.path)
         fh = self._lock()
         try:
-            self._sync_locked()
-            return Snapshot(self._read_all())
+            if self._tick_synced is not True:
+                self._sync_locked()
+                if self._tick_synced is False:
+                    self._tick_synced = True
+            return Snapshot(self._read_cached())
         finally:
             fh.close()
+
+    def _read_cached(self):
+        """_read_all() for the current HEAD, parsed once per HEAD; the caller gets its own copy."""
+        head = self.git.sha("HEAD")
+        if head is None or self._cache is None or self._cache[0] != head:
+            self._cache = None
+            data = self._read_all()
+            if head is None:
+                return data
+            self._cache = (head, data)
+        return _copy(self._cache[1])
 
     def _read_all(self):
         data = {"dag": self._read("dag.json", {"tickets": {}}), "tickets": {}, "groups": {}, "inbox": {},
@@ -191,7 +216,11 @@ class Pool:
                     raise PoolError("pool push failed (not a race): %s" % last.splitlines()[-1:])
             raise PoolError("pool push kept being rejected after %d tries: %s" % (self.tries, last))
         except GitError as exc:
+            self._cache = None
             raise PoolError(str(exc))
+        except BaseException:
+            self._cache = None  # a failed change may leave files that HEAD does not name
+            raise
         finally:
             fh.close()
 
@@ -285,7 +314,7 @@ class Tx:
 
     def __init__(self, pool):
         self.pool = pool
-        self.data = Snapshot(pool._read_all())
+        self.data = Snapshot(pool._read_cached())
 
     def write(self, rel, obj):
         osx.write_json(os.path.join(self.pool.path, rel), obj)
@@ -327,6 +356,15 @@ class Tx:
         folder, name = rel.rsplit("/", 1)
         kind = {"memory/inbox": "lessons"}.get(folder, folder)
         self.data.raw.setdefault(kind, {})[name[:-5]] = obj
+
+
+def _copy(obj):
+    """A deep copy of parsed JSON (dicts, lists, scalars), faster than copy.deepcopy."""
+    if isinstance(obj, dict):
+        return {k: _copy(v) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_copy(v) for v in obj]
+    return obj
 
 
 class Snapshot:

@@ -336,6 +336,7 @@ class Controller:
 
     def tick(self):
         self._chains_now = None
+        self.pool.begin_tick()   # #40: one remote sync for this pass's reads
         self.check_home()
         self.keep_hold_record()
         snap = self.pool.snapshot()
