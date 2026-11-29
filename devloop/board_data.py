@@ -35,12 +35,14 @@ GROUP_TEXT = {"open": "收票中", "pr": "PR(待驗)", "fixing": "修紅中", "v
 REASON_TEXT = {"quota": "額度用完"}
 
 
-def group_state_text(g):
-    """The state cell of a group's row; a fixer waiting for a quota reset says so and until when."""
+def group_state_text(g, now=None):
+    """The state cell of a group's row; a fixer waiting for a quota reset says so and until when (with
+    `now`, a reset still ahead as its local time and the time left: countdown())."""
     text = GROUP_TEXT.get(g.get("state"), g.get("state"))
     waiting = g.get("waiting") or {}
     if waiting.get("reason") == "quota":
-        text = "%s(%s,等到 %s)" % (text, REASON_TEXT["quota"], waiting.get("until") or "?")
+        left = countdown(waiting.get("until"), now) if now is not None else None
+        text = "%s(%s,等到 %s)" % (text, REASON_TEXT["quota"], left or waiting.get("until") or "?")
     return text
 
 
@@ -357,6 +359,14 @@ def live_agent_state_text(agent):
         until = pool_seconds(agent.get("until"))
         return "額度用完,到 %s" % (live_clock(until) if until is not None else "?")
     return LIVE_AGENT_STATE.get(agent.get("state"), str(agent.get("state")))
+
+
+def row_until(row):
+    """The quota reset stamp of a live row: its waiting agent's 'until' (the row's own record when it has
+    no agent); None when there is none."""
+    waiter = row.get("waiter")
+    rec = waiter[1] if waiter else (row.get("rec") or {})
+    return (rec or {}).get("until")
 
 
 def live_ticket_text(snap, ticket):
@@ -935,6 +945,9 @@ def dag_node_live(ident, rows, cfg, now):
         if row["state"] in ("slot", "quota") and kind != "issuer":
             parts.append(row["text"])
             attrs["data-wait"] = row["state"]
+            left = countdown(row_until(row), now) if row["state"] == "quota" and now is not None else None
+            if left:
+                attrs["data-left"] = left
             if row["attrs"].get("data-queue"):
                 attrs["data-queue"] = row["attrs"]["data-queue"]
         out.append((" · ".join(parts), attrs))
@@ -1342,3 +1355,257 @@ def job_names(cfg):
 def act_draft(subject, page):
     """The draft key of a card's textarea, also what ?sent= names after its form was sent."""
     return "act-%s" % subject + ("-%s" % page if page else "")
+
+
+# ---------------------------------------------------------------- per account, cooldowns, JSON views
+
+USAGE_WINDOWS = (("5h", "近 5 小時", 5 * 3600), ("24h", "近 24 小時", 24 * 3600), ("7d", "近 7 天", 7 * 24 * 3600))
+USAGE_MEASURES = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "subagent", "usd")
+COOLDOWN_STATES = ("quota", "needs_login", "no_credit")
+
+
+def left_text(seconds):
+    """A time left as '1d 2h', '1h 23m' or '23m'; a part minute counts as a whole one, below 0 as 0."""
+    left = max(0, (int(seconds) + 59) // 60)
+    days, rest = divmod(left, 1440)
+    hours, mins = divmod(rest, 60)
+    if days:
+        return "%dd %dh" % (days, hours)
+    if hours:
+        return "%dh %dm" % (hours, mins)
+    return "%dm" % mins
+
+
+def reset_clock(epoch, now):
+    """A reset time in local time: 'HH:MM', or 'MM-DD HH:MM' when it is not on the local date of `now`."""
+    when = time.localtime(epoch)
+    if when[:3] == time.localtime(now)[:3]:
+        return time.strftime("%H:%M", when)
+    return time.strftime("%m-%d %H:%M", when)
+
+
+def countdown(until, now):
+    """'14:20(尚餘 1h 23m)' for a reset (a pool stamp or an epoch) still ahead of `now`; None when it
+    has passed, is missing or cannot be read."""
+    if isinstance(until, (int, float)) and not isinstance(until, bool):
+        when = until
+    else:
+        when = pool_seconds(until)
+    if when is None or when <= now:
+        return None
+    return "%s(尚餘 %s)" % (reset_clock(when, now), left_text(when - now))
+
+
+def row_account(row):
+    """The account a cost row ran on as the row records it (an adapter's account id, else the program's
+    basename); None for a row without one."""
+    v = row.get("command")
+    return None if v in (None, "") else str(v)
+
+
+def window_rows(rows, now, seconds):
+    """The rows whose 'at' falls in (now - seconds, now]."""
+    out = []
+    for row in rows:
+        at = pool_seconds(row.get("at"))
+        if at is not None and now - seconds < at <= now:
+            out.append(row)
+    return out
+
+
+def usage_sums(rows):
+    """runs, tokens (input + output + cache read), each USAGE_MEASURES sum and unknown_rows (rows without
+    input_tokens) of some cost rows; a sum no row recorded is None, never 0."""
+    out = {"runs": run_count(rows)}
+    for m in USAGE_MEASURES:
+        out[m] = measure_sum(rows, m)[0]
+    known = [out[k] for k in ("input_tokens", "output_tokens", "cache_read_tokens") if out[k] is not None]
+    out["tokens"] = sum(known) if known else None
+    out["unknown_rows"] = measure_sum(rows, "input_tokens")[1]
+    return out
+
+
+def window_sums(rows, now):
+    """{window name: usage_sums} over USAGE_WINDOWS."""
+    return dict((name, usage_sums(window_rows(rows, now, seconds))) for name, _, seconds in USAGE_WINDOWS)
+
+
+def cooldown_command(key, rec):
+    """(command, model) a cooldown record parks, named as cost rows name commands: a quota key is
+    '<command> <model>'; a no_credit record names its account or program in 'page' (its key may be a
+    whole configured command line, which is never shown); a needs_login key is the command itself."""
+    state = rec.get("state")
+    if state == "quota":
+        parts = str(key).split(" ", 1)
+        return parts[0], (parts[1] if len(parts) > 1 else None)
+    if state == "no_credit":
+        if rec.get("page"):
+            return str(rec["page"]), None
+        first = str(key).split(" ", 1)[0]
+        return os.path.basename(first), None
+    return str(key), None
+
+
+def cooldowns(now):
+    """One dict per cooldown record that still holds at `now` (core/cooldown.py: quota until a reset
+    still ahead, needs_login, no_credit), by key: command, model, state, since, until, left_seconds
+    (None without an until; 0 once it has passed), project, role. The record's key and text are left
+    out: a no_credit key can be a whole configured command line."""
+    from core import cooldown
+    out = []
+    for key, rec in sorted(cooldown.records().items()):
+        state = rec.get("state")
+        if state not in COOLDOWN_STATES:
+            continue
+        until = pool_seconds(rec.get("until"))
+        if state == "quota" and (until is None or until <= now):
+            continue
+        command, model = cooldown_command(key, rec)
+        out.append({"command": command, "model": model, "state": state, "since": rec.get("since"),
+                    "until": rec.get("until"), "left_seconds": None if until is None else max(0, int(until - now)),
+                    "project": rec.get("project"), "role": rec.get("role")})
+    return out
+
+
+COOLDOWN_TEXT = {"quota": "額度用完", "needs_login": "要重新登入", "no_credit": "沒有額度"}
+
+
+def cooldown_text(c, now):
+    """One cooldown record (from cooldowns) as the board says it, with the reset time and time left."""
+    state = c.get("state")
+    left = countdown(c.get("until"), now)
+    if state == "quota":
+        model = "(%s)" % c["model"] if c.get("model") else ""
+        return "%s%s,到 %s" % (COOLDOWN_TEXT["quota"], model, left or c.get("until") or "?")
+    if state == "no_credit":
+        if c.get("until") is None:
+            return "%s(wrapper 改用別的成員;actl tickets login-ok %s 清掉)" % (COOLDOWN_TEXT["no_credit"], c.get("command"))
+        if left is None:
+            return "%s,下次執行時再試" % COOLDOWN_TEXT["no_credit"]
+        return "%s,到 %s 再試" % (COOLDOWN_TEXT["no_credit"], left)
+    if state == "needs_login":
+        return "%s(actl tickets login-ok %s)" % (COOLDOWN_TEXT["needs_login"], c.get("command"))
+    return str(state)
+
+
+def account_usage(rows, now, cools=()):
+    """One dict per account (or command) that ran within the longest USAGE_WINDOWS window or has a
+    cooldown record: account (None for rows without one, listed last), windows (window_sums) and
+    cooldown (its records from cooldowns)."""
+    span = max(seconds for _, _, seconds in USAGE_WINDOWS)
+    recent = window_rows(rows, now, span)
+    names = set(row_account(r) for r in recent) | set(c["command"] for c in cools)
+    out = []
+    for name in sorted(names, key=lambda n: (n is None, n or "")):
+        mine = [r for r in recent if row_account(r) == name]
+        out.append({"account": name, "windows": window_sums(mine, now),
+                    "cooldown": [c for c in cools if c["command"] == name]})
+    return out
+
+
+def usage_summary(snap, now):
+    """GET api/usage: the cost rows summed per window, in total and per account, role and model."""
+    rows = cost_rows(snap)
+    span = max(seconds for _, _, seconds in USAGE_WINDOWS)
+    recent = window_rows(rows, now, span)
+
+    def split(key):
+        groups = {}
+        for row in recent:
+            groups.setdefault(str(row.get(key) or UNKNOWN), []).append(row)
+        return dict((name, window_sums(groups[name], now)) for name in sorted(groups))
+    return {"now": clock(now),
+            "windows": [{"name": name, "seconds": seconds} for name, _, seconds in USAGE_WINDOWS],
+            "total": window_sums(rows, now), "accounts": account_usage(rows, now, cooldowns(now)),
+            "roles": split("role"), "models": split("model")}
+
+
+ACCOUNT_FIELDS = ("id", "cli", "name", "kind", "priority", "enabled", "model", "key_env", "problem")
+
+
+def account_rows(cfg, now, cools=None):
+    """One dict per account of the registry (core/accounts.py): ACCOUNT_FIELDS (key_env is the name of
+    a variable, never its value), files_present (a sign-in account's files or an api_key account's key
+    file exist: checked on disk, never read), state (broken, disabled, needs_login, no_credit, quota or
+    ok) and cooldown (its records)."""
+    from core import accounts
+    cools = cooldowns(now) if cools is None else cools
+    out = []
+    for a in accounts.load_all(accounts.registry_dir(cfg)):
+        row = dict((k, a.get(k)) for k in ACCOUNT_FIELDS)
+        mine = [c for c in cools if c["command"] == a["id"]]
+        present = None
+        if a.get("problem") is None:
+            if a.get("kind") == "api_key":
+                present = os.path.isfile(os.path.join(a["dir"], "key"))
+            else:
+                present = bool(accounts.logged_in(a))
+        states = [c["state"] for c in mine]
+        if a.get("problem") is not None:
+            state = "broken"
+        elif a.get("enabled") is False:
+            state = "disabled"
+        else:
+            state = next((s for s in ("needs_login", "no_credit", "quota") if s in states), "ok")
+        row.update(files_present=present, state=state, cooldown=mine)
+        out.append(row)
+    return out
+
+
+def accounts_summary(cfg, now):
+    """GET api/accounts: the registry's accounts and every cooldown record that still holds."""
+    cools = cooldowns(now)
+    return {"now": clock(now), "accounts": account_rows(cfg, now, cools), "cooldown": cools}
+
+
+def waiting_view(waiting, now):
+    """A ticket's or group's 'waiting' mark without its text: reason, until, left_seconds; None without one."""
+    if not isinstance(waiting, dict) or not waiting:
+        return None
+    until = pool_seconds(waiting.get("until"))
+    return {"reason": waiting.get("reason"), "until": waiting.get("until"),
+            "left_seconds": None if until is None else max(0, int(until - now))}
+
+
+def status_summary(cfg, snap, now):
+    """GET api/status: the four numbers, the tickets (counts by state and one short row each), the
+    integration branches and how many things wait for the user."""
+    by_state, tickets = {}, []
+    for ident in sorted(snap.tickets, key=_num_key):
+        t = snap.tickets[ident] or {}
+        state = t.get("state")
+        by_state[state] = by_state.get(state, 0) + 1
+        tickets.append({"id": ident, "title": t.get("title"), "state": state, "round": t.get("round", 0),
+                        "group": t.get("group"), "deps": dagmod.deps(snap.dag, ident),
+                        "category": ticket_category(t), "waiting": waiting_view(t.get("waiting"), now)})
+    order = [gid for gid in chainmod.sequence(snap) if gid in snap.groups]
+    order += sorted((gid for gid in snap.groups if gid not in order), key=str)
+    groups = []
+    for gid in order:
+        g = snap.groups[gid] or {}
+        groups.append({"id": gid, "state": g.get("state"), "branch": g.get("branch"),
+                       "members": list(g.get("members") or []), "fix_round": g.get("fix_round", 0),
+                       "release": g.get("release"), "paused": bool(g.get("paused")),
+                       "last_regression": g.get("last_regression"), "category": group_category(snap, g),
+                       "waiting": waiting_view(g.get("waiting"), now)})
+    return {"project": cfg.name, "now": clock(now), "metrics": metrics(snap),
+            "tickets": {"total": len(tickets), "by_state": by_state, "rows": tickets},
+            "groups": groups, "waiting": len(waiting_cards(snap, now))}
+
+
+PAGE_FIELDS = ("kind", "ref", "at", "text")
+
+
+def inbox_summary(snap):
+    """GET api/inbox: the unread pages, newest name first: name, PAGE_FIELDS, and question, options and
+    recommendation when the page carries valid ones."""
+    pages = []
+    for name, p in sorted(snap.inbox.items(), reverse=True):
+        if not isinstance(p, dict) or p.get("acked"):
+            continue
+        row = {"name": name}
+        row.update((k, p.get(k)) for k in PAGE_FIELDS)
+        if p.get("options") and not pagemod.problems(p.get("ref"), p):
+            row.update((k, p[k]) for k in pagemod.KEYS)
+        pages.append(row)
+    return {"pages": pages}

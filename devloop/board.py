@@ -59,7 +59,8 @@ from core.config import Config, pool_for  # noqa: E402
 # board_data and board_render are re-exported whole: tests and other scripts import their names from board.
 from board_data import *  # noqa: E402,F401,F403
 from board_data import _clip, _num_key, _number  # noqa: E402,F401
-from board_data import ACT_LABELS, act_draft, jobs_dir  # noqa: E402
+from board_data import (ACT_LABELS, accounts_summary, act_draft, inbox_summary, jobs_dir,  # noqa: E402
+                        status_summary, usage_summary)
 from board_render import *  # noqa: E402,F401,F403
 from board_render import _dl, _measure_cells, _measure_heads  # noqa: E402,F401
 from board_render import e, render  # noqa: E402
@@ -281,6 +282,27 @@ def last_segment(url):
     return url.path.rsplit("/", 1)[-1]
 
 
+API_VIEWS = {
+    "status": lambda cfg, snap, now: status_summary(cfg, snap, now),
+    "inbox": lambda cfg, snap, now: inbox_summary(snap),
+    "accounts": lambda cfg, snap, now: accounts_summary(cfg, now),
+    "usage": lambda cfg, snap, now: usage_summary(snap, now),
+}
+
+
+def api_name(url):
+    """The API_VIEWS name a GET of '.../api/<name>' asks for (the last two path segments), else None."""
+    parts = url.path.rsplit("/", 2)
+    if len(parts) == 3 and parts[1] == "api" and parts[2] in API_VIEWS:
+        return parts[2]
+    return None
+
+
+def api_body(cfg, snap, name, now):
+    """The JSON text of one read-only endpoint."""
+    return json.dumps(API_VIEWS[name](cfg, snap, now), ensure_ascii=False, indent=1, sort_keys=True)
+
+
 def serve(cfg, pool, host, port, key):
     cache = {"at": 0.0, "snap": None}
     lock = threading.Lock()
@@ -329,7 +351,8 @@ def serve(cfg, pool, host, port, key):
                 if not authorized(key, self.headers):
                     self._send(403, "key required")
                     return
-            if last_segment(url) not in ("", "index.html"):
+            api = api_name(url)
+            if api is None and last_segment(url) not in ("", "index.html"):
                 self._send(404, "not found")
                 return
             query = {k: v[0] for k, v in parse_qs(url.query).items()}
@@ -339,8 +362,14 @@ def serve(cfg, pool, host, port, key):
                         cache["snap"] = pool.snapshot()
                         cache["at"] = time.time()
                     snap = cache["snap"]
+                if api is not None:
+                    self._send(200, api_body(cfg, snap, api, time.time()), "application/json; charset=utf-8")
+                    return
                 page = render(cfg, snap, key or (trusted or None), query)
             except osx.OSFailure as exc:
+                if api is not None:
+                    self._send(500, json.dumps({"error": str(exc)}), "application/json; charset=utf-8")
+                    return
                 page = "<pre>%s</pre>" % e(exc)
             self._send(200, page, "text/html; charset=utf-8")
 

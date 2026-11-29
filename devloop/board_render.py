@@ -17,7 +17,8 @@ from core import chain as chainmod  # noqa: E402
 from core import dag as dagmod  # noqa: E402
 from core import memory, osx, release_pause  # noqa: E402
 from core import pages as pagemod  # noqa: E402
-from board_data import (ACT_LABELS, BLOCKED_TEXT, BLOCKER_TEXT, CATEGORY_TEXT, FILTER_STATES, HOST_CHARTS,
+from board_data import (USAGE_WINDOWS, account_usage, cooldown_text, cooldowns, countdown, row_until,
+    ACT_LABELS, BLOCKED_TEXT, BLOCKER_TEXT, CATEGORY_TEXT, FILTER_STATES, HOST_CHARTS,
     HOST_WINDOWS, MEMBER_TEXT, NOTE_ACTIONS, RELEASE_TEXT, STATE_TEXT, TABLE_MEASURES, TOKEN_MEASURES, UNKNOWN,
     WAIT_PATH_TEXT, _clip, _num_key, _number, act_draft, cache_written, card_actions, cell, clock, cost_rows,
     cost_value, dag_blocked, dag_blockers, dag_group_rows, dag_lanes, dag_last_regression, dag_layers, dag_node_live,
@@ -93,7 +94,7 @@ def render(cfg, snap, key=None, query=None, now=None):
     now = time.time() if now is None else now
     wanted = detail_wanted(query)
     if wanted:
-        shown, body = "tickets", render_detail(snap, wanted)
+        shown, body = "tickets", render_detail(snap, wanted, now)
     else:
         shown = shown_tab(query, decide_default(snap, query, now))
         body = dict((name, fn) for name, _, fn in TABS)[shown](cfg, snap, key, query, now)
@@ -137,6 +138,10 @@ def render_live_row(row, now, slots_text):
         detail.append('<code class="run-dir">%s</code>' % e(row["run_dir"]))
     if row.get("link"):
         detail.append('<a href="?tab=decide">去判</a>')
+    left = countdown(row_until(row), now) if row["state"] == "quota" else None
+    if left:
+        attrs.append(("data-left", left))
+        detail.insert(0, '<span class="left">到 %s</span>' % e(left))
     if row["tail"]:
         detail.append("<details><summary>log</summary><pre>%s</pre></details>" % e(live_tail(row["log"])))
     cells = [("what", e(row["what"])), ("state", e(row["text"])), ("model", e(row["model"])),
@@ -312,7 +317,8 @@ def render_tickets_tab(cfg, snap, key, query, now):
             note = (t.get("stuck") or {}).get("text") or ""
             note = note[:120]
         elif state == "running" and (t.get("waiting") or {}).get("reason") == "quota":
-            note = "%s,等到 %s 再跑" % (CATEGORY_TEXT["quota"], t["waiting"].get("until") or "?")
+            until = t["waiting"].get("until")
+            note = "%s,等到 %s 再跑" % (CATEGORY_TEXT["quota"], countdown(until, now) or until or "?")
         elif state == "running":
             run = t.get("run") or {}
             note = "issuer 跑了 %d 分" % (osx.age(run.get("started")) / 60) if run.get("started") else "剛派出"
@@ -344,7 +350,7 @@ def render_tickets_tab(cfg, snap, key, query, now):
         if not group_shown(snap, g, f):
             continue
         out.append("<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td class='num'>%s</td><td>%s</td><td>%s</td></tr>" % (
-            e(g["id"]), e(group_state_text(g)), e(CATEGORY_TEXT.get(group_category(snap, g), "")),
+            e(g["id"]), e(group_state_text(g, now)), e(CATEGORY_TEXT.get(group_category(snap, g), "")),
             '<a href="?group=%s">%s</a>' % (quote(str(g["id"])), e(g.get("branch") or g["id"])),
             e(" ".join("#" + i for i in g.get("members") or [])), e(g.get("fix_round", 0)),
             e((g.get("last_regression") or "")[:160]), e(RELEASE_TEXT.get(g.get("release"), ""))))
@@ -462,7 +468,7 @@ def render_ticket_detail(snap, ident):
                     "<h3>花費</h3>", render_cost_table(t.get("cost")), "</section>"])
 
 
-def render_group_detail(snap, gid):
+def render_group_detail(snap, gid, now=None):
     g = snap.groups.get(gid)
     if not isinstance(g, dict):
         return "<section><p>%s</p></section>" % e("沒有 %s 這個整合分支" % gid)
@@ -473,7 +479,7 @@ def render_group_detail(snap, gid):
         members.append('<li><a href="?ticket=%s">#%s</a> %s</li>' % (
             quote(str(i)), e(i), e(STATE_TEXT.get(state, state) if state else UNKNOWN)))
     notes = "".join("<li>%s</li>" % e(n.get("text") if isinstance(n, dict) else n) for n in g.get("notes") or [])
-    pairs = [("狀態", e(group_state_text(g))),
+    pairs = [("狀態", e(group_state_text(g, now))),
              ("原因", e(CATEGORY_TEXT.get(group_category(snap, g), ""))),
              ("分支", e(g.get("branch"))), ("修補輪", e(g.get("fix_round", 0))),
              ("最後一次 regression", e(g.get("last_regression") or "")),
@@ -486,9 +492,9 @@ def render_group_detail(snap, gid):
                     "<h3>花費</h3>", render_cost_table(g.get("cost")), "</section>"])
 
 
-def render_detail(snap, wanted):
+def render_detail(snap, wanted, now=None):
     kind, ident = wanted
-    body = render_ticket_detail(snap, ident) if kind == "ticket" else render_group_detail(snap, ident)
+    body = render_ticket_detail(snap, ident) if kind == "ticket" else render_group_detail(snap, ident, now)
     return "\n".join([DETAIL_STYLE, '<p><a href="?tab=tickets">← 所有票</a></p>', body])
 
 
@@ -530,7 +536,7 @@ def dag_lane_title(cfg, g, gid, label, rows, now, snap):
     the chain gets its place (and the group it waits for, if any) as the last parts."""
     if g is None or cfg is None or rows is None:
         return e(gid + " · " + label if gid else label), ""
-    parts, attrs = [e(gid), e(group_state_text(g))], []
+    parts, attrs = [e(gid), e(group_state_text(g, now))], []
     mine = dag_group_rows(gid, rows)
     for row in mine:
         parts.extend(e(x) for x in dag_now_parts(row))
@@ -753,6 +759,30 @@ def render_split(heading, rows, key):
     return "".join(out)
 
 
+def render_accounts(usage, now):
+    """The Token tab's per-account section: runs and tokens of each account (or command, as the cost rows
+    name it) over each USAGE_WINDOWS window, and what its cooldown records wait for."""
+    heads = "".join("<th>%s 次數</th><th>%s token</th>" % (e(label), e(label)) for _, label, _ in USAGE_WINDOWS)
+    out = ['<section id="accounts"><h2>依帳號</h2>'
+           "<p class='quiet'>帳號或指令照花費紀錄記的名字(adapter 的帳號 id,否則是程式名);"
+           "token 是輸入 + 輸出 + 快取讀。冷卻中的帳號寫出重置時間與剩下多久。</p>"]
+    if not usage:
+        out.append("<p class='quiet'>近 7 天沒有執行,也沒有帳號在冷卻。</p></section>")
+        return "".join(out)
+    out.append('<div class="scroll"><table><tr><th>帳號 / 指令</th>%s<th>冷卻</th></tr>' % heads)
+    for a in usage:
+        cells = []
+        for name, _, _ in USAGE_WINDOWS:
+            w = a["windows"][name]
+            cells.append('<td class="n">%d</td><td class="n">%s</td>'
+                         % (w["runs"], e(UNKNOWN if w["tokens"] is None else format(w["tokens"], ","))))
+        cools = ";".join(cooldown_text(c, now) for c in a["cooldown"])
+        out.append('<tr data-account="%s"><td>%s</td>%s<td>%s</td></tr>'
+                   % (e(a["account"] or ""), e(a["account"] or UNKNOWN), "".join(cells), e(cools)))
+    out.append("</table></div></section>")
+    return "".join(out)
+
+
 def render_tokens_tab(cfg, snap, query, now):
     days = token_days(now)
     by_day = dict((d, []) for d in days)
@@ -818,6 +848,7 @@ def render_tokens_tab(cfg, snap, query, now):
     out.append('<table><tr><th>比的中位</th><th></th></tr>%s</table></section>' % "".join(
         '<tr><td>%s</td><td class="n">%s</td></tr>' % (e(label), e(median_text(ratios[k], ratio_fmt)))
         for k, label in (("all", "全部"), ("simple", "simple"), ("complex", "complex"))))
+    out.append(render_accounts(account_usage(cost_rows(snap), now, cooldowns(now)), now))
     return "\n".join(out)
 
 
