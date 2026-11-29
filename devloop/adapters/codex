@@ -1,0 +1,62 @@
+#!/usr/bin/env python3
+"""codex adapter: `codex --account codex/<name> <codex arguments>` runs the codex CLI found on
+PATH (not this adapter) on that account: the account's folder as CODEX_HOME (an api_key account
+too), an api_key account's key in its key_env (else CODEX_API_KEY), no other credential. A
+ticket's `--effort E` pair becomes `-c model_reasoning_effort="<E>"` (max -> xhigh) right after
+`exec`. When the account cannot run it prints one '<id> is not logged in: ...' line and exits 1
+without starting codex."""
+
+import os
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from core import accounts, agents  # noqa: E402
+
+CLI = "codex"
+
+
+def with_reasoning(rest):
+    """`rest` without its --effort pairs; the last pair's value as -c model_reasoning_effort=..."""
+    out, effort, i = [], None, 0
+    while i < len(rest):
+        if rest[i] == "--effort" and i + 1 < len(rest) and rest[i + 1] in agents.EFFORTS:
+            effort = rest[i + 1]
+            i += 2
+            continue
+        out.append(rest[i])
+        i += 1
+    if effort is None:
+        return out
+    at = out.index("exec") + 1 if "exec" in out else 0
+    level = "xhigh" if effort == "max" else effort
+    return out[:at] + ["-c", 'model_reasoning_effort="%s"' % level] + out[at:]
+
+
+def main(argv):
+    if len(argv) < 3 or argv[1] != "--account" or argv[2].partition("/")[0] != CLI \
+            or not argv[2].partition("/")[2]:
+        sys.stderr.write("codex adapter: usage: codex --account codex/<name> <codex arguments>\n")
+        return 2
+    account_id, rest = argv[2], with_reasoning(argv[3:])
+    account = accounts.load(accounts.registry_dir(), CLI, account_id.split("/", 1)[1])
+    problem = accounts.account_problem(account)
+    if problem is not None:
+        sys.stdout.write(accounts.refusal(account_id, problem) + "\n")
+        sys.stdout.flush()
+        return 1
+    program = accounts.find_cli(CLI, os.environ.get("PATH", ""))
+    if program is None:
+        sys.stderr.write("codex adapter: no codex program on PATH (besides this adapter)\n")
+        return 127
+    try:
+        env = accounts.adapter_env(account, os.environ)
+    except accounts.KeyProblem as exc:
+        sys.stdout.write(accounts.refusal(account_id, str(exc)) + "\n")
+        sys.stdout.flush()
+        return 1
+    env["CODEX_HOME"] = account["dir"]
+    os.execve(program, [program] + rest, env)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

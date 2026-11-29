@@ -1069,6 +1069,37 @@ class ClaudeAdapterUnits(unittest.TestCase):
 
 # ---- codex adapter: unit tests ----
 
+class CodexAdapterUnits(unittest.TestCase):
+    def load(self):
+        import importlib.machinery
+        path = os.path.join(LOOP, "adapters", "codex")
+        loader = importlib.machinery.SourceFileLoader("codex_adapter_unit", path)
+        spec = importlib.util.spec_from_loader("codex_adapter_unit", loader)
+        mod = importlib.util.module_from_spec(spec)
+        loader.exec_module(mod)
+        return mod
+
+    def test_effort_after_exec(self):
+        mod = self.load()
+        got = mod.with_reasoning(["exec", "--json", "-", "--effort", "max"])
+        self.assertEqual(got, ["exec", "-c", 'model_reasoning_effort="xhigh"', "--json", "-"])
+
+    def test_last_effort_wins_and_no_exec(self):
+        mod = self.load()
+        got = mod.with_reasoning(["--effort", "low", "x", "--effort", "high"])
+        self.assertEqual(got, ["-c", 'model_reasoning_effort="high"', "x"])
+
+    def test_no_effort_unchanged(self):
+        self.assertEqual(self.load().with_reasoning(["exec", "-"]), ["exec", "-"])
+
+    def test_effort_without_value_passed_on(self):
+        self.assertEqual(self.load().with_reasoning(["exec", "--effort"]), ["exec", "--effort"])
+
+    def test_key_env(self):
+        from core import accounts
+        self.assertEqual(accounts.KEY_ENV["codex"], "CODEX_API_KEY")
+
+
 # ---- agy adapter: acceptance ----
 
 # ---- agy adapter: unit tests ----

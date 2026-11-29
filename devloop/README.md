@@ -545,6 +545,13 @@ which lies outside every repository so that no key or login file is ever committ
   ticket's `--effort` is appended, and transcripts are read from the account's folder. An account
   that cannot run (no folder, broken, disabled, unusable key) is refused with one line
   `<id> is not logged in: <problem>; then run ...`, so devloop parks it as a login failure.
+- codex: `devloop/adapters/codex --account codex/<name> <codex arguments>` runs the codex CLI on
+  that account: every codex account gets its own `CODEX_HOME` (the account's folder; an api_key
+  account too, so a key codex does not take never falls back to a login in ~/.codex), an api_key
+  account's key in its `key_env` (else `CODEX_API_KEY`), no other credential variable. A
+  `config.toml` a project needs goes into the account's folder. The ticket's `--effort E` becomes
+  `-c model_reasoning_effort="<E>"` right after `exec` (`max` becomes `xhigh`). Refusals are as
+  the claude adapter's, with the add hint `actl accounts add codex <name> --kind login|api_key`.
 
 ## Agents, models and tests (D-084)
 

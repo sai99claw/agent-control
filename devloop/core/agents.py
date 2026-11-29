@@ -157,7 +157,7 @@ def with_effort(argv, effort):
         if i + 1 < len(argv):
             argv[i + 1] = effort
             return argv
-    if os.path.basename(argv[0]) == "claude":
+    if os.path.basename(argv[0]) == "claude" or accounts.account_of(argv) is not None:
         return argv + ["--effort", effort]
     return argv
 
