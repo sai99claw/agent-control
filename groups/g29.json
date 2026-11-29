@@ -33,8 +33,12 @@
     {
       "at": "2026-11-29T00:31:51Z",
       "event": "main moved to 466de8bb3581: merged it into int/g29"
+    },
+    {
+      "at": "2026-11-29T00:33:18Z",
+      "event": "main moved to 2bfe9c4a9447: merged it into int/g29"
     }
   ],
   "base": "9e0bd8c68737f86e77b634fec86b8de5c3fdba99",
-  "main_tried": "466de8bb358121580a531bdf291cbb2c7f53e07d"
+  "main_tried": "2bfe9c4a944775f4ae7fbf171ef410c2e2954e79"
 }
