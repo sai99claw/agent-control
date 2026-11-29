@@ -1,7 +1,7 @@
 {
   "id": "g28",
   "branch": "int/g28",
-  "state": "open",
+  "state": "pr",
   "members": [
     "184",
     "185",
@@ -34,6 +34,10 @@
     {
       "at": "2026-11-29T01:48:26Z",
       "event": "member #196 added by the opener"
+    },
+    {
+      "at": "2026-11-29T01:53:28Z",
+      "event": "all tickets merged or stuck: PR ready"
     }
   ],
   "base": "2c0cc6353fd335b57b6081654a291126a5c76d1f",
