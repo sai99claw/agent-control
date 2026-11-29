@@ -197,8 +197,15 @@ class T180Acceptance(LoopCase):
         return path
 
     def done(self, name, live=False):
-        pre = ("cat %s > %s\n" % (os.path.join(self.tmp, "wt", "runs", "live", "agent-*.json"),
-                                  os.path.join(self.tmp, name + ".live"))) if live else ""
+        # devloop writes the running record after the prompt is on stdin: wait for it, copy by rename
+        pre = ("i=0\nwhile [ $i -lt 200 ]; do\n"
+               "  for f in %s; do\n"
+               "    if [ -f \"$f\" ] && grep -q '\"state\": \"running\"' \"$f\"; then\n"
+               "      cat \"$f\" > %s.part && mv %s.part %s\n"
+               "      break 2\n    fi\n  done\n"
+               "  i=$((i+1)); sleep 0.05\ndone\n"
+               % ((os.path.join(self.tmp, "wt", "runs", "live", "agent-*.json"),) +
+                  (os.path.join(self.tmp, name + ".live"),) * 3)) if live else ""
         return self.member(name, pre + 'printf \'{"kind": "done"}\' > "$DEVLOOP_RESULT"\n')
 
     def quota(self, name):
@@ -467,6 +474,20 @@ class T180Acceptance(LoopCase):
             with open(os.path.join(self.tmp, name + ".live")) as fh:
                 live = json.load(fh)
             self.assertEqual((live.get("command"), live.get("model")), (name + ".sh", name + ".sh"))
+
+    def test_item5_late_running_record(self):
+        """The running record is written after the member has its prompt; the member waits for it."""
+        from core import inflight
+        real = inflight.put
+
+        def late(cfg, name, record):
+            if record.get("state") == "running":
+                time.sleep(1.0)
+            return real(cfg, name, record)
+
+        with mock.patch.object(inflight, "put", late):
+            self.test_item5_records_name_the_member_that_ran()
+        self.assertEqual(glob.glob(os.path.join(self.tmp, "*.live.part")), [])
 
     # ---------------------------------------------------------------- item 6
 
