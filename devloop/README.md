@@ -478,7 +478,20 @@ optional `quick`, `run <id>...`, `full`) is the shell string in `tests.<command>
 `tests.full`, ...) or, when that key is null or absent, the built-in adapter's. Exit codes and the
 fields of `result.json` (schema 1) are those in the docstring of `scripts/testiface.py`.
 
-<!-- test interface: stopping -->
+### Timeouts and stopping
+
+Each command has a timeout, `tests.timeout_seconds.<command>`, by default 60, 600, 60, 1800, 3600
+and 2700 seconds for preflight, quick, select, run, full and regression; a caller's smaller
+`AC_TEST_TIMEOUT` wins. On a timeout testiface sends SIGTERM to the test command's process group,
+gives it up to `tests.timeout_grace_seconds` (default 10, a whole number from 0 to 60; larger
+values count as 60) to end, then sends SIGKILL to what is left. The run is unmeasured (rc 2) either
+way. After `testiface: unmeasured: timeout after <T>s` the command's log gets one more line,
+`testiface: timeout: SIGTERM sent to the test command's process group; it ended within the grace of <G>s`
+when the group ended within the grace, else
+`testiface: timeout: SIGTERM sent to the test command's process group; SIGKILL after the grace of <G>s`.
+A stop of testiface itself by SIGTERM, SIGINT or SIGHUP gives the group 2 s.
+A test command that starts servers keeps them in its own process group (no new session) and stops
+them when it gets SIGTERM.
 
 ### Ids
 
@@ -826,6 +839,10 @@ change in the wrapper.
 - Changing a chain: edit board/config.json devloop.agents; every waiting run (issuer, fixer,
   memory keeper) picks the new chain up at its next restart or poll, with no controller restart
   and no stopping issuers by hand.
+- Stopping test servers: a project whose test adapter starts servers (emulators, a dev server) in
+  a session of their own, or cleans up leftover servers after a timeout in its own scripts, keeps
+  them in the test command's process group and stops them on SIGTERM instead; the time it gets is
+  `tests.timeout_grace_seconds`.
 - Handing a ticket over: `actl tickets handoff N [--reason R]` replaces stopping an issuer by hand
   to move a ticket to another agent: change the chain in board/config.json, then hand the ticket
   off; its work is kept as a WIP commit and the next run starts on the new chain with the note.

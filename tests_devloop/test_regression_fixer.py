@@ -1776,6 +1776,95 @@ class T147Acceptance(LoopCase):
                          "regression.py's docstring still has the old sentence on stop signals")
 
 
+class TimeoutGraceUnits(unittest.TestCase):
+    """#207 implementer units: a command that ends in time gets no timeout line; stop_group's
+    grace defaults to STOP_GRACE and reports an escalation; the README documents the grace."""
+
+    def testiface(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "testiface_t207", os.path.join(HOME, "scripts", "testiface.py"))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
+    def readme(self):
+        with open(os.path.join(HOME, "devloop", "README.md"), encoding="utf-8") as fh:
+            return fh.read()
+
+    def test_b6_command_in_time_gets_no_timeout_line(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proj, out = os.path.join(tmp, "p"), os.path.join(tmp, "out")
+            os.makedirs(os.path.join(proj, "board"))
+            script = os.path.join(tmp, "ok.py")
+            with open(script, "w") as fh:
+                fh.write("import json, os\n"
+                         "row = {'id': 'a.b', 'status': 'pass'}\n"
+                         "with open(os.path.join(os.environ['AC_TEST_OUT'], 'result.json'), 'w')"
+                         " as fh:\n"
+                         "    json.dump({'schema': 1, 'ids': [row], 'environment_suspect': []}, fh)\n")
+            with open(os.path.join(proj, "board", "config.json"), "w") as fh:
+                json.dump({"tests": {"full": "python3 %s" % script}}, fh)
+            env = {k: v for k, v in os.environ.items()
+                   if not k.startswith("DEVLOOP_") and not k.startswith("AC_")}
+            env.update({"AC_ROOT": proj, "AC_CODE_ROOT": proj, "AC_TEST_OUT": out,
+                        "AC_TEST_TIMEOUT": "20"})
+            res = subprocess.run([sys.executable, os.path.join(HOME, "scripts", "testiface.py"),
+                                  "full"], env=env, cwd=proj, capture_output=True, text=True,
+                                 timeout=60)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            with open(os.path.join(out, "full.log"), encoding="utf-8") as fh:
+                log = fh.read()
+            self.assertFalse([l for l in log.splitlines() if l.startswith("testiface: timeout:")],
+                             log)
+
+    def test_b6_stop_group_without_grace_waits_stop_grace(self):
+        mod = self.testiface()
+        child = subprocess.Popen(["sh", "-c", "trap '' TERM; sleep 30 & wait"],
+                                 start_new_session=True)
+        self.addCleanup(osx.kill_tree, child.pid, 1.0)
+        time.sleep(0.3)   # let the shell set its trap
+        started = time.monotonic()
+        self.assertTrue(mod.stop_group(child))
+        took = time.monotonic() - started
+        self.assertGreaterEqual(took, mod.STOP_GRACE - 0.1)
+        self.assertLess(took, mod.STOP_GRACE + 3)
+
+    def test_stop_group_of_a_group_that_ends_reports_no_escalation(self):
+        mod = self.testiface()
+        child = subprocess.Popen(["sleep", "30"], start_new_session=True)
+        self.addCleanup(osx.kill_tree, child.pid, 1.0)
+        self.assertFalse(mod.stop_group(child, 5))
+
+    def test_timeout_line_forms(self):
+        mod = self.testiface()
+        head = "timeout: SIGTERM sent to the test command's process group; "
+        self.assertEqual(mod.timeout_line(10, False), head + "it ended within the grace of 10s")
+        self.assertEqual(mod.timeout_line(1, True), head + "SIGKILL after the grace of 1s")
+
+    def test_b7_readme_subsection(self):
+        text = self.readme()
+        sec = text.split("\n## Test interface (`tests.*`)\n", 1)[1].split("\n## ", 1)[0]
+        self.assertNotIn("<!-- test interface: stopping -->", sec)
+        self.assertIn("\n### Timeouts and stopping\n", sec)
+        sub = sec.split("\n### Timeouts and stopping\n", 1)[1]
+        self.assertIn("\n### Ids\n", sub, "the subsection is not before ### Ids")
+        sub = sub.split("\n### ", 1)[0]
+        for word in ("tests.timeout_grace_seconds", "10", "60", "SIGTERM", "SIGKILL",
+                     "60, 600, 60, 1800, 3600", "2700", "AC_TEST_TIMEOUT", "2 s",
+                     "no new session"):
+            self.assertIn(word, sub)
+
+    def test_b8_porting_bullet(self):
+        sec = self.readme().split("\n## Porting from project wrappers\n", 1)[1].split("\n## ", 1)[0]
+        bullets = [b for b in sec.split("\n- ")[1:]]
+        names = [b.split(":", 1)[0] for b in bullets]
+        i = names.index("Changing a chain")
+        self.assertEqual(names[i + 1], "Stopping test servers")
+        self.assertEqual(names[i + 2], "Handing a ticket over")
+        self.assertIn("tests.timeout_grace_seconds", bullets[i + 1])
+
+
 class T28Acceptance(LoopCase):
     """#28: auto_fixer fixes by the tickets as they are, lists the cases it aligned, and hands a
     contradiction to the user as a decision page."""
