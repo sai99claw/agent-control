@@ -954,6 +954,7 @@ change in the wrapper.
   `actl accounts add`, then `actl init` writes devloop.agents from them (or, for an existing
   board/config.json, `actl init --print-agents` prints a block to paste); every account runs through
   `devloop/adapters/<cli>` of this clone.
+- Time limits: a wrapper that runs the CLI under its own time limit (for example `timeout 7200 claude ...`) drops it and sets devloop.agent_timeout_seconds (and devloop.issuer_timeout_seconds) instead; the timeout texts then name the limit that fired (see Time limits).
 - Changing a chain: edit board/config.json devloop.agents; every waiting run (issuer, fixer,
   memory keeper) picks the new chain up at its next restart or poll, with no controller restart
   and no stopping issuers by hand.
@@ -980,7 +981,6 @@ change in the wrapper.
   (a wrapper, or `devloop.worktree_setup`) drops that, because devloop deletes them itself with no
   `devloop.*` key; a test runner that starts servers in process groups of their own should still
   end them when it ends.
-- Time limits: a wrapper that runs the CLI under its own time limit (for example `timeout 7200 claude ...`) drops it and sets devloop.agent_timeout_seconds (and devloop.issuer_timeout_seconds) instead; the timeout texts then name the limit that fired (see Time limits).
 - Rotating accounts: a wrapper that picks the account itself (e.g. board/agents/rotate.sh) is
   replaced by one command per account, each with its own program name (e.g. acct1.sh and acct2.sh
   that exec the CLI with that account's login or key, carrying the CLI's own --model and --effort

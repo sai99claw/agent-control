@@ -580,7 +580,8 @@ class T219Acceptance(ConfigSandbox):
         self.assertEqual(len(heads), 1, [b[:40] for b in port])
         i = heads[0]
         self.assertTrue(port[i - 1].startswith("Accounts that need a human:"))
-        self.assertTrue(port[i + 1].startswith("Changing a chain:"))
+        self.assertTrue(port[i + 1].startswith("Time limits:"))
+        self.assertTrue(port[i + 2].startswith("Changing a chain:"))
         for word in ("actl accounts add", "actl init", "actl init --print-agents",
                      "devloop/adapters/<cli>", "rotate.sh", "agy.sh", "claude-api/claude"):
             self.assertIn(word, port[i])
