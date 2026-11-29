@@ -300,5 +300,120 @@ class IssuerHandoffUnits(LoopCase):
         self.assertEqual([c["outcome"] for c in t.get("cost") or []], ["interrupted"])
 
 
+class FreshRestartUnits(LoopCase):
+    """tickets.py handoff N --fresh and Issuer.fresh_restart run in-process (#211)."""
+
+    def setUp(self):
+        super().setUp()
+        patch = mock.patch.dict(os.environ)
+        patch.start()
+        self.addCleanup(patch.stop)
+        for k in [k for k in os.environ if k.startswith("DEVLOOP_")]:
+            os.environ.pop(k, None)
+        for k in [k for k in self.env if k.startswith("DEVLOOP_")]:
+            self.env.pop(k, None)
+        os.environ["AC_ROOT"] = self.proj
+
+    def handoff(self, *argv):
+        import tickets
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            rc = tickets.main(["handoff"] + list(argv))
+        return rc, out.getvalue(), err.getvalue()
+
+    def test_plain_handoff_has_no_fresh_key(self):
+        self.add(1, state="running", target="int/g1")
+        rc, out, _ = self.handoff("1", "--reason", "r")
+        self.assertEqual(rc, 0)
+        self.assertTrue(out.startswith("#1: handoff requested"))
+        t = self.snap().ticket("1")
+        self.assertNotIn("fresh", t["handoff"])
+        self.assertEqual(t["history"][-1]["event"], "handoff requested")
+        self.assertNotIn("fresh", t["history"][-1])
+
+    def test_fresh_request_and_refusals(self):
+        self.add(1, state="running", target="int/g1")
+        rc, out, _ = self.handoff("1", "--fresh", "--reason", "r", "--by", "me")
+        self.assertEqual(rc, 0)
+        self.assertTrue(out.startswith("#1: fresh restart requested"))
+        t = self.snap().ticket("1")
+        self.assertEqual(sorted(t["handoff"]), ["at", "by", "fresh", "reason"])
+        self.assertIs(t["handoff"]["fresh"], True)
+        self.assertEqual((t["history"][-1]["event"], t["history"][-1]["fresh"]), ("handoff requested", True))
+        self.assertEqual(self.handoff("1", "--fresh")[0], 2)
+        self.add(2, state="ready")
+        for ident in ("g3", "9", "2"):
+            self.assertEqual(self.handoff(ident, "--fresh")[0], 2, ident)
+        self.assertNotIn("handoff", self.snap().ticket("2"))
+
+    def issuer_with_branches(self):
+        import ticket_issuer
+        from core.config import Config
+        from core.gitx import Git
+        git(self.proj, "branch", "int/g1", "main")
+        self.add(1, state="running", target="int/g1", round=2, cases={"run": ["case_1"]},
+                 branch_base={"t/1": "x"}, waiting={"x": 1}, feedback=["round 1: old"],
+                 handoff={"at": "x", "reason": "r", "fresh": True, "by": "me"})
+        issuer = ticket_issuer.Issuer(Config(self.proj), self.pool, "1", "int/g1")
+        repo = Git(self.proj)
+        root = issuer.cfg.worktree_root
+        repo.worktree(issuer.wt, "t/1", start="main", root=root)
+        with open(os.path.join(issuer.wt, "wip.txt"), "w") as fh:
+            fh.write("wip\n")
+        git(self.proj, "branch", "t/1-cases", "main")
+        git(self.proj, "update-ref", "refs/devloop/dropped/t1-cases-r2", "main")   # taken: -2 next
+        os.makedirs(os.path.join(root, "red-t1"))
+        with open(os.path.join(root, "red-t1", "x"), "w") as fh:
+            fh.write("x\n")
+        return issuer, root
+
+    def test_fresh_restart_in_process(self):
+        issuer, root = self.issuer_with_branches()
+        head = git(self.proj, "rev-parse", "t/1")
+        with redirect_stderr(io.StringIO()):
+            self.assertTrue(issuer.fresh_restart({"reason": "r", "by": "me", "fresh": True}, [{"outcome": "interrupted"}]))
+        ref = git(self.proj, "rev-parse", "refs/devloop/dropped/t1-r2")
+        self.assertEqual(git(self.proj, "log", "-1", "--format=%s", ref),
+                         "devloop: fresh restart of #1 in round 2 (work in progress)")
+        self.assertEqual(git(self.proj, "rev-parse", ref + "^"), head)
+        self.assertEqual(git(self.proj, "rev-parse", "refs/devloop/dropped/t1-cases-r2-2"),
+                         git(self.proj, "rev-parse", "main"))
+        self.assertEqual(git(self.proj, "branch", "--list", "t/1", "t/1-cases"), "")
+        for name in ("t1", "t1-cases", "red-t1", "rebase-t1-cases"):
+            self.assertFalse(os.path.lexists(os.path.join(root, name)), name)
+        t = self.snap().ticket("1")
+        self.assertEqual((t["state"], t["run"], t["round"], t["cases"]), ("ready", None, 0, None))
+        for key in ("branch_base", "handoff", "waiting"):
+            self.assertNotIn(key, t)
+        self.assertEqual(t["cost"], [{"outcome": "interrupted"}])
+        self.assertEqual(len(t["feedback"]), 1)
+        self.assertTrue(t["feedback"][0].startswith("restarted fresh from int/g1: "))
+        kept = {"t/1": "refs/devloop/dropped/t1-r2", "t/1-cases": "refs/devloop/dropped/t1-cases-r2-2"}
+        for r in kept.values():
+            self.assertIn(r, t["feedback"][0])
+        ev = t["history"][-1]
+        self.assertEqual((ev["event"], ev["round"], ev["reason"], ev["by"], ev["kept"], ev["feedback"]),
+                         ("restarted fresh", 2, "r", "me", kept, ["round 1: old"]))
+
+    def test_a_folder_that_stays_leaves_it_stuck_env(self):
+        from core import gitx
+        issuer, root = self.issuer_with_branches()
+        with mock.patch.object(gitx, "delete_leftover", lambda p: None):
+            self.assertFalse(issuer.fresh_restart({"reason": "r", "fresh": True}, [{"outcome": "interrupted"}]))
+        t = self.snap().ticket("1")
+        self.assertEqual((t["state"], t["stuck"]["reason"]), ("stuck", "env"))
+        self.assertNotIn("handoff", t)
+        self.assertEqual(t["cost"], [{"outcome": "interrupted"}])
+        pages = [row for row in self.snap().inbox.values() if row["kind"] == "env"]
+        self.assertEqual(len(pages), 1)
+        text = pages[0]["text"]
+        self.assertTrue(text.startswith("#1: fresh restart stopped: "), text)
+        self.assertIn(os.path.join(root, "red-t1"), text)
+        for r in ("refs/devloop/dropped/t1-r2", "refs/devloop/dropped/t1-cases-r2-2"):
+            self.assertIn(r, text)
+            self.assertTrue(git(self.proj, "rev-parse", r))
+        self.assertTrue(os.path.isfile(os.path.join(root, "red-t1", "x")))
+
+
 if __name__ == "__main__":
     unittest.main()

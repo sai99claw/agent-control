@@ -17,6 +17,7 @@
     python3 devloop/tickets.py login-ok agy.sh [--by NAME]   # after a new login or a fixed account: clear its needs_login / needs_human marks, ack its pages
     python3 devloop/tickets.py approve 203 --page P --reason "..." [--by NAME]   # let the change a hard_block page listed merge
     python3 devloop/tickets.py handoff 203 [--reason R] [--by NAME]   # a running ticket: its issuer stops at a check point, work kept, back to ready
+    python3 devloop/tickets.py handoff 203 --fresh [--reason R] [--by NAME]   # the same, but t/203 and t/203-cases are dropped (kept under refs/devloop/dropped/) and it starts again from its target's head
 
 Opening tickets is ticket_creator.py; moving them is ticket_controller.py.
 """
@@ -415,8 +416,11 @@ def cmd_approve(pool, args):
 
 def cmd_handoff(pool, args):
     """Ask the issuer of running ticket N to hand it off (ticket_issuer.Issuer.hand_off): one
-    'handoff' request mark and one event, every check inside the one pool write."""
+    'handoff' request mark and one event, every check inside the one pool write. `--fresh` puts
+    "fresh": true into both: the issuer restarts the ticket from its target's head instead
+    (ticket_issuer.Issuer.fresh_restart)."""
     ident, reason, by = args.id, args.reason or "", args.by
+    fresh = {"fresh": True} if args.fresh else {}
 
     def change(tx):
         if not _is_ticket_id(ident):
@@ -429,11 +433,15 @@ def cmd_handoff(pool, args):
                                 % (ident, shown_state(t.get("state"))))
         if t.get("handoff"):
             raise osx.OSFailure("#%s already has a handoff request (at %s)" % (ident, t["handoff"].get("at")))
-        t["handoff"] = dict({"at": osx.now(), "reason": reason}, **({"by": by} if by else {}))
-        event(t, "handoff requested", reason=reason, **({"by": by} if by else {}))
+        t["handoff"] = dict({"at": osx.now(), "reason": reason}, **({"by": by} if by else {}), **fresh)
+        event(t, "handoff requested", reason=reason, **({"by": by} if by else {}), **fresh)
         tx.put_ticket(t)
         return t
-    t = pool.update(change, "#%s: handoff requested (main)" % ident)
+    t = pool.update(change, "#%s: %s requested (main)" % (ident, "fresh restart" if fresh else "handoff"))
+    if fresh:
+        print("#%s: fresh restart requested; its issuer (run %s) drops t/%s and t/%s-cases at its next "
+              "check point (kept under refs/devloop/dropped/) and exits 4" % (ident, t.get("run"), ident, ident))
+        return 0
     print("#%s: handoff requested; its issuer (run %s) hands it off at its next check point and exits 4"
           % (ident, t.get("run")))
     return 0
@@ -494,6 +502,7 @@ def main(argv=None):
     p.add_argument("id")
     p.add_argument("--reason", default="")
     p.add_argument("--by", default=None)
+    p.add_argument("--fresh", action="store_true")
     args = ap.parse_args(argv)
     try:
         cfg = Config()

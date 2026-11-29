@@ -64,6 +64,14 @@ issuer stops the round's agents, commits what is uncommitted in t<N> and t<N>-ca
 commit, appends a handoff note to the ticket's feedback and leaves it "ready" with the round not
 counted (exit 4).
 
+A fresh request (`tickets.py handoff N --fresh`, "fresh": true in the mark) is met at the same
+check points and stops the round's agents the same way; the issuer then commits what is
+uncommitted in t<N> and t<N>-cases, keeps each of those branches under
+refs/devloop/dropped/t<N>[-cases]-r<R>, removes their worktrees and the throwaway folders
+red-t<N> and rebase-t<N>-cases, deletes both branches and leaves the ticket "ready" at round 0
+with no cases, so the next dispatch starts it from its target's head (exit 4). A step of that
+cleanup that cannot be done leaves the ticket stuck (env) with one env page; the refs stay.
+
 When every command of an agent's chain is parked and the earliest reset is more than
 devloop.handoff_wait_minutes away or never comes (agents.LongWait), the issuer hands the ticket off
 the same way by itself (event 'handed off' with auto true) and marks it 'parked' {role, since,
@@ -786,11 +794,11 @@ class Issuer:
                             sha[:12], kept[self.branch], " ".join(c[:12] for c in own[self.branch])))
         return t, texts
 
-    def keep_head(self, branch, sha, r):
-        """Create refs/devloop/before-rebase/t<N>[-cases]-r<r> (first free '-2', '-3', ...) at
+    def keep_head(self, branch, sha, r, space="before-rebase"):
+        """Create refs/devloop/<space>/t<N>[-cases]-r<r> (first free '-2', '-3', ...) at
         `sha`; returns the ref."""
-        name = "refs/devloop/before-rebase/t%s%s-r%d" % (
-            self.id, "-cases" if branch == self.cases_branch else "", r)
+        name = "refs/devloop/%s/t%s%s-r%d" % (
+            space, self.id, "-cases" if branch == self.cases_branch else "", r)
         for n in range(1, 100):
             ref = name if n == 1 else "%s-%d" % (name, n)
             if self.repo.run("update-ref", ref, sha, "", check=False).ok:
@@ -1118,9 +1126,11 @@ class Issuer:
 
     # ------------------------------------------------------------ endings
 
-    def stuck(self, reason, text, page=True, detail=None):
+    def stuck(self, reason, text, page=True, detail=None, page_text=None, costs=None):
         def mutate(t):
             t["state"], t["run"] = "stuck", None
+            if costs:
+                t.setdefault("cost", []).extend(costs)
             t.pop("waiting", None)
             t.pop("handoff", None)
             t["stuck"] = {"reason": reason, "text": text, "at": osx.now()}
@@ -1129,7 +1139,7 @@ class Issuer:
             event(t, "stuck", reason=reason)
         self.save(mutate, "stuck (%s)" % reason)
         if page:   # not when the worker's revise escalated in this round: that page is the page
-            page_text = "#%s is stuck (%s): %s" % (self.id, reason, text)
+            page_text = page_text or "#%s is stuck (%s): %s" % (self.id, reason, text)
             snap = self.pool.snapshot()
             gid = (snap.ticket(self.id) or {}).get("group")
             if gid in snap.groups and snap.groups[gid].get("state") == "open" and chain.stuck_holds(snap, self.id, gid):
@@ -1226,6 +1236,60 @@ class Issuer:
             t.setdefault("feedback", []).append("round %d: handed off: %s" % (r, note))
             del t["feedback"][:-5]
         self.save(mutate, "handed off")
+
+    def fresh_restart(self, request, rows):
+        """After interrupted_costs() stopped the round's agents (their rows in `rows`): WIP commits
+        in t<N> and t<N>-cases, each existing branch kept under refs/devloop/dropped/, their
+        worktrees and the throwaway folders red-t<N> and rebase-t<N>-cases gone, both branches
+        deleted, then one write: ready at round 0 with no cases, one feedback entry and one
+        'restarted fresh' event. True when done; a step that cannot be done -> stuck (env) with
+        one env page naming what is left and the refs made (they stay), False."""
+        r = int(self.ticket().get("round") or 0)
+        reason, by = request.get("reason") or "", request.get("by")
+        branches = (self.branch, self.cases_branch)
+        root = self.cfg.worktree_root
+        paths = (self.wt, self.cwt, os.path.join(root, "red-t%s" % self.id),
+                 os.path.join(root, "rebase-t%s-cases" % self.id))
+        kept, left = {}, []
+        try:
+            for path in (self.wt, self.cwt):
+                if worktrees._exists(path):
+                    wip_commit(path, "devloop: fresh restart of #%s in round %d (work in progress)"
+                               % (self.id, r))
+            for branch in branches:
+                sha = self.repo.sha("refs/heads/" + branch)
+                if sha:
+                    kept[branch] = self.keep_head(branch, sha, r, space="dropped")
+            for path in paths:
+                self.repo.remove_worktree(path)
+                self.repo.clear_leftover(path, root)
+                if os.path.lexists(path):
+                    left.append(path)
+            for branch in branches:
+                self.repo.run("branch", "-D", branch, check=False)
+                if self.repo.sha("refs/heads/" + branch):
+                    left.append("branch " + branch)
+        except (osx.OSFailure, Stuck) as exc:
+            left.append("the rest (%s)" % exc)
+        refs = ", ".join(kept.values()) or "none"
+        if left:
+            text = "fresh restart stopped: %s still there; refs made: %s" % (", ".join(left), refs)
+            self.stuck("env", text, page_text="#%s: %s" % (self.id, text), costs=rows)
+            return False
+
+        def mutate(t):
+            old = list(t.get("feedback") or [])
+            t["state"], t["run"], t["round"], t["cases"] = "ready", None, 0, None
+            for key in ("branch_base", "handoff", "waiting"):
+                t.pop(key, None)
+            t.setdefault("cost", []).extend(rows)
+            t["feedback"] = ["restarted fresh from %s: %s dropped in round %d and kept at %s; "
+                             "reason: %s" % (self.target, " and ".join(kept), r, refs,
+                                             reason or "(none given)")]
+            event(t, "restarted fresh", round=r, reason=reason, **({"by": by} if by else {}),
+                  kept=kept, feedback=old)
+        self.save(mutate, "restarted fresh")
+        return True
 
     def long_wait_off(self, exc, rows):
         """agents.LongWait: hand the ticket off by itself with the LongWait row, the 'parked' mark
@@ -1458,6 +1522,10 @@ def _outcome(issuer):
         except Exception as err:  # still stop the rest and hand the ticket off
             print("ticket_issuer: could not record every agent's cost: %s" % err, file=sys.stderr)
             _safe(issuer.stop_agents)
+        if exc.request.get("fresh"):
+            done = []
+            _safe(lambda: done.append(issuer.fresh_restart(exc.request, rows)))
+            return 4 if done == [True] else 1
         _safe(lambda: issuer.hand_off(exc.request, rows))
         return 4
     except agents.LongWait as exc:

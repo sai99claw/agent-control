@@ -48,6 +48,7 @@ group complete (= one PR, a local mark) -> regression.py (preflight + quick, if 
 | `python3 devloop/tickets.py ready N [--by NAME] [--page P]` | after deciding on a stuck ticket (one without an open group must then be placed with `actl dag move`) |
 | `python3 devloop/tickets.py approve N --page P --reason "..." [--by NAME]` | only for a ticket stopped on hard_block, and only with N's current hard_block page (the page's fingerprint equals `stuck.hard_block`'s; else exit 2 and nothing is written): records the user's approval on the ticket (`approval`: by, at, reason, page, and the page's paths, lines and fingerprint) with one `hard_block approved` event, acks the pages, and makes the ready transition `ready N` makes (an ungrouped ticket is then placed with `actl dag move N --to gK|new`); the first round after it starts no worker and merges the change as it is, while the hard_block check lets it through only when its hits and fingerprint are equal to the approved ones, else it stops again with a fresh page saying the approval no longer matches (D-103). Main session only: the board has no approve button. A ticket stopped before hit lists existed has none on its page: ready it once so it stops again with one, then approve that page |
 | `python3 devloop/tickets.py handoff N [--reason R] [--by NAME]` | only for a running ticket without a pending request (else exit 2 and nothing is written): writes the request `handoff` (at, reason, by) with one `handoff requested` event; N's issuer hands the ticket off at its next check point (its work kept as a WIP commit, a handoff note in its feedback, back to ready with the round not counted, exit 4) and the next dispatch starts it on the chain board/config.json has then. The printed line names the issuer's run stamp |
+| `python3 devloop/tickets.py handoff N --fresh [--reason R] [--by NAME]` | the same checks and refusals as `handoff N` (exit 2, nothing written): writes the request with `fresh` true and one `handoff requested` event carrying `fresh` true; at its next check point N's issuer stops the round's agents, commits what is uncommitted in t<N> and t<N>-cases, keeps each of those branches under `refs/devloop/dropped/t<N>[-cases]-r<R>`, removes their worktrees and the throwaway folders `red-t<N>` and `rebase-t<N>-cases`, deletes both branches and leaves the ticket ready at round 0 with no cases (exit 4): the next dispatch starts it from its target's head and the verifier writes its cases again |
 | `python3 devloop/tickets.py ready gN` `[--note "..."] [--by NAME] [--page P] [--via main|web]` | a stuck group whose branch and merged tickets are still there: verify it again (fix rounds back to 0); the `--note` is stored on the group and every later fixer of it gets it as the user's ruling (`--via web` marks a note sent from the board: the fixer gets it cleaned and wrapped behind the injection check, like web text for the opener); `--by` names who gave the answer on the events and `--page` acks that page in the same write |
 | `python3 devloop/tickets.py cancel N --why ... [--by NAME] [--page P]` | drop a ticket |
 | `python3 devloop/tickets.py release gN [--again] [--by NAME] [--page P]` | re-run a landed group's failed release once (`--again` also when it was ok); the outcome is a page; refused (exit 2, one line naming the pid) while the group's release job still runs, and its write removes the group's job; `--by` is stored on the 'release re-run' event and `--page` acks that page in the same write (a refused re-run writes nothing) |
@@ -405,6 +406,25 @@ or `nothing uncommitted`), which the next worker's prompt shows; the issuer exit
 never outlives its run: merged, stuck, interrupted and the controller's release of an orphaned
 ticket drop it. Known limit: an issuer started before this feature landed never reads the
 request; compare the run stamp the command prints with the issuer's start.
+
+A running ticket is restarted fresh with `tickets.py handoff N --fresh`: the request carries
+`fresh` true and the issuer meets it at the same check points, stops the round's agents with their
+cost rows the same way and commits what is uncommitted in t<N> and t<N>-cases as devloop
+(`devloop: fresh restart of #N in round R (work in progress)`). It then keeps each existing branch
+of t/<N> and t/<N>-cases at `refs/devloop/dropped/t<N>-r<R>` and `refs/devloop/dropped/t<N>-cases-r<R>`
+(R the round it was in; the first free `-2`, `-3`, ... appended when that ref exists), removes the
+worktrees t<N> and t<N>-cases, removes or deletes whatever is at `red-t<N>` and
+`rebase-t<N>-cases` and deletes both branches. One pool write leaves the ticket ready with `run`
+null, round 0, `cases` null and no `branch_base`, `handoff` or `waiting`, the round's cost rows
+appended, its feedback replaced by one entry (`restarted fresh from <target>: ...`, naming every
+ref made) and one `restarted fresh` event (round, reason, by, kept: branch -> ref, feedback: the
+entries it replaced); the issuer exits 4. The next dispatch makes t/<N> from the target's head of
+that moment and the verifier runs again in round 1. A plain handoff keeps t/<N> and replays its
+commits onto the target (D-098); `--fresh` drops them. When a step of the cleanup cannot be done
+(a folder or a branch that stays), the ticket is stuck (env) with one env page
+`#N: fresh restart stopped: ...` naming what is left and the refs already made, which stay. Only a
+running ticket has an issuer that owns its branches: a ready or stuck one is retried or revised
+as before.
 
 `devloop.worktree_setup` (D-091 item 10; default null = nothing runs; otherwise a non-empty shell
 command): run with `sh -c` right after devloop creates a worktree for a ticket (`t<id>`), its cases
@@ -881,6 +901,10 @@ change in the wrapper.
   a session of their own, or cleans up leftover servers after a timeout in its own scripts, keeps
   them in the test command's process group and stops them on SIGTERM instead; the time it gets is
   `tests.timeout_grace_seconds`.
+- Restarting a ticket from its target's head: `actl tickets handoff N --fresh [--reason R]`
+  replaces the manual steps (stopping the issuer, moving branches,
+  deleting t/<N> and t/<N>-cases after backing them up): the old branches are kept under
+  refs/devloop/dropped/ and the next run starts from the target's current head.
 - Handing a ticket over: `actl tickets handoff N [--reason R]` replaces stopping an issuer by hand
   to move a ticket to another agent: change the chain in board/config.json, then hand the ticket
   off; its work is kept as a WIP commit and the next run starts on the new chain with the note.

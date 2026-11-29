@@ -312,6 +312,11 @@ class Git:
             return True
         print("gitx: removed leftover folder %s (not a git worktree)" % path, file=sys.stderr)
 
+    def clear_leftover(self, path, root):
+        """_clear_leftover under the worktree lock."""
+        with self._worktree_lock():
+            return self._clear_leftover(path, root)
+
     def remove_worktree(self, path):
         with self._worktree_lock():
             self._remove_worktree(path)
