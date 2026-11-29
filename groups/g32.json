@@ -39,6 +39,16 @@
     {
       "at": "2026-11-29T04:34:28Z",
       "event": "regression started"
+    },
+    {
+      "at": "2026-11-29T04:43:32Z",
+      "event": "flaky: test_issuer.T20Acceptance.test_1_a_revision_during_a_verifier_round_lands_in_round_two passed when run again",
+      "flaky": [
+        {
+          "id": "test_issuer.T20Acceptance.test_1_a_revision_during_a_verifier_round_lands_in_round_two",
+          "message": "AssertionError: Tuples differ: ('stuck', 2) != ('landed', 2)"
+        }
+      ]
     }
   ],
   "base": "bb06b6112918fcd34d613412f3cdd250a98c9f2c",
