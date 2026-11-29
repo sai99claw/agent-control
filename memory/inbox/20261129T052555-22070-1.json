@@ -1,0 +1,7 @@
+{
+  "layer": "project",
+  "name": "project",
+  "text": "Tests that run `actl init` or anything reading the accounts registry under the config sandbox must pass AC_ACCOUNTS_DIR: the sandbox drops every AC_* variable and swaps HOME, but the registry default comes from the user database home, so without it the machine's real registry is read.",
+  "source": "request (opener)",
+  "at": "2026-11-29T05:25:55Z"
+}
