@@ -1,0 +1,7 @@
+{
+  "layer": "role",
+  "name": "creator",
+  "text": "When acceptance inserts a README section next to a named one, grep tests/ for the neighbouring heading strings (heads[at + 1], lines.index(...)) and list every adjacency case found in notes as kept or as changed, with the new assertion.",
+  "source": "#216 revise (opener)",
+  "at": "2026-11-29T06:59:12Z"
+}
