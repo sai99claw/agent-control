@@ -162,6 +162,19 @@ elif role == "verifier":
             open("cases/test_case_%s.py" % ticket, "w").write(
                 "import unittest\n\n\nclass T%sAcceptance(unittest.TestCase):\n"
                 "    def test_it(self):\n        self.assertTrue(True)\n" % ticket)
+        passmsg = "cases/case_%s.passmsg" % ticket
+        if action == "weak_py":   # #202: a case that passes before the change, with a message and a source
+            open("cases/case_%s.weak" % ticket, "w").write("weak")
+            open(passmsg, "w").write("checked: menu hidden")
+            open("cases/test_case_%s.py" % ticket, "w").write("\n".join([
+                "import unittest", "", "",
+                "class T%sAcceptance(unittest.TestCase):" % ticket,
+                "    def test_it(self):",
+                "        for engine in (\"chrome\", \"firefox\"):",
+                "            with self.subTest(engine=engine):",
+                "                self.assertFalse(False, \"menu hidden\")"]) + "\n")
+        elif os.path.exists(passmsg):   # #202: a later round's cases no longer carry the message
+            os.unlink(passmsg)
         commit("cases %s" % ticket)
     hand({"kind": "cases", "run": ["case_%s" % ticket]})
 elif role == "reviewer":
