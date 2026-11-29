@@ -1,0 +1,7 @@
+{
+  "layer": "role",
+  "name": "creator",
+  "text": "When an acceptance item adds a bullet, row or section where an earlier ticket's case pins position (last, first, count), grep the tests for that position assertion and name the old case and the exact lines this ticket may change in the item itself.",
+  "source": "#181 revise (opener)",
+  "at": "2026-11-29T00:07:51Z"
+}
