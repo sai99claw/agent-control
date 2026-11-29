@@ -1,13 +1,5 @@
 {
-  "job": {
-    "path": "memory/role/verifier.md",
-    "stamp": {
-      "pid": 18385,
-      "host": "vm",
-      "boot": "0854a023-d8ca-40ef-a034-68be2615a2c9",
-      "started": "2026-11-29T04:31:00Z"
-    }
-  },
+  "job": null,
   "last": {
     "memory/project.md": "2026-11-29T00:31:43Z",
     "memory/role/creator.md": "2026-11-29T00:33:15Z",
