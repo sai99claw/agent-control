@@ -3,5 +3,6 @@
   "ref": "211,212,213,214,215,216,217,218",
   "text": "opened #211 `actl tickets handoff N --fresh` restarts a running ticket from its target's current head, its old branches kept under refs/devloop/dropped/; #212 The issuer's red check is limited by tests.timeout_seconds.run and the issuer's time left, without the fixed 1800 s cap; #213 Agent, issuer and test-run timeout texts name the limit that fired, its value, and the seconds run and waited; #214 `actl doctor` names every devloop.agents command that is missing or not executable, adapter CLIs and accounts entries included; #215 `actl doctor` and `actl run` print agent-control's own commit and warn when that checkout is behind its upstream; #216 `actl doctor --rehearse` runs preflight and one test run per layer in a fresh worktree under each agent environment and reports pass or fail per environment; #217 `actl doctor --rehearse` warns about gitignored files such as .env* that the main checkout has and a devloop worktree lacks; #218 `actl doctor --rehearse` runs each layer in two worktrees at once and reports a layer that fails only then",
   "at": "2026-11-29T05:08:53Z",
-  "acked": false
+  "acked": true,
+  "acked_at": "2026-11-29T05:27:23Z"
 }
