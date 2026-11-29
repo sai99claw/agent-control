@@ -1,0 +1,7 @@
+{
+  "layer": "role",
+  "name": "creator",
+  "text": "When a request asks feedback to quote what the test interface reports for a passing case, read first what the known adapters put in a pass row: here both left message, file, line and traceback null, so the detail that shows the cause had to come from the case's own source on the cases branch (devloop's data, nothing new asked of projects).",
+  "source": "request (opener)",
+  "at": "2026-11-29T03:56:42Z"
+}
