@@ -30,7 +30,12 @@
   "feedback": [
     "round 1: the ticket was revised during this round; the round was stopped and does not count, and the next round works on the revised ticket"
   ],
-  "cases": null,
+  "cases": {
+    "branch": "t/209-cases",
+    "run": [
+      "test_release.T209Acceptance"
+    ]
+  },
   "history": [
     {
       "at": "2026-11-29T04:38:14Z",
@@ -72,6 +77,10 @@
       "at": "2026-11-29T04:42:59Z",
       "event": "round start",
       "round": 2
+    },
+    {
+      "at": "2026-11-29T04:45:06Z",
+      "event": "cases ready"
     }
   ],
   "cost": [
