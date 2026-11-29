@@ -37,6 +37,11 @@
       "at": "2026-11-29T06:11:06Z",
       "event": "dispatched",
       "target": "int/g33"
+    },
+    {
+      "at": "2026-11-29T06:11:08Z",
+      "event": "issuer started",
+      "target": "int/g33"
     }
   ],
   "cost": [
@@ -72,6 +77,11 @@
     }
   ],
   "target": "int/g33",
-  "run": null,
+  "run": {
+    "pid": 4098,
+    "host": "vm",
+    "boot": "45162423-20c3-4aee-860d-32cc98842c5a",
+    "started": "2026-11-29T06:11:07Z"
+  },
   "claimed_at": "2026-11-29T06:11:06Z"
 }
