@@ -13,16 +13,7 @@
     "228"
   ],
   "fix_round": 0,
-  "job": {
-    "kind": "regression",
-    "stamp": {
-      "pid": 18263,
-      "host": "vm",
-      "boot": "45162423-20c3-4aee-860d-32cc98842c5a",
-      "started": "2026-11-29T07:37:19Z"
-    },
-    "out": "/home/user/agent-control-devloop/runs/regression/g33/result-1795937839.json"
-  },
+  "job": null,
   "created": "2026-11-29T04:38:14Z",
   "history": [
     {
@@ -90,9 +81,13 @@
     {
       "at": "2026-11-29T07:37:19Z",
       "event": "regression started"
+    },
+    {
+      "at": "2026-11-29T07:48:35Z",
+      "event": "regression green"
     }
   ],
   "base": "2a4f44e6510059e7e266ef19d100d5003019793e",
   "main_tried": "e9d0aed7afb40f9ec776e81a50f13567e9ff2078",
-  "last_regression": "could not measure: testiface: unmeasured: timeout — built-in full ran longer than 3600s (tests.timeout_seconds.full); log /home/user/agent-control-devloop/runs/regression/int-g33/full/full.log"
+  "last_regression": "green"
 }
