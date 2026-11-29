@@ -14,6 +14,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -692,6 +693,157 @@ class T170Acceptance(ConfigSandbox):
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         for key in self.GONE:
             self.assertNotIn("'%s'" % key, done.stderr)
+
+
+class T215Acceptance(ConfigSandbox):
+    """#215: `actl doctor` names the agent-control commit it runs from and warns when that
+    checkout is behind its upstream. Drives `sh <clone>/bin/actl doctor` on a clone of the tree
+    under test; expected texts come from the ticket, never from the code."""
+
+    STAMP = "agent-control-fetched"
+
+    def _git(self, cwd, *args):
+        done = subprocess.run(["git", *args], cwd=cwd, env=self.env(), capture_output=True,
+                              text=True, timeout=TIMEOUT)
+        self.assertEqual(done.returncode, 0, "git %s: %s" % (" ".join(args), done.stderr[-500:]))
+        return done.stdout.strip()
+
+    def _fixture(self):
+        """origin.git (bare, branch main at the tree's HEAD) and clone `a` tracking origin/main."""
+        base = os.path.join(self.home, "t215")
+        os.makedirs(base)
+        self.bare = os.path.join(base, "origin.git")
+        self._git(base, "clone", "-q", "--bare", ROOT, self.bare)
+        head = self._git(ROOT, "rev-parse", "HEAD")
+        self._git(self.bare, "update-ref", "refs/heads/main", head)
+        self._git(self.bare, "symbolic-ref", "HEAD", "refs/heads/main")
+        self.clone = os.path.join(base, "a")
+        self._git(base, "clone", "-q", self.bare, self.clone)
+        self.real = os.path.realpath(self.clone)
+        self.stamp = os.path.join(self.clone, ".git", self.STAMP)
+
+    def _push_one(self):
+        """One more commit on origin.git's main, made without touching `a`."""
+        tip = self._git(self.bare, "rev-parse", "refs/heads/main")
+        tree_sha = self._git(self.bare, "rev-parse", tip + "^{tree}")
+        new = self._git(self.bare, "commit-tree", tree_sha, "-p", tip, "-m", "upstream moves")
+        self._git(self.bare, "update-ref", "refs/heads/main", new)
+        return new
+
+    def _doctor(self, home=None):
+        return subprocess.run(["sh", os.path.join(home or self.clone, "bin", "actl"), "doctor"],
+                              cwd=self.repo, env=self.env(), capture_output=True, text=True,
+                              timeout=TIMEOUT)
+
+    def _rows(self, done, part):
+        return [line for line in done.stdout.splitlines() if part in line]
+
+    def _age_stamp(self, seconds=700):
+        self.assertTrue(os.path.exists(self.stamp), "stamp %s missing" % self.STAMP)
+        old = os.path.getmtime(self.stamp) - seconds
+        os.utime(self.stamp, (old, old))
+        return old
+
+    def test_first_line_names_the_commit_and_no_behind_row_when_up_to_date(self):
+        self._fixture()
+        sha12 = self._git(self.clone, "rev-parse", "HEAD")[:12]
+        done = self._doctor()
+        lines = done.stdout.splitlines()
+        self.assertTrue(lines, done.stderr[-2000:])
+        self.assertEqual(lines[0], "agent-control %s at %s" % (sha12, self.real), done.stdout[-2000:])
+        self.assertEqual(self._rows(done, "commit behind") + self._rows(done, "commits behind"), [],
+                         done.stdout[-2000:])
+
+    def test_behind_row_counts_and_fetch_is_stamped_every_600_seconds(self):
+        self._fixture()
+        before = time.time() - 2
+        up1 = self._push_one()
+        first = self._doctor()
+        row1 = ("warning: agent-control is 1 commit behind origin/main (%s)  -> fix: git -C %s pull, "
+                "then restart actl run" % (up1[:12], self.real))
+        self.assertEqual(len(self._rows(first, row1)), 1, first.stdout[-3000:])
+        self.assertTrue(os.path.exists(self.stamp), "the fetch attempt sets the stamp")
+        self.assertGreaterEqual(os.path.getmtime(self.stamp), before)
+        # a second upstream commit within 600 s: no fetch, still 1 behind
+        up2 = self._push_one()
+        second = self._doctor()
+        self.assertEqual(len(self._rows(second, "agent-control is 1 commit behind origin/main (")), 1,
+                         second.stdout[-3000:])
+        self.assertEqual(self._rows(second, "commits behind"), [], second.stdout[-3000:])
+        # stamp 700 s old: fetch again, now 2 behind
+        self._age_stamp()
+        third = self._doctor()
+        row2 = ("warning: agent-control is 2 commits behind origin/main (%s)  -> fix: git -C %s pull, "
+                "then restart actl run" % (up2[:12], self.real))
+        self.assertEqual(len(self._rows(third, row2)), 1, third.stdout[-3000:])
+        # an unreachable origin with an old stamp: the fetch fails, the comparison still runs
+        self._git(self.clone, "remote", "set-url", "origin", os.path.join(self.home, "missing.git"))
+        old = self._age_stamp()
+        failed = self._doctor()
+        fail_rows = self._rows(failed, "warning: agent-control: git fetch failed (")
+        self.assertEqual(len(fail_rows), 1, failed.stdout[-3000:])
+        self.assertTrue(fail_rows[0].endswith("); compared with origin/main as last fetched"), fail_rows[0])
+        self.assertEqual(len(self._rows(failed, "agent-control is 2 commits behind origin/main (")), 1,
+                         failed.stdout[-3000:])
+        self.assertGreater(os.path.getmtime(self.stamp), old + 600, "the failed attempt is stamped too")
+        self.assertEqual(failed.returncode, third.returncode, failed.stdout[-3000:])
+        self.assertEqual([line for line in failed.stdout.splitlines()
+                          if line.startswith("error:") and "agent-control" in line], [])
+
+    def test_detached_head_and_branch_without_upstream_have_no_upstream_row_and_no_fetch(self):
+        self._fixture()
+        self._push_one()
+        for name, setup in (("detached HEAD", ("checkout", "-q", "--detach")),
+                            ("loose", ("checkout", "-q", "-b", "loose"))):
+            with self.subTest(name):
+                self._git(self.clone, *setup)
+                with open(self.stamp, "w", encoding="utf-8"):
+                    pass
+                old = self._age_stamp()
+                done = self._doctor()
+                row = ("warning: agent-control: %s has no upstream, so whether it is behind is unknown"
+                       % name)
+                self.assertEqual(len(self._rows(done, row)), 1, done.stdout[-3000:])
+                self.assertAlmostEqual(os.path.getmtime(self.stamp), old, delta=1,
+                                       msg="no fetch without an upstream")
+                self.assertEqual(self._rows(done, "commit behind") + self._rows(done, "commits behind"),
+                                 [], done.stdout[-3000:])
+
+    def test_copy_without_git_says_unknown(self):
+        self._fixture()
+        copy = os.path.join(self.home, "t215", "plain")
+        shutil.copytree(self.clone, copy, ignore=shutil.ignore_patterns(".git"))
+        real = os.path.realpath(copy)
+        done = self._doctor(copy)
+        lines = done.stdout.splitlines()
+        self.assertTrue(lines, done.stderr[-2000:])
+        self.assertEqual(lines[0], "agent-control unknown at %s" % real, done.stdout[-2000:])
+        row = ("warning: agent-control at %s is not a git checkout: its commit and whether it is "
+               "behind are unknown" % real)
+        self.assertEqual(len(self._rows(done, row)), 1, done.stdout[-3000:])
+
+    def test_readme_doctor_paragraph_and_porting_bullet(self):
+        with open(os.path.join(ROOT, "devloop", "README.md"), encoding="utf-8") as handle:
+            lines = handle.read().splitlines()
+        heads = [i for i, line in enumerate(lines) if line.startswith("## Doctor")]
+        self.assertEqual(len(heads), 1, "one '## Doctor' heading")
+        rest = lines[heads[0] + 1:]
+        start = next(i for i, line in enumerate(rest) if line.strip())
+        para = []
+        for line in rest[start:]:
+            if not line.strip():
+                break
+            para.append(line)
+        text = " ".join(para)
+        self.assertTrue(text.startswith("Which agent-control runs:"), para[:1])
+        for part in ("agent-control", "behind", "git fetch", "600", self.STAMP, "ticket_controller:"):
+            self.assertIn(part, text)
+        bullets = [line for line in lines if line.startswith("- ")]
+        named = [i for i, line in enumerate(bullets) if line.startswith("- Knowing which agent-control runs:")]
+        self.assertEqual(len(named), 1, "one '- Knowing which agent-control runs:' bullet")
+        i = named[0]
+        self.assertTrue(bullets[i - 1].startswith("- Changing a chain:"), bullets[i - 1])
+        self.assertTrue(bullets[i + 1].startswith("- Stopping test servers:"), bullets[i + 1])
 
 
 class T125RepairKeys(ConfigSandbox):

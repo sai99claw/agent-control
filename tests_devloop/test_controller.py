@@ -793,6 +793,51 @@ class T160Acceptance(LoopCase):
         self.assertIn("idle", rows[0])
 
 
+class T215Acceptance(LoopCase):
+    """#215 item 5: a controller started from an agent-control clone that is 1 commit behind its
+    upstream prints, once, which commit runs and the behind warning on stderr, and changes
+    nothing else. Expected texts from the ticket, not the code."""
+
+    def setUp(self):
+        super().setUp()
+        for key in ("DEVLOOP_TICKET", "DEVLOOP_GROUP", "DEVLOOP_SLOT"):
+            self.env.pop(key, None)
+
+    def _clone_one_behind(self):
+        base = os.path.join(self.tmp, "t215")
+        os.makedirs(base)
+        bare = os.path.join(base, "origin.git")
+        git(base, "clone", "-q", "--bare", HOME, bare)
+        git(bare, "update-ref", "refs/heads/main", git(HOME, "rev-parse", "HEAD"))
+        git(bare, "symbolic-ref", "HEAD", "refs/heads/main")
+        clone = os.path.join(base, "a")
+        git(base, "clone", "-q", bare, clone)
+        tip = git(bare, "rev-parse", "refs/heads/main")
+        new = git(bare, "commit-tree", git(bare, "rev-parse", tip + "^{tree}"), "-p", tip, "-m", "upstream moves")
+        git(bare, "update-ref", "refs/heads/main", new)
+        return clone
+
+    def test_controller_names_its_commit_and_warns_once_when_behind(self):
+        clone = self._clone_one_behind()
+        sha12 = git(clone, "rev-parse", "HEAD")[:12]
+        real = os.path.realpath(clone)
+        commits = int(git(self.pool_path, "rev-list", "--count", "HEAD"))
+        inbox = dict(self.snap().inbox)
+        res = subprocess.run(["python3", os.path.join(clone, "devloop", "ticket_controller.py")],
+                             cwd=self.proj, env=self.env, capture_output=True, text=True, timeout=240)
+        self.assertEqual(res.returncode, 0, res.stderr[-3000:])
+        lines = res.stderr.splitlines()
+        named = [line for line in lines if line == "ticket_controller: agent-control %s at %s" % (sha12, real)]
+        self.assertEqual(len(named), 1, res.stderr[-3000:])
+        behind = [line for line in lines
+                  if line.startswith("ticket_controller: warning: agent-control is 1 commit behind origin/main")]
+        self.assertEqual(len(behind), 1, res.stderr[-3000:])
+        self.assertEqual([line for line in res.stdout.splitlines() if "agent-control" in line and "behind" in line],
+                         [], "the lines belong on stderr")
+        self.assertEqual(int(git(self.pool_path, "rev-list", "--count", "HEAD")), commits)
+        self.assertEqual(dict(self.snap().inbox), inbox)
+
+
 class T80Acceptance(LoopCase):
     """Ticket #80, end to end on the real scripts: the decision, env and idle pages written by W1,
     W2, W6, W7, W9, W10 (rounds, hard_block), W11 and W12 carry a valid question set whose option
