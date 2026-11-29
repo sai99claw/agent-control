@@ -72,6 +72,8 @@ class ReadersHelpers(unittest.TestCase):
         chains = {"creator": ["c"], "worker": ["a", "b"], "worker_simple": ["s", "a"],
                   "verifier": ["v"], "reviewer": ["r"], "fixer": ["f"]}
 
+        memory_dir = "/nonexistent-memory-folder"
+
         def agent_chain(self, role):
             return [["x", "--model", m] for m in self.chains[role]]
 
@@ -161,7 +163,8 @@ class T156Acceptance(LoopCase):
 
     HEADING = "## Who reads this file"
     NOBODY = "- no agent's prompt includes this file"
-    SIZE = "Size and phrase the file for these readers; there is no length cap."
+    SIZE = ("There is no size cap: keep a line only when its value to these readers is worth what it "
+            "costs them in those runs")
     OLD = "Every agent that starts in this role or on this model reads this file, so every line costs every session."
     LAYERS_SECTION = (
         "## What belongs in each layer (the one text of this contract)\n\n"

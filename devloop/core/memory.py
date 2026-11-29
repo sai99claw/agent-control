@@ -15,10 +15,13 @@ Agents never edit memory. A hand-in may carry lessons:
     "lessons": [{"layer": "role" | "model" | "project", "text": "one principle"}]
 The scripts that read hand-ins put them in memory/inbox/. ticket_controller starts
 memory_keeper.py for one memory file at a time once it has 5 lessons waiting, or its oldest has
-waited 3 days, and that file was not consolidated in the last 24 hours. A consolidator (LLM)
-rewrites the file; nobody deletes memory alone.
+waited 3 days, or it was not consolidated for devloop.memory_reweigh_days (then even with no
+lesson: the file is re-weighed as it stands), and that file was not consolidated in the last 24
+hours. A consolidator (LLM) rewrites the file; nobody deletes memory alone. There is no size cap
+(D-108): the consolidator weighs each line's value against what it costs the file's readers.
 """
 
+import calendar
 import hashlib
 import os
 import sys
@@ -31,6 +34,9 @@ DUE_COUNT = 5
 DUE_AGE = 3 * 24 * 3600
 MIN_GAP = 24 * 3600
 MAX_TEXT = 1200
+MAX_MOVED = 50
+DAY = 24 * 3600
+USE_DAYS = 14          # readers_section counts the readers' runs of the last 14 days
 ROLES = ("creator", "worker", "verifier", "reviewer", "fixer", "consolidator")
 
 SEED = {
@@ -270,16 +276,92 @@ def readers(cfg, layer, name):
     return found
 
 
-def readers_section(cfg, layer, name):
-    """The '## Who reads this file' section the consolidator prompts carry (D-101)."""
+PROMPTS = {"creator": ("creator/01-role.md", "creator/02-rules.md", "creator/03-handin.md"),
+           "worker": ("worker.md",), "verifier": ("verifier.md",), "reviewer": ("reviewer.md",),
+           "fixer": ("fixer.md",), "consolidator": ("consolidator.md", "consolidator_peer.md")}
+
+
+def prompt_paths(cfg, layer, name):
+    """The prompt files of the agents that read this file: for a role file that role's prompts,
+    for a model or project file every reading role's."""
+    roles = [name] if layer == "role" else list(READERS)
+    return [os.path.join(cfg.home, "devloop", "prompts", f) for r in roles for f in PROMPTS.get(r, ())]
+
+
+def cost_rows(snap):
+    """Every cost row the pool holds: tickets', integration branches', memory runs' and inbox pages'
+    (an opener run that opened no ticket keeps its row on the decision page it wrote)."""
+    rows = []
+    for t in snap.tickets.values():
+        rows += [r for r in t.get("cost") or [] if isinstance(r, dict)]
+    for g in snap.groups.values():
+        rows += [r for r in g.get("cost") or [] if isinstance(r, dict)]
+    state = snap.memory_state if isinstance(snap.memory_state, dict) else {}
+    for run in state.get("runs") or []:
+        if isinstance(run, dict):
+            rows += [r for r in run.get("cost") or [] if isinstance(r, dict)]
+    for page in (snap.inbox or {}).values():
+        if isinstance(page, dict):
+            rows += [r for r in page.get("cost") or [] if isinstance(r, dict)]
+    return rows
+
+
+def _count(value):
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def use(snap, layer, name, now=None, days=USE_DAYS):
+    """(runs, average prompt tokens per run) of the agents that read this file in the last `days`
+    days, from the pool's cost rows: rows of a reading role (for a model file also on that model);
+    the shares of one split opener run count once. Prompt tokens are input + cache read + cache
+    write. A value is None when it cannot be computed: no snapshot, or no run in the window
+    reported its tokens."""
+    if snap is None:
+        return None, None
+    now = now or time.time()
+    roles = set(READERS) if layer != "role" else ({name} if name in READERS else set())
+    plain, split = [], {}
+    for row in cost_rows(snap):
+        if row.get("role") not in roles or (layer == "model" and row.get("model") != name):
+            continue
+        try:
+            if now - calendar.timegm(time.strptime(row.get("at"), "%Y-%m-%dT%H:%M:%SZ")) > days * DAY:
+                continue
+        except (TypeError, ValueError, OverflowError):
+            continue
+        parts = [_count(row.get(k)) for k in ("input_tokens", "cache_read_tokens", "cache_write_tokens")]
+        tokens = None if parts[0] is None else sum(p or 0 for p in parts)
+        if row.get("split_over"):
+            share = split.setdefault(row.get("run_dir"), [])
+            if tokens is not None:
+                share.append(tokens)
+            continue
+        plain.append([] if tokens is None else [tokens])
+    measured = [sum(t) for t in plain + list(split.values()) if t]
+    runs = len(plain) + len(split)
+    return runs, (sum(measured) // len(measured) if measured else None)
+
+
+def readers_section(cfg, layer, name, snap=None, now=None):
+    """The '## Who reads this file' section the consolidator prompts carry (D-101, D-108): the
+    reading models, how they read the file and how often (the last USE_DAYS days of cost rows in
+    `snap`; "unknown" what cannot be computed). There is no size cap."""
     models = readers(cfg, layer, name)
     if layer == "project":
         how = "These readers read it when their work touches it (their prompts give its path)."
     else:
         how = "These readers get the whole file in every prompt."
     bullets = "\n".join("- " + m for m in models) or "- no agent's prompt includes this file"
-    return ("## Who reads this file\n\n%s\n\n%s Size and phrase the file for these readers; "
-            "there is no length cap." % (bullets, how if models else "Nothing reads it."))
+    runs, tokens = use(snap, layer, name, now) if models else (0, None)
+    text = read(cfg, rel(layer, name))
+    often = ("In the last %d days %s runs read it, averaging %s prompt tokens per run (input + cache "
+             "read + cache write); the file is %s." % (
+                 USE_DAYS, "unknown" if runs is None else runs,
+                 "unknown" if tokens is None else format(tokens, ","),
+                 "not written yet" if text is None else "now %d bytes" % len(text.encode())))
+    return ("## Who reads this file\n\n%s\n\n%s %s\n\nThere is no size cap: keep a line only when its "
+            "value to these readers is worth what it costs them in those runs (How to work says how)."
+            % (bullets, how if models else "Nothing reads it.", often))
 
 
 def for_prompt(cfg, role, model):
@@ -329,9 +411,41 @@ def pending(snap, layer, name):
             if v.get("layer") == layer and v.get("name") == name}
 
 
-def due(snap, now=None):
-    """Memory files whose lessons should be consolidated now, oldest wait first."""
-    now = now or time.time()
+def unweighed_for(cfg, snap, key):
+    """Seconds since memory file `key` was last consolidated (memory/state.json 'last'); a file
+    never consolidated counts from its modification time. None when neither can be read."""
+    last = ((snap.memory_state or {}).get("last") or {}).get(key)
+    if last:
+        return osx.age(last)
+    try:
+        return time.time() - os.path.getmtime(file_path(cfg, key))
+    except (OSError, ValueError):
+        return None
+
+
+def reweigh_due(cfg, snap, key):
+    """True when devloop.memory_reweigh_days is set (cfg not None) and memory file `key` was not
+    consolidated for that many days."""
+    days = cfg.values.get("memory_reweigh_days") if cfg is not None else None
+    if days is None:
+        return False
+    since = unweighed_for(cfg, snap, key)
+    return since is not None and since >= days * DAY
+
+
+def _layer_name(key):
+    if key == rel("project", "project"):
+        return "project", "project"
+    parts = key[len("memory/"):].split("/")
+    if len(parts) == 2 and parts[0] in ("role", "model") and parts[1].endswith(".md"):
+        return parts[0], parts[1][:-len(".md")]
+    return None, None
+
+
+def due(snap, now=None, cfg=None):
+    """Memory files to consolidate now: files whose lessons are due (oldest wait first), then, with
+    `cfg` and devloop.memory_reweigh_days set, files not consolidated for that long, even with no
+    lesson (longest unweighed first). No file consolidated in the last MIN_GAP seconds."""
     groups = {}
     for key, row in snap.lessons.items():
         groups.setdefault((row.get("layer"), row.get("name")), []).append(row)
@@ -341,9 +455,46 @@ def due(snap, now=None):
         if layer not in LAYERS:
             continue
         oldest = max(osx.age(r.get("at")) for r in rows)
-        if len(rows) < DUE_COUNT and oldest < DUE_AGE:
+        if len(rows) < DUE_COUNT and oldest < DUE_AGE and not reweigh_due(cfg, snap, rel(layer, name)):
             continue
         if osx.age(last.get(rel(layer, name))) < MIN_GAP:
             continue
         out.append((oldest, layer, name))
-    return [(layer, name) for _, layer, name in sorted(out, reverse=True)]
+    found = [(layer, name) for _, layer, name in sorted(out, reverse=True)]
+    if cfg is None or cfg.values.get("memory_reweigh_days") is None:
+        return found
+    stale = []
+    for key in files(cfg):
+        layer, name = _layer_name(key)
+        if layer is None or (layer, name) in groups or not reweigh_due(cfg, snap, key):
+            continue
+        if osx.age(last.get(key)) < MIN_GAP:
+            continue
+        stale.append((unweighed_for(cfg, snap, key), layer, name))
+    return found + [(layer, name) for _, layer, name in sorted(stale, reverse=True)]
+
+
+def moved_rows(rows, layer, name, source):
+    """A consolidator's "moved" list as inbox lessons for the files the lines belong to. An entry
+    is kept when it names a layer of LAYERS, a target (a role of ROLES for role, any model name for
+    model; project is always "project") other than the file being consolidated, and a non-empty
+    text (cut to MAX_TEXT); at most MAX_MOVED. Bad entries are dropped, not fatal."""
+    if not isinstance(rows, list):
+        return []
+    keep = []
+    for row in rows[:MAX_MOVED]:
+        if not isinstance(row, dict):
+            continue
+        to, target, text = row.get("layer"), row.get("name"), row.get("text")
+        if to not in LAYERS or not isinstance(text, str) or not text.strip():
+            continue
+        if to == "project":
+            target = "project"
+        elif not isinstance(target, str) or not target.strip() or (to == "role" and target.strip() not in ROLES):
+            continue
+        target = target.strip()
+        if (to, target) == (layer, name):
+            continue
+        keep.append({"layer": to, "name": target, "text": text.strip()[:MAX_TEXT], "source": source,
+                     "at": osx.now()})
+    return keep

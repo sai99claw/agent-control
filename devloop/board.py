@@ -1824,19 +1824,7 @@ def _number(value, measure):
 def cost_rows(snap):
     """Every cost row the pool holds: tickets', integration branches', memory runs' and inbox pages'
     (an opener run that opened no ticket keeps its row on the decision page it wrote)."""
-    rows = []
-    for t in snap.tickets.values():
-        rows += [r for r in t.get("cost") or [] if isinstance(r, dict)]
-    for g in snap.groups.values():
-        rows += [r for r in g.get("cost") or [] if isinstance(r, dict)]
-    state = snap.memory_state if isinstance(snap.memory_state, dict) else {}
-    for run in state.get("runs") or []:
-        if isinstance(run, dict):
-            rows += [r for r in run.get("cost") or [] if isinstance(r, dict)]
-    for page in (snap.inbox or {}).values():
-        if isinstance(page, dict):
-            rows += [r for r in page.get("cost") or [] if isinstance(r, dict)]
-    return rows
+    return memory.cost_rows(snap)
 
 
 def run_count(rows):

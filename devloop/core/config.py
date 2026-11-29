@@ -99,6 +99,8 @@ DEFAULTS = {
     "accounts_dir": None,            # #184: the accounts registry; null = ~/.agent-control/accounts (pwd home)
     "memory": None,                  # D-088: folder of the role/model/project memory files; null = <pool>/memory,
                                      # relative = against the project root
+    "memory_reweigh_days": 14,      # #39 / D-108: a memory file not consolidated for this many days is
+                                     # re-weighed even with no lesson waiting; null = off
     "no_reverify_paths": ["memory/", "docs/DECISIONS.md", "docs/HANDOFF.md"],
                                      # D-090: when main moved after verification only in these paths,
                                      # the controller merges main in and lands without a second regression
@@ -139,6 +141,10 @@ class Config:
         if mem is not None and not (isinstance(mem, str) and mem):
             raise osx.OSFailure("board/config.json devloop.memory must be null or a folder path (a "
                                 "non-empty string), not %r" % (mem,))
+        days = self.values.get("memory_reweigh_days")
+        if days is not None and (isinstance(days, bool) or not isinstance(days, (int, float)) or not days > 0):
+            raise osx.OSFailure("board/config.json devloop.memory_reweigh_days must be null or a number of "
+                                "days > 0, not %r" % (days,))
         acc = self.values.get("accounts_dir")
         if acc is not None and not (isinstance(acc, str) and (os.path.isabs(acc) or acc.startswith("~/"))):
             raise osx.OSFailure("board/config.json devloop.accounts_dir must be null or a folder outside "

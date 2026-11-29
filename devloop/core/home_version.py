@@ -27,6 +27,19 @@ def head(home):
     return sha if len(sha) == 40 else None
 
 
+def only_under(home, old, new, paths):
+    """True when git in `home` can diff `old` against `new` and every changed file lies under one
+    of `paths` (folder entries ending in /); False when it cannot tell or another file changed."""
+    try:
+        res = Git(os.path.realpath(home)).run("diff", "--name-only", "--no-renames", old, new, check=False)
+    except OSFailure:
+        return False
+    if not res.ok:
+        return False
+    changed = [line for line in res.out.splitlines() if line]
+    return bool(changed) and all(any(f.startswith(p) for p in paths) for f in changed)
+
+
 def check(home):
     """(first line, [(warning text, fix or None)]) for the agent-control folder `home`."""
     home = os.path.realpath(home)

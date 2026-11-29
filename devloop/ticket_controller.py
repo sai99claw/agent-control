@@ -101,6 +101,16 @@ def only_no_reverify(files, entries):
     return all(under_paths(f, entries) for f in files)
 
 
+def memory_folder_in(top, folder):
+    """'<folder relative to top>/' when the memory folder lies inside the folder `top` (not
+    `top` itself), else None."""
+    top, folder = os.path.realpath(top), os.path.realpath(folder)
+    rel = os.path.relpath(folder, top)
+    if rel == os.curdir or rel == os.pardir or rel.startswith(os.pardir + os.sep):
+        return None
+    return rel.replace(os.sep, "/") + "/"
+
+
 class Stop(Exception):
     def __init__(self, code, why):
         super().__init__(why)
@@ -266,11 +276,20 @@ class Controller:
 
     def check_home(self):
         """#227: begin the restart (once) when agent-control's HEAD moved from the sha recorded at
-        start; an unreadable HEAD or an unknown recorded sha never begins one."""
+        start; an unreadable HEAD or an unknown recorded sha never begins one. A move whose diff
+        touches only memory files (agent-control's memory/ and the devloop.memory folder when it is
+        inside agent-control, #39) is taken as the new recorded sha instead."""
         if self.restart_to is not None or self.ac_sha is None:
             return
         new = home_version.head(self.cfg.home)
         if new is None or new == self.ac_sha:
+            return
+        paths = ["memory/"]
+        folder = memory_folder_in(self.cfg.home, self.cfg.memory_dir)
+        if folder and folder not in paths:
+            paths.append(folder)
+        if home_version.only_under(self.cfg.home, self.ac_sha, new, paths):
+            self.ac_sha = new               # #39: a memory-only move is not new code
             return
         self.restart_to = new
         running = sum(1 for proc in self.children.values() if proc.poll() is None)
@@ -1217,12 +1236,21 @@ class Controller:
             return None
         return [line for line in res.out.splitlines() if line]
 
+    def no_reverify_entries(self):
+        """devloop.no_reverify_paths plus (#39) the memory folder when it lies in the project's
+        repository: a consolidation commit there never asks for a second regression."""
+        entries = list(self.cfg.no_reverify_paths)
+        folder = memory_folder_in(self.cfg.root, self.cfg.memory_dir)
+        if folder and folder not in entries:
+            entries.append(folder)
+        return entries
+
     def merge_no_reverify(self, g, sha, main_sha):
         """D-090: when main moved only in devloop.no_reverify_paths, merge it into the verified
         sha in a throwaway worktree and move the integration branch there; the regression result
         still holds. Returns the merge sha, None (take the fixer path) or LOST (branch moved)."""
         files = self.main_moved_files(sha, main_sha)
-        if files is None or not only_no_reverify(files, self.cfg.no_reverify_paths):
+        if files is None or not only_no_reverify(files, self.no_reverify_entries()):
             return None
         tree = os.path.join(self.cfg.worktree_root, "nrv-" + g["id"])
         try:
@@ -1312,7 +1340,7 @@ class Controller:
         if proc is not None or job:
             self.children.pop("keeper", None)
             self._keeper_job(None)
-        due = memory.due(snap)
+        due = memory.due(snap, cfg=self.cfg)
         if not due or self.memory_short() is not None or self.restart_to is not None:
             return False
         layer, name = due[0]
