@@ -1776,6 +1776,154 @@ class T147Acceptance(LoopCase):
                          "regression.py's docstring still has the old sentence on stop signals")
 
 
+class TimeoutGraceUnits(unittest.TestCase):
+    """#207 implementer units: a command that ends in time gets no timeout line; stop_group's
+    grace defaults to STOP_GRACE and reports an escalation; the README documents the grace."""
+
+    def testiface(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "testiface_t207", os.path.join(HOME, "scripts", "testiface.py"))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
+    def readme(self):
+        with open(os.path.join(HOME, "devloop", "README.md"), encoding="utf-8") as fh:
+            return fh.read()
+
+    def test_b6_command_in_time_gets_no_timeout_line(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            proj, out = os.path.join(tmp, "p"), os.path.join(tmp, "out")
+            os.makedirs(os.path.join(proj, "board"))
+            script = os.path.join(tmp, "ok.py")
+            with open(script, "w") as fh:
+                fh.write("import json, os\n"
+                         "row = {'id': 'a.b', 'status': 'pass'}\n"
+                         "with open(os.path.join(os.environ['AC_TEST_OUT'], 'result.json'), 'w')"
+                         " as fh:\n"
+                         "    json.dump({'schema': 1, 'ids': [row], 'environment_suspect': []}, fh)\n")
+            with open(os.path.join(proj, "board", "config.json"), "w") as fh:
+                json.dump({"tests": {"full": "python3 %s" % script}}, fh)
+            env = {k: v for k, v in os.environ.items()
+                   if not k.startswith("DEVLOOP_") and not k.startswith("AC_")}
+            env.update({"AC_ROOT": proj, "AC_CODE_ROOT": proj, "AC_TEST_OUT": out,
+                        "AC_TEST_TIMEOUT": "20"})
+            res = subprocess.run([sys.executable, os.path.join(HOME, "scripts", "testiface.py"),
+                                  "full"], env=env, cwd=proj, capture_output=True, text=True,
+                                 timeout=60)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            with open(os.path.join(out, "full.log"), encoding="utf-8") as fh:
+                log = fh.read()
+            self.assertFalse([l for l in log.splitlines() if l.startswith("testiface: timeout:")],
+                             log)
+
+    def test_b6_stop_group_without_grace_waits_stop_grace(self):
+        mod = self.testiface()
+        child = subprocess.Popen(["sh", "-c", "trap '' TERM; sleep 30 & wait"],
+                                 start_new_session=True)
+        self.addCleanup(osx.kill_tree, child.pid, 1.0)
+        time.sleep(0.3)   # let the shell set its trap
+        started = time.monotonic()
+        self.assertTrue(mod.stop_group(child))
+        took = time.monotonic() - started
+        self.assertGreaterEqual(took, mod.STOP_GRACE - 0.1)
+        self.assertLess(took, mod.STOP_GRACE + 3)
+
+    def test_stop_group_of_a_group_that_ends_reports_no_escalation(self):
+        mod = self.testiface()
+        child = subprocess.Popen(["sleep", "30"], start_new_session=True)
+        self.addCleanup(osx.kill_tree, child.pid, 1.0)
+        self.assertFalse(mod.stop_group(child, 5))
+
+    def test_b6_stop_during_the_grace_is_a_stop(self):
+        """A SIGTERM to testiface while a timeout waits out its grace still stops the group
+        within STOP_GRACE, logs the stopped line and exits 2."""
+        with tempfile.TemporaryDirectory() as tmp:
+            proj, out = os.path.join(tmp, "p"), os.path.join(tmp, "out")
+            mark = os.path.join(tmp, "mark")
+            os.makedirs(os.path.join(proj, "board"))
+            os.makedirs(out)
+            script = os.path.join(tmp, "ignore.sh")
+            with open(script, "w") as fh:
+                fh.write("trap '' TERM\necho $$ >> \"$MARK\"\nsleep 30 &\necho $! >> \"$MARK\"\n"
+                         "wait\n")
+            with open(os.path.join(proj, "board", "config.json"), "w") as fh:
+                json.dump({"tests": {"run": "sh %s" % script, "timeout_grace_seconds": 30}}, fh)
+            env = {k: v for k, v in os.environ.items()
+                   if not k.startswith("DEVLOOP_") and not k.startswith("AC_")}
+            env.update({"AC_ROOT": proj, "AC_CODE_ROOT": proj, "AC_TEST_OUT": out,
+                        "AC_TEST_TIMEOUT": "1", "MARK": mark})
+            errpath = os.path.join(tmp, "stderr")
+            with open(errpath, "w") as err:
+                proc = subprocess.Popen(
+                    [sys.executable, os.path.join(HOME, "scripts", "testiface.py"), "run", "x"],
+                    cwd=proj, env=env, stdout=subprocess.DEVNULL, stderr=err,
+                    start_new_session=True)
+            self.addCleanup(osx.kill_tree, proc.pid, 1.0)
+            pids = []
+            for _ in range(100):   # both fixture pids recorded
+                try:
+                    with open(mark) as fh:
+                        pids = [int(p) for p in fh.read().split()]
+                except (OSError, ValueError):
+                    pids = []
+                if len(pids) == 2:
+                    break
+                time.sleep(0.05)
+            self.assertEqual(len(pids), 2, "fixture never recorded its pids")
+            for pid in pids:
+                pgid = T207Acceptance.pgid(pid)
+                if pgid is not None:
+                    self.addCleanup(osx.kill_tree, pgid, 1.0)
+            time.sleep(2.5)   # past the 1 s timeout, inside the 30 s grace
+            self.assertIsNone(proc.poll(), "testiface ended before the stop")
+            proc.terminate()
+            try:
+                rc = proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                rc = None
+            self.assertEqual(rc, 2)
+            line = "testiface: stopped by SIGTERM; the test command's process group was stopped"
+            with open(errpath) as fh:
+                errtext = fh.read()
+            self.assertEqual(errtext.strip().splitlines()[-1], line, errtext)
+            with open(os.path.join(out, "run.log")) as fh:
+                self.assertIn(line, fh.read())
+            deadline = time.monotonic() + 5
+            while any(osx.alive(p) for p in pids) and time.monotonic() < deadline:
+                time.sleep(0.05)
+            self.assertFalse([p for p in pids if osx.alive(p)])
+
+    def test_timeout_line_forms(self):
+        mod = self.testiface()
+        head = "timeout: SIGTERM sent to the test command's process group; "
+        self.assertEqual(mod.timeout_line(10, False), head + "it ended within the grace of 10s")
+        self.assertEqual(mod.timeout_line(1, True), head + "SIGKILL after the grace of 1s")
+
+    def test_b7_readme_subsection(self):
+        text = self.readme()
+        sec = text.split("\n## Test interface (`tests.*`)\n", 1)[1].split("\n## ", 1)[0]
+        self.assertNotIn("<!-- test interface: stopping -->", sec)
+        self.assertIn("\n### Timeouts and stopping\n", sec)
+        sub = sec.split("\n### Timeouts and stopping\n", 1)[1]
+        self.assertIn("\n### Ids\n", sub, "the subsection is not before ### Ids")
+        sub = sub.split("\n### ", 1)[0]
+        for word in ("tests.timeout_grace_seconds", "10", "60", "SIGTERM", "SIGKILL",
+                     "60, 600, 60, 1800, 3600", "2700", "AC_TEST_TIMEOUT", "2 s",
+                     "no new session"):
+            self.assertIn(word, sub)
+
+    def test_b8_porting_bullet(self):
+        sec = self.readme().split("\n## Porting from project wrappers\n", 1)[1].split("\n## ", 1)[0]
+        bullets = [b for b in sec.split("\n- ")[1:]]
+        names = [b.split(":", 1)[0] for b in bullets]
+        i = names.index("Changing a chain")
+        self.assertEqual(names[i + 1], "Stopping test servers")
+        self.assertEqual(names[i + 2], "Handing a ticket over")
+        self.assertIn("tests.timeout_grace_seconds", bullets[i + 1])
+
+
 class T28Acceptance(LoopCase):
     """#28: auto_fixer fixes by the tickets as they are, lists the cases it aligned, and hands a
     contradiction to the user as a decision page."""
@@ -1886,6 +2034,146 @@ class StopStopsTestCommandUnits(unittest.TestCase):
         mod = self.testiface()
         self.assertEqual(mod.stopped_line(signal.SIGHUP),
                          "stopped by SIGHUP; the test command's process group was stopped")
+
+
+class T207Acceptance(unittest.TestCase):
+    """#207 verifier: on a timeout testiface sends SIGTERM to the test command's process group,
+    waits up to tests.timeout_grace_seconds (default 10, capped at 60), then SIGKILLs what is left,
+    and says which of the two happened in the command's log (B1-B5)."""
+
+    ENDED = ("testiface: timeout: SIGTERM sent to the test command's process group; "
+             "it ended within the grace of %ds")
+    KILLED = ("testiface: timeout: SIGTERM sent to the test command's process group; "
+              "SIGKILL after the grace of %ds")
+
+    TRAP = ("trap 'echo TERM >> \"$MARK\"; sleep \"${CLEAN_SECONDS:-1}\"; "
+            "echo cleaned >> \"$MARK\"; exit 0' TERM\n"
+            "echo started >> \"$MARK\"\n"
+            "sleep 30 &\n"
+            "wait\n")
+    IGNORE = ("trap '' TERM\n"
+              "echo $$ >> \"$MARK\"\n"
+              "sleep 30 &\n"
+              "echo $! >> \"$MARK\"\n"
+              "wait\n")
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="t207-")
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.mark = os.path.join(self.tmp, "mark")
+        for name, body in (("trap.sh", self.TRAP), ("ignore.sh", self.IGNORE)):
+            with open(os.path.join(self.tmp, name), "w") as fh:
+                fh.write(body)
+
+    @staticmethod
+    def pgid(pid):
+        """The process group of a live pid from /proc/<pid>/stat, or None."""
+        try:
+            with open("/proc/%d/stat" % pid) as fh:
+                return int(fh.read().rsplit(")", 1)[1].split()[2])
+        except (OSError, IndexError, ValueError):
+            return None
+
+    def iface(self, tests, argv, clean_seconds=None):
+        """Run testiface on a fresh project whose board/config.json holds {"tests": tests};
+        (rc, seconds, stderr, log lines without blanks, marker lines)."""
+        proj = os.path.join(self.tmp, "proj")
+        os.makedirs(os.path.join(proj, "board"))
+        with open(os.path.join(proj, "board", "config.json"), "w") as fh:
+            json.dump({"tests": tests}, fh)
+        out = os.path.join(self.tmp, "out")
+        os.makedirs(out)
+        env = {k: v for k, v in os.environ.items()
+               if not k.startswith("DEVLOOP_") and not k.startswith("AC_")}
+        env.update({"AC_ROOT": proj, "AC_CODE_ROOT": proj, "AC_TEST_OUT": out,
+                    "AC_TEST_TIMEOUT": "1", "MARK": self.mark})
+        if clean_seconds is not None:
+            env["CLEAN_SECONDS"] = str(clean_seconds)
+        started = time.monotonic()
+        res = subprocess.run([sys.executable, os.path.join(HOME, "scripts", "testiface.py")] + argv,
+                             cwd=proj, env=env, capture_output=True, text=True, timeout=60)
+        took = time.monotonic() - started
+        try:
+            with open(os.path.join(out, "%s.log" % argv[0]), encoding="utf-8") as fh:
+                log = [line for line in fh.read().splitlines() if line.strip()]
+        except OSError:
+            log = []
+        return res.returncode, took, res.stderr, log, self.marker()
+
+    def marker(self):
+        try:
+            with open(self.mark) as fh:
+                return fh.read().split()
+        except OSError:
+            return []
+
+    def module(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location(
+            "testiface_t207", os.path.join(HOME, "scripts", "testiface.py"))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
+    # ------------------------------------------------------------ cases
+
+    def test_b1_sigterm_first_default_grace(self):
+        rc, took, err, log, mark = self.iface(
+            {"full": "sh %s" % os.path.join(self.tmp, "trap.sh")}, ["full"])
+        self.assertEqual(mark, ["started", "TERM", "cleaned"], "stderr: %s" % err)
+        self.assertEqual(rc, 2, err)
+        self.assertEqual(log[-2:], ["testiface: unmeasured: timeout after 1s", self.ENDED % 10])
+
+    def test_b2_sigkill_after_the_grace(self):
+        rc, took, err, log, mark = self.iface(
+            {"run": "sh %s" % os.path.join(self.tmp, "ignore.sh"), "timeout_grace_seconds": 1},
+            ["run", "x"])
+        pids = [int(p) for p in mark if p.isdigit()]
+        for pid in pids:
+            group = self.pgid(pid)
+            if group:
+                self.addCleanup(osx.kill_tree, group, 1.0)
+        self.assertEqual(len(pids), 2, "the fixture did not record its pids: %r" % mark)
+        self.assertEqual(rc, 2, err)
+        self.assertLess(took, 10)
+        end = time.monotonic() + 5
+        while time.monotonic() < end and any(osx.alive(p) for p in pids):
+            time.sleep(0.05)
+        self.assertEqual([p for p in pids if osx.alive(p)], [])
+        self.assertTrue(log, "run.log is empty or missing")
+        self.assertEqual(log[-1], self.KILLED % 1)
+
+    def test_b3_timeout_grace_values(self):
+        mod = self.module()
+        self.assertTrue(hasattr(mod, "timeout_grace"), "scripts/testiface.py has no timeout_grace()")
+        cases = [({}, 10), ({"timeout_grace_seconds": None}, 10)] + [
+            ({"timeout_grace_seconds": v}, want) for v, want in
+            ((0, 0), (3, 3), (60, 60), (61, 60), (1000, 60), (-1, 10), (2.5, 10),
+             (True, 10), ("5", 10))]
+        for conf, want in cases:
+            with self.subTest(conf=conf):
+                got = mod.timeout_grace(conf)
+                self.assertEqual(got, want)
+                self.assertIs(type(got), int)
+
+    def test_b5_grace_shorter_than_the_cleanup(self):
+        rc, took, err, log, mark = self.iface(
+            {"full": "sh %s" % os.path.join(self.tmp, "trap.sh"), "timeout_grace_seconds": 1},
+            ["full"], clean_seconds=3)
+        self.assertIn("TERM", mark, "stderr: %s" % err)
+        self.assertNotIn("cleaned", mark)
+        self.assertEqual(rc, 2, err)
+        self.assertTrue(log, "full.log is empty or missing")
+        self.assertEqual(log[-1], self.KILLED % 1)
+
+    def test_b5_grace_longer_than_the_cleanup(self):
+        rc, took, err, log, mark = self.iface(
+            {"full": "sh %s" % os.path.join(self.tmp, "trap.sh"), "timeout_grace_seconds": 6},
+            ["full"], clean_seconds=2)
+        self.assertIn("cleaned", mark, "stderr: %s" % err)
+        self.assertEqual(rc, 2, err)
+        self.assertTrue(log, "full.log is empty or missing")
+        self.assertEqual(log[-1], self.ENDED % 6)
 
 
 class FakeTestsMainDuringFull(unittest.TestCase):

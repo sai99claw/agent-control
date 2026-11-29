@@ -20,7 +20,10 @@ and nothing else; A knows *when* to test and *what to do with the result*, the p
     quick       rc 0 (nothing to check; optional: a fast subset regression runs between
                 preflight and full, so a red ends the regression before the full suite)
     select      python3 "$AC_HOME/scripts/adapter-unittest.py" select
-    run / full  python3 "$AC_HOME/scripts/adapter-unittest.py" run / full
+    run / full  follow `tests.adapter` (unittest or junit): absent, null or "unittest" gives
+                python3 "$AC_HOME/scripts/adapter-unittest.py" run / full; "junit" gives
+                python3 "$AC_HOME/scripts/adapter-junit.py" run / full (config `tests.junit`);
+                any other value with that command undeclared is rc 2
     regression  python3 "$AC_HOME/scripts/verify.py" --result "$AC_TEST_OUT/result.json"
 
 It runs as `sh -c "$cmd \\"\\$@\\"" ac-test <args…>` with cwd `AC_CODE_ROOT`, a fresh empty
@@ -43,7 +46,9 @@ reason on stderr · 3 `select` / `regression` had nothing to select (the command
 **Every "could not answer" is rc 2, never 0 and never 1** (§5.5): a timeout
 (`tests.timeout_seconds.<command>`, defaults 60/600/60/1800/3600/2700; a caller's `AC_TEST_TIMEOUT`
 that is a smaller positive integer wins — verify-case passes `verify_case.timeout_seconds` that
-way, #163) is `unmeasured: timeout`;
+way, #163) is `unmeasured: timeout`. On a timeout the test command's process group gets SIGTERM,
+then up to `tests.timeout_grace_seconds` (default 10, at most 60) to end, then SIGKILL for what is
+left; the log says which (devloop/regression.py's own deadline can be passed by up to that grace);
 `select` rc 0 with empty stdout; `quick`/`run`/`full`/`regression` whose `result.json` is missing,
 invalid (a row status other than `pass` / `fail` / `error` / `skip` / `xfail`), `schema != 1`, has zero ids, ids other than the ones passed (`run`; a row id covers a
 passed id it equals or is nested under, as the adapter reports methods for a module id), a
@@ -78,6 +83,12 @@ BUILTIN = {
     "full": 'python3 "$AC_HOME/scripts/adapter-unittest.py" full',
     "regression": 'python3 "$AC_HOME/scripts/verify.py" --result "$AC_TEST_OUT/result.json"',
 }
+# `tests.adapter` picks the built-in run / full; the other commands' built-ins ignore it.
+ADAPTERS = {
+    "unittest": {"run": BUILTIN["run"], "full": BUILTIN["full"]},
+    "junit": {"run": 'python3 "$AC_HOME/scripts/adapter-junit.py" run',
+              "full": 'python3 "$AC_HOME/scripts/adapter-junit.py" full'},
+}
 SCHEMA = 1
 GREEN, RED, UNMEASURED, NOTHING = 0, 1, 2, 3
 SUSPECT = status.ENV_SUSPECT_RC
@@ -102,7 +113,14 @@ def command_string(conf, command):
     value = conf.get(command)
     if isinstance(value, str) and value.strip():
         return value, True
-    return BUILTIN[command], False
+    table = ADAPTERS.get(adapter_of(conf)) if command in ("run", "full") else None
+    return (table or BUILTIN)[command], False
+
+
+def adapter_of(conf):
+    """`tests.adapter`, absent or null = "unittest"; a name ADAPTERS does not have is kept."""
+    value = conf.get("adapter")
+    return "unittest" if value is None else value if isinstance(value, str) else json.dumps(value)
 
 
 def timeout_of(conf, command):
@@ -111,6 +129,19 @@ def timeout_of(conf, command):
     if isinstance(value, int) and not isinstance(value, bool) and value > 0:
         return value
     return DEFAULT_TIMEOUTS[command]
+
+
+DEFAULT_TIMEOUT_GRACE = 10
+MAX_TIMEOUT_GRACE = 60
+
+
+def timeout_grace(conf):
+    """Seconds between SIGTERM and SIGKILL on a timeout: `timeout_grace_seconds` when it is an
+    int >= 0 (capped at MAX_TIMEOUT_GRACE, inside the 120 s testrun allows past the timeout)."""
+    value = conf.get("timeout_grace_seconds")
+    if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+        return min(value, MAX_TIMEOUT_GRACE)
+    return DEFAULT_TIMEOUT_GRACE
 
 
 def caller_timeout():
@@ -193,27 +224,37 @@ def signal_group(pgid, sig):
     return True
 
 
-def stop_group(child):
-    """TERM the child's process group, KILL it if any of it is left after STOP_GRACE."""
+def stop_group(child, grace=STOP_GRACE):
+    """TERM the child's process group, KILL it if any of it is left after `grace` seconds;
+    True when it had to send KILL."""
     signal_group(child.pid, signal.SIGTERM)
-    deadline = time.monotonic() + STOP_GRACE
+    deadline = time.monotonic() + grace
+    killed = False
     while time.monotonic() < deadline:
         child.poll()   # reap the shell so its zombie does not keep the group alive
         if not signal_group(child.pid, 0):
             break
         time.sleep(0.05)
     else:
-        signal_group(child.pid, signal.SIGKILL)
+        killed = signal_group(child.pid, signal.SIGKILL)
     child.wait()
+    return killed
 
 
-def launch(cmd, args, env, cwd, out, command, timeout, stdin_text, split):
+def timeout_line(grace, killed):
+    return ("timeout: SIGTERM sent to the test command's process group; "
+            + ("SIGKILL after the grace of %ds" if killed else "it ended within the grace of %ds")
+            % grace)
+
+
+def launch(cmd, args, env, cwd, out, command, timeout, stdin_text, split, grace):
     """Run `cmd` once; return `(rc or None on timeout, stdout text, stderr text)`.
 
     Output goes to files, not pipes: a grandchild that outlives the timeout cannot hold a pipe
-    open. The child gets its own session, so a timeout stops the whole group this call started.
-    SIGTERM, SIGINT or SIGHUP while it runs stops that group too (TERM, then KILL after
-    STOP_GRACE), logs `testiface: stopped by <SIGNAME>; …` and exits 2 (unmeasured).
+    open. The child gets its own session, so a timeout stops the whole group this call started:
+    TERM, then KILL for what is left after `grace` seconds.
+    SIGTERM, SIGINT or SIGHUP while it runs, or during that grace, stops that group too (TERM,
+    then KILL after STOP_GRACE), logs `testiface: stopped by <SIGNAME>; …` and exits 2 (unmeasured).
     `split` keeps stdout and stderr apart (select / preflight read stdout); otherwise they share
     one file in the order they were written."""
     scratch = tempfile.mkdtemp(prefix="testiface-")   # outside AC_TEST_OUT: it stays empty
@@ -222,7 +263,7 @@ def launch(cmd, args, env, cwd, out, command, timeout, stdin_text, split):
     stdin_path = os.path.join(scratch, "stdin")
     with open(stdin_path, "w", encoding="utf-8") as handle:
         handle.write(stdin_text)
-    rc, stopped = None, None
+    rc, stopped, killed = None, None, False
     with open(capture_out, "wb") as so, open(stdin_path, "rb") as si:
         se = open(capture_err, "wb") if split else so
         try:
@@ -234,10 +275,10 @@ def launch(cmd, args, env, cwd, out, command, timeout, stdin_text, split):
                 rc = child.wait(timeout=timeout)
             except subprocess.TimeoutExpired:
                 try:
-                    os.killpg(child.pid, signal.SIGKILL)
-                except OSError:
-                    pass
-                child.wait()
+                    killed = stop_group(child, grace)
+                except Stopped as exc:   # stopped during the grace: stop as on any stop
+                    stopped = exc.signum
+                    stop_group(child)
             except Stopped as exc:
                 stopped = exc.signum
                 stop_group(child)
@@ -258,6 +299,7 @@ def launch(cmd, args, env, cwd, out, command, timeout, stdin_text, split):
             handle.write("\ntestiface: %s\n" % stopped_line(stopped))
         elif rc is None:
             handle.write("\ntestiface: unmeasured: timeout after %ds\n" % timeout)
+            handle.write("testiface: %s\n" % timeout_line(grace, killed))
     shutil.rmtree(scratch, ignore_errors=True)
     if stopped is not None:
         say(stopped_line(stopped))
@@ -381,6 +423,10 @@ def main(argv):
     root = event.repo_root()
     conf = tests_conf(root)
     cmd, declared = command_string(conf, command)
+    if command in ("run", "full") and not declared and adapter_of(conf) not in ADAPTERS:
+        say("tests.adapter %s has no built-in %s (built-ins: %s); declare tests.%s"
+            % (json.dumps(conf.get("adapter")), command, ", ".join(ADAPTERS), command))
+        return UNMEASURED
     code = code_root()
     if not code:
         say("no code root: set AC_CODE_ROOT or run inside the tree under test")
@@ -408,7 +454,7 @@ def main(argv):
     stdin_text = sys.stdin.read() if command == "select" else ""
     started = time.monotonic()
     rc, stdout, stderr = launch(cmd, args, env, code, out, command, timeout, stdin_text,
-                                split=command in ("select", "preflight"))
+                                split=command in ("select", "preflight"), grace=timeout_grace(conf))
     if stderr:
         sys.stderr.write(stderr)
         sys.stderr.flush()
