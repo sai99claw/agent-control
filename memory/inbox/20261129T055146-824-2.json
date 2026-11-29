@@ -1,0 +1,7 @@
+{
+  "layer": "role",
+  "name": "creator",
+  "text": "When a request moves state that was per-project to the machine (a folder of locks, a counter), list every rule that only held because the state was private (who may skip a lock, which keys counted apart) and decide each in the ticket: a shared file alone does not make projects with different settings honour each other's holds.",
+  "source": "request (opener)",
+  "at": "2026-11-29T05:51:45Z"
+}

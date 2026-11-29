@@ -1,0 +1,7 @@
+{
+  "layer": "project",
+  "name": "project",
+  "text": "The porting section of devloop/README.md is pinned bullet by bullet (adjacency cases in several test files) and most free gaps are claimed by open tickets: a new feature's porting note goes as one more sentence at the end of the closest existing bullet unless a gap is both unpinned and unclaimed; check the pins with a grep for startswith of the neighbouring bullet names.",
+  "source": "request (opener)",
+  "at": "2026-11-29T05:51:45Z"
+}

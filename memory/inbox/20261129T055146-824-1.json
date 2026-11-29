@@ -1,0 +1,7 @@
+{
+  "layer": "project",
+  "name": "project",
+  "text": "A running controller cannot simply exec itself: its controller.lock stamp names its own pid, so the new image refuses its own lock (measured), and its children that end after the exec become zombies the stamp check reads as alive. A restart in place releases the lock first and waits until every job it started has ended.",
+  "source": "request (opener)",
+  "at": "2026-11-29T05:51:45Z"
+}
