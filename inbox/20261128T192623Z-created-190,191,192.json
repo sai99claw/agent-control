@@ -3,5 +3,6 @@
   "ref": "190,191,192",
   "text": "opened #190 `actl release pause` holds the release of every group that lands while paused, with one page per pause; #191 `actl release resume` ends the pause and the controller releases only the newest landed sha, marking older held groups superseded; #192 The board shows a release pause on every tab and a group's held or superseded release",
   "at": "2026-11-28T19:26:23Z",
-  "acked": false
+  "acked": true,
+  "acked_at": "2026-11-29T05:27:10Z"
 }
