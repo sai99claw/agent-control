@@ -49,9 +49,9 @@ still running M s before L gets SIGUSR1 (its `faulthandler` writes every thread'
 `console.txt`) and is stopped 1 s later; the problem line names the last test it started (from its
 `started.txt`) and that `console.txt`. An in-process run writes its stacks to its stderr M s before L.
 With S = `tests.shard_stall_seconds` (default 600, null = off), a shard whose `run.log` has not grown
-for S s is stopped the same way, but it is not a problem shard (no rc 2): it becomes one `error`
-row under its module's id (`stalled: …; last test started: …; stacks in …`, its console.txt as the
-traceback) and the run goes on to its merged `result.json`.
+for S s is stopped the same way, but it is not a problem shard (no rc 2, not exit 2): it becomes
+one error row (`error`) under its module's id (`stalled: …; last test started: …; stacks in …`, its
+console.txt as the traceback) and the run goes on to its merged `result.json`.
 `verify.py --result` shards its case files through the same `run_shards` / `merge_shards`.
 """
 
@@ -751,12 +751,17 @@ def last_started(job):
 def stall_row(job):
     """The one `error` row of a shard stopped for a stall, under its module's id."""
     console = os.path.join(job["out"], "console.txt")
+    try:
+        with open(console, encoding="utf-8", errors="replace") as handle:
+            text = handle.read()
+    except OSError:
+        text = ""
     return {"id": job["module"], "status": "error",
             "message": "stalled: %s did not grow for %ds (tests.shard_stall_seconds); last test "
                        "started: %s; stacks in %s" % (job["log"], job["stall"],
                                                       last_started(job), console),
             "exception": None, "file": None, "line": None, "seconds": job["seconds"],
-            "traceback": (read_text(console) or "")[-20000:]}
+            "traceback": text[-20000:]}
 
 
 def shard_result(job):
