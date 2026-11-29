@@ -1587,6 +1587,66 @@ class RevisedSinceRoundStart(unittest.TestCase):
                                        {"event": "feedback"}]}))
 
 
+class PassingDetailUnits(LoopCase):
+    """#202: the feedback for cases that already pass quotes their rows, log lines and source."""
+
+    def setUp(self):
+        super().setUp()
+        self.repo = os.path.join(self.tmp, "pd")
+        os.makedirs(self.repo)
+        git(self.repo, "init", "-q")
+
+    def _commit(self, files):
+        for rel, text in files.items():
+            os.makedirs(os.path.dirname(os.path.join(self.repo, rel)), exist_ok=True)
+            with open(os.path.join(self.repo, rel), "w") as fh:
+                fh.write(text)
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "c")
+        return git(self.repo, "rev-parse", "HEAD")
+
+    def _detail(self, sha, rows, log=None, mark="T9Acceptance"):
+        import ticket_issuer
+        from core.gitx import Git
+        path = os.path.join(self.tmp, "run.log")
+        if log is not None:
+            with open(path, "w") as fh:
+                fh.write(log)
+        return ticket_issuer.passing_detail(Git(self.repo), sha, "t/9-cases", mark, rows, path)
+
+    def test_three_blocks_and_message_and_at(self):
+        rows = [{"id": "m.T9Acceptance.test_%d" % i, "status": "pass"} for i in range(4)]
+        rows[0].update(message="  hi there\nmore", file="a.py", line=3)
+        rows[1].update(file="b.py", line=True)
+        out = self._detail(None, rows, "")
+        self.assertEqual(sum(1 for l in out if l.startswith("- ")), 4)  # caller slices to 3
+        self.assertIn("  message (result.json): hi there", out)
+        self.assertIn("  at (result.json): a.py:3", out)
+        self.assertIn("  at (result.json): b.py", out)
+        self.assertIn("  no message, log line or source was found for this case", out)
+
+    def test_source_truncated_and_class_without_method(self):
+        body = "".join("        x = %d\n" % i for i in range(39))
+        sha = self._commit({"t.py": "class T9Acceptance:\n    def test_a(self):\n" + body})
+        out = self._detail(sha, [{"id": "m.T9Acceptance.test_a"}])
+        self.assertIn("  source t.py:2-41 (T9Acceptance.test_a on t/9-cases):", out)
+        self.assertIn("    ... (10 more lines)", out)
+        self.assertEqual(len([l for l in out if l.startswith("            x")]), 29)
+        out = self._detail(sha, [{"id": "m.T9Acceptance.test_zz"}])
+        self.assertEqual(out[-1], "  no message, log line or source was found for this case")
+
+    def test_function_unparsable_file_and_logs(self):
+        sha = self._commit({"a.py": "T9Acceptance (\n", "b.py": "def T9Acceptance_f():\n    return 1  \n"})
+        log = "".join("line %d m.T9Acceptance_f\n" % i for i in range(7))
+        out = self._detail(sha, [{"id": "m.T9Acceptance_f"}], log)
+        self.assertEqual(len([l for l in out if l.startswith("  log: ")]), 5)
+        self.assertIn("  source b.py:1-2 (T9Acceptance_f on t/9-cases):", out)
+        self.assertEqual(out[-1], "        return 1")
+        os.remove(os.path.join(self.tmp, "run.log"))
+        out = self._detail(sha, [{"id": "m.T9Acceptance_f"}], None)
+        self.assertFalse([l for l in out if l.startswith("  log: ")])
+
+
 class RevisedMidRound(LoopCase):
     """#157: a revision of the brief (or with cases_wrong) made while a round runs ends that round."""
 

@@ -147,6 +147,9 @@ class NotOwned(Exception):
         self.state = state
 
 
+PASSING_CASES_SHOWN = 3       # cases quoted when cases already pass before the change
+PASSING_LOG_LINES = 5         # log lines quoted per such case
+PASSING_SOURCE_LINES = 30     # lines of the case's definition quoted
 RED_CHECK_TAIL_LINES = 15     # as on the release-failed page (core/release.py FAILURE_TAIL_LINES)
 
 
@@ -856,11 +859,15 @@ class Issuer:
             return ("no acceptance case named %s ran (ids %s); name every acceptance case with %s "
                     "(the mark must appear in each case's id as the test interface reports it in result.json)"
                     % (mark, " ".join(ids), mark))
-        passing = [r["id"] for r in mine if r.get("status") == "pass"]
+        passing_rows = [r for r in mine if r.get("status") == "pass"]
+        passing = [r["id"] for r in passing_rows]
         errors = [r["id"] for r in mine if r.get("status") == "error"]
         if passing:
-            return ("these cases already pass before the change, so they do not test the ticket: %s"
-                    % ", ".join(passing[:10]))
+            first = ("these cases already pass before the change, so they do not test the ticket: %s"
+                     % ", ".join(passing[:10]))
+            return "\n".join([first] + passing_detail(
+                self.repo, self.repo.sha(self.cases_branch), self.cases_branch, mark,
+                passing_rows[:PASSING_CASES_SHOWN], os.path.join(out.log_dir, "run.log")))
         if errors:
             return ("these cases fail with an error instead of their assertion (import error or "
                     "missing name - assert the symbol exists first): %s" % ", ".join(errors[:10]))
@@ -1230,6 +1237,73 @@ def case_definitions(git, rev, mark):
             if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and mark in node.name:
                 found.setdefault((path, node.name), []).append(ast.dump(node))
     return found
+
+
+def passing_detail(git, rev, branch, mark, rows, log_path):
+    """Lines that show, for each passing case row, what result.json and the run log said about
+    it and the case's Python definition on the verifier's branch (ticket 202)."""
+    try:
+        with open(log_path, errors="replace") as fh:
+            log = fh.read().splitlines()
+    except OSError:
+        log = []
+    out = []
+    for r in rows:
+        ident = str(r.get("id"))
+        block = []
+        msg = r.get("message")
+        if isinstance(msg, str) and msg.strip():
+            block.append("  message (result.json): %s" % msg.strip().splitlines()[0].strip())
+        f = r.get("file")
+        if isinstance(f, str) and f:
+            line = r.get("line")
+            if isinstance(line, int) and not isinstance(line, bool):
+                f = "%s:%d" % (f, line)
+            block.append("  at (result.json): %s" % f)
+        block += ["  log: %s" % x.rstrip() for x in [x for x in log if ident in x][:PASSING_LOG_LINES]]
+        block += _case_source(git, rev, branch, mark, ident)
+        out.append("- %s" % ident)
+        out += block or ["  no message, log line or source was found for this case"]
+    return out
+
+
+def _case_source(git, rev, branch, mark, ident):
+    tokens = re.findall(r"[A-Za-z_][A-Za-z0-9_]*", ident)
+    marked = [i for i, tok in enumerate(tokens) if mark in tok]
+    if not marked or not rev:
+        return []
+    name = tokens[marked[0]]
+    method = tokens[marked[0] + 1] if marked[0] + 1 < len(tokens) else None
+    res = git.run("grep", "-l", "-F", mark, rev, "--", "*.py", check=False)
+    if not res.ok:
+        return []
+    paths = sorted(l[len(rev) + 1:] if l.startswith(rev + ":") else l for l in res.out.splitlines() if l)
+    for path in paths:
+        source = git.run("show", "%s:%s" % (rev, path)).out
+        try:
+            tree = ast.parse(source)
+        except (SyntaxError, ValueError):
+            continue
+        found = None
+        for node in tree.body:
+            if isinstance(node, ast.ClassDef) and node.name == name and method:
+                for sub in node.body:
+                    if isinstance(sub, (ast.FunctionDef, ast.AsyncFunctionDef)) and sub.name == method:
+                        found = (sub, "%s.%s" % (name, method))
+                        break
+            elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name == name:
+                found = (node, name)
+            if found:
+                break
+        if not found:
+            continue
+        node, label = found
+        lines = source.splitlines()[node.lineno - 1:node.end_lineno]
+        shown = ["    " + l.rstrip() for l in lines[:PASSING_SOURCE_LINES]]
+        if len(lines) > PASSING_SOURCE_LINES:
+            shown.append("    ... (%d more lines)" % (len(lines) - PASSING_SOURCE_LINES))
+        return ["  source %s:%d-%d (%s on %s):" % (path, node.lineno, node.end_lineno, label, branch)] + shown
+    return []
 
 
 BRIEF_KEYS = ("id", "title", "objective", "acceptance", "outline", "test_plan", "needs_verifier",
