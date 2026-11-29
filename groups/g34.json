@@ -97,6 +97,12 @@
     {
       "at": "2026-11-29T10:22:05Z",
       "event": "paused: unmeasured"
+    },
+    {
+      "at": "2026-11-29T10:52:24Z",
+      "event": "environment fixed: verify again",
+      "by": "user",
+      "why": "regression killed by a container restart at ~10:20"
     }
   ],
   "base": "ade9a6d06099a113ca69caf737483f9b09c29adc",
@@ -160,10 +166,5 @@
       "at": "2026-11-29T08:02:23Z"
     }
   ],
-  "last_regression": "regression.py (pid 24138, started 2026-11-29T08:02:26Z) is no longer running and wrote no result; it was not this controller's child, so its exit status is unknown; log /home/user/agent-control-devloop/runs/regression/g34/regression.log: (empty)",
-  "paused": {
-    "reason": "unmeasured",
-    "at": "2026-11-29T10:22:04Z",
-    "text": "regression.py (pid 24138, started 2026-11-29T08:02:26Z) is no longer running and wrote no result; it was not this controller's child, so its exit status is unknown; log /home/user/agent-control-devloop/runs/regression/g34/regression.log: (empty)"
-  }
+  "last_regression": "regression.py (pid 24138, started 2026-11-29T08:02:26Z) is no longer running and wrote no result; it was not this controller's child, so its exit status is unknown; log /home/user/agent-control-devloop/runs/regression/g34/regression.log: (empty)"
 }

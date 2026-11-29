@@ -3,7 +3,7 @@
   "ref": "g34",
   "text": "group g34: regression unmeasured - regression.py (pid 24138, started 2026-11-29T08:02:26Z) is no longer running and wrote no result; it was not this controller's child, so its exit status is unknown; log /home/user/agent-control-devloop/runs/regression/g34/regression.log: (empty). Fix the environment, then run `actl tickets rerun g34` (on the board: 環境修好了,重跑); a controller without --forever: run it again.",
   "at": "2026-11-29T10:22:03Z",
-  "acked": false,
+  "acked": true,
   "question": "g34: the regression did not run (unmeasured): verify it again once the environment is fixed?",
   "options": [
     {
@@ -17,5 +17,7 @@
       "consequence": "the page goes away; g34 stays paused until `actl tickets rerun g34`"
     }
   ],
-  "recommendation": "the regression measured nothing, so nothing is known to be wrong with g34's tickets"
+  "recommendation": "the regression measured nothing, so nothing is known to be wrong with g34's tickets",
+  "acked_at": "2026-11-29T10:52:24Z",
+  "acked_by": "user"
 }
