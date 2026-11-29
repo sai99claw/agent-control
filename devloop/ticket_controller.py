@@ -114,7 +114,30 @@ def _config_or_none():
 held_part = cooldown.held_part
 
 
-def idle_lines(snap, cfg=None, now=None):
+def ready_waits(snap, ident, group=None, main_wait=None):
+    """The texts a ready ticket's idle line lists after 'waits for: ': one per dependency that is not
+    landed, then (only with `group`, `main_wait` and a landed dependency) main_wait(group) when not None."""
+    waits = []
+    for d in dagmod.deps(snap.dag, ident):
+        dt = snap.tickets.get(d)
+        if dt is None:
+            waits.append("#%s missing" % d)
+        elif dt.get("state") == "landed":
+            continue
+        elif dt.get("state") == "merged":
+            g = snap.groups.get(dt.get("group") or "") or {}
+            waits.append("#%s merged in %s (%s)" % (d, dt.get("group") or "?", g.get("state") or "missing"))
+        else:
+            waits.append("#%s %s" % (d, dt.get("state")))
+    if group and main_wait and any((snap.tickets.get(d) or {}).get("state") == "landed"
+                                   for d in dagmod.deps(snap.dag, ident)):
+        extra = main_wait(group)
+        if extra is not None:
+            waits.append(extra)
+    return waits
+
+
+def idle_lines(snap, cfg=None, now=None, main_wait=None):
     """What each ticket or group left undone waits for, one line each (empty = nothing left).
     Tickets in numeric id order, then groups in chain.sequence order; landed, cancelled and merged
     tickets and landed or cancelled groups get no line. A held ticket (Controller.held, with `cfg`'s
@@ -142,18 +165,7 @@ def idle_lines(snap, cfg=None, now=None):
             out.append("#%s ready, held until a %s command is free: %s"
                        % (ident, t["parked"]["role"], "; ".join(held_part(a, r) for a, r in held_recs(ident))))
         elif state == "ready":
-            waits = []
-            for d in dagmod.deps(snap.dag, ident):
-                dt = snap.tickets.get(d)
-                if dt is None:
-                    waits.append("#%s missing" % d)
-                elif dt.get("state") == "landed":
-                    continue
-                elif dt.get("state") == "merged":
-                    g = snap.groups.get(dt.get("group") or "") or {}
-                    waits.append("#%s merged in %s (%s)" % (d, dt.get("group") or "?", g.get("state") or "missing"))
-                else:
-                    waits.append("#%s %s" % (d, dt.get("state")))
+            waits = ready_waits(snap, ident, snap.groups.get(t.get("group") or ""), main_wait)
             out.append("#%s ready, waits for: %s" % (ident, ", ".join(waits) or "nothing found"))
     for gid in chain.sequence(snap):
         g = snap.groups[gid]
@@ -273,7 +285,7 @@ class Controller:
         if self.stopping:
             return None
         snap = self.pool.snapshot()
-        lines = idle_lines(snap, self.chains_now(snap))
+        lines = idle_lines(snap, self.chains_now(snap), main_wait=self.main_wait)
         if not lines:
             return None
         avail = self.memory_short()
@@ -420,6 +432,17 @@ class Controller:
             return False                        # the branch moved: not tried; the next tick looks again
         self.set_group(g["id"], None, self.main_event(kind, main_sha, g["branch"]), main_tried=main_sha)
         return kind == "conflict"
+
+    def main_wait(self, g):
+        """'<branch> to contain <main> <sha12> (<main> conflicts with it)' when the group's branch
+        lacks main after a conflict recorded in `main_tried`, else None. Reads git only."""
+        if not g.get("branch"):
+            return None
+        head, main_sha = self.repo.sha("refs/heads/" + g["branch"]), self.repo.sha(self.cfg.main_branch)
+        if not head or not main_sha or g.get("main_tried") != main_sha or self.repo.is_ancestor(main_sha, head):
+            return None
+        return "%s to contain %s %s (%s conflicts with it)" % (g["branch"], self.cfg.main_branch, main_sha[:12],
+                                                               self.cfg.main_branch)
 
     @staticmethod
     def main_event(kind, main_sha, branch):
