@@ -2536,9 +2536,11 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "re
         bullets = sec.split("\n- ")
         at = [i for i, b in enumerate(bullets) if b.startswith("Needs a human (machine-wide)")]
         self.assertEqual(len(at), 1, "no single '- Needs a human (machine-wide)' bullet")
-        self.assertTrue(at[0] + 1 < len(bullets) and bullets[at[0] + 1].startswith("Per account:"),
-                        "the bullet after '- Needs a human (machine-wide)' does not start with '- Per account:'")
-        b = bullets[at[0] + 1]
+        self.assertTrue(at[0] + 1 < len(bullets) and bullets[at[0] + 1].startswith("Handoff instead of a long wait"),
+                        "the bullet after '- Needs a human (machine-wide)' is not '- Handoff instead of a long wait'")
+        self.assertTrue(at[0] + 2 < len(bullets) and bullets[at[0] + 2].startswith("Per account:"),
+                        "the bullet after '- Handoff instead of a long wait' does not start with '- Per account:'")
+        b = bullets[at[0] + 2]
         for want in ("devloop/adapters/", "claude/a1 opus", "login-claude/a1", "actl tickets login-ok claude/a1"):
             self.assertIn(want, b)
         runs = secs.get("What the main session runs")
