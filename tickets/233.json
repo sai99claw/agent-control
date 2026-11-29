@@ -17,7 +17,7 @@
   "vision": "docs/VISION.md 目的與成功指標: 每張票需要我介入幾次 (down): new acceptance items and cases stop pinning README neighbours, so later groups that document features in the same list do not need a user decision over bullet order at landing.",
   "removes": "No gate. It adds one sentence of guidance; the request's README-pin ticket removes the 35 neighbour pins this sentence keeps from coming back.",
   "id": "233",
-  "state": "running",
+  "state": "merged",
   "round": 1,
   "created": "2026-11-29T10:46:55Z",
   "request": "Acceptance cases pin which README bullet sits directly before or after another (tested 2026-11-29: g34's merge of main conflicted because #209's DeployedStageUnits pins `- Release outcomes:` right after `- Accounts that need a human:` in devloop/README.md \"Porting from project wrappers\", while #219 item 11(b) and #213 item 8 pin `- Copied agent wrappers (new projects):` and `- Time limits:` there). Any two groups that each add a bullet to the same list then conflict and need a user decision. Wanted: cases that check README documentation assert that the bullet exists in the named section (and, where the order matters to a reader, relative order of the bullets the ticket itself added), never which unrelated bullet is its neighbour. Change the existing neighbour pins in tests/ and tests_devloop/ accordingly (keep what each checks about its own text), and add to devloop/prompts (the opener's / worker's guidance on acceptance cases) one line saying not to pin neighbours of shared lists. Do not loosen any other check.\n\nSecond item (flaky, measured by the g34 fixer 2026-11-29): tests_devloop/test_agents_quota.py T180Acceptance.test_item5_records_name_the_member_that_ran hit a JSONDecodeError reading the fake agent's .live file once under load (green 3/3 alone). Inference: the reader races a non-atomic write. Wanted: the .live record (and fake_agent's copy of it) is written atomically (temp file + rename, like osx.atomic_write) and its readers treat a half-written file as not-yet-written, with a case that reads while writing repeatedly.\n\nvision: groups that document their features in the same README list land without conflicting over bullet order.\nremoves: the neighbour-bullet pins in README cases; non-atomic .live writes.\n",
@@ -43,6 +43,11 @@
       "at": "2026-11-29T10:47:08Z",
       "event": "round start",
       "round": 1
+    },
+    {
+      "at": "2026-11-29T10:47:40Z",
+      "event": "merged",
+      "target": "int/g36"
     }
   ],
   "cost": [
@@ -71,15 +76,31 @@
         "233",
         "234"
       ]
+    },
+    {
+      "role": "worker",
+      "model": "sonnet",
+      "effort": "medium",
+      "command": "claude",
+      "round": 1,
+      "seconds": 26.6,
+      "at": "2026-11-29T10:47:38Z",
+      "outcome": "done",
+      "run_dir": "/home/user/agent-control-devloop/runs/233/r1-worker",
+      "input_tokens": 12,
+      "output_tokens": 3014,
+      "cache_read_tokens": 285707,
+      "cache_write_tokens": 21902,
+      "usd": 0.14634270000000002,
+      "session_id": "fe43079c-f246-4506-a934-4970cc5f626f",
+      "subagent_input_tokens": 0,
+      "subagent_output_tokens": 0,
+      "subagent_cache_read_tokens": 0,
+      "subagent_cache_write_tokens": 0
     }
   ],
   "target": "int/g36",
-  "run": {
-    "pid": 1679,
-    "host": "vm",
-    "boot": "5bd986b2-5065-468d-b8fe-f4d893330681",
-    "started": "2026-11-29T10:47:04Z"
-  },
+  "run": null,
   "claimed_at": "2026-11-29T10:47:03Z",
   "branch_base": {
     "t/233": "bb5f5cd3710c7331fa8c35b85e37e1a2ce106e46"
