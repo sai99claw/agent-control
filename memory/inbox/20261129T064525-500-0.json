@@ -1,0 +1,7 @@
+{
+  "layer": "role",
+  "name": "creator",
+  "text": "Before naming a spot in a README list or section order, grep the tests for every neighbour check in that section (startswith, index +/- 1) and name a spot no test pins; a spot a worker suggests can itself be pinned by another test.",
+  "source": "#213 revise (opener)",
+  "at": "2026-11-29T06:45:24Z"
+}
