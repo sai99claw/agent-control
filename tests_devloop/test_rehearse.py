@@ -11,22 +11,22 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from loop_harness import AGENT, HOME, LOOP, ROLES, LoopCase, git  # noqa: E402,F401
 from core import osx  # noqa: E402
 
-RUN_PY = r'''import json, os, sys
-ids = sys.argv[2:]
+
+class T216Acceptance(LoopCase):
+
+    RUN_PY = r'''import json, os, sys
+ids = sys.argv[1:]   # testiface: sh -c '<cmd> "$@"' ac-test <ids>
 json.dump({"schema": 1, "ids": [{"id": i, "status": "pass"} for i in ids], "environment_suspect": []},
           open(os.path.join(os.environ["AC_TEST_OUT"], "result.json"), "w"))
 sys.exit(0)
 '''
 
-PREFLIGHT_PY = r'''import os, sys
+    PREFLIGHT_PY = r'''import os, sys
 home = os.environ.get("HOME", "").rstrip("/")
 sys.exit(1 if home.endswith("/agy/a1") and FAIL_AGY else 0)
 '''
 
-TRIP = '#!/bin/sh\necho "$0 $*" >> %s\nexit 97\n'
-
-
-class T216Acceptance(LoopCase):
+    TRIP = '#!/bin/sh\necho "$0 $*" >> %s\nexit 97\n'
 
     def setUp(self):
         super().setUp()
@@ -40,7 +40,7 @@ class T216Acceptance(LoopCase):
         os.makedirs(scripts)
         self.run_script = os.path.join(scripts, "run.py")
         with open(self.run_script, "w") as fh:
-            fh.write(RUN_PY)
+            fh.write(self.RUN_PY)
         self.preflight_script = os.path.join(scripts, "preflight.py")
         self._preflight(fail_agy=True)
         # tripwires: a real agy / claude / codex must never start
@@ -50,7 +50,7 @@ class T216Acceptance(LoopCase):
         for name in ("agy", "claude", "codex"):
             path = os.path.join(trip_bin, name)
             with open(path, "w") as fh:
-                fh.write(TRIP % self.trip_file)
+                fh.write(self.TRIP % self.trip_file)
             os.chmod(path, 0o755)
         self.env["PATH"] = trip_bin + os.pathsep + self.env["PATH"]
         path = os.path.join(self.proj, "board", "config.json")
@@ -73,7 +73,7 @@ class T216Acceptance(LoopCase):
 
     def _preflight(self, fail_agy):
         with open(self.preflight_script, "w") as fh:
-            fh.write(PREFLIGHT_PY.replace("FAIL_AGY", "True" if fail_agy else "False"))
+            fh.write(self.PREFLIGHT_PY.replace("FAIL_AGY", "True" if fail_agy else "False"))
 
     def _agents(self, **roles):
         agents = {r: AGENT for r in ROLES}
@@ -207,7 +207,8 @@ class T216Acceptance(LoopCase):
         refused = [l for l in lines if l.startswith("environment agy/a1: cannot run: agy/a1 is not logged in:")]
         self.assertEqual(len(refused), 1, "the refusal line (rc %d)" % res.returncode)
         self.assertEqual(res.returncode, 1)
-        self.assertEqual(lines[-1], "actl doctor --rehearse: 1 of 2 environments failed")
+        self.assertTrue(any(l == "environment plain (HOME=%s): ok" % self.env.get("HOME", "") for l in lines),
+                        "the plain environment is still rehearsed")
         self.assertEqual(self._tripwire(), "")
 
     # ------------------------------------------------------------ item 7
