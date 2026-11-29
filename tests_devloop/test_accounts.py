@@ -4,6 +4,7 @@ import importlib.util
 import json
 import os
 import pwd
+import re
 import shlex
 import stat
 import subprocess
@@ -422,6 +423,533 @@ class T184Acceptance(LoopCase):
 
 
 # ---- claude adapter: acceptance ----
+
+class T185Acceptance(LoopCase):
+    """#185: devloop/adapters/claude --account claude/<name> <claude arguments> runs the claude CLI
+    found on PATH on that account, or refuses with a line devloop reads as a login failure, while
+    devloop keeps treating it as claude. Expected values come from the ticket's acceptance items 1-9
+    and the test_issuer / #182 fixtures they name, not from the code."""
+
+    ADAPTER = os.path.join(LOOP, "adapters", "claude")
+    SECRET = "sk-fixture-SECRET-1"
+    CRED = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "OPENAI_API_KEY",
+            "CODEX_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY")
+    RESULT = {"type": "result", "subtype": "success", "is_error": False, "result": "ok", "session_id": "s1",
+              "total_cost_usd": 0,
+              "usage": {"input_tokens": 0, "output_tokens": 0, "cache_read_input_tokens": 0,
+                        "cache_creation_input_tokens": 0}}
+    # #182's fixtures (test_agents_quota.T182Acceptance): F1, and T1 = MAIN + S1, S1, S2
+    F1 = {"type": "result", "subtype": "success", "is_error": False, "result": "ok", "session_id": "sess-1",
+          "total_cost_usd": 0.25,
+          "usage": {"input_tokens": 1, "output_tokens": 2, "cache_read_input_tokens": 3,
+                    "cache_creation_input_tokens": 4},
+          "modelUsage": {"claude-opus-5-5": {"inputTokens": 10, "outputTokens": 200, "cacheReadInputTokens": 3000,
+                                             "cacheCreationInputTokens": 400, "costUSD": 0.2},
+                         "claude-haiku-5-5": {"inputTokens": 5, "outputTokens": 60, "cacheReadInputTokens": 700,
+                                              "cacheCreationInputTokens": 80, "costUSD": 0.05}}}
+    MAIN = {"type": "assistant", "message": {"id": "m1", "usage": {
+        "input_tokens": 10, "output_tokens": 200, "cache_read_input_tokens": 3000, "cache_creation_input_tokens": 400}}}
+    S1 = {"isSidechain": True, "message": {"id": "s1", "usage": {
+        "input_tokens": 2, "output_tokens": 30, "cache_read_input_tokens": 300, "cache_creation_input_tokens": 40}}}
+    S2 = {"isSidechain": True, "message": {"id": "s2", "usage": {
+        "input_tokens": 3, "output_tokens": 30, "cache_read_input_tokens": 400, "cache_creation_input_tokens": 40}}}
+    # test_issuer's test_2_stop_reads_a_claude_runs_tokens_from_its_transcript
+    T22 = [{"type": "assistant", "message": {"id": "msg_a", "usage": {
+               "input_tokens": 11, "output_tokens": 5, "cache_read_input_tokens": 100,
+               "cache_creation_input_tokens": 7}}},
+           {"type": "assistant", "message": {"id": "msg_b", "usage": {
+               "input_tokens": 30, "output_tokens": 9, "cache_read_input_tokens": 200,
+               "cache_creation_input_tokens": 0}}},
+           {"type": "assistant", "message": {"id": "msg_a", "usage": {
+               "input_tokens": 11, "output_tokens": 5, "cache_read_input_tokens": 100,
+               "cache_creation_input_tokens": 7}}}]
+    SUB = ("subagent_input_tokens", "subagent_output_tokens", "subagent_cache_read_tokens",
+           "subagent_cache_write_tokens")
+
+    FAKE = r'''
+import json, os, sys, time
+tmp = %r
+with open(os.path.join(tmp, "claude-got.jsonl"), "a") as fh:
+    fh.write(json.dumps({"argv": sys.argv[1:], "env": dict(os.environ), "pid": os.getpid()}) + "\n")
+data = sys.stdin.read()
+part = os.path.join(tmp, "claude-stdin.part")
+with open(part, "w") as fh:
+    fh.write(data)
+os.replace(part, os.path.join(tmp, "claude-stdin.txt"))
+mode = os.environ.get("FAKE_CLAUDE", "done")
+if mode == "sleep":
+    time.sleep(60)
+    sys.exit(0)
+if mode == "rc3":
+    sys.stdout.write("fake-out-3\n")
+    sys.stderr.write("fake-err-3\n")
+    sys.exit(3)
+res = os.environ.get("DEVLOOP_RESULT")
+if res:
+    with open(res, "w") as fh:
+        json.dump({"kind": "done"}, fh)
+print(json.dumps(%r if mode == "f1" else %r))
+'''
+
+    def setUp(self):
+        super().setUp()
+        patch = mock.patch.dict(os.environ)
+        patch.start()
+        self.addCleanup(patch.stop)
+        os.environ.pop("DEVLOOP_SLOT", None)
+        os.environ["AC_ROOT"] = self.proj
+        self.env.pop("DEVLOOP_TICKET", None)
+        self.env.pop("DEVLOOP_GROUP", None)
+        self.env.pop("FAKE_CLAUDE", None)
+        os.environ.pop("FAKE_CLAUDE", None)
+        self.reg = os.path.join(self.tmp, "reg")
+        self.env["AC_ACCOUNTS_DIR"] = os.environ["AC_ACCOUNTS_DIR"] = self.reg
+        self.a1 = self.account("claude", "a1", {"cli": "claude", "kind": "login", "priority": 1})
+        self.k1 = self.account("claude", "k1", {"cli": "claude", "kind": "api_key", "priority": 2})
+        self.key(self.k1, self.SECRET + "\n", 0o600)
+        self.off = self.account("claude", "off", {"cli": "claude", "kind": "login", "priority": 3,
+                                                  "enabled": False})
+        self.k2 = self.account("claude", "k2", {"cli": "claude", "kind": "api_key", "priority": 4})
+        self.key(self.k2, "", 0o600)
+        self.fakebin = os.path.join(self.tmp, "fakebin")
+        os.makedirs(self.fakebin)
+        fake = os.path.join(self.fakebin, "claude")
+        with open(fake, "w") as fh:
+            fh.write("#!" + sys.executable + "\n" + self.FAKE % (self.tmp, self.F1, self.RESULT))
+        os.chmod(fake, 0o755)
+        self.got_path = os.path.join(self.tmp, "claude-got.jsonl")
+        self.stdin_path = os.path.join(self.tmp, "claude-stdin.txt")
+        self.fakehome = os.path.join(self.tmp, "fakehome")
+        os.makedirs(self.fakehome)
+        self.py = os.path.join(self.tmp, "py")
+        os.makedirs(self.py)
+        os.symlink(sys.executable, os.path.join(self.py, "python3"))
+
+    # ---------------------------------------------------------------- helpers
+
+    def account(self, cli, name, data):
+        d = os.path.join(self.reg, cli, name)
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, "account.json"), "w") as fh:
+            json.dump(data, fh)
+        return d
+
+    def key(self, d, text, mode):
+        p = os.path.join(d, "key")
+        with open(p, "w") as fh:
+            fh.write(text)
+        os.chmod(p, mode)
+        return p
+
+    def acc(self):
+        self.assertIsNotNone(importlib.util.find_spec("core.accounts"), "devloop/core/accounts.py is missing")
+        from core import accounts
+        return accounts
+
+    def need_adapter(self):
+        self.assertTrue(os.path.isfile(self.ADAPTER), "devloop/adapters/claude is missing")
+
+    def pw_home(self):
+        return pwd.getpwuid(os.getuid()).pw_dir
+
+    def path(self, *first):
+        return os.pathsep.join(list(first) + [self.fakebin, self.env["PATH"]])
+
+    def adapter(self, *args, env=None, inp="hello"):
+        self.need_adapter()
+        try:
+            return subprocess.run([self.ADAPTER] + list(args), input=inp,
+                                  env=env if env is not None else dict(self.env, PATH=self.path()),
+                                  capture_output=True, text=True, timeout=30)
+        except subprocess.TimeoutExpired:
+            self.fail("the adapter %s timed out" % (args,))
+
+    def got(self):
+        self.assertTrue(os.path.exists(self.got_path), "the fake claude did not run")
+        with open(self.got_path) as fh:
+            rows = [json.loads(line) for line in fh if line.strip()]
+        self.assertEqual(len(rows), 1, "the fake claude ran %d times" % len(rows))
+        return rows[0]
+
+    def clear(self):
+        for p in (self.got_path, self.stdin_path):
+            if os.path.exists(p):
+                os.unlink(p)
+
+    def munged(self):
+        return re.sub(r"[^A-Za-z0-9]", "-", os.path.abspath(self.proj))
+
+    def write_lines(self, path, rows):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as fh:
+            fh.write("".join(json.dumps(r) + "\n" for r in rows))
+
+    def write_t1(self, base):
+        p = os.path.join(base, "projects", self.munged())
+        self.write_lines(os.path.join(p, "sess-1.jsonl"), [self.MAIN])
+        self.write_lines(os.path.join(p, "sess-1", "subagents", "agent-a1.jsonl"), [self.S1, self.S1, self.S2])
+        with open(os.path.join(p, "sess-1", "subagents", "agent-a1.meta.json"), "w") as fh:
+            fh.write("{}")
+
+    def in_process(self, path):
+        """os.environ for in-process agents.start calls: PATH, an empty HOME."""
+        os.environ["PATH"] = path
+        os.environ["HOME"] = self.fakehome
+
+    def start(self, chain, run, effort=None):
+        from core import agents
+        from core.config import Config
+        with open(os.path.join(self.proj, "board", "config.json")) as fh:
+            ag = json.load(fh)["devloop"]["agents"]
+        self.config(agents=dict(ag, worker=chain, worker_simple=chain))
+        try:
+            return agents.start(Config(self.proj), "worker", "go", self.proj, os.path.join(self.tmp, run), 30,
+                                effort=effort)
+        except osx.OSFailure as exc:
+            self.fail(str(exc))
+
+    def finish(self, chain, run, effort=None):
+        p = self.start(chain, run, effort)
+        try:
+            return p.finish()
+        except osx.OSFailure as exc:
+            self.fail(str(exc))
+
+    def expected_env(self, parent, remove, add):
+        want = {k: v for k, v in parent.items() if k not in remove}
+        want["HOME"] = self.pw_home()
+        if "GIT_CONFIG_GLOBAL" not in parent:
+            gc = os.path.join(self.pw_home(), ".gitconfig")
+            if os.path.exists(gc):
+                want["GIT_CONFIG_GLOBAL"] = gc
+        want.update(add)
+        return want
+
+    def same_env(self, got, want, what):
+        got = {k: v for k, v in got.items() if k != "LC_CTYPE"}     # PEP 538 coercion of the interpreter
+        want = {k: v for k, v in want.items() if k != "LC_CTYPE"}
+        extra = sorted(set(got) - set(want))
+        missing = sorted(set(want) - set(got))
+        changed = sorted(k for k in set(got) & set(want) if got[k] != want[k])
+        self.assertEqual((extra, missing, changed), ([], [], []),
+                         "%s: claude's environment differs (extra, missing, changed names)" % what)
+
+    def refusal_line(self, ident, problem):
+        return "%s is not logged in: %s; then run `actl tickets login-ok %s`" % (ident, problem, ident)
+
+    # ---------------------------------------------------------------- item 1
+
+    def test_1_interface_file(self):
+        self.need_adapter()
+        with open(self.ADAPTER) as fh:
+            self.assertEqual(fh.readline().rstrip("\n"), "#!/usr/bin/env python3")
+        mode = git(HOME, "ls-files", "-s", "devloop/adapters/claude")
+        self.assertTrue(mode.startswith("100755 "), "git mode of devloop/adapters/claude: %r" % mode)
+
+    def test_1_arguments_pass_unchanged_and_claude_replaces_the_adapter(self):
+        self.need_adapter()
+        args = ["-p", "--model", "m1", "--allowedTools", "Agent", "Read", "--output-format", "json"]
+        try:
+            proc = subprocess.Popen([self.ADAPTER, "--account", "claude/a1"] + args, stdin=subprocess.PIPE,
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                    env=dict(self.env, PATH=self.path()))
+            out, err = proc.communicate("hello", timeout=30)
+        except subprocess.TimeoutExpired:
+            proc.terminate()
+            proc.communicate()
+            self.fail("the adapter timed out")
+        self.assertEqual(proc.returncode, 0, err)
+        row = self.got()
+        self.assertEqual(row["argv"], args)
+        self.assertEqual(row["pid"], proc.pid, "claude is not the adapter's own process (os.execve)")
+        with open(self.stdin_path) as fh:
+            self.assertEqual(fh.read(), "hello")
+        self.assertEqual(out, json.dumps(self.RESULT) + "\n", "stdout is not claude's own")
+        # stdout, stderr and the exit code are claude's own
+        self.clear()
+        res = self.adapter("--account", "claude/a1", "-p", env=dict(self.env, PATH=self.path(), FAKE_CLAUDE="rc3"))
+        self.assertEqual((res.returncode, res.stdout, res.stderr), (3, "fake-out-3\n", "fake-err-3\n"))
+
+    def test_1_bad_arguments_exit_2(self):
+        self.need_adapter()
+        # positive control on the same setup
+        res = self.adapter("--account", "claude/a1", "-p")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        for args in ([], ["--account"], ["-p"], ["-p", "--account", "claude/a1"], ["--acount", "claude/a1", "-p"],
+                     ["--account", "codex/a1", "-p"], ["--account", "agy/a1"], ["--account", "a1", "-p"]):
+            self.clear()
+            res = self.adapter(*args)
+            self.assertEqual(res.returncode, 2, "%s: %s" % (args, res.stderr))
+            lines = res.stderr.splitlines()
+            self.assertEqual(len(lines), 1, "%s: %r" % (args, res.stderr))
+            self.assertTrue(lines[0].startswith("claude adapter: "), "%s: %r" % (args, res.stderr))
+            self.assertFalse(os.path.exists(self.got_path), "%s: claude ran" % (args,))
+
+    # ---------------------------------------------------------------- item 2
+
+    def test_2_program_is_the_first_claude_on_path_besides_the_adapter(self):
+        self.need_adapter()
+        adapters = os.path.dirname(self.ADAPTER)
+        res = self.adapter("--account", "claude/a1", "-p", env=dict(self.env, PATH=self.path(adapters)))
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(self.got()["argv"], ["-p"])
+        # a link to the adapter elsewhere, a claude that is not executable, a folder named claude
+        link, noexec, folder = (os.path.join(self.tmp, n) for n in ("linkbin", "noexec", "dirbin"))
+        for d in (link, noexec, folder):
+            os.makedirs(d)
+        os.symlink(self.ADAPTER, os.path.join(link, "claude"))
+        with open(os.path.join(noexec, "claude"), "w") as fh:
+            fh.write("#!/bin/sh\nexit 96\n")
+        os.chmod(os.path.join(noexec, "claude"), 0o644)
+        os.makedirs(os.path.join(folder, "claude"))
+        self.clear()
+        res = self.adapter("--account", "claude/a1", "-q", env=dict(self.env, PATH=self.path(link, noexec, folder)))
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(self.got()["argv"], ["-q"])
+
+    def test_2_no_claude_on_path_exits_127(self):
+        self.need_adapter()
+        self.clear()
+        res = self.adapter("--account", "claude/a1", "-p", env=dict(self.env, PATH=self.py))
+        self.assertEqual(res.returncode, 127, res.stderr)
+        self.assertEqual(res.stderr.splitlines(), ["claude adapter: no claude program on PATH (besides this adapter)"])
+        self.assertFalse(os.path.exists(self.got_path))
+
+    # ---------------------------------------------------------------- item 3
+
+    def parent(self, **extra):
+        env = dict(self.env, PATH=self.path(), HOME=self.fakehome, CLAUDE_CONFIG_DIR="/elsewhere",
+                   DEVLOOP_RESULT=os.path.join(self.tmp, "res.json"), OTHER_VAR_T185="kept", **extra)
+        env.update({n: "parent" for n in self.CRED})
+        return env
+
+    def test_3_credential_vars(self):
+        accounts = self.acc()
+        self.assertEqual(getattr(accounts, "CREDENTIAL_VARS", None), self.CRED)
+
+    def test_3_login_account_environment(self):
+        self.need_adapter()
+        for drop_gc in (False, True):
+            parent = self.parent()
+            if drop_gc:
+                parent.pop("GIT_CONFIG_GLOBAL", None)
+            else:
+                self.assertIn("GIT_CONFIG_GLOBAL", parent, "the harness sets GIT_CONFIG_GLOBAL")
+            self.clear()
+            res = self.adapter("--account", "claude/a1", "-p", env=parent)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            env = self.got()["env"]
+            self.assertEqual(env.get("CLAUDE_CONFIG_DIR"), os.path.join(self.reg, "claude", "a1"))
+            self.assertEqual([n for n in self.CRED if n in env], [])
+            self.assertEqual(env.get("HOME"), self.pw_home())
+            for n in ("AC_ROOT", "DEVLOOP_RESULT", "AC_ACCOUNTS_DIR", "OTHER_VAR_T185"):
+                self.assertEqual(env.get(n), parent[n], n)
+            self.same_env(env, self.expected_env(parent, set(self.CRED) | {"CLAUDE_CONFIG_DIR"},
+                                                 {"CLAUDE_CONFIG_DIR": os.path.join(self.reg, "claude", "a1")}),
+                          "login, GIT_CONFIG_GLOBAL %s" % ("unset" if drop_gc else "set"))
+            self.assertNotIn(self.SECRET, res.stdout + res.stderr)
+
+    def test_3_api_key_account_environment(self):
+        self.need_adapter()
+        parent = self.parent()
+        res = self.adapter("--account", "claude/k1", "-p", env=parent)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        env = self.got()["env"]
+        self.assertEqual(env.get("ANTHROPIC_API_KEY"), self.SECRET)
+        self.assertNotIn("CLAUDE_CONFIG_DIR", env)
+        self.assertEqual([n for n in self.CRED if n in env and n != "ANTHROPIC_API_KEY"], [])
+        self.assertEqual(env.get("HOME"), self.pw_home())
+        self.same_env(env, self.expected_env(parent, set(self.CRED) | {"CLAUDE_CONFIG_DIR"},
+                                             {"ANTHROPIC_API_KEY": self.SECRET}), "api_key")
+        self.assertNotIn(self.SECRET, res.stdout + res.stderr)
+        # key_env
+        self.account("claude", "k1", {"cli": "claude", "kind": "api_key", "priority": 2, "key_env": "MY_KEY_VAR"})
+        parent = self.parent(MY_KEY_VAR="parent")
+        parent.pop("GIT_CONFIG_GLOBAL", None)
+        self.clear()
+        res = self.adapter("--account", "claude/k1", "-p", env=parent)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        env = self.got()["env"]
+        self.assertEqual(env.get("MY_KEY_VAR"), self.SECRET)
+        self.assertNotIn("ANTHROPIC_API_KEY", env)
+        self.assertNotIn("CLAUDE_CONFIG_DIR", env)
+        self.assertEqual([n for n in self.CRED if n in env], [])
+        self.same_env(env, self.expected_env(parent, set(self.CRED) | {"CLAUDE_CONFIG_DIR", "MY_KEY_VAR"},
+                                             {"MY_KEY_VAR": self.SECRET}), "api_key with key_env")
+        self.assertNotIn(self.SECRET, res.stdout + res.stderr)
+
+    # ---------------------------------------------------------------- item 4
+
+    def test_4_refusals(self):
+        self.need_adapter()
+        accounts = self.acc()
+        from core import agents
+        # positive control on the same registry: k1 runs
+        res = self.adapter("--account", "claude/k1", "-p")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertNotIn(self.SECRET, res.stdout + res.stderr)
+        self.clear()
+        bad = self.account("claude", "bad", {"cli": "claude", "kind": "weird"})
+        problems = {a["id"]: a["problem"] for a in accounts.load_all(self.reg)}
+        self.assertTrue(problems.get("claude/bad"), "load_all finds no problem with claude/bad")
+        self.assertIn(bad, problems["claude/bad"])
+
+        def key_problem(d):
+            with self.assertRaises(accounts.KeyProblem) as cm:
+                accounts.read_key({"id": "x", "cli": "claude", "kind": "api_key", "dir": d, "key_env": None})
+            return str(cm.exception)
+
+        cases = [("claude/none", "no account folder %s; add it with actl accounts add claude none --kind login|api_key"
+                  % os.path.join(self.reg, "claude", "none")),
+                 ("claude/bad", problems["claude/bad"]),
+                 ("claude/off", '%s has "enabled": false' % os.path.join(self.off, "account.json")),
+                 ("claude/k2", key_problem(self.k2))]
+        for ident, problem in cases + [("claude/k1", None)]:
+            if ident == "claude/k1":
+                os.chmod(os.path.join(self.k1, "key"), 0o644)
+                problem = key_problem(self.k1)
+            self.clear()
+            res = self.adapter("--account", ident, "-p")
+            line = self.refusal_line(ident, problem)
+            self.assertEqual(res.returncode, 1, "%s: %s" % (ident, res.stderr))
+            self.assertEqual(res.stdout, line + "\n", ident)
+            self.assertFalse(os.path.exists(self.got_path), "%s: claude ran" % ident)
+            self.assertNotIn(self.SECRET, res.stdout + res.stderr, ident)
+            log = os.path.join(self.tmp, "refusal-%s.log" % ident.replace("/", "-"))
+            with open(log, "w") as fh:
+                fh.write(res.stdout)
+            self.assertTrue(agents._says_login(log, 1), "%s: devloop does not read it as a login failure" % ident)
+
+    # ---------------------------------------------------------------- item 5
+
+    def test_5_devloop_treats_it_as_claude(self):
+        self.need_adapter()
+        self.in_process(self.path())
+        hand = self.finish([[self.ADAPTER, "--account", "claude/a1", "-p", "--model", "m1"]], "run5", effort="high")
+        row = self.got()
+        self.assertEqual(row["argv"], ["-p", "--model", "m1", "--effort", "high"])
+        with open(self.stdin_path) as fh:
+            self.assertEqual(fh.read(), "go")
+        self.assertEqual(hand.result, {"kind": "done"})
+        self.assertIsInstance(hand.cost, dict)
+        self.assertEqual((hand.cost.get("model"), hand.cost.get("effort")), ("m1", "high"), hand.cost)
+
+    # ---------------------------------------------------------------- item 6
+
+    def test_6_cli_not_installed_falls_through(self):
+        self.need_adapter()
+        accounts = self.acc()
+        self.assertTrue(hasattr(accounts, "find_cli"), "accounts.find_cli does not exist")
+        self.assertTrue(hasattr(accounts, "account_of"), "accounts.account_of does not exist")
+        self.in_process(self.py)
+        hand_in = 'echo \'{"kind": "done", "by": "second"}\' > "$DEVLOOP_RESULT"'
+        hand = self.finish([[self.ADAPTER, "--account", "claude/a1", "-p"], ["/bin/sh", "-c", hand_in]], "run6")
+        self.assertEqual(hand.result, {"kind": "done", "by": "second"})
+        self.assertFalse(os.path.exists(self.got_path))
+        tried = (hand.cost or {}).get("fell_back_from") or []
+        self.assertTrue(tried, hand.cost)
+        self.assertEqual((tried[0].get("outcome"), tried[0].get("model")), ("not found", "claude"), tried)
+        # no next command: the start raises OSFailure as for a missing program
+        with self.assertRaises(AssertionError) as cm:
+            self.finish([[self.ADAPTER, "--account", "claude/a1", "-p"]], "run6b")
+        self.assertIn("no command for worker could start", str(cm.exception))
+        self.assertFalse(os.path.exists(self.got_path))
+
+    # ---------------------------------------------------------------- item 7
+
+    def test_7_account_of(self):
+        accounts = self.acc()
+        self.assertTrue(hasattr(accounts, "account_of"), "accounts.account_of does not exist")
+        self.assertTrue(hasattr(accounts, "adapters_dir"), "accounts.adapters_dir does not exist")
+        d = accounts.adapters_dir()
+        self.assertTrue(os.path.isabs(d), d)
+        self.assertEqual(os.path.realpath(d), os.path.realpath(os.path.join(HOME, "devloop", "adapters")))
+        ad = os.path.join(HOME, "devloop", "adapters", "claude")
+        link = os.path.join(self.tmp, "linkbin", "claude")
+        os.makedirs(os.path.dirname(link))
+        os.symlink(ad, link)
+        tmpbin = os.path.join(self.tmp, "bin", "claude")
+        for argv, want in (([ad, "--account", "claude/a1", "-p"], "claude/a1"),
+                           ([ad, "--account", "claude/a1"], "claude/a1"),
+                           ([link, "--account", "claude/k1", "-p"], "claude/k1"),
+                           ([tmpbin, "--account", "claude/a1"], None),
+                           ([ad, "--account", "codex/a1"], None),
+                           ([ad, "-p"], None),
+                           ([ad, "--account"], None),
+                           ([ad, "-p", "--account", "claude/a1"], None),
+                           (["claude", "--account", "claude/a1"], None)):
+            self.assertEqual(accounts.account_of(argv), want, argv)
+
+    # ---------------------------------------------------------------- item 8
+
+    def test_8a_stop_reads_the_transcript_in_the_account_folder(self):
+        self.need_adapter()
+        self.in_process(self.path())
+        os.environ["FAKE_CLAUDE"] = "sleep"
+        p = self.start([[self.ADAPTER, "--account", "claude/a1", "-p"]], "run8a")
+        self.addCleanup(p.stop)
+        deadline = time.time() + 20
+        while not os.path.exists(self.stdin_path):
+            if time.time() > deadline:
+                self.fail("the fake claude did not start")
+            time.sleep(0.05)
+        self.write_lines(os.path.join(self.a1, "projects", self.munged(), "sess-t22.jsonl"), self.T22)
+        row = p.stop()
+        self.assertIsInstance(row, dict, "Pending.stop() returned %r, not a cost row" % (row,))
+        self.assertEqual(row.get("input_tokens"), 41, row)
+        self.assertIs(row.get("from_transcript"), True, row)
+        self.assertEqual(row.get("session_id"), "sess-t22", row)
+
+    def test_8b_subagent_usage_in_the_account_folder(self):
+        self.need_adapter()
+        self.in_process(self.path())
+        os.environ["FAKE_CLAUDE"] = "f1"
+        self.write_t1(self.a1)
+        hand = self.finish([[self.ADAPTER, "--account", "claude/a1", "-p"]], "run8b")
+        self.assertEqual(hand.result, {"kind": "done"})
+        self.assertEqual(tuple((hand.cost or {}).get(k) for k in self.SUB), (5, 60, 700, 80), hand.cost)
+
+    def test_8c_api_key_account_keeps_home_transcripts(self):
+        self.need_adapter()
+        self.in_process(self.path())
+        os.environ["FAKE_CLAUDE"] = "f1"
+        self.write_t1(os.path.join(self.fakehome, ".claude"))
+        hand = self.finish([[self.ADAPTER, "--account", "claude/k1", "-p"]], "run8c")
+        self.assertEqual(hand.result, {"kind": "done"})
+        self.assertEqual(tuple((hand.cost or {}).get(k) for k in self.SUB), (5, 60, 700, 80), hand.cost)
+
+    # ---------------------------------------------------------------- item 9
+
+    def sections(self):
+        with open(os.path.join(LOOP, "README.md")) as fh:
+            text = fh.read()
+        return {s.split("\n", 1)[0].strip(): s for s in text.split("\n## ")}
+
+    def test_9_readme_accounts_bullet(self):
+        sec = self.sections().get("Accounts and keys")
+        self.assertIsNotNone(sec, "no '## Accounts and keys'")
+        bullets = sec.split("\n- ")
+        at = [i for i, b in enumerate(bullets) if b.startswith("`actl accounts list`")]
+        self.assertEqual(len(at), 1)
+        self.assertTrue(at[0] + 1 < len(bullets), "no bullet after the actl accounts list bullet")
+        b = bullets[at[0] + 1]
+        self.assertTrue(b.startswith("claude:"), b[:80])
+        for s in ("devloop/adapters/claude", "--account claude/<name>", "CLAUDE_CONFIG_DIR", "ANTHROPIC_API_KEY",
+                  "key_env", "not logged in", "--effort", "transcript", "PATH", "first"):
+            self.assertIn(s, b, s)
+
+    def test_9_readme_porting_bullet(self):
+        sec = self.sections().get("Porting from project wrappers")
+        self.assertIsNotNone(sec, "no '## Porting from project wrappers'")
+        bullets = sec.split("\n- ")
+        at = [i for i, b in enumerate(bullets) if b.startswith("Delegating bulk reading:")]
+        self.assertEqual(len(at), 1)
+        b = bullets[at[0] - 1]
+        self.assertTrue(b.startswith("API-key Claude (claude-api/claude):"), b[:80])
+        for s in ("claude-api/claude", "actl accounts add claude", "--kind api_key", "devloop/adapters/claude",
+                  "--account claude/<name>", "Accounts and keys"):
+            self.assertIn(s, b, s)
+
 
 # ---- claude adapter: unit tests ----
 
