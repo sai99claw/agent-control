@@ -1,7 +1,7 @@
 {
   "id": "g30",
   "branch": "int/g30",
-  "state": "pr",
+  "state": "verified",
   "members": [
     "197",
     "198",
@@ -31,8 +31,13 @@
     {
       "at": "2026-11-29T03:50:34Z",
       "event": "regression green"
+    },
+    {
+      "at": "2026-11-29T03:50:36Z",
+      "event": "regression green"
     }
   ],
   "base": "4ac11d717dfa77fb3f5997058116e604aa7112b6",
-  "last_regression": "green"
+  "last_regression": "green",
+  "verified_sha": "b05d85fc7d2ce3aba169bc35f70c879aecc18498"
 }
