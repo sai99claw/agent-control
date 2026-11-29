@@ -716,3 +716,5 @@ Source: `sai99claw/tabby_pool` default branch, commit 7a5c0cfb (read 2026-10-21 
 - 主線查 A/T 的角色卡(實測):`devloop/prompts/` 與主線契約 A、T 共用;`memory/` 各一份(D-088)。T 的 memory 是 11-16 T 主線手動 commit 的(6628afc),
   沒跑過 `actl tickets init`,所以缺 `memory/role/consolidator.md`、`memory/model/fable.md`;要 T 跑一次 init(只補不蓋)。
 - 問了使用者:A 之後的角色記憶要不要回流給 T(現在 D-088 是 init 複製一次後不同步)。等回覆。
+- issue #18 #19 #21 #22 已附說明關閉。給 T 的更新(帳號/轉接器搬遷、handoff、發版暫停、卡死修正、T 要跑 `actl tickets init` 補 consolidator 記憶、D-106)已交使用者轉交。
+- D-105 的票全部落地，現在沒有在跑的票;controller 仍以 `--forever` 看著。
