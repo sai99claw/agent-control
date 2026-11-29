@@ -1,5 +1,13 @@
 {
-  "job": null,
+  "job": {
+    "path": "memory/project.md",
+    "stamp": {
+      "pid": 6058,
+      "host": "vm",
+      "boot": "882b9794-1dbe-403f-9e22-1d536cd85665",
+      "started": "2026-11-29T00:30:31Z"
+    }
+  },
   "last": {
     "memory/project.md": "2026-11-28T00:30:30Z",
     "memory/role/creator.md": "2026-11-28T00:31:30Z",
