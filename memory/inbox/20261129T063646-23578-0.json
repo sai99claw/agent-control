@@ -1,0 +1,7 @@
+{
+  "layer": "project",
+  "name": "project",
+  "text": "ConfigSandbox's board/config.json (tests/control_harness.py DEFAULT_CONFIG) always has a \"devloop\" object (release \"true\"); a case about a project without some devloop.X asserts X is absent under devloop, not that devloop is absent.",
+  "source": "#219 revise (opener)",
+  "at": "2026-11-29T06:36:45Z"
+}

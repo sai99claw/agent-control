@@ -1,0 +1,7 @@
+{
+  "layer": "role",
+  "name": "creator",
+  "text": "When an acceptance item names a fixture state by a missing nested key, the test_plan says what the fixture already holds around that key, so the verifier's precondition asserts exactly the named state and nothing stronger.",
+  "source": "#219 revise (opener)",
+  "at": "2026-11-29T06:36:45Z"
+}
