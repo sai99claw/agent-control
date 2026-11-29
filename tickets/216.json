@@ -32,7 +32,21 @@
     "round 2: the ticket was revised during this round and the revision threw out the verifier's cases (cases_wrong); the verifier writes them again next round and the worker works on the revised ticket",
     "round 3: the ticket was revised during this round and the revision threw out the verifier's cases (cases_wrong); the verifier writes them again next round and the worker works on the revised ticket"
   ],
-  "cases": null,
+  "cases": {
+    "branch": "t/216-cases",
+    "run": [
+      "test_rehearse.T216Acceptance.test_worktree_made_at_main_and_removed",
+      "test_rehearse.T216Acceptance.test_setup_failure",
+      "test_rehearse.T216Acceptance.test_rehearse_ids_check",
+      "test_rehearse.T216Acceptance.test_rehearse_ids_bad_cli",
+      "test_rehearse.T216Acceptance.test_nothing_to_run",
+      "test_rehearse.T216Acceptance.test_plain_and_account",
+      "test_rehearse.T216Acceptance.test_account_refused",
+      "test_rehearse.T216Acceptance.test_all_pass_through_actl",
+      "test_rehearse.T216Acceptance.test_no_main_branch",
+      "test_rehearse.T216Acceptance.test_readme"
+    ]
+  },
   "history": [
     {
       "at": "2026-11-29T05:08:45Z",
@@ -124,6 +138,10 @@
       "at": "2026-11-29T07:09:04Z",
       "event": "round start",
       "round": 4
+    },
+    {
+      "at": "2026-11-29T07:13:18Z",
+      "event": "cases ready"
     }
   ],
   "cost": [
