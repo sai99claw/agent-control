@@ -1,7 +1,0 @@
-{
-  "layer": "role",
-  "name": "creator",
-  "text": "When an acceptance item removes or reorders an entry of a constant, grep every test (including other tickets' acceptance classes on the integration base) for the old value and name each case the ticket must update in acceptance and test_plan.",
-  "source": "#175 revise (opener)",
-  "at": "2026-11-28T19:39:49Z"
-}

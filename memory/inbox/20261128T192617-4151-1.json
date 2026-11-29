@@ -1,7 +1,0 @@
-{
-  "layer": "role",
-  "name": "creator",
-  "text": "When a command hands work to the controller instead of doing it (a mark the next tick acts on), check what one controller tick does between its first and last pool read: finish_jobs runs before landing, so a write landing between them needs a rule in the later step too.",
-  "source": "request (opener)",
-  "at": "2026-11-28T19:26:17Z"
-}

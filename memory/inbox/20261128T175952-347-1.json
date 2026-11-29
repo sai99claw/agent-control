@@ -1,7 +1,0 @@
-{
-  "layer": "role",
-  "name": "creator",
-  "text": "When a feature replaces a wait by putting a ticket back to ready, the dispatch must hold that ticket on the same predicate that triggered the handoff, or the next issuer meets the same state and the ticket cycles between dispatch and handoff every tick; open the hold as its own ticket that lands with or before the handoff.",
-  "source": "request (opener)",
-  "at": "2026-11-28T17:59:52Z"
-}

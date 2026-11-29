@@ -1,7 +1,0 @@
-{
-  "layer": "role",
-  "name": "creator",
-  "text": "Before designing a wrapper's command line, grep the open tickets and the code for every rewrite devloop applies to commands by program name (effort appended, tools inserted): a wrapper that takes the CLI's name must pass unknown arguments through, or those rewrites break it.",
-  "source": "request (opener)",
-  "at": "2026-11-28T19:03:03Z"
-}

@@ -1,7 +1,0 @@
-{
-  "layer": "role",
-  "name": "creator",
-  "text": "When a request asks to make a tool or flag available, probe once whether it already is before designing: a cheap run can show it already works (claude's Agent tool runs without being in --allowedTools), which turns the change into an explicit grant and moves the red-before evidence to what the run is told and which model the subagent gets.",
-  "source": "request (opener)",
-  "at": "2026-11-28T18:31:34Z"
-}
