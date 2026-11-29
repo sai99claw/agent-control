@@ -29,7 +29,12 @@
   "feedback": [
     "round 1: the ticket was revised during this round; the round was stopped and does not count, and the next round works on the revised ticket"
   ],
-  "cases": null,
+  "cases": {
+    "branch": "t/230-cases",
+    "run": [
+      "test_adapter_stall"
+    ]
+  },
   "group": "g36",
   "history": [
     {
@@ -72,6 +77,10 @@
       "at": "2026-11-29T10:37:55Z",
       "event": "round start",
       "round": 2
+    },
+    {
+      "at": "2026-11-29T10:50:34Z",
+      "event": "cases ready"
     }
   ],
   "cost": [
