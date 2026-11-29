@@ -2662,6 +2662,57 @@ class RedCheck(LoopCase):
         self._round_two("unnamed", "result.json")
 
 
+class T202Acceptance(LoopCase):
+    """#202: cases that already pass before the change are quoted with what they reported and their source."""
+
+    FIRST = ("round 1: verifier: these cases already pass before the change, so they do not test the ticket: "
+             "case_1.T1Acceptance.test_it")
+
+    def setUp(self):
+        super().setUp()
+        for name in [k for k in self.env if k.startswith("DEVLOOP_")]:
+            del self.env[name]
+
+    def _round_one_feedback(self, action):
+        self.add(1)
+        self.plan(verifier={"1": [action, "ok"]})
+        res = self.controller()
+        self.assertEqual(res.returncode, 0, res.stderr)
+        t = self.snap().ticket("1")
+        self.assertEqual((t["state"], t["round"]), ("landed", 2))
+        log = git(self.pool_path, "log", "--format=%H", "--grep", "#1: round 1 feedback")
+        self.assertTrue(log.strip(), "no round 1 feedback commit in the pool")
+        old = json.loads(git(self.pool_path, "show", "%s:tickets/1.json" % log.split()[0]))
+        return old["feedback"][-1]
+
+    def test_a4_a_passing_case_is_quoted_with_message_log_line_and_source(self):
+        # the fixture of the fake verifier's 'weak_py' (tests_devloop/fake_agent.py), lines 5-8
+        source = ["    def test_it(self):",
+                  "        for engine in (\"chrome\", \"firefox\"):",
+                  "            with self.subTest(engine=engine):",
+                  "                self.assertFalse(False, \"menu hidden\")"]
+        lines = [self.FIRST,
+                 "- case_1.T1Acceptance.test_it",
+                 "  message (result.json): checked: menu hidden",
+                 "  log: case_1.T1Acceptance.test_it: checked: menu hidden",
+                 "  source cases/test_case_1.py:5-8 (T1Acceptance.test_it on t/1-cases):"]
+        lines += ["    " + x for x in source]
+        self.assertEqual(self._round_one_feedback("weak_py"), "\n".join(lines))
+
+    def test_a5_a_passing_case_with_nothing_to_quote_says_so(self):
+        self.assertEqual(self._round_one_feedback("weak"),
+                         self.FIRST + "\n- case_1.T1Acceptance.test_it"
+                         "\n  no message, log line or source was found for this case")
+
+    def test_a7_readme_bullet_says_what_the_feedback_quotes(self):
+        text = open(os.path.join(HOME, "devloop", "README.md")).read()
+        parts = [p for p in text.split("\n- ") if p.startswith("devloop calls only")]
+        self.assertEqual(len(parts), 1, "no bullet starting '- devloop calls only'")
+        bullet = " ".join(parts[0].split())
+        for words in ("already pass", "`message`", "run log", "no new field"):
+            self.assertIn(words, bullet)
+
+
 class T166Acceptance(LoopCase):
     """#166: acceptance cases count only by their exact result; a worker's change to them is sent back."""
 
