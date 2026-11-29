@@ -23,7 +23,7 @@
   "vision": "VISION 目的與成功指標: 每張落地票的 token 與時間 (down) and 每張票需要我介入幾次 (down). A release that deployed and then failed its post-deploy check today costs one fix ticket (about 3-4M tokens by the calibration above), a second deploy and a 'failed twice' page; the requesting project hit it on three groups in a row. After this: one decision page, no ticket, no second deploy.",
   "removes": "the automatic run once more and the release fix ticket for a release that printed devloop-stage: deployed before failing (one opener run, one ticket and one release run fewer per such failure); it adds no gate.",
   "id": "209",
-  "state": "ready",
+  "state": "running",
   "round": 0,
   "created": "2026-11-29T04:38:14Z",
   "request": "Issue #29 (from brain-dump via tabby_pool, 2026-11-29; read it in full on GitHub sai99claw/agent-control). A project's release deployed successfully but returned rc 1, which devloop treats as \"product failed\" (auto fix ticket and a re-release), and the page said \"last step: (none printed)\". Cause: its release script edited a tracked file in the release checkout, so the build was \"<sha>-dirty\" and the project's own \"live commit == HEAD\" check failed after deploying.\n1. Document the release contract in one place in devloop/README.md: print `devloop-stage:` lines; rc 0 / 1 (product check failed, prod untouched) / 86 (environment); and a distinct way (an rc or a stage name, pick one and document it) to say \"deployed but post-deploy verification failed\", which never triggers an automatic second deploy: it pages the main session instead.\n2. After the release command, devloop checks the release checkout with `git status --porcelain --untracked-files=no` and names modified tracked files on the release page. `actl doctor` warns up front when the configured release command is known to write tracked files only if that can be checked cheaply; otherwise the post-release check is enough.\n\nGeneral rule for these tickets (decision D-105, user: \"A 是一個通用方案 要留給T porting 的地方 介面要乾淨\"): agent-control is a generic tool. Nothing project-specific (account names, paths under a home, model names, thresholds) is hard-coded in A: such values come from the project config (board/config.json devloop.*) with documented defaults. Each feature documents its config shape in devloop/README.md, and a section \"Porting from project wrappers\" says how a project that does this today in its own scripts (e.g. tabby_pool board/agents/rotate.sh, agy.sh, claude-api/claude) switches to the A feature. Interfaces are small and stable: one config key per concept, CLI commands with --reason/--by like the existing ones.\n\nvision: a release that already reached prod is never deployed again by mistake, and a dirty release checkout is named on the page.\nremoves: nothing.\n",
@@ -33,6 +33,11 @@
     {
       "at": "2026-11-29T04:38:14Z",
       "event": "opened"
+    },
+    {
+      "at": "2026-11-29T04:39:25Z",
+      "event": "dispatched",
+      "target": "int/g33"
     }
   ],
   "cost": [
@@ -63,5 +68,8 @@
       ]
     }
   ],
-  "group": "g33"
+  "group": "g33",
+  "target": "int/g33",
+  "run": null,
+  "claimed_at": "2026-11-29T04:39:25Z"
 }
