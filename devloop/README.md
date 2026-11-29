@@ -687,10 +687,10 @@ change in the wrapper.
   Accounts of one priority form a tier, and tiers and plain commands in priority order form the
   chain; cost rows then name each account's command.
 - Holding releases: a project that stops releases by replacing devloop.release with a command that
-  exits 86 (a board/config.json commit that sends every waiting group through another regression, a
-  controller restart, and restoring the saved command by hand later) runs `actl release pause --reason
-  ...` instead, and `actl release resume` when the owner agrees; `actl tickets release gN` still
-  releases one group now. No config key, no restart.
+  runs exit 86 (a board/config.json commit that sends every waiting group through another regression,
+  a controller restart, and restoring the saved command by hand later) runs
+  `actl release pause --reason ...` instead, and `actl release resume` when the owner agrees;
+  `actl tickets release gN` still releases one group now. No config key, no restart.
 - Delegating bulk reading: a project that does this in its own wrapper or prompt rules (adds the
   Agent tool to a claude command, sets CLAUDE_CODE_SUBAGENT_MODEL in a wrapper such as
   claude-api/claude, writes a "use a cheap subagent for reading" rule into its agent rules) lists
