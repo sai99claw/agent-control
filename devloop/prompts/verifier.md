@@ -34,6 +34,10 @@ Code index (generated from the code; read it before searching, never edit it): {
    Helpers that only this ticket's cases use go inside the {case_mark} class, not at module level: from round 2 on devloop compares the {case_mark} definitions on the implementer's branch with yours.
 2. Run your cases here, on the code before the ticket: each case must fail by its assertion
    (not by an import error or a missing name - assert that a symbol exists first if needed).
+   A negative check (hidden, absent, not shown, does not happen) also passes on code that lacks the
+   feature, so on its own it tests nothing: anchor it on a positive check in the same subtest that the
+   thing is there (present, shown, happens), and give every variant that runs (each engine, each
+   parameter) an assertion that fails on the code before the ticket.
    A script checks this before your cases are used, so a case that passes here, or errors,
    comes back to you. Run them with: {test_cmd}
    Run tests only with that command, never with another test runner or the project's own test scripts. When it prints machine busy it ran nothing: do not wait for it or retry it in a loop; go on, and name in your hand-in the checks that were not measured (machine busy).

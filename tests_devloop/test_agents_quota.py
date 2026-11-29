@@ -58,6 +58,31 @@ class MarkExplained(unittest.TestCase):
         self.assertIn("unittest", bullet)
 
 
+class VerifierNegativeChecks(unittest.TestCase):
+    SENTENCE = ("A negative check (hidden, absent, not shown, does not happen) also passes on code that "
+                "lacks the feature, so on its own it tests nothing: anchor it on a positive check in the "
+                "same subtest that the thing is there (present, shown, happens), and give every variant "
+                "that runs (each engine, each parameter) an assertion that fails on the code before the ticket.")
+
+    def test_verifier_step_two_has_the_sentence(self):
+        text = open(os.path.join(LOOP, "prompts", "verifier.md")).read()
+        step = " ".join(text.split("\n2. ", 1)[1].split("\n3. ", 1)[0].split())
+        self.assertIn(self.SENTENCE, step)
+        self.assertLess(step.index(self.SENTENCE), step.index("A script checks this before your cases are used"))
+
+    def test_readme_porting_bullet(self):
+        text = open(os.path.join(LOOP, "README.md")).read()
+        section = text.split("## Porting from project wrappers", 1)[1].split("\n## ", 1)[0]
+        bullets = section.split("\n- ")
+        idx = [i for i, b in enumerate(bullets) if b.startswith("Handing a ticket over:")]
+        self.assertEqual(len(idx), 1)
+        i = idx[0]
+        self.assertTrue(bullets[i + 1].startswith("Vacuous negative checks:"))
+        self.assertIn("devloop/prompts/verifier.md", bullets[i + 1])
+        self.assertIn("negative check", bullets[i + 1])
+        self.assertTrue(bullets[i + 2].startswith("Long waits:"))
+
+
 class AgentChains(LoopCase):
     def cost_rows(self, ident, role):
         return [c for c in self.snap().ticket(str(ident)).get("cost") or [] if c["role"] == role]
