@@ -37,6 +37,7 @@ TABLE='actl [-C <project dir>] <command> [args…]
   dag dep|move|after …               devloop/dag_edit.py (the main session reorders a ready ticket: depends_on, group; or groups)
   release pause|resume [--reason R] [--by NAME]   devloop/release_switch.py (pause holds releases; resume releases the newest held landing once)
   board serve|html …                 devloop/board.py
+  accounts list|add …                devloop/accounts.py (the agy, claude and codex accounts registry; works outside a project)
   check                              board/config.json is usable by this A: prints "ok <project root>"
   doctor migrate init                scripts/project_config.py (board/config.json version, schema, rows)
   version                            AC_HOME, ac_sha, AC_ROOT, AC_CODE_ROOT (works outside a project)
@@ -84,6 +85,16 @@ case "$CMD" in
         echo "AC_ROOT=${_root:-(none)}"
         echo "AC_CODE_ROOT=${_code:-(none)}"
         exit 0 ;;
+    accounts)
+        _root=$(resolve_root 2>/dev/null) || _root=""
+        if [ -n "$_root" ] && [ -f "$_root/board/config.json" ]; then
+            AC_ROOT=$_root
+            export AC_ROOT
+        else
+            unset AC_ROOT
+        fi
+        export AC_HOME
+        exec python3 "$AC_HOME/devloop/accounts.py" "$@" ;;
     new|run|tickets|dag|release|board|test|check|doctor|migrate|init) ;;
     *)
         echo "actl: unknown command '$CMD'" >&2

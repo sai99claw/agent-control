@@ -1027,6 +1027,101 @@ class T31Acceptance(LoopCase):
         self.assertIn("額度用完", res.stdout)
 
 
+class AccountsUnits(LoopCase):
+    """core/accounts.py and devloop/accounts.py pieces the acceptance cases do not reach."""
+
+    def setUp(self):
+        super().setUp()
+        self.reg = os.path.join(self.tmp, "reg")
+        self.env["AC_ACCOUNTS_DIR"] = os.environ["AC_ACCOUNTS_DIR"] = self.reg
+
+    def account(self, cli, name, data=None, raw=None):
+        d = os.path.join(self.reg, cli, name)
+        os.makedirs(d)
+        if data is not None or raw is not None:
+            with open(os.path.join(d, "account.json"), "w") as fh:
+                fh.write(raw if raw is not None else json.dumps(data))
+        return d
+
+    def problem(self, cli, name, data=None, raw=None):
+        from core import accounts
+        self.account(cli, name, data, raw)
+        return {a["id"]: a for a in accounts.load_all(self.reg)}["%s/%s" % (cli, name)]["problem"]
+
+    def test_registry_dir_relative_env_is_absolute(self):
+        from core import accounts
+        with mock.patch.dict(os.environ, {"AC_ACCOUNTS_DIR": "rel/r"}):
+            self.assertEqual(accounts.registry_dir(), os.path.abspath("rel/r"))
+        with mock.patch.dict(os.environ, {"AC_ACCOUNTS_DIR": ""}):
+            self.assertEqual(accounts.registry_dir(type("C", (), {"accounts_dir": "/abs/r"})()), "/abs/r")
+
+    def test_bad_names_and_fields(self):
+        d = self.account("claude", "-x", {"cli": "claude", "kind": "login"})
+        from core import accounts
+        got = {a["id"]: a["problem"] for a in accounts.load_all(self.reg)}
+        self.assertEqual(got["claude/-x"], d + ": " + accounts.BAD_NAME)
+        self.assertTrue(self.problem("claude", "j1", raw="[1]").endswith("account.json is not a JSON object"))
+        self.assertTrue(self.problem("claude", "j2", raw="{").endswith("account.json is not a JSON object"))
+        cases = [("p1", {"priority": True}, '"priority" must be a whole number >= 0, not true'),
+                 ("p2", {"priority": -1}, '"priority" must be a whole number >= 0, not -1'),
+                 ("e1", {"enabled": 1}, '"enabled" must be true or false, not 1'),
+                 ("m1", {"model": ""}, '"model" must be null or a non-empty string, not ""'),
+                 ("k1", {"key_env": "1X"}, '"key_env" must be null or an environment variable name, not "1X"'),
+                 ("c1", {"cli": None}, '"cli" must be the folder\'s CLI "codex", not null')]
+        for name, extra, tail in cases:
+            data = dict({"cli": "codex", "kind": "api_key"}, **extra)
+            self.assertTrue(self.problem("codex", name, data).endswith("account.json: " + tail), name)
+        self.account("codex", "g1", {"cli": "codex", "kind": "login", "model": "m", "key_env": "K_1"})
+        g1 = {a["id"]: a for a in accounts.load_all(self.reg)}["codex/g1"]
+        self.assertEqual((g1["problem"], g1["priority"], g1["enabled"], g1["model"], g1["key_env"]),
+                         (None, 10, True, "m", "K_1"))
+
+    def test_read_key_unreadable_never_shows_content(self):
+        from core import accounts
+        d = self.account("claude", "u1", {"cli": "claude", "kind": "api_key"})
+        key = os.path.join(d, "key")
+        with open(key, "wb") as fh:
+            fh.write(b"sk-fixture-SECRET-1\xff")
+        os.chmod(key, 0o600)
+        with self.assertRaises(accounts.KeyProblem) as cm:
+            accounts.read_key({"dir": d})
+        self.assertTrue(str(cm.exception).startswith(key + " cannot be read: "))
+        self.assertNotIn("sk-fixture", str(cm.exception))
+
+    def test_state_parts(self):
+        import importlib
+        cli = importlib.import_module("accounts")   # devloop/accounts.py (LOOP is on sys.path)
+        now = 1000000000
+        future = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now + 60))
+        recs = {"claude/a1": {"state": "needs_login"}, "claude/a1 m": {"state": "quota", "until": future},
+                "claude/a10 m": {"state": "quota", "until": future}, "claude/a1 n": {"state": "quota", "until": "x"}}
+        self.assertEqual(cli.state({"id": "claude/a1"}, recs, now), "needs login; quota until %s (m)" % future)
+        self.assertEqual(cli.state({"id": "claude/a2"}, recs, now), "ready")
+
+    def test_add_refuses_missing_kind_and_names_parent_repo(self):
+        args = [sys.executable, os.path.join(LOOP, "accounts.py"), "add", "claude", "a1"]
+        res = subprocess.run(args, cwd=self.tmp, env=self.env, capture_output=True, text=True)
+        self.assertEqual(res.returncode, 2)
+        self.assertEqual(res.stderr, "accounts: --kind must be login or api_key, not ''\n")
+        self.assertFalse(os.path.exists(self.reg))
+        env = dict(self.env, AC_ACCOUNTS_DIR=os.path.join(self.proj, "deep", "er", "reg"))
+        res = subprocess.run(args + ["--kind", "login"], cwd=self.tmp, env=env, capture_output=True, text=True)
+        self.assertEqual(res.returncode, 2)
+        self.assertIn(os.path.realpath(self.proj), res.stderr)
+        self.assertFalse(os.path.exists(os.path.join(self.proj, "deep")))
+
+    def test_bad_config_is_one_line(self):
+        self.config(accounts_dir="rel")
+        env = dict(self.env)
+        env.pop("AC_ACCOUNTS_DIR")
+        res = subprocess.run([sys.executable, os.path.join(LOOP, "accounts.py"), "list"], cwd=self.tmp,
+                             env=env, capture_output=True, text=True)
+        self.assertEqual(res.returncode, 2)
+        self.assertEqual(res.stderr.splitlines(), ["accounts: board/config.json devloop.accounts_dir must be "
+                         "null or a folder outside every repository, given as an absolute path or one "
+                         "starting with ~/, not 'rel'"])
+
+
 class T60Acceptance(unittest.TestCase):
     """#60: quota_reset reads codex's 'try again at <date> <time>' and 'try again in <duration>'."""
 

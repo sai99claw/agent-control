@@ -8,7 +8,7 @@ it). `hard_block` is the project's existing top-level list.
 import json
 import os
 
-from . import cooldown, osx
+from . import accounts, cooldown, osx
 from .gitx import Git
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # .../loop
@@ -68,6 +68,7 @@ DEFAULTS = {
     "unlimited_tokens": False,       # D-084 Q1: when true, memory consolidation is a two-model discussion
     "machine_slots": None,           # at most N agent / test runs at once on the machine; null = no limit
     "regression_exclusive": False,   # true: a regression runs alone on the machine (needs machine_slots)
+    "accounts_dir": None,            # #184: the accounts registry; null = ~/.agent-control/accounts (pwd home)
     "memory": None,                  # D-088: folder of the role/model/project memory files; null = <pool>/memory,
                                      # relative = against the project root
     "no_reverify_paths": ["memory/", "docs/DECISIONS.md", "docs/HANDOFF.md"],
@@ -108,6 +109,11 @@ class Config:
         if mem is not None and not (isinstance(mem, str) and mem):
             raise osx.OSFailure("board/config.json devloop.memory must be null or a folder path (a "
                                 "non-empty string), not %r" % (mem,))
+        acc = self.values.get("accounts_dir")
+        if acc is not None and not (isinstance(acc, str) and (os.path.isabs(acc) or acc.startswith("~/"))):
+            raise osx.OSFailure("board/config.json devloop.accounts_dir must be null or a folder outside "
+                                "every repository, given as an absolute path or one starting with ~/, "
+                                "not %r" % (acc,))
         setup = self.values.get("worktree_setup")
         if setup is not None and not (isinstance(setup, str) and setup):
             raise osx.OSFailure("board/config.json devloop.worktree_setup must be null or a shell "
@@ -280,7 +286,7 @@ class Config:
         env = {k: v for k, v in os.environ.items() if k not in PARENT_SESSION}
         env.update(AC_HOME=self.home, AC_ROOT=self.root, PYTHONDONTWRITEBYTECODE="1",
                    AC_REPORTS_DIR=os.path.join(self.worktree_root, "reports"),
-                   AC_COOLDOWN_FILE=cooldown.path())
+                   AC_COOLDOWN_FILE=cooldown.path(), AC_ACCOUNTS_DIR=accounts.registry_dir(self))
         env.update({k: str(v) for k, v in extra.items() if v is not None})
         return env
 

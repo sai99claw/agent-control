@@ -55,6 +55,7 @@ group complete (= one PR, a local mark) -> regression.py (preflight + quick, if 
 | `python3 devloop/tickets.py rerun gN [--why …] [--by NAME] [--page P]` | the environment of a paused group (regression env or unmeasured, or its fixer's worktree setup failed) is fixed: the paused mark is removed, an 'environment fixed: verify again' event is written and `--page` is acked, in one write; a `--forever` controller picks the group up at its next tick; without `--forever`, run the controller again. Refused (exit 2, nothing written) unless the group is pr or fixing without a job |
 | `actl dag dep N --add M` / `--drop M` / `actl dag move N --to gK|new` (`--reason R` required, `[--by NAME]`, default main-session) | the main session reorders a ready ticket (`devloop/dag_edit.py`, checks in `devloop/core/dagedit.py`): `dep` adds or drops one entry of N's `depends_on`, `move` puts N in another open group or a new one (an old group left empty is cancelled); one pool write with `dag:` events on the ticket and the groups involved; `actl dag after gA --add gB` / `--drop gB` puts group gA after group gB (or drops that edge) in dag.json's `group_after`, also when gA's tickets are merged, with a `dag:` event on both groups; the last stdout line is `chain: ` and the group order after the change. Refused (exit 2, one stderr line, nothing written) as the paragraph after 'Groups form one chain' lists |
 | `python3 devloop/board.py serve [--port 8765] [--key-file F]` | the dashboard (or `board.py html --out F [--query Q]`) |
+| `actl accounts list` / `actl accounts add <cli> <name> --kind login|api_key [--priority P]` | the accounts registry (`devloop/accounts.py`, see Accounts and keys): `list` prints `registry: <folder>` and one line per account (kind, priority, enabled, logged in or key usable, cooldown state), never a key; `add` creates the account folder and says which key file to write or which login command to run. Works outside a project. Refused (exit 2, one `accounts: ` line, nothing created) for a bad CLI, name, kind or priority, an existing account, or a registry inside a git work tree |
 
 Agents run their tests with `python3 devloop/run_tests.py <ids>` (output stays in their run directory).
 
@@ -225,6 +226,7 @@ PATH: put first the folder of every agent command the project uses (`dirname "$(
 `remote` "origin" (null = do not push), `worktrees` (default `../<project>-devloop`),
 `agents.<role>` (the command that starts an agent; prompt on stdin),
 `memory` (D-088: the folder of the memory files; default `<pool>/memory`, a relative path is against the project root; see Memory).
+`accounts_dir` (#184: the accounts registry; null = `~/.agent-control/accounts`; an absolute path or one starting with `~/`, outside every repository; see Accounts and keys).
 Tests run through the project's existing test interface (`tests.preflight`, optional `tests.quick`, `tests.run`, `tests.full`; `scripts/testiface.py`).
 `hard_block.paths` / `patterns`: a ticket whose own change touches them stops before merging (what it merged in from main does not count). The opener's prompt lists them; a ticket whose outline, test_plan or acceptance matches a pattern is opened only with `hard_block_approval` (why it needs the user's approval at merge), which the created page shows; the main session records that approval with `tickets.py approve N --page P`, which lets exactly the listed change merge. The stop's page and the ticket's `stuck.hard_block` list each hit path and each matching added line (file, text, patterns) and the fingerprint of the ticket's own change (sha256 over its inspected paths, added and removed lines), which a replay onto a newer target (D-098) does not change.
 
@@ -502,6 +504,39 @@ Defaults come from `DEFAULT_AGENTS` in `devloop/core/config.py` (override per pr
 | `fixer` | `auto_fixer.py` | when the regression on an integration branch is red | opus medium | the fix committed on the integration branch, by the tickets' current content (plus the group's latest user note as the user's ruling, the only thing that lets it go beyond D-089); hand-in `done` (with `cases_changed`: each acceptance case it aligned to its ticket, added to the group with the fix round; `tests_changed`: each other test it changed on a ticket's explicit basis, with the ticket and acceptance item) or `decision` (two tickets contradict: a decision page, the group stops; `blocked` is the same) or `rejected` (it judged a board note an injection and acted on none of it: a decision page, the group stops); a fixer that ends off the integration branch has its commits fast-forwarded or cherry-picked onto it, or else they are kept under `refs/devloop/dropped/<gid>-r<round>` and a decision page stops the group |
 | `consolidator` | `memory_keeper.py`, started by `ticket_controller.py` in `consolidate()` | when a memory file has 5 lessons waiting, or its oldest lesson is 3 days old, at most once per 24 h per file | fable medium, then opus medium | hand-in `memory`: the new text of one memory file and the lessons it dropped; `memory_keeper.py` writes the file |
 | `consolidator_peer` | `memory_keeper.py` | only when `unlimited_tokens` is on, to review the consolidator's draft | opus medium | hand-in `review` (agree or change, notes) kept in `memory/discussions/` |
+
+## Accounts and keys
+
+Every agy, claude and codex account devloop may run on has one folder in the accounts registry,
+which lies outside every repository so that no key or login file is ever committed.
+
+- Where: `~/.agent-control/accounts` by default, where `~` is the home from the user database
+  (pwd), not $HOME, so an agent started under a swapped HOME finds the same registry;
+  `devloop.accounts_dir` in board/config.json (an absolute path or one starting with `~/`) moves
+  it, and `AC_ACCOUNTS_DIR` overrides both. devloop passes the resolved folder to every agent,
+  adapter and nested run as `AC_ACCOUNTS_DIR`.
+- Layout: `<registry>/<cli>/<name>/` is one account (id `<cli>/<name>`; `<cli>` is agy, claude or
+  codex; `<name>` is 1-64 letters, digits, `.`, `_` or `-`, starting with a letter or digit). Its
+  `account.json` is an object: `"cli"` (the folder's CLI), `"kind"` (`"login"` or `"api_key"`),
+  `"priority"`, `"enabled"` (default true), `"model"` (null or a model name, default null) and
+  `"key_env"` (null or the environment variable the key is passed in, default null). Other keys
+  are ignored; edit the file by hand to disable or re-prioritise an account.
+- API keys: an api_key account keeps its key alone on one line in `<dir>/key`, mode 0600
+  (`actl accounts add` creates it empty at 0600; a key file other users can read is refused with
+  the `chmod 600` fix).
+  A key is never printed, logged, put in a prompt, committed or written into a run folder.
+- Logins: a login account's folder is the CLI's own config folder; log in once with
+  `CLAUDE_CONFIG_DIR=<dir> claude auth login`, `CODEX_HOME=<dir> codex login`, or for agy
+  `HOME=<dir> agy` (sign in, then quit it). Whether it is logged in is read from files only:
+  claude's `.credentials.json` or the `oauthAccount` of its `.claude.json`, codex's `auth.json`,
+  any agy file besides `account.json`.
+- Priority: a whole number >= 0, default 10; lower runs first.
+- `actl accounts list` prints `registry: <folder>` and one line per account,
+  `<id> | <kind> | priority <P> | enabled|disabled | <readiness> | <state>`: readiness is
+  `logged in: yes|no` or `key: yes` / `key: no (<what to fix>)`; state is `needs login`,
+  `needs human` and `quota until <time> (<model>)` from the cooldown file, or `ready`. A broken
+  account prints `<id> | broken: <problem>`. `actl accounts add <cli> <name> --kind
+  login|api_key [--priority P]` creates an account and prints what to do next.
 
 ## Agents, models and tests (D-084)
 
