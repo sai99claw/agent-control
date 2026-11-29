@@ -493,6 +493,15 @@ A stop of testiface itself by SIGTERM, SIGINT or SIGHUP gives the group 2 s.
 A test command that starts servers keeps them in its own process group (no new session) and stops
 them when it gets SIGTERM.
 
+The built-in unittest adapter leaves the Python stacks of a run it stops for time: with L the
+run's limit and M = min(L // 10, 30 s) (at least 1 s), a shard of a parallel `full` still running
+M seconds before L gets SIGUSR1, on which its `faulthandler` writes every thread's stack into
+`<out>/shard-<k>/console.txt`, and is stopped 1 s later; stdout and `full.log` then name it as
+`adapter-unittest: shard <module> (shard-<k>): stopped <M>s before the run's limit of <L>s
+(AC_TEST_TIMEOUT / tests.timeout_seconds); last test started: <id>; stacks in <path of that console.txt>`
+(`none` when it started no test). An in-process run (`run`, or `full` as one process) writes its
+stacks to its stderr, which reaches its log, M seconds before L.
+
 ### Ids
 
 - An id is an opaque string. `run <id>` must accept any one id alone.
@@ -887,7 +896,8 @@ change in the wrapper.
 - Stopping test servers: a project whose test adapter starts servers (emulators, a dev server) in
   a session of their own, or cleans up leftover servers after a timeout in its own scripts, keeps
   them in the test command's process group and stops them on SIGTERM instead; the time it gets is
-  `tests.timeout_grace_seconds`.
+  `tests.timeout_grace_seconds`. A project whose test wrapper dumps the stacks of a stuck run itself
+  (a `faulthandler` timer or signal of its own) drops that: the built-in unittest adapter does it.
 - Handing a ticket over: `actl tickets handoff N [--reason R]` replaces stopping an issuer by hand
   to move a ticket to another agent: change the chain in board/config.json, then hand the ticket
   off; its work is kept as a WIP commit and the next run starts on the new chain with the note.

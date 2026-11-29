@@ -770,6 +770,26 @@ class Parallel(ParallelFixture):
         self.assertIn("tests.parallel", done.stderr)
 
 
+class StopMarginUnits(unittest.TestCase):
+    """#229: the margin before a run's limit at which the adapter dumps stacks / stops a shard."""
+
+    def setUp(self):
+        self.adapter = load_adapter()
+
+    def test_margin_is_a_tenth_between_one_and_thirty_seconds(self):
+        self.assertEqual([self.adapter.stop_margin(limit) for limit in (3600, 20, 10, 5, 1)],
+                         [30, 2, 1, 1, 1])
+
+    def test_run_defaults_to_testiface_s_1800(self):
+        empty = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, empty, True)
+        saved = dict(os.environ)
+        self.addCleanup(lambda: (os.environ.clear(), os.environ.update(saved)))
+        os.environ.pop("AC_TEST_TIMEOUT", None)
+        os.environ["AC_ROOT"] = empty
+        self.assertEqual(self.adapter.run_timeout("run"), 1800)
+
+
 class ProcessCount(ParallelFixture):
     """A4 (D-074 item 2): N from fake cgroup / meminfo files; nothing under /sys is touched and no
     memory is allocated. Each case runs a real `full` over two trivial modules and reads N back

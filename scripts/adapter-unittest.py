@@ -44,16 +44,22 @@ the merged rows) and one `full.log` (each shard's log under a `==== shard` heade
 times out, exits other than 0/1/86, or leaves no valid `result.json` → rc 2, the module named on
 stdout, no merged `result.json`. N is decided here at run time (`process_count`), printed as one
 `parallel: ` line; `tests.parallel` only caps it, and N == 1 is the old single in-process run.
+With L the run's limit (`run_timeout`) and M = `stop_margin(L)` (min(30, max(1, L // 10))), a shard
+still running M s before L gets SIGUSR1 (its `faulthandler` writes every thread's stack into its
+`console.txt`) and is stopped 1 s later; the problem line names the last test it started (from its
+`started.txt`) and that `console.txt`. An in-process run writes its stacks to its stderr M s before L.
 `verify.py --result` shards its case files through the same `run_shards` / `merge_shards`.
 """
 
 import argparse
 import contextlib
+import faulthandler
 import fnmatch
 import json
 import math
 import os
 import re
+import signal
 import subprocess
 import sys
 import threading
@@ -86,7 +92,7 @@ PER_PROCESS_PEAK_MIB = 128
 DEFAULT_CGROUP_ROOT = "/sys/fs/cgroup"
 DEFAULT_MEMINFO = "/proc/meminfo"
 TIMES_FILE = "test-times.json"
-DEFAULT_TIMEOUTS = {"full": 3600, "regression": 2700}       # testiface's, when no caller's limit
+DEFAULT_TIMEOUTS = {"full": 3600, "regression": 2700, "run": 1800}  # testiface's, when no caller's limit
 
 
 # ------------------------------------------------------------ the runner (moved from status.py)
@@ -238,8 +244,9 @@ class RecordingResult(EnvironmentResult):
     """
 
     def __init__(self, *args, code_root=".", test_dirs=(), pattern=DEFAULT_PATTERN,
-                 aliases=None, **kwargs):
+                 aliases=None, started=None, **kwargs):
         super().__init__(*args, **kwargs)
+        self.started = started
         self.code_root = code_root
         self.test_dirs = [os.path.realpath(d) for d in test_dirs]
         self.pattern = pattern
@@ -297,6 +304,10 @@ class RecordingResult(EnvironmentResult):
 
     def startTest(self, test):
         self.started_at[self.ident(test)] = time.monotonic()
+        if self.started is not None:
+            # A shard's last started test, read by the parent when it stops the shard for time.
+            self.started.write(self.ident(test) + "\n")
+            self.started.flush()
         super().startTest(test)
 
     def stopTest(self, test):
@@ -381,7 +392,7 @@ def machine_suspects(rows, log_path):
 
 
 def run_suite(suite, log_path, threshold, code_root, test_dirs, pattern=DEFAULT_PATTERN,
-              aliases=None, wanted=()):
+              aliases=None, wanted=(), started=None):
     """Run `suite` in-process into `log_path`; return `(result, rows, suspects)`.
 
     The log is written the way `status.py run-tests` always wrote it: runner output and the cases'
@@ -396,7 +407,7 @@ def run_suite(suite, log_path, threshold, code_root, test_dirs, pattern=DEFAULT_
             stream=shared.side("runner"), verbosity=2,
             resultclass=lambda *items, **kw: RecordingResult(
                 *items, threshold=threshold, code_root=code_root, test_dirs=test_dirs,
-                pattern=pattern, aliases=aliases, **kw))
+                pattern=pattern, aliases=aliases, started=started, **kw))
         with contextlib.redirect_stdout(shared.side("case")):
             result = runner.run(suite)
     for row in result.environment_suspect:
@@ -513,6 +524,12 @@ def run_timeout(command):
     if isinstance(value, int) and not isinstance(value, bool) and value > 0:
         return value
     return DEFAULT_TIMEOUTS[command]
+
+
+def stop_margin(limit):
+    """Seconds before a run's limit at which the adapter dumps the stacks (and stops a shard):
+    enough to dump and merge before the caller's own stop at the limit."""
+    return min(30, max(1, limit // 10))
 
 
 def threshold():
@@ -636,6 +653,8 @@ def wait_child(child, seconds):
 
     def stop():
         expired.set()
+        child.send_signal(signal.SIGUSR1)       # the shard's faulthandler: stacks into console.txt
+        time.sleep(1)
         child.kill()
 
     timer = threading.Timer(max(0.0, seconds), stop)
@@ -650,6 +669,7 @@ def wait_child(child, seconds):
         pass
     finally:
         timer.cancel()
+        timer.join()
     if expired.is_set() and child.returncode is not None and child.returncode < 0:
         return None, peak
     return child.returncode, peak
@@ -673,7 +693,7 @@ def run_shards(jobs, count, serial, timeout):
     """`jobs` (dicts with module / argv / cwd / env / out) in their order: the non-serial ones at
     most `count` at once, then the `serial` modules one at a time. A shard gets what is left of
     `timeout`; the run stops nobody early — every shard's outcome is reported."""
-    deadline = time.monotonic() + timeout
+    deadline = time.monotonic() + timeout - stop_margin(timeout)
     first = [job for job in jobs if job["module"] not in serial]
     with ThreadPoolExecutor(max_workers=max(1, count)) as pool:
         list(pool.map(lambda job: run_shard(job, deadline), first))
@@ -688,8 +708,12 @@ def shard_result(job):
     """`(doc, "")` for a shard whose `result.json` is valid and agrees with its exit code,
     else `(None, why)`."""
     if job["rc"] is None:
-        return None, "timeout after %ds (the run's limit: AC_TEST_TIMEOUT / tests.timeout_seconds)" \
-            % job["timeout"]
+        lines = (read_text(os.path.join(job["out"], "started.txt")) or "").splitlines()
+        last = next((line for line in reversed(lines) if line.strip()), "none")
+        return None, ("stopped %ds before the run's limit of %ds (AC_TEST_TIMEOUT / "
+                      "tests.timeout_seconds); last test started: %s; stacks in %s"
+                      % (job["margin"], job["timeout"], last,
+                         os.path.join(job["out"], "console.txt")))
     path = os.path.join(job["out"], "result.json")
     try:
         with open(path, encoding="utf-8") as handle:
@@ -729,6 +753,7 @@ def merge_shards(jobs, log_path):
             if why:
                 problems.append("shard %s (%s): %s" % (job["module"],
                                                        os.path.basename(job["out"]), why))
+                log.write("adapter-unittest: %s\n" % problems[-1])
                 console = read_text(os.path.join(job["out"], "console.txt"))
                 if console:
                     log.write(console + "\n")
@@ -743,7 +768,7 @@ def shard_jobs(modules, out_dir, argv_of, cwd, log_name, timeout):
              "cwd": cwd, "env": dict(os.environ, AC_TEST_OUT=os.path.join(out_dir,
                                                                           "shard-%d" % index)),
              "out": os.path.join(out_dir, "shard-%d" % index), "log": log_name,
-             "timeout": timeout}
+             "timeout": timeout, "margin": stop_margin(timeout)}
             for index, module in enumerate(modules, 1)]
 
 
@@ -838,6 +863,17 @@ def cmd_run(args):
     missing = [where for where in dirs if not os.path.isdir(where)]
     if args.command == "run" and missing == dirs:
         return fail(2, "run: no test root exists (%s)" % ", ".join(conf["roots"]))
+    # Every thread's stack on fd 2 at SIGUSR1 (a shard's console.txt: its parent signals it
+    # before stopping it for time), registered before any test module loads.
+    faulthandler.register(signal.SIGUSR1, file=sys.stderr, all_threads=True)
+    try:
+        return run_command(args, root, conf, dirs, out_dir, log_name)
+    finally:
+        faulthandler.cancel_dump_traceback_later()
+        faulthandler.unregister(signal.SIGUSR1)
+
+
+def run_command(args, root, conf, dirs, out_dir, log_name):
     loader = unittest.defaultTestLoader
     aliases, wanted = None, ()
     modules = []
@@ -854,6 +890,11 @@ def cmd_run(args):
         print(line, flush=True)
         if min(count, len(modules)) > 1:
             return full_parallel(root, modules, conf["serial"], count, out_dir)
+    if not args.shard:
+        # In-process: the stacks reach the caller's capture of stderr before it stops the run.
+        limit = run_timeout(args.command)
+        faulthandler.dump_traceback_later(max(0, limit - stop_margin(limit)), exit=False,
+                                          file=sys.stderr)
     if args.command == "run" and args.shard:
         # One shard of a parallel `full`: cwd as `full` has it, and a module that holds zero
         # tests has no row (discover gives it none either) rather than a "did not run" error.
@@ -874,8 +915,16 @@ def cmd_run(args):
             return fail(2, "full: nothing discovered under %s" % ", ".join(conf["roots"]))
     started, clock = now(), time.monotonic()
     log_path = os.path.join(os.path.abspath(out_dir), log_name)
-    _, rows, suspects = run_suite(suite, log_path, threshold(), root, dirs, conf["pattern"],
-                                  aliases, wanted)
+    trail = None
+    if args.command == "run" and args.shard:
+        trail = open(os.path.join(os.path.dirname(log_path), "started.txt"), "w",
+                     encoding="utf-8")
+    try:
+        _, rows, suspects = run_suite(suite, log_path, threshold(), root, dirs,
+                                      conf["pattern"], aliases, wanted, trail)
+    finally:
+        if trail is not None:
+            trail.close()
     if not rows and not (args.command == "run" and args.shard):
         return fail(2, "%s: no test ran" % args.command)
     doc = result_doc(args.command, started, round(time.monotonic() - clock, 3), rows,
