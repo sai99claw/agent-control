@@ -1,0 +1,7 @@
+{
+  "layer": "project",
+  "name": "project",
+  "text": "`lsof -t +D <dir>` exits 1 on Linux even when it prints the pids holding the folder: read its stdout, not its exit code; /proc/<pid>/cwd and fd links answer the same question in milliseconds (measured 2026-11-29).",
+  "source": "request (opener)",
+  "at": "2026-11-29T03:30:58Z"
+}

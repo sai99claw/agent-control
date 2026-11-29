@@ -1,0 +1,7 @@
+{
+  "layer": "role",
+  "name": "creator",
+  "text": "When a request lists paths or stages by name 'or whatever the current names are', grep every place that builds them and probe each one once end to end with the project's harness: the same fault showed a different symptom at each (a stuck ticket, a paused group, a merge reported as a conflict, a landing without its release record), which is the red-before evidence each case needs.",
+  "source": "request (opener)",
+  "at": "2026-11-29T03:30:58Z"
+}

@@ -1,0 +1,7 @@
+{
+  "layer": "project",
+  "name": "project",
+  "text": "`git worktree add` into an existing folder fails ('already exists') only when the folder is non-empty; an empty leftover folder is reused silently (measured 2026-11-29).",
+  "source": "request (opener)",
+  "at": "2026-11-29T03:30:58Z"
+}
