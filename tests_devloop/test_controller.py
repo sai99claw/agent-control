@@ -793,6 +793,51 @@ class T160Acceptance(LoopCase):
         self.assertIn("idle", rows[0])
 
 
+class T215Acceptance(LoopCase):
+    """#215 item 5: a controller started from an agent-control clone that is 1 commit behind its
+    upstream prints, once, which commit runs and the behind warning on stderr, and changes
+    nothing else. Expected texts from the ticket, not the code."""
+
+    def setUp(self):
+        super().setUp()
+        for key in ("DEVLOOP_TICKET", "DEVLOOP_GROUP", "DEVLOOP_SLOT"):
+            self.env.pop(key, None)
+
+    def _clone_one_behind(self):
+        base = os.path.join(self.tmp, "t215")
+        os.makedirs(base)
+        bare = os.path.join(base, "origin.git")
+        git(base, "clone", "-q", "--bare", HOME, bare)
+        git(bare, "update-ref", "refs/heads/main", git(HOME, "rev-parse", "HEAD"))
+        git(bare, "symbolic-ref", "HEAD", "refs/heads/main")
+        clone = os.path.join(base, "a")
+        git(base, "clone", "-q", bare, clone)
+        tip = git(bare, "rev-parse", "refs/heads/main")
+        new = git(bare, "commit-tree", git(bare, "rev-parse", tip + "^{tree}"), "-p", tip, "-m", "upstream moves")
+        git(bare, "update-ref", "refs/heads/main", new)
+        return clone
+
+    def test_controller_names_its_commit_and_warns_once_when_behind(self):
+        clone = self._clone_one_behind()
+        sha12 = git(clone, "rev-parse", "HEAD")[:12]
+        real = os.path.realpath(clone)
+        commits = int(git(self.pool_path, "rev-list", "--count", "HEAD"))
+        inbox = dict(self.snap().inbox)
+        res = subprocess.run(["python3", os.path.join(clone, "devloop", "ticket_controller.py")],
+                             cwd=self.proj, env=self.env, capture_output=True, text=True, timeout=240)
+        self.assertEqual(res.returncode, 0, res.stderr[-3000:])
+        lines = res.stderr.splitlines()
+        named = [line for line in lines if line == "ticket_controller: agent-control %s at %s" % (sha12, real)]
+        self.assertEqual(len(named), 1, res.stderr[-3000:])
+        behind = [line for line in lines
+                  if line.startswith("ticket_controller: warning: agent-control is 1 commit behind origin/main")]
+        self.assertEqual(len(behind), 1, res.stderr[-3000:])
+        self.assertEqual([line for line in res.stdout.splitlines() if "agent-control" in line and "behind" in line],
+                         [], "the lines belong on stderr")
+        self.assertEqual(int(git(self.pool_path, "rev-list", "--count", "HEAD")), commits)
+        self.assertEqual(dict(self.snap().inbox), inbox)
+
+
 class T80Acceptance(LoopCase):
     """Ticket #80, end to end on the real scripts: the decision, env and idle pages written by W1,
     W2, W6, W7, W9, W10 (rounds, hard_block), W11 and W12 carry a valid question set whose option
@@ -902,6 +947,66 @@ class T80Acceptance(LoopCase):
         self.assertEqual(self.snap().tickets, {})
         name, row = self.one(("decision",), "request")
         self.check("request", row, ["ack"])
+
+
+class HomeVersionUnit(unittest.TestCase):
+    """core.home_version.check: the first line, no upstream, ahead-only, the fetch stamp."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t",
+                        GIT_COMMITTER_EMAIL="t@t")
+
+    def g(self, cwd, *args):
+        return subprocess.run(["git"] + list(args), cwd=cwd, env=self.env, check=True, text=True,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout.strip()
+
+    def repo(self, name):
+        path = os.path.join(self.tmp, name)
+        os.makedirs(path)
+        self.g(path, "init", "-q", "-b", "main")
+        self.g(path, "commit", "-q", "--allow-empty", "-m", "one")
+        return path
+
+    def clone_of(self, origin):
+        path = os.path.join(self.tmp, "clone")
+        self.g(self.tmp, "clone", "-q", origin, path)
+        return path
+
+    def test_no_upstream_and_no_fetch(self):
+        from core import home_version
+        path = self.repo("a")
+        line, warnings = home_version.check(path)
+        self.assertEqual(line, "agent-control %s at %s" % (self.g(path, "rev-parse", "HEAD")[:12], os.path.realpath(path)))
+        self.assertEqual([w[0] for w in warnings],
+                         ["agent-control: main has no upstream, so whether it is behind is unknown"])
+        self.assertFalse(os.path.exists(os.path.join(path, ".git", "agent-control-fetched")))
+
+    def test_not_a_checkout(self):
+        from core import home_version
+        path = os.path.join(self.tmp, "plain")
+        os.makedirs(path)
+        line, warnings = home_version.check(path)
+        self.assertEqual(line, "agent-control unknown at %s" % os.path.realpath(path))
+        self.assertIn("is not a git checkout", warnings[0][0])
+
+    def test_ahead_only_gives_no_row_and_stamp_limits_fetch(self):
+        from core import home_version
+        origin = self.repo("origin")
+        path = self.clone_of(origin)
+        self.g(path, "commit", "-q", "--allow-empty", "-m", "local")
+        self.assertEqual(home_version.check(path)[1], [])
+        stamp = os.path.join(path, ".git", "agent-control-fetched")
+        self.assertTrue(os.path.exists(stamp))
+        self.g(origin, "commit", "-q", "--allow-empty", "-m", "two")
+        self.assertEqual(home_version.check(path)[1], [])          # fresh stamp: no fetch, not behind
+        old = time.time() - 700
+        os.utime(stamp, (old, old))
+        warnings = home_version.check(path)[1]
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("agent-control is 1 commit behind origin/main (", warnings[0][0])
+        self.assertIn("pull, then restart actl run", warnings[0][1])
 
 
 class T36Acceptance(LoopCase):

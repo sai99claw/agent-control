@@ -77,6 +77,7 @@ export PATH="$PWD/../agent-control/bin:$PATH"
 actl accounts add <cli> <name> --kind login|api_key   # 登記這台機器的帳號(帳號庫跨專案共用)
 actl init            # 在你的專案寫 board/config.json:測試指令、發版指令、禁區
 actl doctor          # 檢查設定
+actl doctor --rehearse
 actl tickets init    # 建票庫(一個本機 git repo)
 
 actl new --request "我要 X"     # 開題

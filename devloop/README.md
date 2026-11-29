@@ -64,6 +64,124 @@ Agents run their tests with `python3 devloop/run_tests.py <ids>` (output stays i
 
 Run them from the project (or set `AC_ROOT` to it).
 
+## Doctor (`actl doctor`)
+
+Which agent-control runs: the first stdout line of `actl doctor` is `agent-control <sha12> at <AC_HOME>`
+(the first 12 characters of `git rev-parse HEAD` in the agent-control folder actl runs from), or
+`agent-control unknown at <AC_HOME>` plus a warning row when that folder is not the top folder of a git
+work tree. When its branch has an upstream, doctor runs `git fetch --quiet` there (at most 20 s) only
+when the file `agent-control-fetched` in the git common dir is missing or older than 600 s, and sets that
+file's modification time before each attempt; then it warns `agent-control is <n> commit[s] behind
+<upstream> (<sha12>)` with the fix `git -C <AC_HOME> pull, then restart actl run`. A failed or timed-out
+fetch, a detached HEAD and a branch without an upstream are warning rows too, never errors. Every
+controller start (`actl run`, with or without --forever) prints the same line and each warning on
+stderr once, as `ticket_controller: agent-control <sha12> at <AC_HOME>` and
+`ticket_controller: warning: <text>`; they change nothing else.
+
+`actl doctor` runs `devloop/doctor.py` (`python3 devloop/doctor.py` with `AC_ROOT` set does the
+same). It prints one row per finding, `<severity>: <text>` plus `  -> fix: <fix>` when there is
+one, `actl doctor: no findings` when there is none, and exits 1 when any row is an error, else 0.
+
+- First the rows of `scripts/project_config.py doctor`, in its order: board/config.json version,
+  key types, unknown keys, legacy inbox files, devloop.release, devloop.notify, hard_block.dirs,
+  and the hook files of .claude/settings.json.
+- When one of those rows is an error, the agent commands are not checked and one row says so:
+  `warning: devloop.agents not checked: fix the errors above first`.
+- When devloop's own settings do not load (e.g. devloop.machine_slots 0), one error row carries
+  devloop's text, which names the key, and no agent command is checked.
+- Else, for each role (creator, worker, worker_simple, verifier, reviewer, fixer, consolidator,
+  consolidator_peer), every command of its chain as devloop starts it (devloop's default chain for
+  a role the project does not set, accounts entries expanded) is checked by its program, the
+  command's first word. A program with `/` (absolute, or relative to the project root) must be an
+  existing file this user may execute; a program without `/` must be on PATH. Each failing program
+  is one error row naming it as configured and the roles whose chains hold it:
+  `error: agent command <program> is not on PATH (devloop.agents: <role>, <role>)`,
+  `error: agent command <program> does not exist (devloop.agents: ...)` or
+  `error: agent command <program> is not executable (devloop.agents: ...)`.
+- An adapter command (`devloop/adapters/<cli> --account <cli>/<name> ...`) whose CLI has no
+  program on PATH besides the adapter gives
+  `error: account <cli>/<name> needs a <cli> program on PATH besides the adapter (devloop.agents: <roles>)`.
+- An accounts entry that selects no enabled account without a problem gives
+  `warning: devloop.agents.<role>: the accounts entry <its patterns as JSON> selects no account in <registry folder>`
+  (fix: `actl accounts list`); a role whose chain is left with no command gives instead one error
+  row with devloop's text (`... selects no command ...`) and no warning for that role's entries.
+
+Doctor checks the PATH of the shell it runs in. A controller run by launchd or systemd has the PATH
+its unit gives it, so run doctor with that PATH to check what the controller will find. A missing
+command never stops a run by itself (devloop skips it as 'not found' and tries the next command of
+the chain), which is why it is found here, before a ticket burns rounds on it.
+
+## Rehearsal (`actl doctor --rehearse`)
+
+`actl doctor --rehearse` shows, before the first ticket, whether the project's tests pass in a fresh
+devloop worktree under each environment devloop's agents run in. It prints doctor's usual output
+first, then:
+
+- It takes one test run of the machine (`core/slots.take_test_run`, waiting) and holds it until it
+  ends; its test runs and adapter commands get `DEVLOOP_SLOT` when a slot was taken. It writes nothing
+  into the pool (no ticket, page or event); its logs go under `<worktrees>/runs/rehearse/`.
+- It makes the throwaway worktree `<worktrees>/rehearse` detached at the head of devloop.main_branch,
+  runs devloop.worktree_setup in it as for any new devloop worktree and prints
+  `rehearse: worktree <path> at <main branch> <sha12>`; the worktree is removed before it exits,
+  whatever the outcome. A setup that fails prints `rehearse: devloop.worktree_setup failed: <devloop's text>`
+  and no environment is rehearsed.
+- After the setup and before the first environment it names the gitignored files the worktrees lack.
+  `devloop.rehearse_ignored_files` is a list of non-empty fnmatch patterns, default `[".env*"]`, `[]`
+  turns the check off; a pattern containing `/` is matched against the file's path relative to the
+  project root, one without `/` against its name. Every file that
+  `git ls-files --others --ignored --exclude-standard --directory` lists in the main checkout (ignored
+  folders such as node_modules/ are not looked into), matches a pattern and does not exist at the same
+  path in the rehearsal worktree gives one row, in git's order: `warning: <path> is gitignored and in the main checkout but not in devloop's worktrees after devloop.worktree_setup: builds and tests in agent worktrees run without it  -> fix: copy it in devloop.worktree_setup, or commit a default the tests can use`.
+  These rows never change the exit code.
+- The steps of every environment: `preflight`, then one `run` per layer. `devloop.rehearse_ids` is
+  null (default) or a non-empty object of layer name -> one test id, both non-empty strings, e.g.
+  `{"unit": "test_event", "browser": "browser:chromium:test_login"}`; the layers are its entries in
+  order. With null there is one layer `base` whose run is all ids of devloop.base_tests (else
+  tests.unittest.base); when those are empty too, each environment prints
+  `  run: nothing to run (set devloop.rehearse_ids)` instead of a run. Each step runs whatever the
+  earlier steps gave.
+- The environments: `plain`, first, when any role's chain (the eight roles, chains as devloop starts
+  them, a role whose chain does not load left out) holds a command that is not an adapter command;
+  then one per account id among the adapter commands, in order of first appearance.
+- `plain` runs the steps through devloop's test interface (`core/testrun`) in the rehearsal worktree
+  with the environment devloop gives an agent (AC_CODE_ROOT set to the worktree); no agent command is
+  started.
+- An account: its adapter command, as the chain holds it, is started in the rehearsal worktree with an
+  empty stdin and devloop.agent_timeout_seconds as its limit, with a folder first on PATH that holds
+  stand-in programs named agy, claude and codex (`<worktrees>/runs/rehearse/bin`, each runs
+  `devloop/rehearse_cli.py`). The adapter starts the stand-in instead of the real CLI, so the
+  stand-in runs with exactly the environment the adapter gives that CLI (for agy, HOME is the account
+  folder); it takes its own folder off PATH, runs the same steps and records the results and the HOME
+  its tests saw. No real agy, claude or codex program is started. An account the adapter refuses, or a
+  run that records no result, prints `environment <id>: cannot run: <the adapter's first output line, or no result>`.
+- Output per environment: `environment <name> (HOME=<the HOME its tests saw>): ok` or `... : failed`,
+  then one line per step, `  preflight: ok` and `  run <layer> (<ids separated by spaces>): ok`; a step
+  that is not green prints the first line of devloop's test summary for it and its log folder instead
+  of ok, e.g. `  run unit (test_event): 1 failing: (log <dir>)`. The last line is
+  `actl doctor --rehearse: <k> of <n> environments failed` or `actl doctor --rehearse: <n> environments passed`.
+- Two worktrees at once: devloop runs two test runs at the same time unless devloop.machine_slots is
+  1, so after the environments a layer that passes alone is run in two worktrees together. The step
+  runs when devloop.machine_slots is null or a number >= 2, there is at least one layer, and every
+  layer passed in the first environment rehearsed; otherwise it prints
+  `two worktrees at once: not rehearsed (<reason>)`, the reason being
+  `devloop.machine_slots is 1, so devloop never runs two test runs at once`, `no layer to run` or
+  `a layer failed alone`. It makes a second throwaway worktree `<worktrees>/rehearse-2` at the same sha
+  (devloop.worktree_setup run in it as in the first; removed before the rehearsal exits, whatever the
+  outcome) and, for each layer in order, starts that layer's `run` in both worktrees before waiting for
+  either, with the environment of `plain` (logs under `<worktrees>/runs/rehearse/pair/`). It prints
+  `two worktrees at once: ok`, or
+  `two worktrees at once: failed: a layer that passes alone failed while another worktree ran it (fixed ports, or a file outside the worktree that both use)`
+  and one line per run that was not green,
+  `  run <layer> (<ids>) in <worktree path>: <first line of devloop's test summary> (log <dir>)`.
+  A failure means the layer's runs cannot share the machine as they are: two runs bound the same fixed
+  port, or wrote the same file outside their worktrees (a lock, a database, a cache). A setup that
+  fails in the second worktree prints `two worktrees at once: cannot run: devloop.worktree_setup failed in <path>: <devloop's text>`
+  and counts as failed. A failed step makes the exit code 1 and the last line then ends with
+  `; two worktrees at once failed`.
+- Exit codes: 1 when an environment failed or cannot run, the setup failed, the two-worktree step
+  failed, or doctor printed an error row; 0 otherwise; 2 with one line (`actl doctor --rehearse: cannot start: <why>`) when the rehearsal
+  cannot start (devloop's settings do not load, no main branch).
+
 ## Running the controller and the board as a service
 
 The controller should not be the child of an interactive session that may be ended (Claude Code ended one once when memory ran short). Run `actl run --forever` and the board as a user service: it starts at login, and `AbandonProcessGroup` (launchd) or `KillMode=process` (systemd) keep the issuers, regressions and fixers it started running when the controller stops or restarts; the next controller adopts them. The templates follow the plists of a project that runs agent-control under launchd; they are not that project's own files.
@@ -959,9 +1077,18 @@ change in the wrapper.
   board/config.json, `actl init --print-agents` prints a block to paste); every account runs through
   `devloop/adapters/<cli>` of this clone.
 - Time limits: a wrapper that runs the CLI under its own time limit (for example `timeout 7200 claude ...`) drops it and sets devloop.agent_timeout_seconds (and devloop.issuer_timeout_seconds) instead; the timeout texts then name the limit that fired (see Time limits).
+- Rehearsing agent environments: a project that checks by hand that its tests pass under each
+  account's HOME, or that a wrapper swapping HOME breaks locks and browser caches under ~, runs
+  `actl doctor --rehearse` (see '## Rehearsal'). Wrappers that are not adapter commands (a project's
+  own agy.sh) are rehearsed only in the plain environment, never started (one that calls the real CLI
+  by its absolute path would start a paid run with an empty prompt): port them to accounts entries
+  (see '- agy (agy.sh):') so the rehearsal runs their tests under the account's environment.
 - Changing a chain: edit board/config.json devloop.agents; every waiting run (issuer, fixer,
   memory keeper) picks the new chain up at its next restart or poll, with no controller restart
   and no stopping issuers by hand.
+- Knowing which agent-control runs: a project that compares its agent-control copy with origin by hand,
+  or keeps a copy that is not a git checkout, uses a clone and these lines (`actl doctor`'s first line
+  and the controller's stderr lines) instead.
 - Stopping test servers: a project whose test adapter starts servers (emulators, a dev server) in
   a session of their own, or cleans up leftover servers after a timeout in its own scripts, keeps
   them in the test command's process group and stops them on SIGTERM instead; the time it gets is
@@ -990,6 +1117,9 @@ change in the wrapper.
   reset is far" logic: drop it from the wrapper and put the project's threshold (in minutes) in that
   key; an issuer whose chain is parked longer than that hands its ticket off and the controller
   starts it again once a command is free.
+- Gitignored env files: a project that copies such files (an .env* file a build needs) into worktrees
+  in its own wrapper moves the copy into `devloop.worktree_setup` and lists its other local files in
+  `devloop.rehearse_ignored_files`; the rehearsal names every one that is missing in a worktree.
 - Leftover worktree folders: a project that deletes devloop's leftover folders in its own scripts
   (a wrapper, or `devloop.worktree_setup`) drops that, because devloop deletes them itself with no
   `devloop.*` key; a test runner that starts servers in process groups of their own should still
@@ -1007,11 +1137,19 @@ change in the wrapper.
   gives the accounts of one tier one priority and the fallback tier a higher number, and replaces
   the role's wrapper commands and rotate.sh tiers by one accounts entry per role,
   e.g. `{"accounts": ["claude/*", "agy/*"], "model": {"agy": "<model>"}}`.
+- Agent commands: a project that checks its agent wrappers and CLIs with `command -v` in its own
+  scripts drops that: `actl doctor` names every devloop.agents command (adapter CLIs and accounts
+  entries included) that is missing or not executable on the PATH it runs with.
 - Holding releases: a project that stops releases by replacing devloop.release with a command that
   runs exit 86 (a board/config.json commit that sends every waiting group through another regression,
   a controller restart, and restoring the saved command by hand later) runs
   `actl release pause --reason ...` instead, and `actl release resume` when the owner agrees;
   `actl tickets release gN` still releases one group now. No config key, no restart.
+- Fixed ports: a project that serializes its own test runs because they use fixed ports (an emulator,
+  a dev server), or gives each worktree its own ports in its scripts, runs `actl doctor --rehearse` to
+  see which it needs: `two worktrees at once: ok` means its runs can share the machine as they are, a
+  failure names the layer that cannot. It sets devloop.machine_slots 1 when its runs cannot share the
+  machine.
 - Unmeasured red checks: a project whose own test wrapper turns a run that could not measure (rc 2, a
   timeout, no valid result.json) into a red or a green, or whose main session retries tickets that ran
   out of rounds that way, lets rc 2 through instead: devloop does not count such a red check as a

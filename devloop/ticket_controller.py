@@ -66,7 +66,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from core import dag as dagmod  # noqa: E402
-from core import agents, chain, codemap, cooldown, host, inflight, memory, osx, pages, release, release_pause, ticketlock  # noqa: E402
+from core import agents, chain, codemap, cooldown, home_version, host, inflight, memory, osx, pages, release, release_pause, ticketlock  # noqa: E402
 from core.config import Config, pool_for  # noqa: E402
 from core.gitx import Git  # noqa: E402
 from core.pool import close_pages, event, leave_group, new_group  # noqa: E402
@@ -1494,6 +1494,10 @@ def main(argv=None):
         print("ticket_controller: %s" % exc, file=sys.stderr)
         return 2
     ctl = Controller(cfg, pool)
+    line, warnings = home_version.check(cfg.home)
+    print("ticket_controller: %s" % line, file=sys.stderr)
+    for text, _fix in warnings:
+        print("ticket_controller: warning: %s" % text, file=sys.stderr)
     if not cfg.values.get("notify"):
         print("ticket_controller: devloop.notify is not set: decision and env pages reach you "
               "only through actl tickets inbox or the board (devloop/README.md, devloop.notify)",

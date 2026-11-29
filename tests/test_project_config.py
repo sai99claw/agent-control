@@ -11,8 +11,10 @@ the script under test.
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
+import time
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -627,6 +629,58 @@ class A5DogfoodAndInit(ConfigSandbox):
         self.assertEqual(digest(path), before)
 
 
+class DoctorAgentRowsUnit(unittest.TestCase):
+    """devloop/doctor.py's agent_rows / program_problem on a temp project, PATH passed in."""
+
+    def setUp(self):
+        import tempfile
+        sys.path.insert(0, os.path.join(ROOT, "devloop"))
+        import doctor
+        self.doctor = doctor
+        self.root = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, self.root)
+        self.bin = os.path.join(self.root, "bin")
+        os.makedirs(os.path.join(self.root, "board"))
+        os.makedirs(self.bin)
+        with open(os.path.join(self.bin, "claude"), "w") as handle:
+            handle.write("#!/bin/sh\n")
+        os.chmod(os.path.join(self.bin, "claude"), 0o755)
+
+    def rows(self, agents, before=()):
+        with open(os.path.join(self.root, "board", "config.json"), "w") as handle:
+            json.dump({"devloop": {"agents": agents}}, handle)
+        return self.doctor.agent_rows(self.root, list(before), self.bin)
+
+    def test_defaults_with_claude_on_path_give_no_row(self):
+        self.assertEqual(self.rows({}), [])
+
+    def test_one_row_per_program_naming_roles_in_role_order(self):
+        rows = self.rows({"fixer": [["nope-cli"]], "worker": [["nope-cli", "-p"]],
+                          "verifier": [["nope-cli"], ["other-cli"]]})
+        self.assertEqual([(r[0], r[1]) for r in rows], [
+            ("error", "agent command nope-cli is not on PATH (devloop.agents: worker, verifier, fixer)"),
+            ("error", "agent command other-cli is not on PATH (devloop.agents: verifier)")])
+        self.assertTrue(all(r[2] for r in rows))
+
+    def test_files_relative_to_root_absolute_and_directories(self):
+        os.makedirs(os.path.join(self.root, "board", "dir.sh"))
+        good = os.path.join(self.root, "good.sh")
+        with open(good, "w") as handle:
+            handle.write("#!/bin/sh\n")
+        os.chmod(good, 0o755)
+        check = self.doctor.program_problem
+        self.assertIsNone(check(["./good.sh"], self.root, self.bin))
+        self.assertIsNone(check([good], "/", self.bin))
+        self.assertEqual(check(["board/dir.sh"], self.root, self.bin)[1],
+                         "agent command board/dir.sh is not executable")
+        self.assertEqual(check(["board/none.sh"], self.root, self.bin)[1],
+                         "agent command board/none.sh does not exist")
+
+    def test_an_error_row_before_stops_the_check(self):
+        rows = self.rows({"worker": [["nope-cli"]]}, before=[("error", "x", None)])
+        self.assertEqual(rows, [self.doctor.NOT_CHECKED])
+
+
 class T184CoexistenceAndRelease(ConfigSandbox):
     """#184: the retired control dir (RETIRED_DIR) is a warning during the coexistence window.
     devloop: a project without `devloop.release` is an error row (`actl run` refuses to start)."""
@@ -671,6 +725,185 @@ class T5Acceptance(ConfigSandbox):
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
 
 
+class T214Acceptance(ConfigSandbox):
+    """#214 items 2-6 and 8: `actl doctor` names each devloop.agents program that cannot start.
+    Expected strings come from the ticket text, never from the implementation."""
+
+    def _devloop(self, **values):
+        conf = self.conf()
+        loop = dict(conf.get("devloop") or {})
+        loop.update(values)
+        conf["devloop"] = loop
+        self.set_conf(conf)
+
+    def _doctor(self, **extra):
+        done = self.actl("doctor", **extra)
+        return done, done.stdout.splitlines()
+
+    @staticmethod
+    def _starting(lines, prefix):
+        return [i for i, line in enumerate(lines) if line.startswith(prefix)]
+
+    FIX = "  -> fix: "
+
+    @classmethod
+    def _text(cls, line):
+        """A row is one line; the part before '  -> fix: ' is its text."""
+        return line.split(cls.FIX, 1)[0]
+
+    @classmethod
+    def _fix(cls, line):
+        return line.split(cls.FIX, 1)[1] if cls.FIX in line else ""
+
+    def _assert_one_row_with_fix(self, done, lines, prefix):
+        hits = self._starting(lines, prefix)
+        self.assertEqual(len(hits), 1, "want one row %r in\n%s%s" % (prefix, done.stdout, done.stderr))
+        row = lines[hits[0]]
+        self.assertTrue(self._fix(row).strip(), "row %r has no fix on its line:\n%s" % (prefix, done.stdout))
+        return row
+
+    def test_item2_missing_absent_and_non_executable_programs(self):
+        os.makedirs(os.path.join(self.repo, "board", "agents"), exist_ok=True)
+        plain = os.path.join(self.repo, "board", "agents", "plain.sh")
+        with open(plain, "w", encoding="utf-8") as handle:
+            handle.write("#!/bin/sh\nexit 0\n")
+        os.chmod(plain, 0o644)
+        self._devloop(agents={"worker": [["agent-control-no-such-cli", "-p"]],
+                              "verifier": [["board/agents/missing.sh"]],
+                              "reviewer": [["board/agents/plain.sh"]]})
+        done, lines = self._doctor()
+        for prefix in (
+                "error: agent command agent-control-no-such-cli is not on PATH (devloop.agents: worker)",
+                "error: agent command board/agents/missing.sh does not exist (devloop.agents: verifier)",
+                "error: agent command board/agents/plain.sh is not executable (devloop.agents: reviewer)"):
+            self._assert_one_row_with_fix(done, lines, prefix)
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        # control on the same sandbox: the file made executable gives no row naming it
+        os.chmod(plain, 0o755)
+        done, lines = self._doctor()
+        self._assert_one_row_with_fix(
+            done, lines,
+            "error: agent command board/agents/missing.sh does not exist (devloop.agents: verifier)")
+        self.assertEqual([line for line in lines if "plain.sh" in line], [], done.stdout)
+
+    def test_item2_one_row_per_program_naming_roles_in_order(self):
+        self._devloop(agents={"fixer": [["agent-control-no-such-cli"]],
+                              "creator": [["agent-control-no-such-cli", "-x"]],
+                              "verifier": [["agent-control-no-such-cli"]]})
+        done, lines = self._doctor()
+        hits = [line for line in lines if "agent-control-no-such-cli" in line]
+        self.assertEqual([self._text(line) for line in hits],
+                         ["error: agent command agent-control-no-such-cli is not on PATH "
+                          "(devloop.agents: creator, verifier, fixer)"], done.stdout)
+        self.assertTrue(self._fix(hits[0]).strip(), "no fix on the row's line:\n%s" % done.stdout)
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+
+    def test_item3_adapter_account_without_its_cli(self):
+        registry = os.path.join(self.home, "registry")
+        os.makedirs(os.path.join(registry, "codex", "c1"))
+        with open(os.path.join(registry, "codex", "c1", "account.json"), "w", encoding="utf-8") as handle:
+            json.dump({"cli": "codex", "kind": "login"}, handle)
+        self._devloop(accounts_dir=registry, agents={"fixer": {"accounts": ["codex/*"]}})
+        folders = []
+        for program in ("python3", "git", "sh"):
+            found = shutil.which(program)
+            self.assertIsNotNone(found, "precondition: %s on PATH" % program)
+            folder = os.path.dirname(found)
+            if folder not in folders:
+                folders.append(folder)
+        path = os.pathsep.join([self.stub_bin] + folders)
+        self.assertIsNone(shutil.which("codex", path=path), "precondition: no codex on the test PATH")
+        done, lines = self._doctor(PATH=path, AC_ACCOUNTS_DIR=registry)
+        self._assert_one_row_with_fix(
+            done, lines,
+            "error: account codex/c1 needs a codex program on PATH besides the adapter "
+            "(devloop.agents: fixer)")
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+
+    def test_item4_accounts_entry_selecting_nothing_warns(self):
+        registry = os.path.join(self.home, "empty-registry")
+        os.makedirs(registry)
+        self._devloop(accounts_dir=registry,
+                      agents={"worker": [{"accounts": ["agy/*"]}, ["claude", "-p"]]})
+        done, lines = self._doctor(AC_ACCOUNTS_DIR=registry)
+        hits = [i for i, line in enumerate(lines) if "devloop.agents.worker" in line]
+        self.assertEqual(len(hits), 1, done.stdout + done.stderr)
+        row = lines[hits[0]]
+        self.assertTrue(row.startswith("warning: devloop.agents.worker: the accounts entry "
+                                       '["agy/*"] selects no account in '), row)
+        self.assertIn(os.path.basename(registry), self._text(row))
+        self.assertIn("actl accounts list", self._fix(row), "fix on the row's line: %r" % row)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+    def test_item4_chain_left_empty_is_one_error_and_no_warning(self):
+        registry = os.path.join(self.home, "empty-registry")
+        os.makedirs(registry)
+        self._devloop(accounts_dir=registry, agents={"worker": {"accounts": ["agy/*"]}})
+        done, lines = self._doctor(AC_ACCOUNTS_DIR=registry)
+        errors = [line for line in lines if line.startswith("error: ") and "selects no command" in line]
+        self.assertEqual(len(errors), 1, done.stdout + done.stderr)
+        warnings = [line for line in lines
+                    if line.startswith("warning: ") and "devloop.agents.worker" in line]
+        self.assertEqual(warnings, [], done.stdout)
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+
+    def test_item5_error_above_means_agents_not_checked(self):
+        self._devloop(notify=5, agents={"worker": [["agent-control-no-such-cli", "-p"]]})
+        done, lines = self._doctor()
+        self.assertEqual(
+            [self._text(line) for line in lines if "devloop.agents not checked" in line],
+            ["warning: devloop.agents not checked: fix the errors above first"], done.stdout)
+        self.assertEqual([line for line in lines if "agent-control-no-such-cli" in line], [], done.stdout)
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+
+    def test_item6_devloop_settings_that_do_not_load(self):
+        self._devloop(machine_slots=0, agents={"worker": [["agent-control-no-such-cli", "-p"]]})
+        done, lines = self._doctor()
+        rows = [line for line in lines if "devloop.machine_slots" in line]
+        self.assertEqual(len(rows), 1, done.stdout + done.stderr)
+        self.assertTrue(rows[0].startswith("error: "), rows[0])
+        self.assertEqual([line for line in lines if "agent-control-no-such-cli" in line], [], done.stdout)
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+
+    def test_item8_readme_section_bullet_and_help_line(self):
+        with open(os.path.join(ROOT, "devloop", "README.md"), encoding="utf-8") as handle:
+            text = handle.read()
+        lines = text.splitlines()
+        heads = [line for line in lines if line.startswith("## ")]
+        doctor_head = "## Doctor (`actl doctor`)"
+        self.assertIn(doctor_head, heads)
+        at = heads.index(doctor_head)
+        self.assertEqual(heads[at + 1], "## Rehearsal (`actl doctor --rehearse`)")
+        self.assertEqual(heads[at + 2], "## Running the controller and the board as a service")
+        self.assertEqual(heads[at - 1], "## What the main session runs")
+        start = lines.index(doctor_head)
+        end = lines.index("## Running the controller and the board as a service")
+        body = "\n".join(lines[start:end])
+        for part in ("devloop/doctor.py", "PATH", "launchd", "systemd", "is not on PATH",
+                     "does not exist", "is not executable", "besides the adapter",
+                     "selects no account", "selects no command", "actl accounts list",
+                     "devloop.agents not checked: fix the errors above first"):
+            self.assertIn(part, body, "README doctor section lacks %r" % part)
+        bullets = [line for line in lines if line.startswith("- ")]
+        named = [i for i, line in enumerate(bullets) if line.startswith("- Agent commands:")]
+        self.assertEqual(len(named), 1, "one '- Agent commands:' bullet")
+        i = named[0]
+        self.assertTrue(bullets[i - 1].startswith("- Accounts and priorities (rotate.sh):"), bullets[i - 1])
+        self.assertTrue(bullets[i + 1].startswith("- Holding releases:"), bullets[i + 1])
+        first = lines.index(bullets[i])
+        rest = []
+        for line in lines[first + 1:]:
+            if line.startswith("- ") or not line.startswith("  "):
+                break
+            rest.append(line)
+        self.assertIn("command -v", " ".join([bullets[i]] + rest))
+        with open(os.path.join(ROOT, "bin", "actl"), encoding="utf-8") as handle:
+            actl = handle.read().splitlines()
+        help_rows = [line for line in actl
+                     if line.strip().split(" ")[:1] == ["doctor"] and "devloop/doctor.py" in line]
+        self.assertEqual(len(help_rows), 1, "bin/actl help line for doctor naming devloop/doctor.py")
+
+
 class T170Acceptance(ConfigSandbox):
     """#170 B4-B6: A no longer knows flaky_threshold, flaky_auto_ticket, routing, unit_cmd,
     regression, regression_auto_ticket; doctor calls them possibly retired, check is silent."""
@@ -707,6 +940,157 @@ class T170Acceptance(ConfigSandbox):
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         for key in self.GONE:
             self.assertNotIn("'%s'" % key, done.stderr)
+
+
+class T215Acceptance(ConfigSandbox):
+    """#215: `actl doctor` names the agent-control commit it runs from and warns when that
+    checkout is behind its upstream. Drives `sh <clone>/bin/actl doctor` on a clone of the tree
+    under test; expected texts come from the ticket, never from the code."""
+
+    STAMP = "agent-control-fetched"
+
+    def _git(self, cwd, *args):
+        done = subprocess.run(["git", *args], cwd=cwd, env=self.env(), capture_output=True,
+                              text=True, timeout=TIMEOUT)
+        self.assertEqual(done.returncode, 0, "git %s: %s" % (" ".join(args), done.stderr[-500:]))
+        return done.stdout.strip()
+
+    def _fixture(self):
+        """origin.git (bare, branch main at the tree's HEAD) and clone `a` tracking origin/main."""
+        base = os.path.join(self.home, "t215")
+        os.makedirs(base)
+        self.bare = os.path.join(base, "origin.git")
+        self._git(base, "clone", "-q", "--bare", ROOT, self.bare)
+        head = self._git(ROOT, "rev-parse", "HEAD")
+        self._git(self.bare, "update-ref", "refs/heads/main", head)
+        self._git(self.bare, "symbolic-ref", "HEAD", "refs/heads/main")
+        self.clone = os.path.join(base, "a")
+        self._git(base, "clone", "-q", self.bare, self.clone)
+        self.real = os.path.realpath(self.clone)
+        self.stamp = os.path.join(self.clone, ".git", self.STAMP)
+
+    def _push_one(self):
+        """One more commit on origin.git's main, made without touching `a`."""
+        tip = self._git(self.bare, "rev-parse", "refs/heads/main")
+        tree_sha = self._git(self.bare, "rev-parse", tip + "^{tree}")
+        new = self._git(self.bare, "commit-tree", tree_sha, "-p", tip, "-m", "upstream moves")
+        self._git(self.bare, "update-ref", "refs/heads/main", new)
+        return new
+
+    def _doctor(self, home=None):
+        return subprocess.run(["sh", os.path.join(home or self.clone, "bin", "actl"), "doctor"],
+                              cwd=self.repo, env=self.env(), capture_output=True, text=True,
+                              timeout=TIMEOUT)
+
+    def _rows(self, done, part):
+        return [line for line in done.stdout.splitlines() if part in line]
+
+    def _age_stamp(self, seconds=700):
+        self.assertTrue(os.path.exists(self.stamp), "stamp %s missing" % self.STAMP)
+        old = os.path.getmtime(self.stamp) - seconds
+        os.utime(self.stamp, (old, old))
+        return old
+
+    def test_first_line_names_the_commit_and_no_behind_row_when_up_to_date(self):
+        self._fixture()
+        sha12 = self._git(self.clone, "rev-parse", "HEAD")[:12]
+        done = self._doctor()
+        lines = done.stdout.splitlines()
+        self.assertTrue(lines, done.stderr[-2000:])
+        self.assertEqual(lines[0], "agent-control %s at %s" % (sha12, self.real), done.stdout[-2000:])
+        self.assertEqual(self._rows(done, "commit behind") + self._rows(done, "commits behind"), [],
+                         done.stdout[-2000:])
+
+    def test_behind_row_counts_and_fetch_is_stamped_every_600_seconds(self):
+        self._fixture()
+        before = time.time() - 2
+        up1 = self._push_one()
+        first = self._doctor()
+        row1 = ("warning: agent-control is 1 commit behind origin/main (%s)  -> fix: git -C %s pull, "
+                "then restart actl run" % (up1[:12], self.real))
+        self.assertEqual(len(self._rows(first, row1)), 1, first.stdout[-3000:])
+        self.assertTrue(os.path.exists(self.stamp), "the fetch attempt sets the stamp")
+        self.assertGreaterEqual(os.path.getmtime(self.stamp), before)
+        # a second upstream commit within 600 s: no fetch, still 1 behind
+        up2 = self._push_one()
+        second = self._doctor()
+        self.assertEqual(len(self._rows(second, "agent-control is 1 commit behind origin/main (")), 1,
+                         second.stdout[-3000:])
+        self.assertEqual(self._rows(second, "commits behind"), [], second.stdout[-3000:])
+        # stamp 700 s old: fetch again, now 2 behind
+        self._age_stamp()
+        third = self._doctor()
+        row2 = ("warning: agent-control is 2 commits behind origin/main (%s)  -> fix: git -C %s pull, "
+                "then restart actl run" % (up2[:12], self.real))
+        self.assertEqual(len(self._rows(third, row2)), 1, third.stdout[-3000:])
+        # an unreachable origin with an old stamp: the fetch fails, the comparison still runs
+        self._git(self.clone, "remote", "set-url", "origin", os.path.join(self.home, "missing.git"))
+        old = self._age_stamp()
+        failed = self._doctor()
+        fail_rows = self._rows(failed, "warning: agent-control: git fetch failed (")
+        self.assertEqual(len(fail_rows), 1, failed.stdout[-3000:])
+        self.assertTrue(fail_rows[0].endswith("); compared with origin/main as last fetched"), fail_rows[0])
+        self.assertEqual(len(self._rows(failed, "agent-control is 2 commits behind origin/main (")), 1,
+                         failed.stdout[-3000:])
+        self.assertGreater(os.path.getmtime(self.stamp), old + 600, "the failed attempt is stamped too")
+        self.assertEqual(failed.returncode, third.returncode, failed.stdout[-3000:])
+        self.assertEqual([line for line in failed.stdout.splitlines()
+                          if line.startswith("error:") and "agent-control" in line], [])
+
+    def test_detached_head_and_branch_without_upstream_have_no_upstream_row_and_no_fetch(self):
+        self._fixture()
+        self._push_one()
+        for name, setup in (("detached HEAD", ("checkout", "-q", "--detach")),
+                            ("loose", ("checkout", "-q", "-b", "loose"))):
+            with self.subTest(name):
+                self._git(self.clone, *setup)
+                with open(self.stamp, "w", encoding="utf-8"):
+                    pass
+                old = self._age_stamp()
+                done = self._doctor()
+                row = ("warning: agent-control: %s has no upstream, so whether it is behind is unknown"
+                       % name)
+                self.assertEqual(len(self._rows(done, row)), 1, done.stdout[-3000:])
+                self.assertAlmostEqual(os.path.getmtime(self.stamp), old, delta=1,
+                                       msg="no fetch without an upstream")
+                self.assertEqual(self._rows(done, "commit behind") + self._rows(done, "commits behind"),
+                                 [], done.stdout[-3000:])
+
+    def test_copy_without_git_says_unknown(self):
+        self._fixture()
+        copy = os.path.join(self.home, "t215", "plain")
+        shutil.copytree(self.clone, copy, ignore=shutil.ignore_patterns(".git"))
+        real = os.path.realpath(copy)
+        done = self._doctor(copy)
+        lines = done.stdout.splitlines()
+        self.assertTrue(lines, done.stderr[-2000:])
+        self.assertEqual(lines[0], "agent-control unknown at %s" % real, done.stdout[-2000:])
+        row = ("warning: agent-control at %s is not a git checkout: its commit and whether it is "
+               "behind are unknown" % real)
+        self.assertEqual(len(self._rows(done, row)), 1, done.stdout[-3000:])
+
+    def test_readme_doctor_paragraph_and_porting_bullet(self):
+        with open(os.path.join(ROOT, "devloop", "README.md"), encoding="utf-8") as handle:
+            lines = handle.read().splitlines()
+        heads = [i for i, line in enumerate(lines) if line.startswith("## Doctor")]
+        self.assertEqual(len(heads), 1, "one '## Doctor' heading")
+        rest = lines[heads[0] + 1:]
+        start = next(i for i, line in enumerate(rest) if line.strip())
+        para = []
+        for line in rest[start:]:
+            if not line.strip():
+                break
+            para.append(line)
+        text = " ".join(para)
+        self.assertTrue(text.startswith("Which agent-control runs:"), para[:1])
+        for part in ("agent-control", "behind", "git fetch", "600", self.STAMP, "ticket_controller:"):
+            self.assertIn(part, text)
+        bullets = [line for line in lines if line.startswith("- ")]
+        named = [i for i, line in enumerate(bullets) if line.startswith("- Knowing which agent-control runs:")]
+        self.assertEqual(len(named), 1, "one '- Knowing which agent-control runs:' bullet")
+        i = named[0]
+        self.assertTrue(bullets[i - 1].startswith("- Changing a chain:"), bullets[i - 1])
+        self.assertTrue(bullets[i + 1].startswith("- Stopping test servers:"), bullets[i + 1])
 
 
 class T125RepairKeys(ConfigSandbox):
