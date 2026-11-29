@@ -40,6 +40,7 @@ TABLE='actl [-C <project dir>] <command> [args…]
   accounts list|add …                devloop/accounts.py (the agy, claude and codex accounts registry; works outside a project)
   check                              board/config.json is usable by this A: prints "ok <project root>"
   doctor                             devloop/doctor.py (project_config rows, then every devloop.agents command that cannot start)
+  doctor --rehearse                  then preflight and one test run per layer under each agent environment (#216)
   migrate init                       scripts/project_config.py (board/config.json version, schema)
   version                            AC_HOME, ac_sha, AC_ROOT, AC_CODE_ROOT (works outside a project)
   test <preflight|quick|select|run|full|regression> [args…]

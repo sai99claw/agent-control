@@ -110,6 +110,50 @@ its unit gives it, so run doctor with that PATH to check what the controller wil
 command never stops a run by itself (devloop skips it as 'not found' and tries the next command of
 the chain), which is why it is found here, before a ticket burns rounds on it.
 
+## Rehearsal (`actl doctor --rehearse`)
+
+`actl doctor --rehearse` shows, before the first ticket, whether the project's tests pass in a fresh
+devloop worktree under each environment devloop's agents run in. It prints doctor's usual output
+first, then:
+
+- It takes one test run of the machine (`core/slots.take_test_run`, waiting) and holds it until it
+  ends; its test runs and adapter commands get `DEVLOOP_SLOT` when a slot was taken. It writes nothing
+  into the pool (no ticket, page or event); its logs go under `<worktrees>/runs/rehearse/`.
+- It makes the throwaway worktree `<worktrees>/rehearse` detached at the head of devloop.main_branch,
+  runs devloop.worktree_setup in it as for any new devloop worktree and prints
+  `rehearse: worktree <path> at <main branch> <sha12>`; the worktree is removed before it exits,
+  whatever the outcome. A setup that fails prints `rehearse: devloop.worktree_setup failed: <devloop's text>`
+  and no environment is rehearsed.
+- The steps of every environment: `preflight`, then one `run` per layer. `devloop.rehearse_ids` is
+  null (default) or a non-empty object of layer name -> one test id, both non-empty strings, e.g.
+  `{"unit": "test_event", "browser": "browser:chromium:test_login"}`; the layers are its entries in
+  order. With null there is one layer `base` whose run is all ids of devloop.base_tests (else
+  tests.unittest.base); when those are empty too, each environment prints
+  `  run: nothing to run (set devloop.rehearse_ids)` instead of a run. Each step runs whatever the
+  earlier steps gave.
+- The environments: `plain`, first, when any role's chain (the eight roles, chains as devloop starts
+  them, a role whose chain does not load left out) holds a command that is not an adapter command;
+  then one per account id among the adapter commands, in order of first appearance.
+- `plain` runs the steps through devloop's test interface (`core/testrun`) in the rehearsal worktree
+  with the environment devloop gives an agent (AC_CODE_ROOT set to the worktree); no agent command is
+  started.
+- An account: its adapter command, as the chain holds it, is started in the rehearsal worktree with an
+  empty stdin and devloop.agent_timeout_seconds as its limit, with a folder first on PATH that holds
+  stand-in programs named agy, claude and codex (`<worktrees>/runs/rehearse/bin`, each runs
+  `devloop/rehearse_cli.py`). The adapter starts the stand-in instead of the real CLI, so the
+  stand-in runs with exactly the environment the adapter gives that CLI (for agy, HOME is the account
+  folder); it takes its own folder off PATH, runs the same steps and records the results and the HOME
+  its tests saw. No real agy, claude or codex program is started. An account the adapter refuses, or a
+  run that records no result, prints `environment <id>: cannot run: <the adapter's first output line, or no result>`.
+- Output per environment: `environment <name> (HOME=<the HOME its tests saw>): ok` or `... : failed`,
+  then one line per step, `  preflight: ok` and `  run <layer> (<ids separated by spaces>): ok`; a step
+  that is not green prints the first line of devloop's test summary for it and its log folder instead
+  of ok, e.g. `  run unit (test_event): 1 failing: (log <dir>)`. The last line is
+  `actl doctor --rehearse: <k> of <n> environments failed` or `actl doctor --rehearse: <n> environments passed`.
+- Exit codes: 1 when an environment failed or cannot run, the setup failed, or doctor printed an error
+  row; 0 otherwise; 2 with one line (`actl doctor --rehearse: cannot start: <why>`) when the rehearsal
+  cannot start (devloop's settings do not load, no main branch).
+
 ## Running the controller and the board as a service
 
 The controller should not be the child of an interactive session that may be ended (Claude Code ended one once when memory ran short). Run `actl run --forever` and the board as a user service: it starts at login, and `AbandonProcessGroup` (launchd) or `KillMode=process` (systemd) keep the issuers, regressions and fixers it started running when the controller stops or restarts; the next controller adopts them. The templates follow the plists of a project that runs agent-control under launchd; they are not that project's own files.
@@ -980,6 +1024,12 @@ change in the wrapper.
   and replace the wrapper's model table by --model with --max-effort
   (the ticket's effort is folded into the model id up to that top); a Chrome mock-keychain shim
   becomes `--chrome-shim <chrome>`.
+- Rehearsing agent environments: a project that checks by hand that its tests pass under each
+  account's HOME, or that a wrapper swapping HOME breaks locks and browser caches under ~, runs
+  `actl doctor --rehearse` (see '## Rehearsal'). Wrappers that are not adapter commands (a project's
+  own agy.sh) are rehearsed only in the plain environment, never started (one that calls the real CLI
+  by its absolute path would start a paid run with an empty prompt): port them to accounts entries
+  (see '- agy (agy.sh):') so the rehearsal runs their tests under the account's environment.
 - API-key Claude (claude-api/claude): a wrapper that runs claude with a key drops the wrapper:
   `actl accounts add claude <name> --kind api_key`, put the key into the account's key file and use
   [<agent-control>/devloop/adapters/claude, --account, claude/<name>, <the usual claude arguments>]
