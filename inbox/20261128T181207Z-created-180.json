@@ -3,5 +3,6 @@
   "ref": "180",
   "text": "opened #180 A chain entry {\"rotate\": [...]} makes a role's runs take turns over its members",
   "at": "2026-11-28T18:12:08Z",
-  "acked": false
+  "acked": true,
+  "acked_at": "2026-11-29T05:27:04Z"
 }
