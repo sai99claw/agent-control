@@ -69,6 +69,17 @@
     {
       "at": "2026-11-29T04:43:44Z",
       "event": "release started"
+    },
+    {
+      "at": "2026-11-29T06:06:36Z",
+      "event": "flaky fix: opened #228 for test_issuer.T20Acceptance.test_1_a_revision_during_a_verifier_round_lands_in_round_two",
+      "opened": [
+        "228"
+      ],
+      "already_open": {},
+      "ids": [
+        "test_issuer.T20Acceptance.test_1_a_revision_during_a_verifier_round_lands_in_round_two"
+      ]
     }
   ],
   "base": "bb06b6112918fcd34d613412f3cdd250a98c9f2c",
