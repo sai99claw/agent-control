@@ -9,7 +9,16 @@
     "204"
   ],
   "fix_round": 0,
-  "job": null,
+  "job": {
+    "kind": "release",
+    "stamp": {
+      "pid": 8214,
+      "host": "vm",
+      "boot": "0854a023-d8ca-40ef-a034-68be2615a2c9",
+      "started": "2026-11-29T04:14:25Z"
+    },
+    "out": "/home/user/agent-control-devloop/runs/release-job/g31/result-1795925665.json"
+  },
   "created": "2026-11-29T03:56:45Z",
   "history": [
     {
@@ -43,6 +52,10 @@
     {
       "at": "2026-11-29T04:14:24Z",
       "event": "landed"
+    },
+    {
+      "at": "2026-11-29T04:14:26Z",
+      "event": "release started"
     }
   ],
   "base": "47ddd961e78fa1d5c67b8ed5572f0414e4de6c38",
