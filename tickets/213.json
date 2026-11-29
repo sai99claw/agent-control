@@ -27,7 +27,8 @@
   "request": "Issue #27 (from brain-dump/DuckDump via tabby_pool, 2026-11-29; read it in full on GitHub sai99claw/agent-control). A new project lost about 5 hours to environment problems found only after tickets burned rounds.\n1. Rehearse the agent environment: `actl doctor --rehearse` makes a throwaway worktree, runs the project's worktree setup, then for each configured agent environment (each account's HOME/config folder from the accounts registry, and plain commands) runs tests preflight and one `run <id>` per declared layer; it warns about gitignored files that build or tests read (.env* and similar found by `git check-ignore` on files the test command opens, or simply gitignored .env* files present in the main checkout but absent from the worktree) and about fixed ports in the test config when cheap to detect. Report per environment, pass/fail, no ticket needed.\n2. Know which A you run: `actl doctor` and `actl run` print A's own commit and warn when it is behind its origin (fetch failures are a warning, not an error).\n3. `actl doctor` checks that each command in devloop.agents (including adapter paths and accounts entries) exists and is executable.\n4. Restart a running ticket from its target's newest head: one command (extend `actl tickets handoff N` with a flag such as `--fresh`, or the closest existing command; reuse D-098's replay where it applies) that stops the issuer cleanly, keeps backup refs of the ticket's branches under refs/devloop/dropped, clears its worktree and leftover throwaway folders, and starts the ticket again from the target branch's head.\n5. Timeout pages say which timeout fired (agent_timeout, issuer timeout, test timeout), how long it ran, and how long of that was spent waiting for a slot or a lock; README suggests higher timeout defaults for projects with a browser layer.\n\nGeneral rule for these tickets (decision D-105, user: \"A 是一個通用方案 要留給T porting 的地方 介面要乾淨\"): agent-control is a generic tool. Nothing project-specific (account names, paths under a home, model names, thresholds) is hard-coded in A: such values come from the project config (board/config.json devloop.*) with documented defaults. Each feature documents its config shape in devloop/README.md, and a section \"Porting from project wrappers\" says how a project that does this today in its own scripts (e.g. tabby_pool board/agents/rotate.sh, agy.sh, claude-api/claude) switches to the A feature. Interfaces are small and stable: one config key per concept, CLI commands with --reason/--by like the existing ones.\n\nvision: a new project finds its environment problems before the first ticket, and always knows which A it is running.\nremoves: nothing.\n",
   "feedback": [
     "round 1: the ticket was revised during this round and the revision threw out the verifier's cases (cases_wrong); the verifier writes them again next round and the worker works on the revised ticket",
-    "round 2: the ticket was revised during this round and the revision threw out the verifier's cases (cases_wrong); the verifier writes them again next round and the worker works on the revised ticket"
+    "round 2: the ticket was revised during this round and the revision threw out the verifier's cases (cases_wrong); the verifier writes them again next round and the worker works on the revised ticket",
+    "round 3: verifier cases: 4 failing:\n- test_issuer.T213Acceptance.test_item1_2_4_6_worker_stopped_by_issuers_time_left AssertionError \n- test_issuer.T213Acceptance.test_item1_2_worker_past_agent_timeout_names_its_key AssertionError \n- test_issuer.T213Acceptance.test_item3_slot_wait_is_reported_and_not_counted AssertionError \n- test_issuer.T213Acceptance.test_item5_red_check_on_issuers_time_left_says_so AssertionError "
   ],
   "cases": {
     "branch": "t/213-cases",
@@ -119,6 +120,11 @@
     {
       "at": "2026-11-29T07:08:01Z",
       "event": "cases ready"
+    },
+    {
+      "at": "2026-11-29T07:09:57Z",
+      "event": "feedback",
+      "round": 3
     }
   ],
   "cost": [
@@ -274,6 +280,69 @@
       "cache_write_tokens": 33299,
       "usd": 0.5187354000000001,
       "session_id": "bb92e536-0b7e-4f1d-a9f2-7b23d18b12cc",
+      "subagent_input_tokens": 0,
+      "subagent_output_tokens": 0,
+      "subagent_cache_read_tokens": 0,
+      "subagent_cache_write_tokens": 0
+    },
+    {
+      "role": "worker",
+      "model": "opus",
+      "effort": "medium",
+      "command": "claude",
+      "round": 3,
+      "seconds": 1093.3,
+      "at": "2026-11-29T07:07:10Z",
+      "outcome": "done",
+      "run_dir": "/home/user/agent-control-devloop/runs/213/r3-worker",
+      "input_tokens": 36,
+      "output_tokens": 5798,
+      "cache_read_tokens": 1092664,
+      "cache_write_tokens": 37218,
+      "usd": 0.6323808000000001,
+      "session_id": "8bd08097-e199-46fc-a7cd-dace18028746",
+      "subagent_input_tokens": 0,
+      "subagent_output_tokens": 0,
+      "subagent_cache_read_tokens": 0,
+      "subagent_cache_write_tokens": 0
+    },
+    {
+      "role": "verifier",
+      "model": "opus",
+      "effort": "medium",
+      "command": "claude",
+      "round": 3,
+      "seconds": 1093.3,
+      "at": "2026-11-29T07:07:10Z",
+      "outcome": "cases",
+      "run_dir": "/home/user/agent-control-devloop/runs/213/r3-verifier",
+      "input_tokens": 28,
+      "output_tokens": 4565,
+      "cache_read_tokens": 814830,
+      "cache_write_tokens": 35124,
+      "usd": 0.53537,
+      "session_id": "468f13b1-7874-49d3-9213-1ae14e818509",
+      "subagent_input_tokens": 0,
+      "subagent_output_tokens": 0,
+      "subagent_cache_read_tokens": 0,
+      "subagent_cache_write_tokens": 0
+    },
+    {
+      "role": "reviewer",
+      "model": "opus",
+      "effort": "medium",
+      "command": "claude",
+      "round": 3,
+      "seconds": 60.7,
+      "at": "2026-11-29T07:09:06Z",
+      "outcome": "review",
+      "run_dir": "/home/user/agent-control-devloop/runs/213/r3-reviewer",
+      "input_tokens": 26,
+      "output_tokens": 4725,
+      "cache_read_tokens": 818348,
+      "cache_write_tokens": 46422,
+      "usd": 0.6296495999999999,
+      "session_id": "20367250-b662-4268-ba57-84af5be04619",
       "subagent_input_tokens": 0,
       "subagent_output_tokens": 0,
       "subagent_cache_read_tokens": 0,
