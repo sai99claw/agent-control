@@ -2,13 +2,14 @@
 # Claude Code SessionStart hook for the main session (.claude/settings.json): what waits for the
 # user (unread pages) and the open tickets, printed into the context before the first prompt.
 # Agents started by devloop carry DEVLOOP_ROLE and get nothing: their prompt is their whole brief.
+# The session's CLAUDE_PROJECT_DIR is preferred over an inherited AC_ROOT (another project's).
 # Never fails the session: any error prints one line and exits 0.
 set -u
 [ -n "${DEVLOOP_ROLE:-}" ] && exit 0
 [ "${AC_SESSION_HOOK:-}" = "0" ] && exit 0
 cat >/dev/null 2>&1 || true    # the hook's JSON on stdin is not needed
 AC_HOME=$(cd "$(dirname "$0")/.." && pwd -P) || exit 0
-root=${AC_ROOT:-${CLAUDE_PROJECT_DIR:-}}
+root=${CLAUDE_PROJECT_DIR:-${AC_ROOT:-}}
 [ -n "$root" ] || root=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
 [ -f "$root/board/config.json" ] || exit 0
 export AC_ROOT=$root
