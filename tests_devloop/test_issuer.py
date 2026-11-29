@@ -367,6 +367,201 @@ class Timeout(LoopCase):
         self.assertEqual((t["state"], t["stuck"]["reason"]), ("stuck", "timeout"))
 
 
+class T213Acceptance(LoopCase):
+    """#213: agent, issuer and test-run timeout texts name the limit that fired, its value, and the
+    seconds run and waited. Expected texts come from the ticket."""
+
+    AGENT_TEXT = (r"(?P<role>\w+) ran out of time and was stopped: its limit was (?P<L>\d+) s \((?P<src>[^)]*)\); "
+                  r"(?P<W>\d+) s passed since it started, of which (?P<S>\d+) s waiting for a slot "
+                  r"\(devloop\.machine_slots\) and (?P<Q>\d+) s waiting for a quota reset or a parked "
+                  r"command, which do not count")
+    ISSUER_TEXT = (r"issuer ran longer than (?P<L>\d+) s \(devloop\.issuer_timeout_seconds\): (?P<W>\d+) s "
+                   r"passed since it started, of which (?P<S>\d+) s waiting for a slot \(devloop\.machine_slots\) "
+                   r"and (?P<Q>\d+) s waiting for a quota reset or a parked command, which do not count")
+    NO_WORDS = "machine" + " slot"
+
+    def _round1_feedback(self, ident="1"):
+        log = git(self.pool_path, "log", "--format=%H", "--grep", "#%s: round 1 feedback" % ident)
+        self.assertTrue(log.split(), "no round 1 feedback commit in the pool history")
+        old = json.loads(git(self.pool_path, "show", "%s:tickets/%s.json" % (log.split()[0], ident)))
+        self.assertTrue(old.get("feedback"), "round 1 saved no feedback")
+        return old["feedback"][-1]
+
+    def _agent_match(self, text):
+        m = re.search(r"(?m)^(?:round \d+: )?" + self.AGENT_TEXT + r"$", text)
+        self.assertIsNotNone(m, "no line of item 1's template in the feedback: %r" % text[-1500:])
+        return m
+
+    def _set_config(self, **devloop):
+        self.config(**devloop)
+        git(self.proj, "commit", "-q", "-am", "config")
+
+    def test_item1_2_worker_past_agent_timeout_names_its_key(self):
+        self._set_config(agent_timeout_seconds=3)
+        self.add(1, needs_verifier=False)
+        self.plan(worker={"1": ["sleep", "ok"]})
+        res = self.controller()
+        self.assertEqual(res.returncode, 0, res.stderr[-2000:])
+        fb = self._round1_feedback()
+        self.assertIn("worker ran out of time and was stopped: its limit was 3 s "
+                      "(devloop.agent_timeout_seconds); ", fb)
+        m = self._agent_match(fb)
+        self.assertEqual((m["role"], m["L"], m["src"]), ("worker", "3", "devloop.agent_timeout_seconds"))
+        self.assertGreaterEqual(int(m["W"]), 3)
+        self.assertNotIn(self.NO_WORDS, fb)
+
+    def test_item1_2_4_6_worker_stopped_by_issuers_time_left(self):
+        self._set_config(agent_timeout_seconds=60, issuer_timeout_seconds=6)
+        self.add(1, needs_verifier=False)
+        self.plan(worker={"1": ["sleep", "ok"]})
+        res = self.controller()
+        self.assertEqual(res.returncode, 0, res.stderr[-2000:])
+        t = self.snap().ticket("1")
+        self.assertEqual((t["state"], t["stuck"]["reason"]), ("stuck", "timeout"))
+        fb = self._round1_feedback()
+        self.assertIn("(the issuer's time left under devloop.issuer_timeout_seconds)", fb)
+        m = self._agent_match(fb)
+        self.assertEqual((m["role"], m["src"]),
+                         ("worker", "the issuer's time left under devloop.issuer_timeout_seconds"))
+        self.assertLessEqual(int(m["L"]), 6)
+        self.assertNotIn(self.NO_WORDS, fb)
+        stuck = t["stuck"]["text"]
+        im = re.fullmatch(self.ISSUER_TEXT, stuck)
+        self.assertIsNotNone(im, "issuer stuck text not item 4's template: %r" % stuck[:500])
+        self.assertEqual(im["L"], "6")
+        self.assertGreaterEqual(int(im["W"]), 6)
+        self.assertNotIn(self.NO_WORDS, stuck)
+        rows = [r for r in self.snap().inbox.values() if r.get("kind") == "decision"]
+        self.assertTrue(any(stuck in str(r.get("text")) for r in rows),
+                        "no decision page carries the issuer's stuck text")
+
+    def test_item3_slot_wait_is_reported_and_not_counted(self):
+        self._set_config(agent_timeout_seconds=3, machine_slots=1)
+        self.add(1, needs_verifier=False)
+        self.plan(worker={"1": ["sleep", "ok"]})
+        folder = os.path.join(self.tmp, "wt", "slots")
+        os.makedirs(folder, exist_ok=True)
+        slot = os.path.join(folder, "slot-0")
+        open(slot, "a").close()
+        ready = os.path.join(self.tmp, "holder-ready")
+        holder = subprocess.Popen([sys.executable, "-c",
+                                   "import fcntl,sys,time\n"
+                                   "f=open(sys.argv[1]);fcntl.flock(f,fcntl.LOCK_EX)\n"
+                                   "open(sys.argv[2],'w').close();time.sleep(4)\n", slot, ready])
+        self.addCleanup(holder.wait)
+        deadline = time.time() + 30
+        while not os.path.exists(ready):
+            self.assertIsNone(holder.poll(), "the slot holder ended before taking the slot")
+            self.assertLess(time.time(), deadline, "the slot holder never took the slot")
+            time.sleep(0.05)
+        res = self.controller()
+        self.assertEqual(res.returncode, 0, res.stderr[-2000:])
+        m = self._agent_match(self._round1_feedback())
+        S, W, L = int(m["S"]), int(m["W"]), int(m["L"])
+        self.assertGreaterEqual(S, 1)
+        self.assertGreaterEqual(W, L + S)
+
+    def test_item5_red_check_on_issuers_time_left_says_so(self):
+        path = os.path.join(self.proj, "board", "config.json")
+        with open(path) as fh:
+            cfg = json.load(fh)
+        cfg["tests"]["run"] = 'case "$PWD" in */red-t1) sleep 60;; esac; %s run' % TESTS
+        cfg["devloop"]["issuer_timeout_seconds"] = 25
+        with open(path, "w") as fh:
+            json.dump(cfg, fh)
+        git(self.proj, "commit", "-q", "-am", "tests: red check sleeps")
+        self.add(1)
+        res = self.controller()
+        self.assertEqual(res.returncode, 0, res.stderr[-2000:])
+        t = self.snap().ticket("1")
+        texts = list(t.get("feedback") or []) + [str((t.get("stuck") or {}).get("text"))]
+        texts += [str(r.get("text")) for r in self.snap().inbox.values()]
+        log = git(self.pool_path, "log", "--format=%H", "--grep", "#1: round 1 feedback")
+        if log.split():
+            old = json.loads(git(self.pool_path, "show", "%s:tickets/1.json" % log.split()[0]))
+            texts += list(old.get("feedback") or [])
+        carrying = [x for x in texts if "the caller's AC_TEST_TIMEOUT)" in x]
+        self.assertTrue(carrying, "no text carries testiface's caller-limit line")
+        for x in carrying:
+            m = re.search(r"; the caller's AC_TEST_TIMEOUT was (\d+) s: the issuer's time left under "
+                          r"devloop\.issuer_timeout_seconds", x)
+            self.assertIsNotNone(m, "testiface's line without item 5's clause: %r" % x[-800:])
+            self.assertLessEqual(int(m.group(1)), 25)
+            self.assertNotIn(self.NO_WORDS, x)
+        # a line naming tests.timeout_seconds.run gets no addition
+        with open(path) as fh:
+            cfg = json.load(fh)
+        cfg["tests"]["run"] = 'case "$PWD" in */red-t2) sleep 30;; esac; %s run' % TESTS
+        cfg["tests"]["timeout_seconds"] = {"run": 3}
+        cfg["devloop"]["issuer_timeout_seconds"] = 120
+        with open(path, "w") as fh:
+            json.dump(cfg, fh)
+        git(self.proj, "commit", "-q", "-am", "tests: run limit 3")
+        self.add(2)
+        res = self.controller()
+        self.assertEqual(res.returncode, 0, res.stderr[-2000:])
+        log = git(self.pool_path, "log", "--format=%H", "--grep", "#2: round 1 feedback")
+        self.assertTrue(log.split(), "no round 1 feedback for #2")
+        old = json.loads(git(self.pool_path, "show", "%s:tickets/2.json" % log.split()[0]))
+        fb = old["feedback"][-1]
+        self.assertIn("(tests.timeout_seconds.run)", fb)
+        self.assertNotIn("AC_TEST_TIMEOUT was", fb)
+
+    # ---------------------------------------------------------------- README
+
+    def _readme(self):
+        with open(os.path.join(LOOP, "README.md")) as fh:
+            return fh.read()
+
+    def _section(self, text, title):
+        heads = [(m.start(), m.group(0)) for m in re.finditer(r"(?m)^## .*$", text)]
+        names = [h for _, h in heads]
+        self.assertIn(title, names, "README has no section %r" % title)
+        i = names.index(title)
+        end = heads[i + 1][0] if i + 1 < len(heads) else len(text)
+        return text[heads[i][0]:end], names, i
+
+    def test_item7_readme_time_limits_section(self):
+        text = self._readme()
+        sec, names, i = self._section(text, "## Time limits")
+        self.assertEqual(names[i - 1], "## Machine slots")
+        self.assertEqual(names[i + 1], "## Roles")
+        for key, default in (("devloop.agent_timeout_seconds", "3600"),
+                             ("devloop.issuer_timeout_seconds", "10800"),
+                             ("devloop.regression_timeout_seconds", "10800"),
+                             ("devloop.release_timeout_seconds", "3600")):
+            self.assertRegex(sec, re.escape(key) + r"[^\n]*" + default, "%s with default %s" % (key, default))
+        self.assertIn("tests.timeout_seconds.<command>", sec)
+        for words in ("ran out of time and was stopped: its limit was",
+                      "issuer ran longer than",
+                      "waiting for a quota reset or a parked command, which do not count",
+                      "the caller's AC_TEST_TIMEOUT was",
+                      "the issuer's time left under devloop.issuer_timeout_seconds",
+                      "the revising opener's limit"):
+            self.assertIn(words, sec)
+        self.assertRegex(sec, r"counts? as running")
+        self.assertNotRegex(sec, r"/(home|Users)/")
+        paras = [p for p in re.split(r"\n\s*\n", sec) if p.lstrip().startswith("A project with a browser layer")]
+        self.assertTrue(paras, "no paragraph starting 'A project with a browser layer'")
+        p = paras[0]
+        for words in ("devloop.agent_timeout_seconds", "7200", "devloop.issuer_timeout_seconds", "14400",
+                      "tests.timeout_seconds.run", "tests.timeout_seconds.full",
+                      "devloop.regression_timeout_seconds", "twice"):
+            self.assertIn(words, p)
+
+    def test_item8_readme_porting_bullet(self):
+        sec, _, _ = self._section(self._readme(), "## Porting from project wrappers")
+        bullets = [b for b in re.findall(r"(?m)^- [^\n]*(?:\n(?!- |\n)[^\n]*)*", sec)]
+        heads = [b.split(":")[0] for b in bullets]
+        self.assertIn("- Time limits", heads)
+        i = heads.index("- Time limits")
+        self.assertEqual(heads[i - 1], "- Copied agent wrappers (new projects)")
+        self.assertEqual(heads[i + 1], "- Changing a chain")
+        b = bullets[i]
+        for words in ("timeout 7200 claude", "devloop.agent_timeout_seconds", "devloop.issuer_timeout_seconds"):
+            self.assertIn(words, b)
+
+
 class StuckPageGroupLine(LoopCase):
     """#136 (the implementer's): Issuer.stuck() adds the D-097 'group waits' line to its page only when the ticket holds its open group."""
 
