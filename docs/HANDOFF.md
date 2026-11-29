@@ -726,3 +726,6 @@ Source: `sai99claw/tabby_pool` default branch, commit 7a5c0cfb (read 2026-10-21 
   A 被 pull 時 controller 混跑新舊碼、`-C` 輸給繼承的 AC_ROOT、slots/regression 閘/輪替計數是各專案各一份(三個 controller 會超量)、
   同 basename 的兩個專案共用一個 pool、pool 在 A 的 checkout 裡(`git clean` 會刪)、cooldown 用 $HOME。
 - 新 container:controller 重啟(pid 468,a-run36.log)。
+- g30(#197–#200,issue #25 #26)、g31(#201–#204,#24)、g32(#205–#207,#28)落地並發版。g32 沒被 hard_block 擋：實測它的 diff 沒有新增命中樣式的行(沿用既有送訊號函式)。
+- 需求 43–48 已開成 #197–#220(g33–g35 在排)。container 又重啟一次:controller 重起(pid 823,a-run37.log),需求 49(多 project 共用)重送。
+  重啟時 controller 為 g32 起的 flaky 案例開題者(live 紀錄 opener-10979)被中斷，要看 controller 會不會重開。
