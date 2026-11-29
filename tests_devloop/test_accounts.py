@@ -1067,6 +1067,385 @@ class ClaudeAdapterUnits(unittest.TestCase):
 
 # ---- codex adapter: acceptance ----
 
+class T186Acceptance(LoopCase):
+    """#186: devloop/adapters/codex --account codex/<name> <codex arguments> runs the codex CLI found on
+    PATH on that account's own CODEX_HOME (an api_key account's key in CODEX_API_KEY), with a ticket's
+    --effort turned into model_reasoning_effort. Expected values come from acceptance items 1-7."""
+
+    ADAPTER = os.path.join(LOOP, "adapters", "codex")
+    SECRET = "sk-fixture-SECRET-1"
+    CRED = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "OPENAI_API_KEY",
+            "CODEX_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY")
+    EV1 = {"type": "thread.started", "thread_id": "t-1"}
+    EV2 = {"type": "turn.completed", "usage": {"input_tokens": 1000, "cached_input_tokens": 600, "output_tokens": 50}}
+
+    FAKE = r'''
+import json, os, sys
+tmp = %r
+with open(os.path.join(tmp, "codex-got.jsonl"), "a") as fh:
+    fh.write(json.dumps({"argv": sys.argv[1:], "env": dict(os.environ), "pid": os.getpid()}) + "\n")
+data = sys.stdin.read()
+part = os.path.join(tmp, "codex-stdin.part")
+with open(part, "w") as fh:
+    fh.write(data)
+os.replace(part, os.path.join(tmp, "codex-stdin.txt"))
+print(json.dumps(%r))
+print(json.dumps(%r))
+sys.stdout.flush()
+res = os.environ.get("DEVLOOP_RESULT")
+if res:
+    with open(res, "w") as fh:
+        json.dump({"kind": "done"}, fh)
+'''
+
+    def setUp(self):
+        super().setUp()
+        patch = mock.patch.dict(os.environ)
+        patch.start()
+        self.addCleanup(patch.stop)
+        os.environ.pop("DEVLOOP_SLOT", None)
+        os.environ["AC_ROOT"] = self.proj
+        self.env.pop("DEVLOOP_TICKET", None)
+        self.env.pop("DEVLOOP_GROUP", None)
+        self.reg = os.path.join(self.tmp, "reg")
+        self.env["AC_ACCOUNTS_DIR"] = os.environ["AC_ACCOUNTS_DIR"] = self.reg
+        self.a1 = self.account("codex", "a1", {"cli": "codex", "kind": "login", "priority": 1})
+        self.k1 = self.account("codex", "k1", {"cli": "codex", "kind": "api_key", "priority": 2})
+        self.key(self.k1, self.SECRET + "\n", 0o600)
+        self.fakebin = os.path.join(self.tmp, "fakebin")
+        os.makedirs(self.fakebin)
+        fake = os.path.join(self.fakebin, "codex")
+        with open(fake, "w") as fh:
+            fh.write("#!" + sys.executable + "\n" + self.FAKE % (self.tmp, self.EV1, self.EV2))
+        os.chmod(fake, 0o755)
+        self.got_path = os.path.join(self.tmp, "codex-got.jsonl")
+        self.stdin_path = os.path.join(self.tmp, "codex-stdin.txt")
+        self.fakehome = os.path.join(self.tmp, "fakehome")
+        os.makedirs(self.fakehome)
+        self.py = os.path.join(self.tmp, "py")
+        os.makedirs(self.py)
+        os.symlink(sys.executable, os.path.join(self.py, "python3"))
+
+    # ---------------------------------------------------------------- helpers
+
+    def account(self, cli, name, data):
+        d = os.path.join(self.reg, cli, name)
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, "account.json"), "w") as fh:
+            json.dump(data, fh)
+        return d
+
+    def key(self, d, text, mode):
+        p = os.path.join(d, "key")
+        with open(p, "w") as fh:
+            fh.write(text)
+        os.chmod(p, mode)
+        return p
+
+    def acc(self):
+        self.assertIsNotNone(importlib.util.find_spec("core.accounts"), "devloop/core/accounts.py is missing")
+        from core import accounts
+        return accounts
+
+    def need_adapter(self):
+        self.assertTrue(os.path.isfile(self.ADAPTER), "devloop/adapters/codex is missing")
+
+    def pw_home(self):
+        return pwd.getpwuid(os.getuid()).pw_dir
+
+    def path(self, *first):
+        return os.pathsep.join(list(first) + [self.fakebin, self.env["PATH"]])
+
+    def adapter(self, *args, env=None, inp="hello"):
+        self.need_adapter()
+        try:
+            return subprocess.run([self.ADAPTER] + list(args), input=inp,
+                                  env=env if env is not None else dict(self.env, PATH=self.path()),
+                                  capture_output=True, text=True, timeout=30)
+        except subprocess.TimeoutExpired:
+            self.fail("the adapter %s timed out" % (args,))
+
+    def got(self):
+        self.assertTrue(os.path.exists(self.got_path), "the fake codex did not run")
+        with open(self.got_path) as fh:
+            rows = [json.loads(line) for line in fh if line.strip()]
+        self.assertEqual(len(rows), 1, "the fake codex ran %d times" % len(rows))
+        return rows[0]
+
+    def clear(self):
+        for p in (self.got_path, self.stdin_path):
+            if os.path.exists(p):
+                os.unlink(p)
+
+    def effort_arg(self, r):
+        return ["-c", 'model_reasoning_effort="%s"' % r]
+
+    # ---------------------------------------------------------------- item 1
+
+    def test_1_interface_file(self):
+        self.need_adapter()
+        with open(self.ADAPTER) as fh:
+            self.assertEqual(fh.readline().rstrip("\n"), "#!/usr/bin/env python3")
+        mode = git(HOME, "ls-files", "-s", "devloop/adapters/codex")
+        self.assertTrue(mode.startswith("100755 "), "git mode of devloop/adapters/codex: %r" % mode)
+
+    def test_1_example_and_codex_replaces_the_adapter(self):
+        self.need_adapter()
+        args = ["exec", "--json", "--model", "gpt-x", "-", "--effort", "max"]
+        try:
+            proc = subprocess.Popen([self.ADAPTER, "--account", "codex/a1"] + args, stdin=subprocess.PIPE,
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                                    env=dict(self.env, PATH=self.path()))
+            out, err = proc.communicate("hello", timeout=30)
+        except subprocess.TimeoutExpired:
+            proc.terminate()
+            proc.communicate()
+            self.fail("the adapter timed out")
+        self.assertEqual(proc.returncode, 0, err)
+        row = self.got()
+        self.assertEqual(row["argv"], ["exec", "-c", 'model_reasoning_effort="xhigh"', "--json", "--model", "gpt-x",
+                                       "-"])
+        self.assertEqual(row["pid"], proc.pid, "codex is not the adapter's own process (os.execve)")
+        with open(self.stdin_path) as fh:
+            self.assertEqual(fh.read(), "hello")
+        self.assertEqual(out, json.dumps(self.EV1) + "\n" + json.dumps(self.EV2) + "\n", "stdout is not codex's own")
+
+    def test_1_effort_rewrite(self):
+        self.need_adapter()
+        cases = [
+            # without --effort the rest goes unchanged
+            (["exec", "--json", "--model", "gpt-x", "-"], ["exec", "--json", "--model", "gpt-x", "-"]),
+            (["--json", "-"], ["--json", "-"]),
+            # no 'exec': at the front
+            (["--effort", "low", "--json", "-"], self.effort_arg("low") + ["--json", "-"]),
+            # several pairs: removed, the last one counts
+            (["--effort", "low", "exec", "--effort", "medium", "-", "--effort", "high"],
+             ["exec"] + self.effort_arg("high") + ["-"]),
+            # inserted right after 'exec', later arguments keep their order
+            (["exec", "resume", "--last", "--effort", "xhigh"], ["exec"] + self.effort_arg("xhigh") + ["resume", "--last"]),
+        ]
+        for e in ("low", "medium", "high", "xhigh", "max"):
+            cases.append((["exec", "-", "--effort", e], ["exec"] + self.effort_arg("xhigh" if e == "max" else e) + ["-"]))
+        for args, want in cases:
+            self.clear()
+            res = self.adapter("--account", "codex/a1", *args)
+            self.assertEqual(res.returncode, 0, "%s: %s" % (args, res.stderr))
+            self.assertEqual(self.got()["argv"], want, args)
+
+    def test_1_bad_arguments_exit_2(self):
+        self.need_adapter()
+        # positive control on the same setup
+        res = self.adapter("--account", "codex/a1", "exec", "-")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        for args in ([], ["--account"], ["exec"], ["exec", "--account", "codex/a1"], ["--acount", "codex/a1", "exec"],
+                     ["--account", "claude/a1", "exec"], ["--account", "agy/a1", "exec"], ["--account", "a1", "exec"],
+                     ["--account", "codex/", "exec"]):
+            self.clear()
+            res = self.adapter(*args)
+            self.assertEqual(res.returncode, 2, "%s: %s" % (args, res.stderr))
+            lines = res.stderr.splitlines()
+            self.assertEqual(len(lines), 1, "%s: %r" % (args, res.stderr))
+            self.assertTrue(lines[0].startswith("codex adapter: "), "%s: %r" % (args, res.stderr))
+            self.assertFalse(os.path.exists(self.got_path), "%s: codex ran" % (args,))
+
+    # ---------------------------------------------------------------- item 2
+
+    def test_2_program_is_the_first_codex_on_path_besides_the_adapter(self):
+        self.need_adapter()
+        adapters = os.path.dirname(self.ADAPTER)
+        link, noexec, folder = (os.path.join(self.tmp, n) for n in ("linkbin", "noexec", "dirbin"))
+        for d in (link, noexec, folder):
+            os.makedirs(d)
+        os.symlink(self.ADAPTER, os.path.join(link, "codex"))
+        with open(os.path.join(noexec, "codex"), "w") as fh:
+            fh.write("#!/bin/sh\nexit 96\n")
+        os.chmod(os.path.join(noexec, "codex"), 0o644)
+        os.makedirs(os.path.join(folder, "codex"))
+        res = self.adapter("--account", "codex/a1", "exec", "-q",
+                           env=dict(self.env, PATH=self.path(adapters, link, noexec, folder)))
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(self.got()["argv"], ["exec", "-q"])
+
+    def test_2_no_codex_on_path_exits_127(self):
+        self.need_adapter()
+        res = self.adapter("--account", "codex/a1", "exec", "-", env=dict(self.env, PATH=self.py))
+        self.assertEqual(res.returncode, 127, res.stderr)
+        self.assertEqual(res.stderr.splitlines(), ["codex adapter: no codex program on PATH (besides this adapter)"])
+        self.assertFalse(os.path.exists(self.got_path))
+
+    # ---------------------------------------------------------------- item 3
+
+    def parent(self, **extra):
+        env = dict(self.env, PATH=self.path(), HOME=self.fakehome, CODEX_HOME="/elsewhere",
+                   CLAUDE_CONFIG_DIR="/elsewhere-claude",
+                   DEVLOOP_RESULT=os.path.join(self.tmp, "res.json"), OTHER_VAR_T186="kept", **extra)
+        env.update({n: "parent" for n in self.CRED})
+        return env
+
+    def expected_env(self, parent, remove, add):
+        want = {k: v for k, v in parent.items() if k not in remove}
+        want["HOME"] = self.pw_home()
+        if "GIT_CONFIG_GLOBAL" not in parent:
+            gc = os.path.join(self.pw_home(), ".gitconfig")
+            if os.path.exists(gc):
+                want["GIT_CONFIG_GLOBAL"] = gc
+        want.update(add)
+        return want
+
+    def same_env(self, got, want, what):
+        got = {k: v for k, v in got.items() if k != "LC_CTYPE"}     # PEP 538 coercion of the interpreter
+        want = {k: v for k, v in want.items() if k != "LC_CTYPE"}
+        extra = sorted(set(got) - set(want))
+        missing = sorted(set(want) - set(got))
+        changed = sorted(k for k in set(got) & set(want) if got[k] != want[k])
+        self.assertEqual((extra, missing, changed), ([], [], []),
+                         "%s: codex's environment differs (extra, missing, changed names)" % what)
+
+    def test_3_login_account_environment(self):
+        self.need_adapter()
+        home = os.path.join(self.reg, "codex", "a1")
+        for drop_gc in (False, True):
+            parent = self.parent()
+            if drop_gc:
+                parent.pop("GIT_CONFIG_GLOBAL", None)
+            else:
+                self.assertIn("GIT_CONFIG_GLOBAL", parent, "the harness sets GIT_CONFIG_GLOBAL")
+            self.clear()
+            res = self.adapter("--account", "codex/a1", "exec", "-", env=parent)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            env = self.got()["env"]
+            self.assertEqual(env.get("CODEX_HOME"), home)
+            self.assertEqual([n for n in self.CRED if n in env], [])
+            self.assertEqual(env.get("HOME"), self.pw_home())
+            self.same_env(env, self.expected_env(parent, set(self.CRED) | {"CODEX_HOME"}, {"CODEX_HOME": home}),
+                          "login, GIT_CONFIG_GLOBAL %s" % ("unset" if drop_gc else "set"))
+
+    def test_3_api_key_account_environment(self):
+        self.need_adapter()
+        home = os.path.join(self.reg, "codex", "k1")
+        parent = self.parent()
+        res = self.adapter("--account", "codex/k1", "exec", "-", env=parent)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        env = self.got()["env"]
+        self.assertEqual(env.get("CODEX_API_KEY"), self.SECRET)
+        self.assertNotIn("OPENAI_API_KEY", env)
+        self.assertEqual(env.get("CODEX_HOME"), home)
+        self.assertEqual([n for n in self.CRED if n in env and n != "CODEX_API_KEY"], [])
+        self.same_env(env, self.expected_env(parent, set(self.CRED) | {"CODEX_HOME"},
+                                             {"CODEX_HOME": home, "CODEX_API_KEY": self.SECRET}), "api_key")
+        self.assertNotIn(self.SECRET, res.stdout + res.stderr)
+        # key_env
+        self.account("codex", "k1", {"cli": "codex", "kind": "api_key", "priority": 2, "key_env": "OPENAI_API_KEY"})
+        parent = self.parent()
+        parent.pop("GIT_CONFIG_GLOBAL", None)
+        self.clear()
+        res = self.adapter("--account", "codex/k1", "exec", "-", env=parent)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        env = self.got()["env"]
+        self.assertEqual(env.get("OPENAI_API_KEY"), self.SECRET)
+        self.assertNotIn("CODEX_API_KEY", env)
+        self.assertEqual(env.get("CODEX_HOME"), home)
+        self.same_env(env, self.expected_env(parent, set(self.CRED) | {"CODEX_HOME"},
+                                             {"CODEX_HOME": home, "OPENAI_API_KEY": self.SECRET}),
+                      "api_key with key_env")
+        self.assertNotIn(self.SECRET, res.stdout + res.stderr)
+
+    # ---------------------------------------------------------------- item 4
+
+    def test_4_refusals(self):
+        self.need_adapter()
+        accounts = self.acc()
+        from core import agents
+        # positive control on the same registry: k1 runs
+        res = self.adapter("--account", "codex/k1", "exec", "-")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.clear()
+        os.chmod(os.path.join(self.k1, "key"), 0o644)
+        with self.assertRaises(accounts.KeyProblem) as cm:
+            accounts.read_key({"id": "codex/k1", "cli": "codex", "kind": "api_key", "dir": self.k1, "key_env": None})
+        cases = [("codex/none", "no account folder %s; add it with actl accounts add codex none --kind login|api_key"
+                  % os.path.join(self.reg, "codex", "none")),
+                 ("codex/k1", str(cm.exception))]
+        for ident, problem in cases:
+            self.clear()
+            res = self.adapter("--account", ident, "exec", "-")
+            line = "%s is not logged in: %s; then run `actl tickets login-ok %s`" % (ident, problem, ident)
+            self.assertEqual(res.returncode, 1, "%s: %s" % (ident, res.stderr))
+            self.assertEqual(res.stdout, line + "\n", ident)
+            self.assertFalse(os.path.exists(self.got_path), "%s: codex ran" % ident)
+            self.assertNotIn(self.SECRET, res.stdout + res.stderr, ident)
+            log = os.path.join(self.tmp, "refusal-%s.log" % ident.replace("/", "-"))
+            with open(log, "w") as fh:
+                fh.write(res.stdout)
+            self.assertTrue(agents._says_login(log, 1), "%s: devloop does not read it as a login failure" % ident)
+
+    # ---------------------------------------------------------------- item 5
+
+    def test_5_with_effort_on_adapter_commands(self):
+        accounts = self.acc()
+        self.assertTrue(hasattr(accounts, "adapters_dir"), "accounts.adapters_dir does not exist")
+        from core import agents
+        ad = os.path.join(accounts.adapters_dir(), "codex")
+        cl = os.path.join(accounts.adapters_dir(), "claude")
+        other = os.path.join(self.tmp, "bin", "codex")
+        for argv, want in (
+                ([ad, "--account", "codex/a1", "exec", "-"], [ad, "--account", "codex/a1", "exec", "-", "--effort", "low"]),
+                ([ad, "--account", "codex/a1", "exec", "-", "--effort", "high"],
+                 [ad, "--account", "codex/a1", "exec", "-", "--effort", "low"]),
+                ([cl, "--account", "claude/a1", "-p"], [cl, "--account", "claude/a1", "-p", "--effort", "low"]),
+                (["claude", "-p"], ["claude", "-p", "--effort", "low"]),
+                (["codex", "exec", "-"], ["codex", "exec", "-"]),
+                ([other, "--account", "codex/a1", "exec", "-"], [other, "--account", "codex/a1", "exec", "-"]),
+                ([ad, "exec", "-"], [ad, "exec", "-"]),
+                (["/bin/sh", "-c", "true"], ["/bin/sh", "-c", "true"])):
+            self.assertEqual(agents.with_effort(argv, "low"), want, argv)
+
+    # ---------------------------------------------------------------- item 6
+
+    def test_6_through_devloop(self):
+        self.need_adapter()
+        from core import agents
+        from core.config import Config
+        os.environ["PATH"] = self.path()
+        os.environ["HOME"] = self.fakehome
+        chain = [[self.ADAPTER, "--account", "codex/a1", "exec", "--json", "--model", "gpt-x", "-"]]
+        with open(os.path.join(self.proj, "board", "config.json")) as fh:
+            ag = json.load(fh)["devloop"]["agents"]
+        self.config(agents=dict(ag, worker=chain, worker_simple=chain))
+        try:
+            hand = agents.start(Config(self.proj), "worker", "go", self.proj, os.path.join(self.tmp, "run6"), 30,
+                                effort="high").finish()
+        except osx.OSFailure as exc:
+            self.fail(str(exc))
+        row = self.got()
+        self.assertEqual(row["argv"], ["exec", "-c", 'model_reasoning_effort="high"', "--json", "--model", "gpt-x", "-"])
+        with open(self.stdin_path) as fh:
+            self.assertEqual(fh.read(), "go")
+        self.assertEqual(hand.result, {"kind": "done"})
+        self.assertIsInstance(hand.cost, dict)
+        got = {k: hand.cost.get(k) for k in ("model", "effort", "input_tokens", "cache_read_tokens", "output_tokens",
+                                             "session_id")}
+        self.assertEqual(got, {"model": "gpt-x", "effort": "high", "input_tokens": 400, "cache_read_tokens": 600,
+                               "output_tokens": 50, "session_id": "t-1"}, hand.cost)
+
+    # ---------------------------------------------------------------- item 7
+
+    def test_7_readme_codex_bullet(self):
+        with open(os.path.join(LOOP, "README.md")) as fh:
+            text = fh.read()
+        secs = {s.split("\n", 1)[0].strip(): s for s in text.split("\n## ")}
+        sec = secs.get("Accounts and keys")
+        self.assertIsNotNone(sec, "no '## Accounts and keys'")
+        bullets = sec.split("\n- ")
+        at = [i for i, b in enumerate(bullets) if b.startswith("claude:")]
+        self.assertEqual(len(at), 1, "one '- claude:' bullet")
+        self.assertTrue(at[0] + 1 < len(bullets), "no bullet after the '- claude:' bullet")
+        b = bullets[at[0] + 1]
+        self.assertTrue(b.startswith("codex:"), b[:80])
+        for s in ("devloop/adapters/codex", "CODEX_HOME", "CODEX_API_KEY", "key_env", "model_reasoning_effort", "xhigh",
+                  "api_key", "~/.codex", "config.toml"):
+            self.assertIn(s, b, s)
+
 # ---- codex adapter: unit tests ----
 
 # ---- agy adapter: acceptance ----
