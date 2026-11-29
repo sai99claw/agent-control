@@ -78,7 +78,7 @@ class LeftoverUnits(LoopCase):
             with contextlib.redirect_stderr(io.StringIO()) as err:
                 with self.assertRaises(GitError) as cm:
                     self.repo.detached(path, "HEAD", root=self.root)
-        self.assertTrue(str(cm.exception).endswith("already exists"), str(cm.exception))
+        self.assertTrue(str(cm.exception).startswith("cannot clear %s: " % path), str(cm.exception))
         self.assertEqual(err.getvalue(), "")
         self.assertTrue(os.path.isfile(os.path.join(path, "junk", "x")))
 

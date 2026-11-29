@@ -15,6 +15,59 @@ class GitError(OSFailure):
     pass
 
 
+class TreeInUse(GitError):
+    """A leftover folder at a throwaway path that is still there after deleting it."""
+
+    def __init__(self, path, pids):
+        self.path, self.pids = path, pids
+        if pids is None:
+            who = "the processes holding it could not be listed"
+        elif pids:
+            who = "held by pids " + ", ".join(str(p) for p in sorted(pids))
+        else:
+            who = "no process holding it was found"
+        super().__init__("cannot clear %s: it is not a git worktree and is still there after deleting it; %s"
+                         % (path, who))
+
+
+HOLDERS_TIMEOUT = 30
+
+
+def holders(path):
+    """Ascending pids whose cwd or an open file is `path` or lies under it; None when unknown."""
+    top = os.path.realpath(path)
+    if os.path.isdir("/proc"):
+        found = set()
+        for name in os.listdir("/proc"):
+            if not name.isdigit():
+                continue
+            base = os.path.join("/proc", name)
+            try:
+                links = [os.path.join(base, "cwd")] + [
+                    os.path.join(base, "fd", fd) for fd in os.listdir(os.path.join(base, "fd"))]
+            except OSError:
+                continue
+            for link in links:
+                try:
+                    target = os.readlink(link)
+                except OSError:
+                    continue
+                if not target.startswith(os.sep):   # socket:[..], pipe:[..], anon_inode:..
+                    continue
+                real = os.path.realpath(target)
+                if real == top or real.startswith(top.rstrip(os.sep) + os.sep):
+                    found.add(int(name))
+                    break
+        return sorted(found)
+    try:
+        res = run(["lsof", "-t", "+D", path], timeout=HOLDERS_TIMEOUT)
+    except OSFailure:
+        return None
+    if res.timed_out:
+        return None
+    return sorted({int(line) for line in res.out.split() if line.isdigit()})
+
+
 def _header_path(rest, prefix):
     """The path of a '--- '/'+++ ' diff header, None for /dev/null (git ends a path with a space by a tab)."""
     if rest.endswith("\t"):
@@ -219,26 +272,31 @@ class Git:
             return path
         with self._worktree_lock():
             self.run("worktree", "prune", check=False)
-            if root is not None:
-                self._clear_leftover(path, root)
-            if self.sha("refs/heads/" + branch):
-                self.run("worktree", "add", path, branch)
-            else:
-                self.run("worktree", "add", "-b", branch, path, start or "HEAD")
+            stuck = root is not None and self._clear_leftover(path, root)
+            if not stuck:
+                if self.sha("refs/heads/" + branch):
+                    self.run("worktree", "add", path, branch)
+                else:
+                    self.run("worktree", "add", "-b", branch, path, start or "HEAD")
+        if stuck:
+            raise TreeInUse(path, holders(path))
         return path
 
     def detached(self, path, ref, root=None):
         """A throwaway worktree at `ref` (replaced if it exists)."""
         with self._worktree_lock():
             self._remove_worktree(path)
-            if root is not None:
-                self._clear_leftover(path, root)
-            self.run("worktree", "add", "--detach", path, ref)
+            stuck = root is not None and self._clear_leftover(path, root)
+            if not stuck:
+                self.run("worktree", "add", "--detach", path, ref)
+        if stuck:
+            raise TreeInUse(path, holders(path))
         return path
 
     def _clear_leftover(self, path, root):
         """Delete a folder at `path` that git does not list as a worktree, when its parent is
-        `root` or lies under it; a file, a symlink or a registered worktree stays untouched."""
+        `root` or lies under it; a file, a symlink or a registered worktree stays untouched.
+        True when the folder is still there after deleting it."""
         if not os.path.isdir(path) or os.path.islink(path):
             return
         parent = os.path.realpath(os.path.dirname(os.path.abspath(path)))
@@ -250,8 +308,9 @@ class Git:
             if line.startswith("worktree ") and os.path.realpath(line[len("worktree "):]) == real:
                 return
         delete_leftover(path)
-        if not os.path.exists(path):
-            print("gitx: removed leftover folder %s (not a git worktree)" % path, file=sys.stderr)
+        if os.path.exists(path):
+            return True
+        print("gitx: removed leftover folder %s (not a git worktree)" % path, file=sys.stderr)
 
     def remove_worktree(self, path):
         with self._worktree_lock():

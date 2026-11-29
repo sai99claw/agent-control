@@ -81,7 +81,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from core import agents, chain, cooldown, inflight, logtail, memory, osx, pages, slots, testrun, ticketlock, worktrees  # noqa: E402
 from core.config import Config, pool_for  # noqa: E402
-from core.gitx import Git, GitError  # noqa: E402
+from core.gitx import Git, GitError, TreeInUse  # noqa: E402
 from core.pool import event  # noqa: E402
 import ticket_creator  # noqa: E402
 
@@ -1287,6 +1287,11 @@ def _outcome(issuer):
             _safe(issuer.stop_agents)
         _safe(lambda: issuer.long_wait_off(exc, rows))
         return 4
+    except TreeInUse as exc:
+        issuer.stop_agents()
+        _safe(lambda: issuer.stuck("env", str(exc)))
+        print("ticket_issuer: #%s stuck (env): %s" % (issuer.id, exc), file=sys.stderr)
+        return 1
     except osx.OSFailure as exc:
         issuer.stop_agents()
         if "not running for" in str(exc):

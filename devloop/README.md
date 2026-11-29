@@ -428,7 +428,11 @@ log of the process that adds it gets one line
 remove no longer stops a ticket, a regression, a fix round, a merge or a release. Only a folder
 inside `<worktrees>` that git does not list as a worktree is deleted; a file or a symlink at the
 path is left alone (the add fails as before), and the ticket trees `t<id>` and `t<id>-cases` are
-never deleted this way. No `devloop.*` key.
+never deleted this way. When the folder is still there after deleting it (something keeps writing
+into it), no worktree is added: for an issuer the ticket is stuck with reason `env` (an env page)
+whose text starts `cannot clear <path>` and names the pids holding it when they can be listed (from
+/proc on Linux, from lsof elsewhere); the other runs (regression, release, fixer, the controller's
+merges) report it as they report any git failure. No `devloop.*` key.
 
 `devloop.prices` (default null; `{}` is the same): maps a model name (the row's `model`: the value
 after `--model`, else the command's file name) to `{"input": n, "cached_input": n, "output": n}`,
