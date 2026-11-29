@@ -1,0 +1,7 @@
+{
+  "kind": "created",
+  "ref": "221,222,223,224,225,226,227",
+  "text": "opened #221 `actl -C <dir>` wins over an inherited AC_ROOT, and the session hook prefers CLAUDE_PROJECT_DIR over AC_ROOT; #222 The cooldown file's default lies under the home from the user database, as the accounts registry's does; #223 A pool records the realpath of the project root that uses it, and devloop refuses to use it from another root; #224 Machine slots, the exclusive-regression mark and the test-run counter live in one machine folder shared by every project; #225 The turn counter of a rotating tier lives in the machine folder and is keyed by the tier's members, so projects and roles continue each other's turn; #226 `actl doctor` warns when the project's pool lies inside agent-control's checkout and has no remote; #227 A controller records agent-control's commit and, when that checkout's HEAD moves, starts nothing new, waits for its own jobs and restarts on the new code",
+  "at": "2026-11-29T05:51:56Z",
+  "acked": false
+}
