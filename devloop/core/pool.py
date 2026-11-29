@@ -40,7 +40,7 @@ class PoolError(osx.OSFailure):
 
 
 class Pool:
-    def __init__(self, path, branch="main", remote="origin", tries=8, notify=None):
+    def __init__(self, path, branch="main", remote="origin", tries=8, notify=None, root=None):
         self.path = os.path.abspath(path)
         self.branch = branch
         self.remote_name = remote
@@ -48,6 +48,33 @@ class Pool:
         self.git = Git(self.path, timeout=120)
         self._remote = None
         self.notify = notify  # (shell command, cwd, log path) or None
+        self.root = root  # realpath of the project root that uses this pool, or None (no record)
+        if root is not None and os.path.isdir(os.path.join(self.path, ".git")):
+            self._check_root()
+
+    # ------------------------------------------------------------ owner record
+
+    def _root_record(self):
+        # Local to this clone (inside .git, never committed): a pool with a remote is shared by
+        # machines whose project roots differ.
+        return os.path.join(self.path, ".git", "devloop-root")
+
+    def _check_root(self):
+        """Adopt the pool for self.root when it has no record; refuse it when another root has it."""
+        record = self._root_record()
+        try:
+            with open(record) as fh:
+                recorded = fh.read().strip()
+        except (OSError, UnicodeDecodeError):
+            recorded = ""
+        if not recorded:
+            osx.atomic_write(record, self.root + "\n")
+        elif recorded != self.root:
+            raise PoolError(
+                "the pool %s is recorded for the project at %s (%s), not for %s: two projects must not "
+                "share a pool; set devloop.pool in %s/board/config.json to a pool of its own, or remove "
+                "%s if %s is that project moved"
+                % (self.path, recorded, record, self.root, self.root, record, self.root))
 
     # ------------------------------------------------------------ setup
 
@@ -58,6 +85,8 @@ class Pool:
             self.git.run("init", "-q", "-b", self.branch)
             self.git.run("config", "user.name", "agent-control")
             self.git.run("config", "user.email", "agent-control@localhost")
+            if self.root is not None:
+                osx.atomic_write(self._root_record(), self.root + "\n")
         for sub in ("tickets", "groups", "inbox", "memory/inbox"):
             osx.makedirs(os.path.join(self.path, sub))
             keep = os.path.join(self.path, sub, ".keep")
