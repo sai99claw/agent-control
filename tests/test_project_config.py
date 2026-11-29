@@ -11,6 +11,7 @@ the script under test.
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import unittest
@@ -423,6 +424,174 @@ class T5Acceptance(ConfigSandbox):
         self.assertEqual(len(hits), 1, done.stdout + done.stderr)
         self.assertTrue(hits[0].startswith("warning: "), hits[0])
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+
+class T214Acceptance(ConfigSandbox):
+    """#214 items 2-6 and 8: `actl doctor` names each devloop.agents program that cannot start.
+    Expected strings come from the ticket text, never from the implementation."""
+
+    def _devloop(self, **values):
+        conf = self.conf()
+        loop = dict(conf.get("devloop") or {})
+        loop.update(values)
+        conf["devloop"] = loop
+        self.set_conf(conf)
+
+    def _doctor(self, **extra):
+        done = self.actl("doctor", **extra)
+        return done, done.stdout.splitlines()
+
+    @staticmethod
+    def _starting(lines, prefix):
+        return [i for i, line in enumerate(lines) if line.startswith(prefix)]
+
+    def _assert_one_row_with_fix(self, done, lines, prefix):
+        hits = self._starting(lines, prefix)
+        self.assertEqual(len(hits), 1, "want one row %r in\n%s%s" % (prefix, done.stdout, done.stderr))
+        nxt = lines[hits[0] + 1] if hits[0] + 1 < len(lines) else ""
+        self.assertTrue(nxt.startswith("  -> fix: "), "row %r has no fix line:\n%s" % (prefix, done.stdout))
+
+    def test_item2_missing_absent_and_non_executable_programs(self):
+        os.makedirs(os.path.join(self.repo, "board", "agents"), exist_ok=True)
+        plain = os.path.join(self.repo, "board", "agents", "plain.sh")
+        with open(plain, "w", encoding="utf-8") as handle:
+            handle.write("#!/bin/sh\nexit 0\n")
+        os.chmod(plain, 0o644)
+        self._devloop(agents={"worker": [["agent-control-no-such-cli", "-p"]],
+                              "verifier": [["board/agents/missing.sh"]],
+                              "reviewer": [["board/agents/plain.sh"]]})
+        done, lines = self._doctor()
+        for prefix in (
+                "error: agent command agent-control-no-such-cli is not on PATH (devloop.agents: worker)",
+                "error: agent command board/agents/missing.sh does not exist (devloop.agents: verifier)",
+                "error: agent command board/agents/plain.sh is not executable (devloop.agents: reviewer)"):
+            self._assert_one_row_with_fix(done, lines, prefix)
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        # control on the same sandbox: the file made executable gives no row naming it
+        os.chmod(plain, 0o755)
+        done, lines = self._doctor()
+        self._assert_one_row_with_fix(
+            done, lines,
+            "error: agent command board/agents/missing.sh does not exist (devloop.agents: verifier)")
+        self.assertEqual([line for line in lines if "plain.sh" in line], [], done.stdout)
+
+    def test_item2_one_row_per_program_naming_roles_in_order(self):
+        self._devloop(agents={"fixer": [["agent-control-no-such-cli"]],
+                              "creator": [["agent-control-no-such-cli", "-x"]],
+                              "verifier": [["agent-control-no-such-cli"]]})
+        done, lines = self._doctor()
+        hits = [line for line in lines if "agent-control-no-such-cli" in line]
+        self.assertEqual(hits, ["error: agent command agent-control-no-such-cli is not on PATH "
+                                "(devloop.agents: creator, verifier, fixer)"], done.stdout)
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+
+    def test_item3_adapter_account_without_its_cli(self):
+        registry = os.path.join(self.home, "registry")
+        os.makedirs(os.path.join(registry, "codex", "c1"))
+        with open(os.path.join(registry, "codex", "c1", "account.json"), "w", encoding="utf-8") as handle:
+            json.dump({"cli": "codex", "kind": "login"}, handle)
+        self._devloop(accounts_dir=registry, agents={"fixer": {"accounts": ["codex/*"]}})
+        folders = []
+        for program in ("python3", "git", "sh"):
+            found = shutil.which(program)
+            self.assertIsNotNone(found, "precondition: %s on PATH" % program)
+            folder = os.path.dirname(found)
+            if folder not in folders:
+                folders.append(folder)
+        path = os.pathsep.join([self.stub_bin] + folders)
+        self.assertIsNone(shutil.which("codex", path=path), "precondition: no codex on the test PATH")
+        done, lines = self._doctor(PATH=path, AC_ACCOUNTS_DIR=registry)
+        self._assert_one_row_with_fix(
+            done, lines,
+            "error: account codex/c1 needs a codex program on PATH besides the adapter "
+            "(devloop.agents: fixer)")
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+
+    def test_item4_accounts_entry_selecting_nothing_warns(self):
+        registry = os.path.join(self.home, "empty-registry")
+        os.makedirs(registry)
+        self._devloop(accounts_dir=registry,
+                      agents={"worker": [{"accounts": ["agy/*"]}, ["claude", "-p"]]})
+        done, lines = self._doctor(AC_ACCOUNTS_DIR=registry)
+        hits = [i for i, line in enumerate(lines) if "devloop.agents.worker" in line]
+        self.assertEqual(len(hits), 1, done.stdout + done.stderr)
+        row = lines[hits[0]]
+        self.assertTrue(row.startswith("warning: devloop.agents.worker: the accounts entry "
+                                       '["agy/*"] selects no account in '), row)
+        self.assertIn(os.path.basename(registry), row)
+        nxt = lines[hits[0] + 1] if hits[0] + 1 < len(lines) else ""
+        self.assertTrue(nxt.startswith("  -> fix: ") and "actl accounts list" in nxt, done.stdout)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+    def test_item4_chain_left_empty_is_one_error_and_no_warning(self):
+        registry = os.path.join(self.home, "empty-registry")
+        os.makedirs(registry)
+        self._devloop(accounts_dir=registry, agents={"worker": {"accounts": ["agy/*"]}})
+        done, lines = self._doctor(AC_ACCOUNTS_DIR=registry)
+        errors = [line for line in lines if line.startswith("error: ") and "selects no command" in line]
+        self.assertEqual(len(errors), 1, done.stdout + done.stderr)
+        warnings = [line for line in lines
+                    if line.startswith("warning: ") and "devloop.agents.worker" in line]
+        self.assertEqual(warnings, [], done.stdout)
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+
+    def test_item5_error_above_means_agents_not_checked(self):
+        self._devloop(notify=5, agents={"worker": [["agent-control-no-such-cli", "-p"]]})
+        done, lines = self._doctor()
+        self.assertEqual(
+            [line for line in lines if line == "warning: devloop.agents not checked: fix the errors above first"],
+            ["warning: devloop.agents not checked: fix the errors above first"], done.stdout)
+        self.assertEqual([line for line in lines if "devloop.agents not checked" in line and
+                          line != "warning: devloop.agents not checked: fix the errors above first"],
+                         [], done.stdout)
+        self.assertEqual([line for line in lines if "agent-control-no-such-cli" in line], [], done.stdout)
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+
+    def test_item6_devloop_settings_that_do_not_load(self):
+        self._devloop(machine_slots=0, agents={"worker": [["agent-control-no-such-cli", "-p"]]})
+        done, lines = self._doctor()
+        rows = [line for line in lines if "devloop.machine_slots" in line and not line.startswith("  ")]
+        self.assertEqual(len(rows), 1, done.stdout + done.stderr)
+        self.assertTrue(rows[0].startswith("error: "), rows[0])
+        self.assertEqual([line for line in lines if "agent-control-no-such-cli" in line], [], done.stdout)
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+
+    def test_item8_readme_section_bullet_and_help_line(self):
+        with open(os.path.join(ROOT, "devloop", "README.md"), encoding="utf-8") as handle:
+            text = handle.read()
+        lines = text.splitlines()
+        heads = [line for line in lines if line.startswith("## ")]
+        doctor_head = "## Doctor (`actl doctor`)"
+        self.assertIn(doctor_head, heads)
+        at = heads.index(doctor_head)
+        self.assertEqual(heads[at + 1], "## Running the controller and the board as a service")
+        self.assertEqual(heads[at - 1], "## What the main session runs")
+        start = lines.index(doctor_head)
+        end = lines.index("## Running the controller and the board as a service")
+        body = "\n".join(lines[start:end])
+        for part in ("devloop/doctor.py", "PATH", "launchd", "systemd", "is not on PATH",
+                     "does not exist", "is not executable", "besides the adapter",
+                     "selects no account", "selects no command", "actl accounts list",
+                     "devloop.agents not checked: fix the errors above first"):
+            self.assertIn(part, body, "README doctor section lacks %r" % part)
+        bullets = [line for line in lines if line.startswith("- ")]
+        named = [i for i, line in enumerate(bullets) if line.startswith("- Agent commands:")]
+        self.assertEqual(len(named), 1, "one '- Agent commands:' bullet")
+        i = named[0]
+        self.assertTrue(bullets[i - 1].startswith("- Accounts and priorities (rotate.sh):"), bullets[i - 1])
+        self.assertTrue(bullets[i + 1].startswith("- Holding releases:"), bullets[i + 1])
+        first = lines.index(bullets[i])
+        rest = []
+        for line in lines[first + 1:]:
+            if line.startswith("- ") or not line.startswith("  "):
+                break
+            rest.append(line)
+        self.assertIn("command -v", " ".join([bullets[i]] + rest))
+        with open(os.path.join(ROOT, "bin", "actl"), encoding="utf-8") as handle:
+            actl = handle.read().splitlines()
+        help_rows = [line for line in actl
+                     if line.strip().split(" ")[:1] == ["doctor"] and "devloop/doctor.py" in line]
+        self.assertEqual(len(help_rows), 1, "bin/actl help line for doctor naming devloop/doctor.py")
 
 
 class T170Acceptance(ConfigSandbox):
