@@ -705,3 +705,4 @@ Source: `sai99claw/tabby_pool` default branch, commit 7a5c0cfb (read 2026-10-21 
 - 已開修正需求(scratchpad a-request41.md):can_still_start 要遞移、open 組與 main 衝突時要有頁、idle 行寫出原因。
 - g27 落地並發版(#182 #183 #190 #192,main 4b01a00)。g29 現在是 #181 #191 與修卡死的 #193–#195;之後 g28。
 - 2026-11-29 controller 曾因 `git fetch origin`(票庫)一次性失敗停下(decision 頁),重試成功、已 ack 並重啟。
+- g29 落地並發版(#181 #191 #193–#195,main 2c0cc63):卡死修正已在 main。剩 g28(帳號與轉接器 #184–#189)。
