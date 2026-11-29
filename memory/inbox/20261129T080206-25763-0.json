@@ -1,0 +1,7 @@
+{
+  "layer": "project",
+  "name": "project",
+  "text": "The porting list in devloop/README.md has adjacency pins spread over several test files (test_release, test_agents_quota VerifierNegativeChecks, test_project_config, test_regression_fixer, test_adapter_junit). Before ruling on or making a placement, grep every test for each neighbouring bullet's prefix.",
+  "source": "group g34 fix r1",
+  "at": "2026-11-29T08:02:06Z"
+}

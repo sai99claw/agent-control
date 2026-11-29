@@ -1,0 +1,7 @@
+{
+  "layer": "role",
+  "name": "fixer",
+  "text": "The test runner's ids are module names under the configured unittest roots (e.g. test_release), not package paths like tests_devloop.test_release. A package path gives an ImportError for every id.",
+  "source": "group g34 fix r1",
+  "at": "2026-11-29T08:02:06Z"
+}
