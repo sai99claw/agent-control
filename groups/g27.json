@@ -6,7 +6,6 @@
     "182",
     "183",
     "190",
-    "191",
     "192"
   ],
   "fix_round": 0,
@@ -46,6 +45,12 @@
       "event": "dag: member #181 moved to g29",
       "by": "main-session",
       "why": "g27 deadlock: main conflicts with int/g27 while open, so #181 (landed dep #180) can never start and #191 keeps g27 open; move both out so g27 goes to pr and the fixer merges main"
+    },
+    {
+      "at": "2026-11-29T00:02:22Z",
+      "event": "dag: member #191 moved to g29",
+      "by": "main-session",
+      "why": "g27 deadlock (see #181 move): #191 depends on #181, goes with it"
     }
   ],
   "base": "93b50db628ff5acc320db5a3b7898f356f5054e3",

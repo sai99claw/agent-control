@@ -27,11 +27,17 @@
   "request": "Source: GitHub issue sai99claw/agent-control#22 part 1 (from tabby_pool). Part 2 (a stopped release leaves the landing\nunrecorded) is already fixed by #142 (landed is written before the release).\n\nGeneral rule for these tickets (decision D-105, user: \"A 是一個通用方案 要留給T porting 的地方 介面要乾淨\"): agent-control is a generic tool. Nothing project-specific (account names, paths under a home, model names, thresholds) is hard-coded in A: such values come from the project config (board/config.json devloop.*) with documented defaults. Each feature documents its config shape in devloop/README.md, and a section \"Porting from project wrappers\" says how a project that does this today in its own scripts (e.g. tabby_pool board/agents/rotate.sh, agy.sh, claude-api/claude) switches to the A feature. Interfaces are small and stable: one config key per concept, CLI commands with --reason/--by like the existing ones.\n\nRelease pause switch: `actl release pause [--reason R] [--by NAME]` and `actl release resume [--by NAME]`. State is\nkept in the pool (one write with an event) and shown on the board. While paused, landings continue as now; the release\nstep records the group's release as \"held\" (not failed) and one page is written for the pause (not one per group).\n`resume` releases the newest landed sha once (older held groups are marked superseded, not released);\n`actl tickets release gN` still releases one group on purpose while paused. No config edit and no controller restart\nis needed to pause or resume.\n\nvision: the owner can say \"no release until I agree\" with one command, and landing does not stop.\nremoves: nothing.\n",
   "feedback": [],
   "cases": null,
-  "group": "g27",
+  "group": "g29",
   "history": [
     {
       "at": "2026-11-28T19:26:19Z",
       "event": "opened"
+    },
+    {
+      "at": "2026-11-29T00:02:22Z",
+      "event": "dag: moved from g27 to g29",
+      "by": "main-session",
+      "why": "g27 deadlock (see #181 move): #191 depends on #181, goes with it"
     }
   ],
   "cost": [
@@ -57,5 +63,6 @@
         "192"
       ]
     }
-  ]
+  ],
+  "target": null
 }

@@ -3,7 +3,8 @@
   "branch": "int/g29",
   "state": "open",
   "members": [
-    "181"
+    "181",
+    "191"
   ],
   "fix_round": 0,
   "job": null,
@@ -18,6 +19,12 @@
     {
       "at": "2026-11-29T00:02:16Z",
       "event": "branch int/g29 made from main 9e0bd8c68737"
+    },
+    {
+      "at": "2026-11-29T00:02:22Z",
+      "event": "dag: member #191 moved in from g27",
+      "by": "main-session",
+      "why": "g27 deadlock (see #181 move): #191 depends on #181, goes with it"
     }
   ],
   "base": "9e0bd8c68737f86e77b634fec86b8de5c3fdba99"
