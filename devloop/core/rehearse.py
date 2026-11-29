@@ -4,7 +4,8 @@ run per layer in a fresh devloop worktree under each environment devloop's agent
 Steps, in order (rehearse()): take one test run of the machine (slots.take_test_run, waiting);
 make <worktrees>/rehearse detached at devloop.main_branch and run devloop.worktree_setup in it;
 name the gitignored files of the main checkout the worktree lacks (devloop.rehearse_ignored_files, #217);
-rehearse each environment; print the last line; remove the worktree whatever happened.
+rehearse each environment; run each layer in two worktrees at once (#218); print the last line;
+remove the worktrees whatever happened.
 
 Environments: `plain` (a chain holds a command that is not an adapter command) runs the steps
 through core/testrun here, with the environment devloop gives an agent. An account runs its
@@ -19,6 +20,7 @@ import json
 import os
 import shlex
 import shutil
+import threading
 
 from . import accounts, osx, slots, testrun, worktrees
 from .config import DEFAULT_AGENTS, Config
@@ -165,14 +167,66 @@ def ignored_rows(paths):
              "copy it in devloop.worktree_setup, or commit a default the tests can use") for path in paths]
 
 
+PAIR = "two worktrees at once: "
+
+
+def pair_skip(cfg, first):
+    """#218: why the two-worktree step is not rehearsed, or None to run it. `first`: the first
+    environment's result (None when it could not run or there was none)."""
+    if cfg.machine_slots is not None and cfg.machine_slots < 2:
+        return "devloop.machine_slots is 1, so devloop never runs two test runs at once"
+    if not layers(cfg):
+        return "no layer to run"
+    if first is None or not all(s["ok"] for s in first["steps"] if s["label"].startswith("run ")):
+        return "a layer failed alone"
+    return None
+
+
+def run_pair(cfg, trees, folder):
+    """#218: for each layer in order, start its `run` in every tree of `trees` before waiting for any;
+    the lines for the runs that were not green, in layer then tree order."""
+    failed = []
+    for i, (name, ids) in enumerate(layers(cfg), 1):
+        results = [None] * len(trees)
+
+        def one(k, tree):
+            keep = os.path.join(folder, os.path.basename(tree), "run-%d" % i)
+            results[k] = testrun.run(cfg, tree, "run", ids, keep_dir=keep)
+
+        threads = [threading.Thread(target=one, args=(k, t)) for k, t in enumerate(trees)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        for tree, res in zip(trees, results):
+            if res.status != testrun.GREEN:
+                first = (res.summary().splitlines() or [res.status])[0]
+                failed.append("  run %s (%s) in %s: %s (log %s)" % (name, " ".join(ids), tree, first, res.log_dir))
+    return failed
+
+
+def pair_lines(cfg, repo, trees, sha, folder):
+    """#218: the two-worktree step's lines and whether it failed; makes trees[1] (the caller removes it)."""
+    try:
+        worktrees.detached_tree(cfg, repo, trees[1], sha)
+    except worktrees.SetupFailed as exc:
+        return [PAIR + "cannot run: devloop.worktree_setup failed in %s: %s" % (trees[1], exc)], True
+    failed = run_pair(cfg, trees, folder)
+    if not failed:
+        return [PAIR + "ok"], False
+    return [PAIR + "failed: a layer that passes alone failed while another worktree ran it (fixed ports, "
+            "or a file outside the worktree that both use)"] + failed, True
+
+
 def rehearse(cfg):
-    """Print the rehearsal; return its exit code (1 when an environment failed or cannot run or the
-    setup failed, else 0). Raises CannotStart before anything is made."""
+    """Print the rehearsal; return its exit code (1 when an environment failed or cannot run, the
+    setup failed or the two-worktree step failed, else 0). Raises CannotStart before anything is made."""
     repo = Git(cfg.root)
     sha = repo.sha(cfg.main_branch)
     if sha is None:
         raise CannotStart("no main branch %s in %s (devloop.main_branch)" % (cfg.main_branch, cfg.root))
     tree = os.path.join(cfg.worktree_root, "rehearse")
+    tree2 = os.path.join(cfg.worktree_root, "rehearse-2")
     out = os.path.join(cfg.worktree_root, "runs", "rehearse")
     slot = slots.take_test_run(cfg, None)
     before = os.environ.get(slots.ENV)
@@ -193,7 +247,7 @@ def rehearse(cfg):
             from project_config import print_rows
             print_rows(rows)
         # 2. each environment
-        failed, envs = 0, environments(cfg)
+        failed, envs, first = 0, environments(cfg), None
         for name, argv in envs:
             folder = osx.makedirs(os.path.join(out, name))
             plan_steps = [[label, command, ids, os.path.join(folder, log)]
@@ -205,15 +259,28 @@ def rehearse(cfg):
             lines, ok = report(name, result, why, not layers(cfg))
             print("\n".join(lines), flush=True)
             failed += 0 if ok else 1
-        # 3. the last line
-        if failed:
-            print("actl doctor --rehearse: %d of %d environments failed" % (failed, len(envs)))
+            if name == envs[0][0]:
+                first = result
+        # 3. two worktrees at once (#218)
+        why = pair_skip(cfg, first)
+        if why:
+            pair, pair_failed = [PAIR + "not rehearsed (%s)" % why], False
         else:
-            print("actl doctor --rehearse: %d environments passed" % len(envs))
-        return 1 if failed else 0
+            pair, pair_failed = pair_lines(cfg, repo, [tree, tree2], sha, os.path.join(out, "pair"))
+        print("\n".join(pair), flush=True)
+        # 4. the last line
+        tail = "; two worktrees at once failed" if pair_failed else ""
+        if failed:
+            print("actl doctor --rehearse: %d of %d environments failed%s" % (failed, len(envs), tail))
+        else:
+            print("actl doctor --rehearse: %d environments passed%s" % (len(envs), tail))
+        return 1 if failed or pair_failed else 0
     finally:
         try:
-            repo.remove_worktree(tree)
+            try:
+                repo.remove_worktree(tree)
+            finally:
+                repo.remove_worktree(tree2)
         finally:
             if before is None:
                 os.environ.pop(slots.ENV, None)

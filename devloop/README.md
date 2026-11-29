@@ -158,8 +158,27 @@ first, then:
   that is not green prints the first line of devloop's test summary for it and its log folder instead
   of ok, e.g. `  run unit (test_event): 1 failing: (log <dir>)`. The last line is
   `actl doctor --rehearse: <k> of <n> environments failed` or `actl doctor --rehearse: <n> environments passed`.
-- Exit codes: 1 when an environment failed or cannot run, the setup failed, or doctor printed an error
-  row; 0 otherwise; 2 with one line (`actl doctor --rehearse: cannot start: <why>`) when the rehearsal
+- Two worktrees at once: devloop runs two test runs at the same time unless devloop.machine_slots is
+  1, so after the environments a layer that passes alone is run in two worktrees together. The step
+  runs when devloop.machine_slots is null or a number >= 2, there is at least one layer, and every
+  layer passed in the first environment rehearsed; otherwise it prints
+  `two worktrees at once: not rehearsed (<reason>)`, the reason being
+  `devloop.machine_slots is 1, so devloop never runs two test runs at once`, `no layer to run` or
+  `a layer failed alone`. It makes a second throwaway worktree `<worktrees>/rehearse-2` at the same sha
+  (devloop.worktree_setup run in it as in the first; removed before the rehearsal exits, whatever the
+  outcome) and, for each layer in order, starts that layer's `run` in both worktrees before waiting for
+  either, with the environment of `plain` (logs under `<worktrees>/runs/rehearse/pair/`). It prints
+  `two worktrees at once: ok`, or
+  `two worktrees at once: failed: a layer that passes alone failed while another worktree ran it (fixed ports, or a file outside the worktree that both use)`
+  and one line per run that was not green,
+  `  run <layer> (<ids>) in <worktree path>: <first line of devloop's test summary> (log <dir>)`.
+  A failure means the layer's runs cannot share the machine as they are: two runs bound the same fixed
+  port, or wrote the same file outside their worktrees (a lock, a database, a cache). A setup that
+  fails in the second worktree prints `two worktrees at once: cannot run: devloop.worktree_setup failed in <path>: <devloop's text>`
+  and counts as failed. A failed step makes the exit code 1 and the last line then ends with
+  `; two worktrees at once failed`.
+- Exit codes: 1 when an environment failed or cannot run, the setup failed, the two-worktree step
+  failed, or doctor printed an error row; 0 otherwise; 2 with one line (`actl doctor --rehearse: cannot start: <why>`) when the rehearsal
   cannot start (devloop's settings do not load, no main branch).
 
 ## Running the controller and the board as a service
@@ -1025,6 +1044,11 @@ change in the wrapper.
   a controller restart, and restoring the saved command by hand later) runs
   `actl release pause --reason ...` instead, and `actl release resume` when the owner agrees;
   `actl tickets release gN` still releases one group now. No config key, no restart.
+- Fixed ports: a project that serializes its own test runs because they use fixed ports (an emulator,
+  a dev server), or gives each worktree its own ports in its scripts, runs `actl doctor --rehearse` to
+  see which it needs: `two worktrees at once: ok` means its runs can share the machine as they are, a
+  failure names the layer that cannot. It sets devloop.machine_slots 1 when its runs cannot share the
+  machine.
 - Unmeasured red checks: a project whose own test wrapper turns a run that could not measure (rc 2, a
   timeout, no valid result.json) into a red or a green, or whose main session retries tickets that ran
   out of rounds that way, lets rc 2 through instead: devloop does not count such a red check as a

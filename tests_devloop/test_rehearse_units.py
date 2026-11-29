@@ -148,13 +148,16 @@ class RehearseUnits(LoopCase):
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertIn("environment claude/c1 (HOME=", res.stdout)
         self.assertNotIn("environment plain", res.stdout)
-        calls = self.calls()
+        calls, pair = self.calls()[:2], self.calls()[2:]
         self.assertEqual([c["cmd"] for c in calls], ["preflight", "run"])
         stand_bin = os.path.join(self.tmp, "wt", "runs", "rehearse", "bin")
         for c in calls:
             self.assertEqual(c["claude_dir"], folder)
             self.assertNotIn(stand_bin, c["path"].split(os.pathsep))
             self.assertEqual(c["code_root"], os.path.join(self.tmp, "wt", "rehearse"))
+        # #218: then the layer in two worktrees at once, with the plain environment
+        self.assertEqual(sorted((c["cmd"], c["code_root"], c["claude_dir"]) for c in pair),
+                         [("run", os.path.join(self.tmp, "wt", n), None) for n in ("rehearse", "rehearse-2")])
         self.assertFalse(os.path.exists(self.trip))
 
     # ------------------------------------------------------------ item 8: slot, pool, logs
@@ -256,3 +259,98 @@ class IgnoredFileUnits(LoopCase):
             with self.assertRaises(osx.OSFailure) as ctx:
                 Config(self.proj)
             self.assertIn("devloop.rehearse_ignored_files", str(ctx.exception))
+
+
+# #218: a run that passes only when the run of the other worktree is under way at the same time
+# (each leaves its own marker and waits for the other's), or, with RACE_DIR set, one that fails
+# when another run holds the shared folder.
+PAIR_RUN = r'''
+import json, os, sys, time
+ids, me = sys.argv[1:], os.path.basename(os.environ["AC_CODE_ROOT"])
+ok = True
+race = os.environ.get("RACE_DIR")
+if race:
+    try:
+        os.mkdir(race)
+        time.sleep(2)
+        os.rmdir(race)
+    except FileExistsError:
+        ok = False
+else:
+    marks = os.environ["MARK_DIR"]
+    open(os.path.join(marks, me), "w").close()
+    end = time.time() + 20
+    while len(os.listdir(marks)) < 2 and time.time() < end:
+        time.sleep(0.05)
+    ok = len(os.listdir(marks)) == 2
+json.dump({"schema": 1, "environment_suspect": [],
+           "ids": [{"id": i, "status": "pass" if ok else "fail"} for i in ids]},
+          open(os.path.join(os.environ["AC_TEST_OUT"], "result.json"), "w"))
+sys.exit(0 if ok else 1)
+'''
+
+
+class PairUnits(LoopCase):
+    """#218: pair_skip's reasons and run_pair's runs."""
+
+    def setUp(self):
+        super().setUp()
+        script = os.path.join(self.tmp, "pair_run.py")
+        with open(script, "w") as fh:
+            fh.write(PAIR_RUN)
+        path = os.path.join(self.proj, "board", "config.json")
+        with open(path) as fh:
+            conf = json.load(fh)
+        conf["tests"] = {"preflight": "python3 -c pass", "run": "python3 %s" % script}
+        with open(path, "w") as fh:
+            json.dump(conf, fh)
+        self.config(rehearse_ids={"unit": "t_ok", "web": "t_web"})
+
+    def first(self, *oks):
+        return {"home": "", "steps": [{"label": "preflight", "ok": True}] +
+                [{"label": "run x (y)", "ok": ok} for ok in oks]}
+
+    def test_skip_reasons_in_order(self):
+        cfg = Config(self.proj)
+        self.assertIsNone(rehearse.pair_skip(cfg, self.first(True, True)))
+        self.assertEqual(rehearse.pair_skip(cfg, self.first(True, False)), "a layer failed alone")
+        self.assertEqual(rehearse.pair_skip(cfg, None), "a layer failed alone")
+        with mock.patch.object(rehearse, "layers", return_value=[]):
+            self.assertEqual(rehearse.pair_skip(cfg, self.first()), "no layer to run")
+        self.config(machine_slots=1)
+        self.assertEqual(rehearse.pair_skip(Config(self.proj), self.first(False)),
+                         "devloop.machine_slots is 1, so devloop never runs two test runs at once")
+        self.config(machine_slots=2)
+        self.assertIsNone(rehearse.pair_skip(Config(self.proj), self.first(True, True)))
+
+    def trees(self):
+        out = []
+        for name in ("rehearse", "rehearse-2"):
+            out.append(os.path.join(self.tmp, "wt", name))
+            os.makedirs(out[-1])
+        return out
+
+    def test_runs_of_a_layer_overlap(self):
+        marks = os.path.join(self.tmp, "marks")
+        trees, cfg = self.trees(), Config(self.proj)
+        for layer in ("unit", "web"):
+            os.makedirs(marks)
+            with mock.patch.dict(os.environ, {"MARK_DIR": marks}):
+                cfg.values["rehearse_ids"] = {layer: "t_" + layer}
+                self.assertEqual(rehearse.run_pair(cfg, trees, os.path.join(self.tmp, "pair")), [])
+            self.assertEqual(sorted(os.listdir(marks)), ["rehearse", "rehearse-2"])
+            for name in os.listdir(marks):
+                os.remove(os.path.join(marks, name))
+            os.rmdir(marks)
+
+    def test_a_run_that_collides_gives_one_line(self):
+        trees, cfg = self.trees(), Config(self.proj)
+        folder = os.path.join(self.tmp, "pair")
+        with mock.patch.dict(os.environ, {"RACE_DIR": os.path.join(self.tmp, "shared")}):
+            lines = rehearse.run_pair(cfg, trees, folder)
+        self.assertEqual(len(lines), 2, lines)    # one per layer
+        for line, (layer, tid), log in zip(lines, (("unit", "t_ok"), ("web", "t_web")), ("run-1", "run-2")):
+            tree = [t for t in trees if (" in %s: " % t) in line]
+            self.assertEqual(len(tree), 1, line)
+            self.assertEqual(line, "  run %s (%s) in %s: 1 failing: (log %s)"
+                             % (layer, tid, tree[0], os.path.join(folder, os.path.basename(tree[0]), log)))
