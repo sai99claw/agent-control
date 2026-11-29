@@ -1,0 +1,7 @@
+{
+  "layer": "role",
+  "name": "creator",
+  "text": "When a test plan's fixture keys on a per-ticket path (red-t<id>), a second ticket in the same case needs its own path in the fixture; spell out each ticket's path in the plan.",
+  "source": "#213 revise (opener)",
+  "at": "2026-11-29T07:13:39Z"
+}

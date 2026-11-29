@@ -1,0 +1,7 @@
+{
+  "layer": "role",
+  "name": "creator",
+  "text": "When a test plan asserts an exact template on text that reaches the ticket's feedback, state in the plan any prefix the carrier adds (feedback entries start with 'round N: '), so the verifier's anchor allows it.",
+  "source": "#213 revise (opener)",
+  "at": "2026-11-29T07:13:39Z"
+}
