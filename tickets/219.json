@@ -29,7 +29,9 @@
   "round": 1,
   "created": "2026-11-29T05:25:58Z",
   "request": "Issue #30 (from brain-dump via tabby_pool, 2026-11-29; read it in full on GitHub sai99claw/agent-control). A new project copied tabby_pool's board/agents wrappers wholesale; its quota page said \"the reset time could not be read\" because the copied rotate.sh dropped the member's own message that carried the time.\n1. New projects use A's adapters, not copies of another project's wrappers: `actl init` (or `doctor init`, whichever creates board/config.json) and the README's getting-started text say so, and offer a starter devloop.agents block built from `actl accounts list` (accounts entries by priority, per role), printed for the user to paste or written only into a new config; never overwrite an existing agents block.\n2. When every member of a tier (rotate or accounts level) is out of quota, the run's output and the quota page name the earliest reset among the members, and devloop schedules the retry from it (the existing cooldown records), instead of \"could not be read\" when any member gave a time.\n\nGeneral rule for these tickets (decision D-105, user: \"A 是一個通用方案 要留給T porting 的地方 介面要乾淨\"): agent-control is a generic tool. Nothing project-specific (account names, paths under a home, model names, thresholds) is hard-coded in A: such values come from the project config (board/config.json devloop.*) with documented defaults. Each feature documents its config shape in devloop/README.md, and a section \"Porting from project wrappers\" says how a project that does this today in its own scripts (e.g. tabby_pool board/agents/rotate.sh, agy.sh, claude-api/claude) switches to the A feature. Interfaces are small and stable: one config key per concept, CLI commands with --reason/--by like the existing ones.\n\nvision: a new project starts on A's accounts and adapters in minutes, and a fully used tier still says when it comes back.\nremoves: nothing.\n",
-  "feedback": [],
+  "feedback": [
+    "round 1: verifier cases: 1 failing:\n- test_project_config.T219Acceptance.test_item_5_print_agents_writes_nothing AssertionError "
+  ],
   "cases": {
     "branch": "t/219-cases",
     "run": [
@@ -60,6 +62,11 @@
     {
       "at": "2026-11-29T06:33:53Z",
       "event": "cases ready"
+    },
+    {
+      "at": "2026-11-29T06:34:45Z",
+      "event": "feedback",
+      "round": 1
     }
   ],
   "cost": [
@@ -87,6 +94,69 @@
         "219",
         "220"
       ]
+    },
+    {
+      "role": "worker",
+      "model": "opus",
+      "effort": "medium",
+      "command": "claude",
+      "round": 1,
+      "seconds": 169.9,
+      "at": "2026-11-29T06:33:50Z",
+      "outcome": "done",
+      "run_dir": "/home/user/agent-control-devloop/runs/219/r1-worker",
+      "input_tokens": 36,
+      "output_tokens": 12657,
+      "cache_read_tokens": 1277370,
+      "cache_write_tokens": 52902,
+      "usd": 0.9319740000000002,
+      "session_id": "3a5ea20d-4c5a-4aa4-8468-75fc56ad70f3",
+      "subagent_input_tokens": 0,
+      "subagent_output_tokens": 0,
+      "subagent_cache_read_tokens": 0,
+      "subagent_cache_write_tokens": 0
+    },
+    {
+      "role": "verifier",
+      "model": "opus",
+      "effort": "medium",
+      "command": "claude",
+      "round": 1,
+      "seconds": 169.9,
+      "at": "2026-11-29T06:33:50Z",
+      "outcome": "cases",
+      "run_dir": "/home/user/agent-control-devloop/runs/219/r1-verifier",
+      "input_tokens": 26,
+      "output_tokens": 12156,
+      "cache_read_tokens": 862169,
+      "cache_write_tokens": 50874,
+      "usd": 0.8226498,
+      "session_id": "3eefb15f-9bee-4e28-997e-6f9bcfb0a377",
+      "subagent_input_tokens": 0,
+      "subagent_output_tokens": 0,
+      "subagent_cache_read_tokens": 0,
+      "subagent_cache_write_tokens": 0
+    },
+    {
+      "role": "reviewer",
+      "model": "opus",
+      "effort": "medium",
+      "command": "claude",
+      "round": 1,
+      "seconds": 47.0,
+      "at": "2026-11-29T06:34:43Z",
+      "outcome": "review",
+      "run_dir": "/home/user/agent-control-devloop/runs/219/r1-reviewer",
+      "input_tokens": 18,
+      "output_tokens": 3558,
+      "cache_read_tokens": 509032,
+      "cache_write_tokens": 36058,
+      "usd": 0.4615024000000001,
+      "session_id": "0dd9f281-472c-4534-b42a-26009c150950",
+      "subagent_input_tokens": 0,
+      "subagent_output_tokens": 0,
+      "subagent_cache_read_tokens": 0,
+      "subagent_cache_write_tokens": 0
     }
   ],
   "target": "int/g34",
