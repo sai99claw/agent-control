@@ -1,0 +1,7 @@
+{
+  "layer": "role",
+  "name": "fixer",
+  "text": "A unit that compares a whole rendered row to show a new field changes nothing turns red when a later ticket in the same group adds a column for that field. Compare only the cells the earlier ticket's item names.",
+  "source": "group g27 fix r1",
+  "at": "2026-11-29T00:38:13Z"
+}
