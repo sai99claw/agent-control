@@ -5,7 +5,9 @@ in $DEVLOOP_RESULT before it exits. Nothing else is read from it.
 
 Each role has a chain of commands (D-049 ②, D-084): the first one that exists is started; when a
 run ends without a hand-in and its log says the account is out of quota, the next command is
-tried with the same prompt. When the last command of the chain says quota and the caller
+tried with the same prompt, except for its memory: a prompt that holds MEMORY_MARK gets, at each
+command start, the role and model memory of the command being started (memory.for_prompt, #37), and
+that attempt's prompt is saved as prompt-<n>.md beside agent-<n>.log (prompt.md is the latest). When the last command of the chain says quota and the caller
 passed `on_quota` (the issuer does, the opener does not), the run waits for the reset its message
 names (quota_reset) or devloop.quota_retry_seconds, then starts the chain again from its first
 command (D-091). A ticket may ask for a reasoning effort (D-047); it replaces the
@@ -156,6 +158,11 @@ def web_guarded(text):
     return "%s\n\n%s\n%s\n%s" % (raw("web-guard.md"), MARK_OPEN, clean, MARK_CLOSE)
 
 
+# Where a prompt's memory section goes: Pending replaces it, per command start, with the role and
+# model memory of the command it starts (#37).
+MEMORY_MARK = "<<devloop:memory>>"
+
+
 def render(name, values):
     """Fill a prompt template; unknown {names} are left as written."""
     class Keep(dict):
@@ -283,7 +290,6 @@ def start(cfg, role, prompt, cwd, run_dir, timeout, extra_env=None, effort=None,
     if role in getattr(cfg, "delegate_reading", []) or chain_role in getattr(cfg, "delegate_reading", []):
         delegate = cfg.delegate_model
         prompt = prompt.rstrip("\n") + "\n\n" + DELEGATE_LINE.format(model=delegate) + "\n"
-    osx.atomic_write(os.path.join(run_dir, "prompt.md"), prompt)
     env = cfg.env(DEVLOOP_ROLE=role, DEVLOOP_RUN_DIR=run_dir, DEVLOOP_RESULT=result_path,
                   **(extra_env or {}))
     order = chain_order(cfg, chain_role or role, effort, first)
@@ -293,6 +299,7 @@ def start(cfg, role, prompt, cwd, run_dir, timeout, extra_env=None, effort=None,
                 group=extra.get("DEVLOOP_GROUP"), first=first, before_spawn=before_spawn, effort=effort,
                 wait_check=wait_check, handoff_after=handoff_after, indexes=[i for i, _ in order],
                 delegate=delegate, limit_name=limit_name)
+    osx.atomic_write(os.path.join(run_dir, "prompt.md"), p.prompt_for(order[0][1] if order else None))
     p.launch()
     return p
 
@@ -366,6 +373,15 @@ class Pending:
         self.live_name = "agent-" + hashlib.sha1(
             os.path.abspath(run_dir).encode("utf-8", "surrogateescape")).hexdigest()[:16]
         self.parent = os.getpid()
+
+    def prompt_for(self, argv):
+        """The prompt as sent to `argv`: MEMORY_MARK replaced by the role and model memory of that
+        command's model (#37); a prompt without the mark is sent as given."""
+        if MEMORY_MARK not in self.prompt or self.cfg is None:
+            return self.prompt
+        from . import memory
+        text = memory.for_prompt(self.cfg, self.role, model_of(argv))
+        return self.prompt.replace(MEMORY_MARK, text)
 
     def launch(self):
         """Start the next command of the chain that exists, under a machine slot (not for the roles
@@ -451,6 +467,9 @@ class Pending:
             self.log = os.path.join(self.run_dir, "agent-%d.log" % self.logs)
             self.attempt_started = time.time()
             self.chain_argv = argv   # as the chain gives it (no_credit records are keyed by it)
+            prompt = self.prompt_for(argv)
+            for name in ("prompt-%d.md" % self.logs, "prompt.md"):
+                osx.atomic_write(os.path.join(self.run_dir, name), prompt)
             argv, more = with_delegate(argv, self.delegate)
             run_env = dict(env, **more) if more else env
             try:
@@ -459,7 +478,7 @@ class Pending:
                         account.split("/")[0], (os.environ if run_env is None else run_env).get("PATH", "")) is None:
                     raise osx.OSFailure("%s is not on PATH" % account.split("/")[0])
                 self.proc = osx.spawn(argv, cwd=self.cwd, env=run_env,
-                                      log_path=self.log, stdin_text=self.prompt)
+                                      log_path=self.log, stdin_text=prompt)
             except osx.CwdMissing:
                 raise
             except osx.OSFailure as exc:

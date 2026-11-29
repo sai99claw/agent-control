@@ -1034,7 +1034,7 @@ class Issuer:
                 if t.get("needs_verifier", True) else
                 "This ticket has no verifier: write unit tests for your code and the acceptance cases "
                 "yourself, in the project's existing test modules."),
-            "memory": memory.for_prompt(self.cfg, role, agents.model_of(self.cfg.agent(chain))),
+            "memory": agents.MEMORY_MARK,
             "project_memory": memory.project_path(self.cfg),
         }
         left = self.left()
