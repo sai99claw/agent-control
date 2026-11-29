@@ -20,7 +20,7 @@
   "removes": "none: the request adds no gate (the count is a new stop that replaces looping to 2 x max_rounds and 'stuck (rounds)'); it removes the main session's retry of a ticket whose test interface cannot run here",
   "id": "200",
   "state": "running",
-  "round": 0,
+  "round": 1,
   "created": "2026-11-29T03:31:00Z",
   "request": "Issues #25 and #26 (from DuckDump via tabby_pool, 2026-11-29; read both issues in full on GitHub sai99claw/agent-control for the evidence).\n\n#25. A leftover throwaway folder stops the ticket. core/gitx.py detached() calls _remove_worktree, which runs `git worktree remove --force` only when the path exists and that does nothing for a plain folder git does not know; then `worktree add --detach` fails with \"already exists\" and the ticket goes stuck (reason error). Seen with red-t<id> after a timed-out test command left servers writing into it, and after an issuer was stopped mid red check.\n1. detached() and every other throwaway tree devloop makes under <worktrees> (red-t*, regression-*, fix-*, release-*, main-*, nrv-*, index-* or whatever the current names are): when the path still exists after remove --force + prune and is not a registered worktree, delete it (it is devloop's own throwaway path, only under the worktree root; never delete anything outside it), then add. Print one line naming what was removed.\n2. If it still cannot be removed (something keeps writing into it), the ticket stops as env (not error) with the path and, when available, the pids holding it.\n\n#26. An unmeasured red check burns a real round. ticket_issuer.py red_check returns ordinary feedback for testrun.UNMEASURED; only agent_env / merge / revision rounds are free. A project whose test interface could not run (rc 2, timeout, no valid result.json) used all its rounds without the cases ever running, and ended \"stuck (rounds)\".\n1. A red check that ends unmeasured is not a round: free, like agent_env; its text stays in the feedback.\n2. Two unmeasured red checks in a row for the same ticket stop it as env with an env page, not stuck (rounds) and not a loop.\n3. That env page names the red-check log path and its last lines, as release-failed pages do.\n\nGeneral rule for these tickets (decision D-105, user: \"A 是一個通用方案 要留給T porting 的地方 介面要乾淨\"): agent-control is a generic tool. Nothing project-specific (account names, paths under a home, model names, thresholds) is hard-coded in A: such values come from the project config (board/config.json devloop.*) with documented defaults. Each feature documents its config shape in devloop/README.md, and a section \"Porting from project wrappers\" says how a project that does this today in its own scripts (e.g. tabby_pool board/agents/rotate.sh, agy.sh, claude-api/claude) switches to the A feature. Interfaces are small and stable: one config key per concept, CLI commands with --reason/--by like the existing ones.\n\nvision: environment faults stop as env pages that say where to look; they never cost a ticket its rounds or a human cleanup of devloop's own folders.\nremoves: nothing.\n",
   "feedback": [],
@@ -39,6 +39,11 @@
       "at": "2026-11-29T03:32:54Z",
       "event": "issuer started",
       "target": "int/g30"
+    },
+    {
+      "at": "2026-11-29T03:32:56Z",
+      "event": "round start",
+      "round": 1
     }
   ],
   "cost": [
