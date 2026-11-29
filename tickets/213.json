@@ -28,7 +28,8 @@
   "feedback": [
     "round 1: the ticket was revised during this round and the revision threw out the verifier's cases (cases_wrong); the verifier writes them again next round and the worker works on the revised ticket",
     "round 2: the ticket was revised during this round and the revision threw out the verifier's cases (cases_wrong); the verifier writes them again next round and the worker works on the revised ticket",
-    "round 3: verifier cases: 4 failing:\n- test_issuer.T213Acceptance.test_item1_2_4_6_worker_stopped_by_issuers_time_left AssertionError \n- test_issuer.T213Acceptance.test_item1_2_worker_past_agent_timeout_names_its_key AssertionError \n- test_issuer.T213Acceptance.test_item3_slot_wait_is_reported_and_not_counted AssertionError \n- test_issuer.T213Acceptance.test_item5_red_check_on_issuers_time_left_says_so AssertionError "
+    "round 3: verifier cases: 4 failing:\n- test_issuer.T213Acceptance.test_item1_2_4_6_worker_stopped_by_issuers_time_left AssertionError \n- test_issuer.T213Acceptance.test_item1_2_worker_past_agent_timeout_names_its_key AssertionError \n- test_issuer.T213Acceptance.test_item3_slot_wait_is_reported_and_not_counted AssertionError \n- test_issuer.T213Acceptance.test_item5_red_check_on_issuers_time_left_says_so AssertionError ",
+    "round 4: the ticket was revised during this round and the revision threw out the verifier's cases (cases_wrong); the verifier writes them again next round and the worker works on the revised ticket"
   ],
   "cases": null,
   "history": [
@@ -143,6 +144,12 @@
       ],
       "cases_wrong": true,
       "run": "revise-2026-11-29T071252Z"
+    },
+    {
+      "at": "2026-11-29T07:13:44Z",
+      "event": "feedback",
+      "round": 4,
+      "free": "revision"
     }
   ],
   "cost": [
@@ -382,6 +389,27 @@
       "cache_write_tokens": 27532,
       "usd": 0.3550472,
       "session_id": "6973816e-f55b-47a6-bd01-76de90fd0068",
+      "subagent_input_tokens": 0,
+      "subagent_output_tokens": 0,
+      "subagent_cache_read_tokens": 0,
+      "subagent_cache_write_tokens": 0
+    },
+    {
+      "role": "worker",
+      "model": "opus",
+      "effort": "medium",
+      "command": "claude",
+      "round": 4,
+      "seconds": 165.2,
+      "at": "2026-11-29T07:12:51Z",
+      "outcome": "revise",
+      "run_dir": "/home/user/agent-control-devloop/runs/213/r4-worker",
+      "input_tokens": 24,
+      "output_tokens": 4497,
+      "cache_read_tokens": 669265,
+      "cache_write_tokens": 34505,
+      "usd": 0.499929,
+      "session_id": "8ecdba8f-18bb-4f5a-b9b3-62e155313317",
       "subagent_input_tokens": 0,
       "subagent_output_tokens": 0,
       "subagent_cache_read_tokens": 0,
