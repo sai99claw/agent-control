@@ -740,7 +740,10 @@ which lies outside every repository so that no key or login file is ever committ
   issuer, auto_fixer and memory_keeper wait for the earliest `until` (the `waiting` mark and
   events as above, but no cost row: nothing ran) and then start the chain again; the opener ends at
   once with its out-of-quota page, the record's text and `until` standing for the message and the
-  reset.
+  reset. When a command of the opener's chain ran and the run ended out of quota, the page
+  names the earliest reset among the opener's commands: the smaller of the reset the last
+  command's message names and the `until` of the quota records of the chain's other commands; the
+  reset time could not be read only when none of them has one.
 - Expired login (machine-wide, D-102): a run that ends with no hand-in, not timed out and a
   non-zero exit code, whose CLI error text (claude's result text, codex's error events; any other
   CLI's log tail) holds one of `agents.LOGIN_SIGNS` ("not logged in", "please run /login",
@@ -904,7 +907,9 @@ change in the wrapper.
   that exec the CLI with that account's login or key, carrying the CLI's own --model and --effort
   flags), listed as one tier `{"rotate": [["acct1.sh"], ["acct2.sh"]]}` in devloop.agents.<role>.
   Accounts of one priority form a tier, and tiers and plain commands in priority order form the
-  chain; cost rows then name each account's command.
+  chain; cost rows then name each account's command. A page that names a reset takes the earliest
+  reset among the members, so a rotating wrapper that repeats each member's quota line so a reset
+  can be read is not needed with a tier or an accounts level.
 - Accounts and priorities (rotate.sh): a project whose wrappers pick accounts and fall back
   between them (e.g. board/agents/rotate.sh) registers each account with `actl accounts add`,
   gives the accounts of one tier one priority and the fallback tier a higher number, and replaces

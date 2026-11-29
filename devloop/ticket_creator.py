@@ -455,7 +455,8 @@ def _open_tickets(cfg, pool, request, via, by, origin=None):
         prompt = base + ("\n\n## Your previous hand-in was rejected\n\n- " + "\n- ".join(errors)
                          if errors else "")
         prompt += "\n\nWrite your hand-in as JSON to: %s\n" % os.path.join(run_dir, "result.json")
-        hand = agents.run(cfg, "creator", prompt, cfg.root, run_dir, cfg.agent_timeout_seconds)
+        pend = agents.start(cfg, "creator", prompt, cfg.root, run_dir, cfg.agent_timeout_seconds)
+        hand = pend.finish()
         if hand.cost:
             rows.append(hand.cost)
         login = None
@@ -504,7 +505,9 @@ def _open_tickets(cfg, pool, request, via, by, origin=None):
                 excerpt, reset = hand.cooling["text"], hand.cooling["until"]
             else:
                 seen, at = agents.cli_error(hand.log)
-                excerpt, reset = agents._excerpt(seen), agents.quota_reset(seen, at)
+                excerpt = agents._excerpt(seen)
+                reset = agents.earliest_reset(pend.full_chain, hand.argv,
+                                              agents.quota_reset(seen, at), time.time())
             if reset is not None:
                 when = ("the limit resets at %s: send the request again after that time with "
                         "`actl new --request`" % time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(reset)))

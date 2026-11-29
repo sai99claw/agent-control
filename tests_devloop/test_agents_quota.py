@@ -1552,6 +1552,35 @@ class QuotaWaitUnits(LoopCase):
             self.assertIn(phrase, section)
 
 
+class EarliestResetUnits(unittest.TestCase):
+    """agents.earliest_reset: the smallest reset among the message's and the chain's other records."""
+
+    def check(self, recs, reset, chain=(["m1"], ["m2"], ["m3"]), argv=["m3"]):
+        from core import agents, cooldown
+        with mock.patch.object(cooldown, "blocking", lambda c, now: recs.get(c[0])):
+            return agents.earliest_reset(list(chain), argv, reset, 100)
+
+    def test_no_other_record_keeps_the_message_reset(self):
+        self.assertEqual(self.check({}, 500), 500)
+        self.assertIsNone(self.check({}, None))
+
+    def test_login_record_does_not_count(self):
+        self.assertIsNone(self.check({"m1": {"state": "needs_login"}}, None))
+
+    def test_own_key_does_not_count(self):
+        rec = {"state": "quota", "until": "2030-03-17T17:46:40Z"}
+        self.assertIsNone(self.check({"m3": rec}, None))
+
+    def test_expired_record_is_not_blocking(self):
+        self.assertIsNone(self.check({}, None))
+
+    def test_the_smallest_wins(self):
+        a = {"state": "quota", "until": "2030-03-17T17:46:40Z"}
+        b = {"state": "quota", "until": "2030-03-17T19:46:40Z"}
+        self.assertEqual(self.check({"m1": b, "m2": a}, None), 1900000000)
+        self.assertEqual(self.check({"m1": b, "m2": a}, 1800000000), 1800000000)
+
+
 class QuotaResetCodexUnits(unittest.TestCase):
     """Helpers of agents.quota_reset for codex's "try again" forms (implementer's tests of #60)."""
 
