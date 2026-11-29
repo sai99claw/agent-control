@@ -1,0 +1,7 @@
+{
+  "layer": "project",
+  "name": "project",
+  "text": "Test ids for run_tests.py in this project are module names under the unittest roots (tests, tests_devloop), e.g. test_project_config.T214Acceptance; a `tests.` prefix fails as ImportError because tests/ has no __init__.py.",
+  "source": "#214 r1 verifier",
+  "at": "2026-11-29T06:42:26Z"
+}
