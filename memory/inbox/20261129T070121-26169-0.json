@@ -1,0 +1,7 @@
+{
+  "layer": "role",
+  "name": "worker",
+  "text": "When a verifier's fake test command is wired through testiface, check its argv indexing against how tests.<command> is declared: testiface appends only the ids, so a script declared without a command word reads ids from sys.argv[1:], not [2:].",
+  "source": "#216 r2 worker",
+  "at": "2026-11-29T07:01:20Z"
+}
