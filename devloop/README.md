@@ -881,6 +881,11 @@ change in the wrapper.
   the deployed sha, or exiting 0 after deploying so devloop does not run it once more) prints
   `devloop-stage: deployed` right after deploying and lets a failed post-deploy check exit non-zero;
   devloop then opens no fix ticket and does not run it again. There is no `devloop.*` key for it.
+- Release checkout: a release script that edits tracked files in its checkout to carry a version
+  writes the value to `$DEVLOOP_RELEASE_DIR` or passes it to the build instead, and a script that
+  runs `git status` itself to warn about a dirty tree drops that check: devloop runs
+  `git status --porcelain --untracked-files=no` in the checkout after the release and names the
+  modified tracked files on the release page. There is no `devloop.*` key for it.
 - Changing a chain: edit board/config.json devloop.agents; every waiting run (issuer, fixer,
   memory keeper) picks the new chain up at its next restart or poll, with no controller restart
   and no stopping issuers by hand.
@@ -1208,7 +1213,9 @@ A release that changes prod prints `devloop-stage: deployed` (exactly that text 
 
 devloop never rolls back. It runs a release again by itself only in the rc 1 case above. `actl tickets release gN` runs it once more by hand (`--again` after a success). `actl release pause` and `actl release resume` hold and resume releases.
 
-<!-- release contract: checkout -->
+### The checkout
+
+The release runs in a checkout of the landing commit and should leave its tracked files as they are: a release that edits a tracked file, e.g. to carry a version number, builds from a tree that is not that commit, so a build stamped `<sha>-dirty` and a post-deploy "live commit equals HEAD" check can fail after deploying. Write such values to `$DEVLOOP_RELEASE_DIR` or pass them to the build instead. After the command devloop runs `git status --porcelain --untracked-files=no` in the checkout and names the files on the release page (at most 10, the full list in `<worktrees>/runs/release/<group>.checkout.json`); untracked files are not named. `actl doctor` does not check this ahead of time, because only running the release shows it.
 
 ## Contracts
 
