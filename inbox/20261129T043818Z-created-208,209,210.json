@@ -1,0 +1,7 @@
+{
+  "kind": "created",
+  "ref": "208,209,210",
+  "text": "opened #208 devloop/README.md gets one `## Release contract` section stating what a release command must do and what devloop does after each outcome; #209 A release that printed `devloop-stage: deployed` and then failed gets no fix ticket and no second run, and its page says prod has it; #210 After the release command, devloop names the tracked files modified in the release checkout on the release page",
+  "at": "2026-11-29T04:38:19Z",
+  "acked": false
+}
