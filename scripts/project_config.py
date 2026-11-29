@@ -316,7 +316,12 @@ def doctor_rows(root):
 
 
 def cmd_doctor(root):
-    rows = doctor_rows(root)
+    return print_rows(doctor_rows(root))
+
+
+def print_rows(rows):
+    """Print doctor rows (`<severity>: <text>` plus `  -> fix: <fix>`); rc 1 when any is an error.
+    devloop/doctor.py prints with this too, so the two forms cannot drift."""
     for severity, text, fix in rows:
         print("%s: %s%s" % (severity, text, "  -> fix: %s" % fix if fix else ""))
     if not rows:

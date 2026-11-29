@@ -381,6 +381,58 @@ class A5DogfoodAndInit(ConfigSandbox):
         self.assertEqual(digest(path), before)
 
 
+
+class DoctorAgentRowsUnit(unittest.TestCase):
+    """devloop/doctor.py's agent_rows / program_problem on a temp project, PATH passed in."""
+
+    def setUp(self):
+        import tempfile
+        sys.path.insert(0, os.path.join(ROOT, "devloop"))
+        import doctor
+        self.doctor = doctor
+        self.root = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, self.root)
+        self.bin = os.path.join(self.root, "bin")
+        os.makedirs(os.path.join(self.root, "board"))
+        os.makedirs(self.bin)
+        with open(os.path.join(self.bin, "claude"), "w") as handle:
+            handle.write("#!/bin/sh\n")
+        os.chmod(os.path.join(self.bin, "claude"), 0o755)
+
+    def rows(self, agents, before=()):
+        with open(os.path.join(self.root, "board", "config.json"), "w") as handle:
+            json.dump({"devloop": {"agents": agents}}, handle)
+        return self.doctor.agent_rows(self.root, list(before), self.bin)
+
+    def test_defaults_with_claude_on_path_give_no_row(self):
+        self.assertEqual(self.rows({}), [])
+
+    def test_one_row_per_program_naming_roles_in_role_order(self):
+        rows = self.rows({"fixer": [["nope-cli"]], "worker": [["nope-cli", "-p"]],
+                          "verifier": [["nope-cli"], ["other-cli"]]})
+        self.assertEqual([(r[0], r[1]) for r in rows], [
+            ("error", "agent command nope-cli is not on PATH (devloop.agents: worker, verifier, fixer)"),
+            ("error", "agent command other-cli is not on PATH (devloop.agents: verifier)")])
+        self.assertTrue(all(r[2] for r in rows))
+
+    def test_files_relative_to_root_absolute_and_directories(self):
+        os.makedirs(os.path.join(self.root, "board", "dir.sh"))
+        good = os.path.join(self.root, "good.sh")
+        with open(good, "w") as handle:
+            handle.write("#!/bin/sh\n")
+        os.chmod(good, 0o755)
+        check = self.doctor.program_problem
+        self.assertIsNone(check(["./good.sh"], self.root, self.bin))
+        self.assertIsNone(check([good], "/", self.bin))
+        self.assertEqual(check(["board/dir.sh"], self.root, self.bin)[1],
+                         "agent command board/dir.sh is not executable")
+        self.assertEqual(check(["board/none.sh"], self.root, self.bin)[1],
+                         "agent command board/none.sh does not exist")
+
+    def test_an_error_row_before_stops_the_check(self):
+        rows = self.rows({"worker": [["nope-cli"]]}, before=[("error", "x", None)])
+        self.assertEqual(rows, [self.doctor.NOT_CHECKED])
+
 class T184CoexistenceAndRelease(ConfigSandbox):
     """#184: the retired control dir (RETIRED_DIR) is a warning during the coexistence window.
     devloop: a project without `devloop.release` is an error row (`actl run` refuses to start)."""

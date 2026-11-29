@@ -63,6 +63,41 @@ Agents run their tests with `python3 devloop/run_tests.py <ids>` (output stays i
 
 Run them from the project (or set `AC_ROOT` to it).
 
+## Doctor (`actl doctor`)
+
+`actl doctor` runs `devloop/doctor.py` (`python3 devloop/doctor.py` with `AC_ROOT` set does the
+same). It prints one row per finding, `<severity>: <text>` plus `  -> fix: <fix>` when there is
+one, `actl doctor: no findings` when there is none, and exits 1 when any row is an error, else 0.
+
+- First the rows of `scripts/project_config.py doctor`, in its order: board/config.json version,
+  key types, unknown keys, legacy inbox files, devloop.release, devloop.notify, hard_block.dirs,
+  and the hook files of .claude/settings.json.
+- When one of those rows is an error, the agent commands are not checked and one row says so:
+  `warning: devloop.agents not checked: fix the errors above first`.
+- When devloop's own settings do not load (e.g. devloop.machine_slots 0), one error row carries
+  devloop's text, which names the key, and no agent command is checked.
+- Else, for each role (creator, worker, worker_simple, verifier, reviewer, fixer, consolidator,
+  consolidator_peer), every command of its chain as devloop starts it (devloop's default chain for
+  a role the project does not set, accounts entries expanded) is checked by its program, the
+  command's first word. A program with `/` (absolute, or relative to the project root) must be an
+  existing file this user may execute; a program without `/` must be on PATH. Each failing program
+  is one error row naming it as configured and the roles whose chains hold it:
+  `error: agent command <program> is not on PATH (devloop.agents: <role>, <role>)`,
+  `error: agent command <program> does not exist (devloop.agents: ...)` or
+  `error: agent command <program> is not executable (devloop.agents: ...)`.
+- An adapter command (`devloop/adapters/<cli> --account <cli>/<name> ...`) whose CLI has no
+  program on PATH besides the adapter gives
+  `error: account <cli>/<name> needs a <cli> program on PATH besides the adapter (devloop.agents: <roles>)`.
+- An accounts entry that selects no enabled account without a problem gives
+  `warning: devloop.agents.<role>: the accounts entry <its patterns as JSON> selects no account in <registry folder>`
+  (fix: `actl accounts list`); a role whose chain is left with no command gives instead one error
+  row with devloop's text (`... selects no command ...`) and no warning for that role's entries.
+
+Doctor checks the PATH of the shell it runs in. A controller run by launchd or systemd has the PATH
+its unit gives it, so run doctor with that PATH to check what the controller will find. A missing
+command never stops a run by itself (devloop skips it as 'not found' and tries the next command of
+the chain), which is why it is found here, before a ticket burns rounds on it.
+
 ## Running the controller and the board as a service
 
 The controller should not be the child of an interactive session that may be ended (Claude Code ended one once when memory ran short). Run `actl run --forever` and the board as a user service: it starts at login, and `AbandonProcessGroup` (launchd) or `KillMode=process` (systemd) keep the issuers, regressions and fixers it started running when the controller stops or restarts; the next controller adopts them. The templates follow the plists of a project that runs agent-control under launchd; they are not that project's own files.
@@ -906,6 +941,9 @@ change in the wrapper.
   gives the accounts of one tier one priority and the fallback tier a higher number, and replaces
   the role's wrapper commands and rotate.sh tiers by one accounts entry per role,
   e.g. `{"accounts": ["claude/*", "agy/*"], "model": {"agy": "<model>"}}`.
+- Agent commands: a project that checks its agent wrappers and CLIs with `command -v` in its own
+  scripts drops that: `actl doctor` names every devloop.agents command (adapter CLIs and accounts
+  entries included) that is missing or not executable on the PATH it runs with.
 - Holding releases: a project that stops releases by replacing devloop.release with a command that
   runs exit 86 (a board/config.json commit that sends every waiting group through another regression,
   a controller restart, and restoring the saved command by hand later) runs

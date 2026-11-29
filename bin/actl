@@ -39,7 +39,8 @@ TABLE='actl [-C <project dir>] <command> [args…]
   board serve|html …                 devloop/board.py
   accounts list|add …                devloop/accounts.py (the agy, claude and codex accounts registry; works outside a project)
   check                              board/config.json is usable by this A: prints "ok <project root>"
-  doctor migrate init                scripts/project_config.py (board/config.json version, schema, rows)
+  doctor                             devloop/doctor.py (project_config rows, then every devloop.agents command that cannot start)
+  migrate init                       scripts/project_config.py (board/config.json version, schema)
   version                            AC_HOME, ac_sha, AC_ROOT, AC_CODE_ROOT (works outside a project)
   test <preflight|quick|select|run|full|regression> [args…]
                                      scripts/testiface.py (the declared tests.* command, or the built-in)'
@@ -130,5 +131,6 @@ case "$CMD" in
     release) exec python3 "$AC_HOME/devloop/release_switch.py" "$@" ;;
     board) exec python3 "$AC_HOME/devloop/board.py" "$@" ;;
     test) exec python3 "$AC/testiface.py" "$@" ;;
-    doctor|migrate|init) exec python3 "$AC/project_config.py" "$CMD" "$AC_ROOT" "$@" ;;
+    doctor) exec python3 "$AC_HOME/devloop/doctor.py" "$@" ;;
+    migrate|init) exec python3 "$AC/project_config.py" "$CMD" "$AC_ROOT" "$@" ;;
 esac

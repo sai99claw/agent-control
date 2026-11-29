@@ -1,0 +1,105 @@
+#!/usr/bin/env python3
+"""actl doctor: what keeps this project from running, one row per finding (#214).
+
+    python3 devloop/doctor.py        # root = $AC_ROOT, else the main repository of the cwd
+
+Prints the rows of `scripts/project_config.py doctor`, then one row per devloop.agents command
+that cannot start on this machine (checked against this shell's PATH), in the same form; rc 1
+when any row is an error. Rows are (severity, text, fix or None).
+"""
+
+import json
+import os
+import shutil
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path[:0] = [HERE, os.path.join(os.path.dirname(HERE), "scripts")]
+
+import project_config  # noqa: E402
+from core import accounts, config, osx  # noqa: E402
+
+ROLES = ("creator", "worker", "worker_simple", "verifier", "reviewer", "fixer", "consolidator",
+         "consolidator_peer")
+NOT_CHECKED = ("warning", "devloop.agents not checked: fix the errors above first", None)
+EDIT = "edit board/config.json"
+
+
+def program_problem(argv, root, path):
+    """(key, text, fix) when the command `argv` cannot start under PATH string `path`, else None.
+    key groups one problem across roles."""
+    aid = accounts.account_of(argv)
+    if aid is not None:
+        cli = aid.split("/", 1)[0]
+        if accounts.find_cli(cli, path) is None:
+            return (("account", aid), "account %s needs a %s program on PATH besides the adapter"
+                    % (aid, cli), "install %s on PATH, or disable %s (actl accounts list)" % (cli, aid))
+        return None
+    prog = argv[0]
+    if "/" not in prog:
+        if shutil.which(prog, path=path) is None:
+            return (("path", prog), "agent command %s is not on PATH" % prog,
+                    "install %s or add its folder to PATH, or %s (devloop.agents)" % (prog, EDIT))
+        return None
+    full = prog if os.path.isabs(prog) else os.path.join(root, prog)
+    if not os.path.exists(full):
+        return (("file", prog), "agent command %s does not exist" % prog,
+                "create %s or %s (devloop.agents)" % (full, EDIT))
+    if not (os.path.isfile(full) and os.access(full, os.X_OK)):
+        return (("file", prog), "agent command %s is not executable" % prog, "chmod +x %s" % full)
+    return None
+
+
+def entry_rows(cfg, role):
+    """A warning for each accounts entry of the role's own setting that selects no account."""
+    value = cfg.values["agents"].get(role)
+    entries = [value] if isinstance(value, dict) else value if isinstance(value, list) else []
+    registry = accounts.registry_dir(cfg)
+    return [("warning", "devloop.agents.%s: the accounts entry %s selects no account in %s"
+             % (role, json.dumps(e["accounts"]), registry), "actl accounts list")
+            for e in entries if isinstance(e, dict) and "accounts" in e
+            and not accounts.select(registry, e["accounts"])]
+
+
+def agent_rows(root, rows, path):
+    """Rows for the devloop.agents commands, given the rows printed before them."""
+    if any(r[0] == "error" for r in rows):
+        return [NOT_CHECKED]
+    try:
+        cfg = config.Config(root)
+    except osx.OSFailure as exc:
+        return [("error", str(exc), EDIT)]
+    out, problems = [], {}            # key -> [text, fix, roles], first-seen order
+    for role in ROLES:
+        try:
+            chain = cfg.agent_chain(role)
+        except osx.OSFailure as exc:
+            out.append(("error", str(exc), EDIT))
+            continue
+        out.extend(entry_rows(cfg, role))
+        for argv in chain:
+            found = program_problem(argv, root, path)
+            if found is None:
+                continue
+            roles = problems.setdefault(found[0], [found[1], found[2], []])[2]
+            if role not in roles:
+                roles.append(role)
+    return out + [("error", "%s (devloop.agents: %s)" % (text, ", ".join(roles)), fix)
+                  for text, fix, roles in problems.values()]
+
+
+def main(argv):
+    if argv:
+        sys.stderr.write("usage: actl doctor\n")
+        return 2
+    try:
+        root = os.path.abspath(os.environ.get("AC_ROOT") or config.project_root())
+    except osx.OSFailure as exc:
+        sys.stderr.write("doctor: %s\n" % exc)
+        return 2
+    rows = project_config.doctor_rows(root)
+    return project_config.print_rows(rows + agent_rows(root, rows, os.environ.get("PATH", "")))
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
