@@ -2722,4 +2722,454 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "re
 
 # ---- account chains: acceptance ----
 
+class T189Acceptance(LoopCase):
+    """#189: a role's chain entry {"accounts": [...]} runs the registry's matching accounts, one
+    priority level after another, one level a rotation tier. Expected values come from the ticket's
+    acceptance items 1-7 and 9, not from the code."""
+
+    H = os.path.join(HOME, "devloop", "adapters")
+    TOOLS = ["Read", "Edit", "Write", "Glob", "Grep", "Bash"]
+    RO_TOOLS = ["Read", "Write", "Glob", "Grep", "Bash"]
+    FAKE = r'''
+import json, os, sys
+tmp, agent = %r, %r
+conf = os.environ.get("CLAUDE_CONFIG_DIR", "")
+with open(os.path.join(tmp, "ran.txt"), "a") as fh:
+    fh.write(os.path.basename(conf) + "\n")
+try:
+    with open(os.path.join(conf, "behave")) as fh:
+        mode = (fh.read().split() or ["done"])[0]
+except OSError:
+    mode = "done"
+if mode == "agent":
+    os.execv(sys.executable, [sys.executable, agent])
+sys.stdin.read()
+usage = {"input_tokens": 0, "output_tokens": 0, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0}
+if mode == "quota":
+    print(json.dumps({"type": "result", "subtype": "success", "is_error": True,
+                      "result": "Claude AI usage limit reached", "session_id": "s1",
+                      "total_cost_usd": 0, "usage": usage}))
+    sys.exit(1)
+with open(os.environ["DEVLOOP_RESULT"], "w") as fh:
+    json.dump({"kind": "done"}, fh)
+print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "result": "ok",
+                  "session_id": "s1", "total_cost_usd": 0, "usage": usage}))
+'''
+
+    def setUp(self):
+        super().setUp()
+        patch = mock.patch.dict(os.environ)
+        patch.start()
+        self.addCleanup(patch.stop)
+        os.environ.pop("DEVLOOP_SLOT", None)
+        os.environ["AC_ROOT"] = self.proj
+        self.env.pop("DEVLOOP_TICKET", None)
+        self.env.pop("DEVLOOP_GROUP", None)
+        self.reg = os.path.join(self.tmp, "reg")
+        os.makedirs(self.reg)
+        self.env["AC_ACCOUNTS_DIR"] = os.environ["AC_ACCOUNTS_DIR"] = self.reg
+        fakebin = os.path.join(self.tmp, "fakebin")
+        os.makedirs(fakebin)
+        fake = os.path.join(fakebin, "claude")
+        with open(fake, "w") as fh:
+            fh.write("#!" + sys.executable + "\n" + self.FAKE % (self.tmp, os.path.join(HERE, "fake_agent.py")))
+        os.chmod(fake, 0o755)
+        self.env["PATH"] = fakebin + os.pathsep + self.env["PATH"]
+        os.environ["PATH"] = self.env["PATH"]
+        self.ran_path = os.path.join(self.tmp, "ran.txt")
+        self.seen = 0
+
+    # ---------------------------------------------------------------- helpers
+
+    def red(self):
+        import core.config
+        self.assertTrue(hasattr(core.config, "READ_ONLY_ROLES"), "core.config.READ_ONLY_ROLES does not exist")
+
+    def account(self, cli, name, behave=None, key=None, raw=None, **fields):
+        d = os.path.join(self.reg, cli, name)
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, "account.json"), "w") as fh:
+            if raw is not None:
+                fh.write(raw)
+            else:
+                json.dump(dict({"cli": cli, "kind": "login"}, **fields), fh)
+        if fields.get("kind", "login") == "login" and cli == "claude":
+            with open(os.path.join(d, ".credentials.json"), "w") as fh:
+                fh.write("{}")
+        if key is not None:
+            path = os.path.join(d, "key")
+            with open(path, "w") as fh:
+                fh.write(key + "\n")
+            os.chmod(path, 0o600)
+        if behave is not None:
+            with open(os.path.join(d, "behave"), "w") as fh:
+                fh.write(behave + "\n")
+        return d
+
+    def set_fields(self, cli, name, **fields):
+        path = os.path.join(self.reg, cli, name, "account.json")
+        with open(path) as fh:
+            data = json.load(fh)
+        data.update(fields)
+        with open(path, "w") as fh:
+            json.dump(data, fh)
+
+    def chain(self, **roles):
+        with open(os.path.join(self.proj, "board", "config.json")) as fh:
+            ag = json.load(fh)["devloop"]["agents"]
+        self.config(agents=dict(ag, **roles))
+
+    def cfg(self):
+        from core.config import Config
+        try:
+            return Config(self.proj)
+        except osx.OSFailure as exc:
+            self.fail(str(exc))
+
+    def entries(self, role, cfg=None):
+        try:
+            return (cfg or self.cfg()).agent_entries(role)
+        except osx.OSFailure as exc:
+            self.fail(str(exc))
+
+    def error(self, role, method="agent_entries"):
+        cfg = self.cfg()
+        with self.assertRaises(osx.OSFailure, msg="%s(%r) did not raise" % (method, role)) as cm:
+            getattr(cfg, method)(role)
+        return str(cm.exception)
+
+    def claude_cmd(self, ident, model=None, effort=None, ro=False):
+        return ([os.path.join(self.H, "claude"), "--account", ident, "-p"]
+                + (["--model", model] if model else []) + (["--effort", effort] if effort else [])
+                + ["--permission-mode", "acceptEdits", "--allowedTools"]
+                + (self.RO_TOOLS if ro else self.TOOLS) + ["--output-format", "json"])
+
+    def new_ran(self):
+        try:
+            with open(self.ran_path) as fh:
+                lines = [line.strip() for line in fh if line.strip()]
+        except FileNotFoundError:
+            lines = []
+        out, self.seen = lines[self.seen:], len(lines)
+        return out
+
+    def start(self, n):
+        from core import agents
+        from core.config import Config
+        try:
+            p = agents.start(Config(self.proj), "worker", "go-%d" % n, self.proj,
+                             os.path.join(self.tmp, "run-%d" % n), 30)
+            self.addCleanup(p.stop)
+            return p.finish()
+        except osx.OSFailure as exc:
+            self.fail(str(exc))
+
+    def tier(self, key):
+        try:
+            with open(os.path.join(self.tmp, "wt", "rotation.json")) as fh:
+                return (json.load(fh).get("tiers") or {}).get(key)
+        except (OSError, ValueError):
+            return None
+
+    # ---------------------------------------------------------------- item 1
+
+    def test_1_shape_role_value_and_chain_entry(self):
+        self.red()
+        self.account("claude", "a1", priority=1)
+        a1 = self.claude_cmd("claude/a1", "m", "high")
+        # the role value itself, with model and effort
+        self.chain(worker={"accounts": ["claude/*"], "model": "m", "effort": "high"})
+        self.assertEqual(self.entries("worker"), [[a1]])
+        # model and effort null are as missing
+        self.chain(worker={"accounts": ["claude/a?"], "model": None, "effort": None})
+        self.assertEqual(self.entries("worker"), [[self.claude_cmd("claude/a1")]])
+        # an object model keyed by CLI name, and every effort of agents.EFFORTS
+        for effort in ("low", "medium", "high", "xhigh", "max"):
+            self.chain(worker={"accounts": ["claude/a1"], "model": {"claude": "m"}, "effort": effort})
+            self.assertEqual(self.entries("worker"), [[self.claude_cmd("claude/a1", "m", effort)]], effort)
+        # a chain holding commands, a tier and an accounts entry
+        self.chain(worker=[["x.sh"], {"rotate": [["m1.sh"], ["m2.sh"]]},
+                           {"accounts": ["claude/*"], "model": "m", "effort": "high"}, ["y.sh"]])
+        self.assertEqual(self.entries("worker"), [[["x.sh"]], [["m1.sh"], ["m2.sh"]], [a1], [["y.sh"]]])
+        # patterns are fnmatchcase on '<cli>/<name>': case matters, no partial match
+        self.chain(worker=[["x.sh"], {"accounts": ["Claude/*", "claude/a", "*/A1"]}])
+        self.assertEqual(self.entries("worker"), [[["x.sh"]]])
+        self.chain(worker=[["x.sh"], {"accounts": ["*/a[0-9]"]}])
+        self.assertEqual(self.entries("worker"), [[["x.sh"]], [self.claude_cmd("claude/a1")]])
+        # an object without "accounts" is read as #180 reads it
+        self.chain(worker=[["x.sh"], {"model": "m"}])
+        self.assertEqual(self.error("worker"),
+                         'board/config.json devloop.agents.worker[1] must be a command (a list of strings) or a '
+                         'tier {"rotate": [command, ...]}, not {"model": "m"}')
+
+    # ---------------------------------------------------------------- item 2
+
+    def test_2_expansion_levels_models_and_reread(self):
+        self.red()
+        self.account("claude", "x1", priority=5, model="acct-x1")
+        self.account("claude", "x2", priority=0)
+        self.account("codex", "y1", priority=5)
+        self.account("codex", "y2", priority=5, model="acct-y2")
+        self.account("agy", "z1", priority=0)                       # not matched
+        self.account("claude", "x9", raw="[1]")                     # a problem
+        self.account("claude", "x8", priority=0, enabled=False)      # disabled
+        H = self.H
+
+        def codex(ident, model=None):
+            return ([os.path.join(H, "codex"), "--account", ident, "exec", "--json"]
+                    + (["--model", model] if model else [])
+                    + ["--sandbox", "danger-full-access", "--skip-git-repo-check", "-"])
+        X1, X2 = self.claude_cmd("claude/x1", "acct-x1"), self.claude_cmd("claude/x2")
+        Y1, Y2 = codex("codex/y1", "gpt-x"), codex("codex/y2", "gpt-x")
+        # claude/x2 matches twice and is one account
+        self.chain(worker=[["pre.sh"], {"accounts": ["codex/*", "claude/x*", "claude/x2"],
+                                        "model": {"codex": "gpt-x"}}, ["post.sh"]])
+        cfg = self.cfg()
+        self.assertEqual(self.entries("worker", cfg), [[["pre.sh"]], [X2], [X1, Y1, Y2], [["post.sh"]]])
+        try:
+            self.assertEqual(cfg.agent_chain("worker"), [["pre.sh"], X2, X1, Y1, Y2, ["post.sh"]])
+            self.assertEqual(cfg.agent("worker"), ["pre.sh"])
+        except osx.OSFailure as exc:
+            self.fail(str(exc))
+        # the registry is read at every call, on the same Config
+        self.set_fields("claude", "x2", enabled=False)
+        self.assertEqual(self.entries("worker", cfg), [[["pre.sh"]], [X1, Y1, Y2], [["post.sh"]]])
+        self.set_fields("codex", "y2", priority=7)
+        self.assertEqual(self.entries("worker", cfg), [[["pre.sh"]], [X1, Y1], [Y2], [["post.sh"]]])
+        self.account("claude", "x3", priority=6)
+        self.assertEqual(self.entries("worker", cfg),
+                         [[["pre.sh"]], [X1, Y1], [self.claude_cmd("claude/x3")], [Y2], [["post.sh"]]])
+        # model lookup: model[id] before model[cli], the string before account.json's model
+        self.chain(worker={"accounts": ["codex/y2", "claude/x1"], "model": {"codex/y2": "q", "codex": "r"}})
+        self.assertEqual(self.entries("worker"), [[X1], [codex("codex/y2", "q")]])
+        self.chain(worker={"accounts": ["claude/x1", "codex/y1"], "model": "s"})
+        self.assertEqual(self.entries("worker"), [[self.claude_cmd("claude/x1", "s"), codex("codex/y1", "s")]])
+        # an accounts entry that selects nothing adds nothing
+        self.chain(worker=[{"accounts": ["claude/none*"]}, ["pre.sh"], {"accounts": ["claude/x8", "claude/x9"]}])
+        self.assertEqual(self.entries("worker"), [[["pre.sh"]]])
+
+    # ---------------------------------------------------------------- item 3
+
+    def test_3_commands_of_the_example(self):
+        self.red()
+        H = self.H
+        self.account("claude", "a1", priority=1)
+        self.account("claude", "a2", kind="api_key", priority=1, model="acct-m", key="sk-fixture-SECRET-1")
+        self.account("codex", "c1", priority=2)
+        self.account("agy", "g1", priority=3)
+        self.account("claude", "off", priority=1, enabled=False)
+        self.account("claude", "bad", raw="not json")
+        self.config(agy_efforts={"gem-x": "high"}, agy_chrome_shim="/opt/chrome/chrome")
+        self.chain(worker={"accounts": ["claude/*", "codex/*", "agy/*"],
+                           "model": {"claude/a1": "m-a1", "codex": "gpt-x", "agy": "gem-x"}, "effort": "medium"},
+                   creator={"accounts": ["claude/a1"]})
+        A1 = [os.path.join(H, "claude"), "--account", "claude/a1", "-p", "--model", "m-a1", "--effort", "medium",
+              "--permission-mode", "acceptEdits", "--allowedTools", "Read", "Edit", "Write", "Glob", "Grep", "Bash",
+              "--output-format", "json"]
+        A2 = [os.path.join(H, "claude"), "--account", "claude/a2", "-p", "--model", "acct-m", "--effort", "medium",
+              "--permission-mode", "acceptEdits", "--allowedTools", "Read", "Edit", "Write", "Glob", "Grep", "Bash",
+              "--output-format", "json"]
+        C1 = [os.path.join(H, "codex"), "--account", "codex/c1", "exec", "--json", "--model", "gpt-x", "--effort",
+              "medium", "--sandbox", "danger-full-access", "--skip-git-repo-check", "-"]
+        G1 = [os.path.join(H, "agy"), "--account", "agy/g1", "--model", "gem-x", "--effort", "medium",
+              "--max-effort", "high", "--chrome-shim", "/opt/chrome/chrome"]
+        self.assertEqual(self.entries("worker"), [[A1, A2], [C1], [G1]])
+        self.assertEqual(self.entries("creator"),
+                         [[[os.path.join(H, "claude"), "--account", "claude/a1", "-p", "--permission-mode",
+                            "acceptEdits", "--allowedTools", "Read", "Write", "Glob", "Grep", "Bash",
+                            "--output-format", "json"]]])
+        self.chain(worker=[["x.sh"], {"accounts": ["agy/none*"]}, {"rotate": [["m1.sh"], ["m2.sh"]]}])
+        self.assertEqual(self.entries("worker"), [[["x.sh"]], [["m1.sh"], ["m2.sh"]]])
+        # every read-only role loses Edit, the others keep it
+        import core.config
+        self.assertEqual(core.config.READ_ONLY_ROLES, ("creator", "reviewer", "consolidator", "consolidator_peer"))
+        roles = ("creator", "worker", "worker_simple", "verifier", "reviewer", "fixer", "consolidator",
+                 "consolidator_peer")
+        self.chain(**{r: {"accounts": ["claude/a1"]} for r in roles})
+        for r in roles:
+            ro = r in ("creator", "reviewer", "consolidator", "consolidator_peer")
+            self.assertEqual(self.entries(r), [[self.claude_cmd("claude/a1", ro=ro)]], r)
+
+    # ---------------------------------------------------------------- item 4
+
+    def test_4_settings(self):
+        self.red()
+        import core.config
+        self.assertEqual(core.config.DEFAULTS.get("agy_efforts", "missing"), {})
+        self.assertIsNone(core.config.DEFAULTS.get("agy_chrome_shim", "missing"))
+        cfg = self.cfg()
+        self.assertEqual((cfg.agy_efforts, cfg.agy_chrome_shim), ({}, None))
+        self.config(agy_efforts={"gem-x": "max", "gem-y": "low"}, agy_chrome_shim="/opt/chrome/chrome")
+        cfg = self.cfg()
+        self.assertEqual((cfg.agy_efforts, cfg.agy_chrome_shim), ({"gem-x": "max", "gem-y": "low"},
+                                                                  "/opt/chrome/chrome"))
+        from core.config import Config
+        for bad in ([], "high", {"gem-x": "huge"}, {"": "high"}, {"gem-x": 3}, {"gem-x": None}, 3):
+            self.config(agy_efforts=bad, agy_chrome_shim=None)
+            with self.assertRaises(osx.OSFailure, msg=repr(bad)) as cm:
+                Config(self.proj)
+            self.assertEqual(str(cm.exception),
+                             "board/config.json devloop.agy_efforts must be an object of agy model -> the highest "
+                             "effort it offers (low, medium, high, xhigh, max), not %r" % (bad,))
+        for bad in ("chrome", "bin/chrome", "", 3, ["/opt/chrome"], "~/chrome"):
+            self.config(agy_efforts={}, agy_chrome_shim=bad)
+            with self.assertRaises(osx.OSFailure, msg=repr(bad)) as cm:
+                Config(self.proj)
+            self.assertEqual(str(cm.exception),
+                             "board/config.json devloop.agy_chrome_shim must be null or the absolute path of the "
+                             "Chrome program to wrap, not %r" % (bad,))
+
+    # ---------------------------------------------------------------- item 5
+
+    def test_5_errors(self):
+        self.red()
+        self.account("claude", "a1", priority=1)
+        P = "board/config.json devloop.agents."
+        KEY = P + '%s has the unknown key %s; an accounts entry takes "accounts", "model" and "effort"'
+        ACC = P + '%s.accounts must be a non-empty list of account patterns such as "claude/*", not %s'
+        MOD = P + '%s.model must be null, a model name or an object of account id or CLI name -> model name, not %s'
+        EFF = P + '%s.effort must be null or one of low, medium, high, xhigh, max, not %s'
+        cases = [
+            ({"accounts": ["claude/*"], "rotate": []}, KEY, '"rotate"'),
+            ({"accounts": ["claude/*"], "model": "m", "Effort": "low"}, KEY, '"Effort"'),
+            ({"accounts": []}, ACC, json.dumps([])),
+            ({"accounts": "claude/*"}, ACC, json.dumps("claude/*")),
+            ({"accounts": [""]}, ACC, json.dumps([""])),
+            ({"accounts": ["claude/*", 3]}, ACC, json.dumps(["claude/*", 3])),
+            ({"accounts": None}, ACC, json.dumps(None)),
+            ({"accounts": ["claude/*"], "model": 3}, MOD, json.dumps(3)),
+            ({"accounts": ["claude/*"], "model": {"claude": 3}}, MOD, json.dumps({"claude": 3})),
+            ({"accounts": ["claude/*"], "model": ""}, MOD, json.dumps("")),
+            ({"accounts": ["claude/*"], "model": {"claude": ""}}, MOD, json.dumps({"claude": ""})),
+            ({"accounts": ["claude/*"], "effort": "huge"}, EFF, json.dumps("huge")),
+            ({"accounts": ["claude/*"], "effort": 2}, EFF, json.dumps(2)),
+            # checks run in order: keys, accounts, model, effort
+            ({"accounts": [], "model": 3, "effort": "huge", "x": 1}, KEY, '"x"'),
+            ({"accounts": [], "model": 3, "effort": "huge"}, ACC, json.dumps([])),
+            ({"accounts": ["claude/*"], "model": 3, "effort": "huge"}, MOD, json.dumps(3)),
+        ]
+        for entry, text, shown in cases:
+            self.chain(worker=entry)
+            self.assertEqual(self.error("worker"), text % ("worker", shown), entry)
+            self.chain(worker=[["x.sh"], entry])
+            self.assertEqual(self.error("worker"), text % ("worker[1]", shown), entry)
+            self.assertEqual(self.error("worker", "agent_chain"), text % ("worker[1]", shown), entry)
+        # worker_simple falling back to worker names worker
+        self.chain(worker=[["x.sh"], {"accounts": []}], worker_simple=None)
+        self.assertEqual(self.error("worker_simple"), ACC % ("worker[1]", "[]"))
+        self.chain(worker_simple={"accounts": []})
+        self.assertEqual(self.error("worker_simple"), ACC % ("worker_simple", "[]"))
+        # no command left: every pattern of the role's accounts entries, in order
+        NONE = P + "%s selects no command: no enabled account in %s matches %s"
+        self.chain(worker={"accounts": ["agy/none*"]})
+        self.assertEqual(self.error("worker"), NONE % ("worker", self.reg, json.dumps(["agy/none*"])))
+        self.set_fields("claude", "a1", enabled=False)
+        self.chain(worker=[{"accounts": ["codex/*", "claude/a1"]}, {"accounts": ["agy/*"], "model": "m"}])
+        self.assertEqual(self.error("worker"),
+                         NONE % ("worker", self.reg, json.dumps(["codex/*", "claude/a1", "agy/*"])))
+        self.assertEqual(self.error("worker", "agent_chain"),
+                         NONE % ("worker", self.reg, json.dumps(["codex/*", "claude/a1", "agy/*"])))
+        self.chain(worker=[{"accounts": ["claude/*"]}], worker_simple=None)
+        self.assertEqual(self.error("worker_simple"), NONE % ("worker", self.reg, json.dumps(["claude/*"])))
+        # the same chain with a1 enabled again selects it (the refusal above is not one of everything)
+        self.set_fields("claude", "a1", enabled=True)
+        self.chain(worker=[{"accounts": ["claude/*"]}], worker_simple=None)
+        self.assertEqual(self.entries("worker_simple"), [[self.claude_cmd("claude/a1")]])
+
+    # ---------------------------------------------------------------- item 6
+
+    def test_6_runs_rotate_fall_through_and_registry_changes(self):
+        self.red()
+        self.account("claude", "a1", priority=1)
+        self.account("claude", "a2", priority=1)
+        self.account("claude", "b1", priority=2)
+        self.chain(worker={"accounts": ["claude/*"], "model": "m"})
+        hand = self.start(1)
+        self.assertEqual(self.new_ran(), ["a1"])
+        self.assertEqual(hand.result, {"kind": "done"}, (hand.why, hand.cooling))
+        self.assertEqual(self.tier("worker/0"), {"last": 0})
+        hand = self.start(2)
+        self.assertEqual(self.new_ran(), ["a2"])
+        self.assertEqual(hand.result, {"kind": "done"}, (hand.why, hand.cooling))
+        self.assertEqual(self.tier("worker/0"), {"last": 1})
+        for name in ("a1", "a2"):
+            with open(os.path.join(self.reg, "claude", name, "behave"), "w") as fh:
+                fh.write("quota\n")
+        hand = self.start(3)
+        self.assertEqual(self.new_ran(), ["a1", "a2", "b1"])
+        self.assertEqual(hand.result, {"kind": "done"}, (hand.why, hand.cooling))
+        self.assertEqual(hand.cost.get("command"), "claude/b1", hand.cost)
+        self.assertEqual(hand.cost.get("fell_back_from"),
+                         [{"command": "claude/a1", "model": "m", "outcome": "out of quota"},
+                          {"command": "claude/a2", "model": "m", "outcome": "out of quota"}])
+        # a2 disabled: level 1 is the plain command a1 (no rotation step); the quota records of
+        # the third start are cleared so that a1 runs rather than cools
+        self.set_fields("claude", "a2", enabled=False)
+        osx.write_json(os.environ["AC_COOLDOWN_FILE"], {"version": 1, "commands": {}})
+        hand = self.start(4)
+        self.assertEqual(self.new_ran(), ["a1", "b1"])
+        self.assertEqual(hand.cost.get("command"), "claude/b1", hand.cost)
+        self.assertEqual(self.tier("worker/0"), {"last": 0}, "a one-account level took a rotation step")
+        # a3 added: the tier [a1, a3] steps to (0 + 1) % 2 = 1
+        self.account("claude", "a3", priority=1)
+        hand = self.start(5)
+        self.assertEqual(self.new_ran(), ["a3"])
+        self.assertEqual(hand.result, {"kind": "done"}, (hand.why, hand.cooling))
+        self.assertEqual(hand.cost.get("command"), "claude/a3", hand.cost)
+
+    # ---------------------------------------------------------------- item 7
+
+    def test_7_through_the_loop(self):
+        self.red()
+        for name in ("a1", "a2"):
+            self.account("claude", name, behave="agent", priority=1)
+        entry = {"accounts": ["claude/*"]}
+        self.chain(worker=entry, worker_simple=entry)
+        try:
+            self.cfg().agent_entries("worker_simple")
+        except osx.OSFailure as exc:
+            self.fail(str(exc))
+        self.add(1, needs_verifier=False)
+        self.add(2, needs_verifier=False)
+        try:
+            res = self.controller()
+        except subprocess.TimeoutExpired:
+            self.fail("the controller timed out")
+        self.assertEqual(res.returncode, 0, res.stdout[-2000:] + res.stderr[-2000:])
+        self.assertEqual([self.state(1), self.state(2)], ["landed", "landed"])
+        rows = {i: [c for c in self.snap().ticket(str(i)).get("cost") or [] if c.get("role") == "worker"]
+                for i in (1, 2)}
+        self.assertEqual([len(rows[1]), len(rows[2])], [1, 1], rows)
+        self.assertEqual({rows[1][0].get("command"), rows[2][0].get("command")}, {"claude/a1", "claude/a2"}, rows)
+
+    # ---------------------------------------------------------------- item 9
+
+    def test_9_readme(self):
+        with open(os.path.join(HOME, "devloop", "README.md")) as fh:
+            text = fh.read()
+        secs = {s.split("\n", 1)[0].strip(): s for s in text.split("\n## ")}
+        sec = secs.get("Accounts and keys")
+        self.assertIsNotNone(sec, "no section '## Accounts and keys'")
+        bullets = sec.split("\n- ")
+        at = [i for i, b in enumerate(bullets) if b.startswith("Priority:")]
+        self.assertEqual(len(at), 1, "no single '- Priority:' bullet")
+        self.assertTrue(at[0] + 1 < len(bullets) and bullets[at[0] + 1].startswith("In a role's chain:"),
+                        "the bullet after '- Priority:' does not start with \"- In a role's chain:\"")
+        b = bullets[at[0] + 1]
+        for want in ('{"accounts": [', '"model"', '"effort"', "devloop.agy_efforts", "devloop.agy_chrome_shim",
+                     '"rotate"'):
+            self.assertIn(want, b)
+        port = secs.get("Porting from project wrappers")
+        self.assertIsNotNone(port, "no section '## Porting from project wrappers'")
+        bullets = port.split("\n- ")
+        at = [i for i, b in enumerate(bullets) if b.startswith("Delegating bulk reading:")]
+        self.assertEqual(len(at), 1, "no single '- Delegating bulk reading:' bullet")
+        self.assertTrue(at[0] >= 1 and bullets[at[0] - 1].startswith("Accounts and priorities (rotate.sh):"),
+                        "the bullet before '- Delegating bulk reading:' does not start with "
+                        "'- Accounts and priorities (rotate.sh):'")
+        b = bullets[at[0] - 1]
+        for want in ("rotate.sh", '{"accounts":', "priority", "actl accounts add"):
+            self.assertIn(want, b)
+
+
 # ---- account chains: unit tests ----
