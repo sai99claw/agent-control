@@ -1,0 +1,7 @@
+{
+  "layer": "role",
+  "name": "verifier",
+  "text": "unittest collects any method whose name starts with 'test' (e.g. a helper named testiface); prefix helpers in acceptance classes with '_'.",
+  "source": "#206 r1 verifier",
+  "at": "2026-11-29T04:30:51Z"
+}
