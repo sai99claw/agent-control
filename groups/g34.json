@@ -9,7 +9,16 @@
     "219"
   ],
   "fix_round": 0,
-  "job": null,
+  "job": {
+    "kind": "regression",
+    "stamp": {
+      "pid": 8071,
+      "host": "vm",
+      "boot": "5bd986b2-5065-468d-b8fe-f4d893330681",
+      "started": "2026-11-29T10:52:29Z"
+    },
+    "out": "/home/user/agent-control-devloop/runs/regression/g34/result-1795949549.json"
+  },
   "created": "2026-11-29T05:08:45Z",
   "history": [
     {
@@ -103,6 +112,10 @@
       "event": "environment fixed: verify again",
       "by": "user",
       "why": "regression killed by a container restart at ~10:20"
+    },
+    {
+      "at": "2026-11-29T10:52:29Z",
+      "event": "regression started"
     }
   ],
   "base": "ade9a6d06099a113ca69caf737483f9b09c29adc",
