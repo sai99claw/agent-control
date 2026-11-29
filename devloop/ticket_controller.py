@@ -207,6 +207,13 @@ def flaky_entries(g):
     return seen
 
 
+def red_stage(report):
+    """0 when a red regression report stopped at quick (summary "quick: ..."), else 1 (full).
+    Failure counts compare only within one stage: a round that turns quick green lets full run,
+    which may fail more cases without the round having made anything worse (#31)."""
+    return 0 if str(report.get("summary") or "").startswith("quick: ") else 1
+
+
 def flaky_line(g, fix=None):
     """The page line naming every id of the group's flaky events once (first appearance first),
     or "" when its history holds none; `fix` (issue #2) is appended as ' - fix ticket: <fix>'."""
@@ -778,7 +785,8 @@ class Controller:
 
     def drop_redder_round(self, g, report):
         """The red regression `report` measured the branch right after a fix round (its sha is the
-        round's fix_end_sha) and fails more cases than the red report the round started from: keep
+        round's fix_end_sha) and is redder than the red report the round started from (red at quick
+        after a red full, or red at the same stage with more failing cases; red_stage): keep
         the round's head under refs/devloop/dropped/<gid>-r<N>, compare-and-swap the branch back to
         fix_start_sha, and start the next round from the old report (no regression: the branch is
         back at the head that report measured), or at devloop.max_rounds a stuck group and a
@@ -794,7 +802,9 @@ class Controller:
         if base.get("status") != "red":
             return False
         before, after = len(base.get("failures") or []), len(report.get("failures") or [])
-        if after <= before:
+        if red_stage(report) > red_stage(base):
+            return False                        # #31: quick went green and full ran: progress
+        if red_stage(report) == red_stage(base) and after <= before:
             return False
         head = report["sha"]
         ref = "refs/devloop/dropped/%s-r%d" % (gid, rnd)

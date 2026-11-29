@@ -2793,10 +2793,11 @@ class DroppedFixRoundUnits(LoopCase):
         git(self.proj, "worktree", "remove", "--force", tree)
         return sha
 
-    def write_report(self, name, status, sha, failing):
+    def write_report(self, name, status, sha, failing, summary=None):
         path = os.path.join(self.tmp, name)
         with open(path, "w") as fh:
-            json.dump({"status": status, "sha": sha, "summary": "%d failing" % len(failing),
+            json.dump({"status": status, "sha": sha,
+                       "summary": "%d failing" % len(failing) if summary is None else summary,
                        "failures": [{"id": i, "status": "fail"} for i in failing]}, fh)
         return path
 
@@ -2850,6 +2851,64 @@ class DroppedFixRoundUnits(LoopCase):
         self.assertIn("round 1", row["event"])
         self.assertIn("2 failing", row["event"])
         self.assertIn("1 before", row["event"])
+
+    # ------------------------------------------------------------ #31: quick red, then full red
+
+    QUICK = ("quick.a", "quick.b")
+    FULL = ("full.a", "full.b", "full.c", "full.d")
+
+    def quick_then_full(self):
+        """Round 1 started from a red quick (2 failing); after it quick passed and full ran red
+        (4 failing): the round made progress, the next round starts from the full report."""
+        base = self.write_report("quick.json", "red", self.start, list(self.QUICK),
+                                 summary="quick: 2 failing: quick.a, quick.b")
+        self.put(fix_report=base)
+        return self.regression(failing=self.FULL)
+
+    def test_a_full_red_after_a_quick_red_is_not_redder(self):
+        out = self.quick_then_full()
+        self.assertEqual(self.branch(), self.end)
+        self.assertEqual(self.dropped_ref(), "")
+        self.assertEqual(self.started, [("g1", out, 2)])
+
+    def test_a_quick_red_after_a_full_red_is_redder(self):
+        self.put()
+        out = self.write_report("after-quick.json", "red", self.end, ["quick.a"], summary="quick: 1 failing: quick.a")
+        self.ctl().after_regression("g1", {"kind": "regression", "out": out}, 1)
+        self.assertEqual(self.dropped_ref(), self.end)
+        self.assertEqual(self.started, [("g1", self.base, 2)])
+
+    def fixer_prompt(self, report_path, rnd):
+        """The prompt auto_fixer renders for fix round `rnd` from `report_path` (agent not started)."""
+        import auto_fixer
+        from core.config import Config
+        seen = []
+
+        def start(cfg, role, prompt, *args, **kwargs):
+            seen.append(prompt)
+            raise RuntimeError("stop before the agent")
+        with mock.patch.object(auto_fixer.agents, "start", start):
+            with self.assertRaises(RuntimeError):
+                auto_fixer.fix(Config(self.proj), self.pool, "g1", osx.read_json(report_path, {}),
+                               rnd=rnd, report_path=report_path)
+        return seen[0]
+
+    def test_round_2_prompt_is_built_from_the_regression_after_round_1(self):
+        out = self.quick_then_full()
+        (_, path, rnd), = self.started
+        self.put(fix_round=rnd, job=None, state="fixing")
+        prompt = self.fixer_prompt(path, rnd)
+        self.assertIn("4 failing", prompt)
+        self.assertNotIn("quick: 2 failing", prompt)
+        self.assertIn("Built from the regression result %s, which measured %s." % (out, self.end), prompt)
+
+    def test_the_prompt_says_when_its_report_has_no_sha(self):
+        moved = os.path.join(self.tmp, "main-moved.json")
+        with open(moved, "w") as fh:
+            json.dump({"status": "main_moved", "summary": "main moved; merge it in"}, fh)
+        self.put(job=None)
+        prompt = self.fixer_prompt(moved, 1)
+        self.assertIn("Built from the regression result %s, which measured no sha." % moved, prompt)
 
     def test_dropped_lists_every_commit_of_the_round_oldest_first(self):
         second = self.commit_on("int/g1", "impl_2.txt", "bad\n", "worse2")
