@@ -697,3 +697,9 @@ Source: `sai99claw/tabby_pool` default branch, commit 7a5c0cfb (read 2026-10-21 
 - 開了 #174–#192 三組:g26 額度辨識/人工 parking/handoff/輪替;g27 委派讀檔、子代理 token、發版暫停;g28 帳號資料夾與 claude/codex/agy 轉接器(多帳號、優先度)。
 - g26 已落地並發版(main 64d8c8b)。g27、g28 由 controller(`actl run --forever`,detached)繼續跑。
 - 全部落地後：關 issue #18 #19 #21 #22(#22 第 2 點已由 #142 修),再給 T 寫更新(帳號、轉接器、porting、handoff、發版暫停)。
+
+## 2026-11-29 g27 卡死(實測)與處理
+- g26 落地後 main 與 int/g27 衝突;g27 還是 open,open 狀態不跑 fixer。#181 依賴已落地的 #180,要分支含 main 才能起 → 永遠起不了;
+  #191 依賴 #181(ready)被算成「還能起」,g27 一直 open。--forever 不發 idle 頁，兩小時沒有任何進度也沒有頁。
+- 處理(D-096 重排):`actl dag move 181 --to new`(→ g29)、`actl dag move 191 --to g29`。之後 g27 進 fixing(fixer 合 main),#181 在 g29 從新 main 起跑。
+- 已開修正需求(scratchpad a-request41.md):can_still_start 要遞移、open 組與 main 衝突時要有頁、idle 行寫出原因。
