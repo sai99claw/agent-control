@@ -20,7 +20,10 @@ and nothing else; A knows *when* to test and *what to do with the result*, the p
     quick       rc 0 (nothing to check; optional: a fast subset regression runs between
                 preflight and full, so a red ends the regression before the full suite)
     select      python3 "$AC_HOME/scripts/adapter-unittest.py" select
-    run / full  python3 "$AC_HOME/scripts/adapter-unittest.py" run / full
+    run / full  follow `tests.adapter` (unittest or junit): absent, null or "unittest" gives
+                python3 "$AC_HOME/scripts/adapter-unittest.py" run / full; "junit" gives
+                python3 "$AC_HOME/scripts/adapter-junit.py" run / full (config `tests.junit`);
+                any other value with that command undeclared is rc 2
     regression  python3 "$AC_HOME/scripts/verify.py" --result "$AC_TEST_OUT/result.json"
 
 It runs as `sh -c "$cmd \\"\\$@\\"" ac-test <args…>` with cwd `AC_CODE_ROOT`, a fresh empty
@@ -78,6 +81,12 @@ BUILTIN = {
     "full": 'python3 "$AC_HOME/scripts/adapter-unittest.py" full',
     "regression": 'python3 "$AC_HOME/scripts/verify.py" --result "$AC_TEST_OUT/result.json"',
 }
+# `tests.adapter` picks the built-in run / full; the other commands' built-ins ignore it.
+ADAPTERS = {
+    "unittest": {"run": BUILTIN["run"], "full": BUILTIN["full"]},
+    "junit": {"run": 'python3 "$AC_HOME/scripts/adapter-junit.py" run',
+              "full": 'python3 "$AC_HOME/scripts/adapter-junit.py" full'},
+}
 SCHEMA = 1
 GREEN, RED, UNMEASURED, NOTHING = 0, 1, 2, 3
 SUSPECT = status.ENV_SUSPECT_RC
@@ -102,7 +111,14 @@ def command_string(conf, command):
     value = conf.get(command)
     if isinstance(value, str) and value.strip():
         return value, True
-    return BUILTIN[command], False
+    table = ADAPTERS.get(adapter_of(conf)) if command in ("run", "full") else None
+    return (table or BUILTIN)[command], False
+
+
+def adapter_of(conf):
+    """`tests.adapter`, absent or null = "unittest"; a name ADAPTERS does not have is kept."""
+    value = conf.get("adapter")
+    return "unittest" if value is None else value if isinstance(value, str) else json.dumps(value)
 
 
 def timeout_of(conf, command):
@@ -381,6 +397,10 @@ def main(argv):
     root = event.repo_root()
     conf = tests_conf(root)
     cmd, declared = command_string(conf, command)
+    if command in ("run", "full") and not declared and adapter_of(conf) not in ADAPTERS:
+        say("tests.adapter %s has no built-in %s (built-ins: %s); declare tests.%s"
+            % (json.dumps(conf.get("adapter")), command, ", ".join(ADAPTERS), command))
+        return UNMEASURED
     code = code_root()
     if not code:
         say("no code root: set AC_CODE_ROOT or run inside the tree under test")
