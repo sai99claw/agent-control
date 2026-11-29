@@ -71,14 +71,15 @@
     {
       "at": "2026-11-29T07:21:13Z",
       "event": "paused: unmeasured"
+    },
+    {
+      "at": "2026-11-29T07:37:08Z",
+      "event": "environment fixed: verify again",
+      "by": "user",
+      "why": "one shard (test_pages) hung intermittently; same code passes locally in 744s; hang diagnostics ticketed"
     }
   ],
   "base": "2a4f44e6510059e7e266ef19d100d5003019793e",
   "main_tried": "e9d0aed7afb40f9ec776e81a50f13567e9ff2078",
-  "last_regression": "could not measure: testiface: unmeasured: timeout — built-in full ran longer than 3600s (tests.timeout_seconds.full); log /home/user/agent-control-devloop/runs/regression/int-g33/full/full.log",
-  "paused": {
-    "reason": "unmeasured",
-    "at": "2026-11-29T07:21:13Z",
-    "text": "could not measure: testiface: unmeasured: timeout — built-in full ran longer than 3600s (tests.timeout_seconds.full); log /home/user/agent-control-devloop/runs/regression/int-g33/full/full.log"
-  }
+  "last_regression": "could not measure: testiface: unmeasured: timeout — built-in full ran longer than 3600s (tests.timeout_seconds.full); log /home/user/agent-control-devloop/runs/regression/int-g33/full/full.log"
 }
