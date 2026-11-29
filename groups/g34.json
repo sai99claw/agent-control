@@ -1,14 +1,14 @@
 {
   "id": "g34",
   "branch": "int/g34",
-  "state": "stuck",
+  "state": "pr",
   "members": [
     "211",
     "212",
     "213",
     "219"
   ],
-  "fix_round": 1,
+  "fix_round": 0,
   "job": null,
   "created": "2026-11-29T05:08:45Z",
   "history": [
@@ -78,6 +78,13 @@
     {
       "at": "2026-11-29T08:02:11Z",
       "event": "fixer needs a decision"
+    },
+    {
+      "at": "2026-11-29T08:02:23Z",
+      "event": "ready again by the user",
+      "by": "user",
+      "why": "",
+      "note": "Ruling (extends the previous one): also change tests_devloop/test_agents_quota.py VerifierNegativeChecks.test_readme_porting_bullet so the bullet before `- Vacuous negative checks:` is `- Release checkout:` (the porting order is ... Handing a ticket over -> Release outcomes -> Release checkout -> Vacuous negative checks); keep its other checks, list it in tests_changed. Change no other test. T180 item5 .live JSONDecodeError is a separate flaky read-vs-write race: do not touch it in this group (it is ticketed separately); if it reds the regression once, the usual rerun rule applies."
     }
   ],
   "base": "ade9a6d06099a113ca69caf737483f9b09c29adc",
@@ -134,7 +141,11 @@
       "text": "Ruling: follow #219 item 11(b) and #213 item 8 for the porting order Accounts that need a human -> Copied agent wrappers (new projects) -> Time limits -> Changing a chain -> Stopping test servers -> Restarting a ticket from its target's head -> Handing a ticket over. Merge main into int/g34; in devloop/README.md put main's `- Release outcomes:` and `- Release checkout:` bullets (text unchanged, in that order) directly after `- Handing a ticket over:` and before `- Vacuous negative checks:`. Change only tests_devloop/test_release.py DeployedStageUnits.test_readme_porting_bullet_sits_after_accounts_that_need_a_human: its check bullets[idx[0] - 1].startswith(\"Accounts that need a human:\") becomes bullets[idx[0] - 1].startswith(\"Handing a ticket over:\") (rename the test to ..._sits_after_handing_a_ticket_over if wished); its other checks stay. Loosen no other acceptance; list that test in tests_changed.",
       "by": "user",
       "at": "2026-11-29T07:50:19Z"
+    },
+    {
+      "text": "Ruling (extends the previous one): also change tests_devloop/test_agents_quota.py VerifierNegativeChecks.test_readme_porting_bullet so the bullet before `- Vacuous negative checks:` is `- Release checkout:` (the porting order is ... Handing a ticket over -> Release outcomes -> Release checkout -> Vacuous negative checks); keep its other checks, list it in tests_changed. Change no other test. T180 item5 .live JSONDecodeError is a separate flaky read-vs-write race: do not touch it in this group (it is ticketed separately); if it reds the regression once, the usual rerun rule applies.",
+      "by": "user",
+      "at": "2026-11-29T08:02:23Z"
     }
-  ],
-  "fix_end_sha": "67b1672b1b4036b040c2ba963979ef93d36012a7"
+  ]
 }
