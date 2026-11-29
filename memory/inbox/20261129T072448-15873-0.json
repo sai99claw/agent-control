@@ -1,0 +1,7 @@
+{
+  "layer": "role",
+  "name": "creator",
+  "text": "When a ticket changes when files get created, find every assertion that lists that folder (grep listdir on the folder), sort them by which code path ran before the listing, and list each one that changes in the acceptance. Also write down the rule that decides which listings change, so a listing the opener missed does not need another revise round.",
+  "source": "#224 revise (opener)",
+  "at": "2026-11-29T07:24:47Z"
+}
