@@ -9,7 +9,16 @@
     "219"
   ],
   "fix_round": 0,
-  "job": null,
+  "job": {
+    "kind": "regression",
+    "stamp": {
+      "pid": 24138,
+      "host": "vm",
+      "boot": "45162423-20c3-4aee-860d-32cc98842c5a",
+      "started": "2026-11-29T08:02:26Z"
+    },
+    "out": "/home/user/agent-control-devloop/runs/regression/g34/result-1795939346.json"
+  },
   "created": "2026-11-29T05:08:45Z",
   "history": [
     {
@@ -85,6 +94,10 @@
       "by": "user",
       "why": "",
       "note": "Ruling (extends the previous one): also change tests_devloop/test_agents_quota.py VerifierNegativeChecks.test_readme_porting_bullet so the bullet before `- Vacuous negative checks:` is `- Release checkout:` (the porting order is ... Handing a ticket over -> Release outcomes -> Release checkout -> Vacuous negative checks); keep its other checks, list it in tests_changed. Change no other test. T180 item5 .live JSONDecodeError is a separate flaky read-vs-write race: do not touch it in this group (it is ticketed separately); if it reds the regression once, the usual rerun rule applies."
+    },
+    {
+      "at": "2026-11-29T08:02:26Z",
+      "event": "regression started"
     }
   ],
   "base": "ade9a6d06099a113ca69caf737483f9b09c29adc",
