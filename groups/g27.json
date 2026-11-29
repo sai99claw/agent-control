@@ -1,7 +1,7 @@
 {
   "id": "g27",
   "branch": "int/g27",
-  "state": "fixing",
+  "state": "pr",
   "members": [
     "182",
     "183",
@@ -9,16 +9,7 @@
     "192"
   ],
   "fix_round": 1,
-  "job": {
-    "kind": "fixer",
-    "stamp": {
-      "pid": 10200,
-      "host": "vm",
-      "boot": "882b9794-1dbe-403f-9e22-1d536cd85665",
-      "started": "2026-11-29T00:02:46Z"
-    },
-    "out": "/home/user/agent-control-devloop/runs/regression/g27/main-moved.json"
-  },
+  "job": null,
   "created": "2026-11-28T18:31:36Z",
   "history": [
     {
@@ -76,6 +67,10 @@
     {
       "at": "2026-11-29T00:02:50Z",
       "event": "fixer agent started (round 1)"
+    },
+    {
+      "at": "2026-11-29T00:38:29Z",
+      "event": "fixer done (rc None): verify again"
     }
   ],
   "base": "93b50db628ff5acc320db5a3b7898f356f5054e3",
@@ -109,5 +104,6 @@
       "acceptance": "2. Token tab: the 近 30 天, 每天, 依角色 and 依模型 tables get a column headed 子代理 right after 快取寫 and before 美元",
       "round": 1
     }
-  ]
+  ],
+  "fix_end_sha": "474c9c7cea7291287d4aa0f43379c2fbdc6d1756"
 }
