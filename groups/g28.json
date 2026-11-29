@@ -12,7 +12,16 @@
     "196"
   ],
   "fix_round": 0,
-  "job": null,
+  "job": {
+    "kind": "regression",
+    "stamp": {
+      "pid": 11342,
+      "host": "vm",
+      "boot": "882b9794-1dbe-403f-9e22-1d536cd85665",
+      "started": "2026-11-29T02:02:14Z"
+    },
+    "out": "/home/user/agent-control-devloop/runs/regression/g28/result-1795917734.json"
+  },
   "created": "2026-11-28T19:03:06Z",
   "history": [
     {
@@ -54,6 +63,10 @@
     {
       "at": "2026-11-29T02:02:12Z",
       "event": "main moved to 76e065cdecaf: merged it into int/g28; verify again"
+    },
+    {
+      "at": "2026-11-29T02:02:14Z",
+      "event": "regression started"
     }
   ],
   "base": "2c0cc6353fd335b57b6081654a291126a5c76d1f",
