@@ -33,7 +33,12 @@
     "round 1: verifier cases: 1 failing:\n- test_project_config.T219Acceptance.test_item_5_print_agents_writes_nothing AssertionError ",
     "round 2: the ticket was revised during this round and the revision threw out the verifier's cases (cases_wrong); the verifier writes them again next round and the worker works on the revised ticket"
   ],
-  "cases": null,
+  "cases": {
+    "branch": "t/219-cases",
+    "run": [
+      "test_project_config.T219Acceptance"
+    ]
+  },
   "group": "g34",
   "history": [
     {
@@ -97,6 +102,10 @@
       "at": "2026-11-29T06:36:55Z",
       "event": "round start",
       "round": 3
+    },
+    {
+      "at": "2026-11-29T06:38:41Z",
+      "event": "cases ready"
     }
   ],
   "cost": [
