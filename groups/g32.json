@@ -1,0 +1,19 @@
+{
+  "id": "g32",
+  "branch": "int/g32",
+  "state": "open",
+  "members": [
+    "205",
+    "206",
+    "207"
+  ],
+  "fix_round": 0,
+  "job": null,
+  "created": "2026-11-29T04:22:52Z",
+  "history": [
+    {
+      "at": "2026-11-29T04:22:52Z",
+      "event": "opened by the opener for #205, #206, #207"
+    }
+  ]
+}

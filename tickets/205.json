@@ -1,0 +1,65 @@
+{
+  "title": "devloop/README.md gets a test interface section that states the rules an adapter's ids must follow",
+  "objective": "Someone writing a test adapter for devloop can read in devloop/README.md how ids nest, how to split an id when a file name contains '.', and that `run <ids>` reports only the ids it was given.",
+  "outline": "devloop/README.md only, plus one test class. Put the section between the end of `## Project settings ...` (after the `devloop.delegate_reading` paragraph) and `## Machine slots`: tests pin every other neighbourhood (Roles -> Accounts and keys -> Agents, models and tests (D-084) -> Porting from project wrappers -> Memory; Host samples -> Dashboard; Project settings < Machine slots < Agents). Sub-headings use `### ` so the many tests that cut a section at the next `\\n## ` read the same sections as before. The two marker comments are where the other tickets of this request put their subsections (timeouts and stopping right after the intro, the junit adapter at the end); keep the `### Ids` text between them so their edits stay several lines apart and merge cleanly. The rules are what scripts/testiface.py already checks: read `covers()` (its third clause, a passed id starting with the row id plus '.', is the parent rule) and the `run` branch of `check_result()`; the error row for an asked id that did not run is the unittest adapter's rule (scripts/adapter-unittest.py docstring, 'An id that was passed always comes back'). Write the README in English, generic (no project-specific names or paths).",
+  "test_plan": "No verifier: documentation only. The implementer adds class `TestInterfaceReadme(unittest.TestCase)` to tests/test_adapter_cases.py after class `AdapterParallelCases` and before `if __name__ == \"__main__\":` (the junit ticket's verifier writes between `AdapterResultCases` and `AdapterParallelCases`). It reads devloop/README.md of the tree (path from control_harness.ROOT) and asserts only structure that stays true after the later tickets replace the markers: (a) the heading line of acceptance 1 occurs exactly once, after the line `## Project settings (`board/config.json`, key `devloop`)`, and the next line starting with `## ` after it is `## Machine slots`; (b) the section's first paragraph contains `scripts/testiface.py`, `tests.run`, `tests.full` and `result.json`; (c) the section has a line `### Ids`, and the text from that line to the next line that starts with `### ` or `<!--`, or to the section end, contains `tree.test.ts`, `longest`, `--test-name-pattern`, `parent` and `error`. It does not assert the marker lines; check acceptance 3 once with `grep -n '<!-- test interface' devloop/README.md` and quote the output in the hand-in. Run with run_tests.py: test_adapter_cases.TestInterfaceReadme, the README ids of acceptance 8 and the base set.",
+  "notes": "Group new-g1, a new group: no group is open (g31 landed at main bb06b61 while this request was being opened), and the three tickets of this request share one group so they cost one regression. g31 put porting bullets right after '- Handing a ticket over:' and right after '- Unmeasured red checks:', and pins them there (test_issuer.T204Acceptance.test_e_readme_paragraph_and_porting_bullet, test_agents_quota.VerifierNegativeChecks.test_readme_porting_bullet), so this request's porting bullets use other gaps. This ticket goes first: the junit and timeout tickets put their README text at its markers and depend on it. hard_block: no added line (code, tests, comments, README) may match a pattern of board/config.json hard_block.patterns; among them are the Python calls that signal a pid or a process group and the shell commands that signal a process by number or by name. Prose can say SIGTERM and SIGKILL; tests check liveness with devloop/core osx.alive and clean up with osx.kill_tree. Before handing in, run from the tree's root (prints the offending added lines and exits 1; lines of other tickets merged into your branch can show up, only yours count): python3 -c 'import json,re,subprocess,sys; p=json.load(open(\"board/config.json\"))[\"hard_block\"][\"patterns\"]; d=subprocess.run([\"git\",\"diff\",\"main...HEAD\"],capture_output=True,text=True).stdout; h=[l for l in d.splitlines() if l.startswith(\"+\") and not l.startswith(\"+++\") and any(re.search(x,l) for x in p)]; print(\"\\n\".join(h)); sys.exit(1 if h else 0)' tests/test_no_project_names.py forbids the earlier project's name in every non-markdown file and absolute home paths everywhere: in code, tests and fixtures refer to the requesting project as 'a node:test + Playwright project'. Out of scope: making testiface refuse a passing parent row for a passed id (it would enforce acceptance 5 for every adapter; a later ticket can do it).",
+  "acceptance": [
+    "devloop/README.md has exactly one line `## Test interface (`tests.*`)`, placed after the paragraph that starts `` `devloop.delegate_reading` `` (today the last paragraph of `## Project settings (`board/config.json`, key `devloop`)`) and directly before the line `## Machine slots`; no other `## ` heading is added, removed or moved.",
+    "The section opens with a paragraph (not a bullet or heading) that names `scripts/testiface.py`, `tests.run`, `tests.full` and `result.json`: devloop runs a project's tests only through scripts/testiface.py; each command (preflight, optional quick, run <id>..., full) is the shell string in `tests.<command>` or, when that key is null or absent, the built-in adapter's; exit codes and result.json (schema 1) fields are those in scripts/testiface.py's docstring.",
+    "Right after the opening paragraph comes a line that is exactly `<!-- test interface: stopping -->`; after it a line `### Ids` with the rules of the next four items as bullets; after those bullets, as the section's last non-empty line, a line that is exactly `<!-- test interface: junit adapter -->`. Each marker line appears once in the file. The other two tickets of this request replace the markers, so this item is checked once by hand and reported in the hand-in, not by a permanent test.",
+    "The `### Ids` text says: an id is an opaque string that `run <id>` must accept alone; ids nest with `.`; on `run`, testiface needs for every passed id a row whose id equals it, starts with it followed by `.` (nested under it), or is a part of it that ends before one of its `.` (a parent), and every row must be one of these for some passed id, otherwise the run is unmeasured (rc 2).",
+    "The `### Ids` text says that a passing parent row counts as the passed id's result, so a test that never ran looks green (measured on main bb06b61, whose scripts/testiface.py is the same as at 47ddd96: `testiface.py run 'test/tree.test.ts.Tree.adds a node'` whose result.json has the single row `test/tree.test.ts` with status pass exits 0), and therefore an adapter reports for each passed id rows equal to it or nested under it, and an `error` row with exactly that id when its test did not run (as the unittest adapter does), never a passing row for the file or suite above it.",
+    "The `### Ids` text says that when file names contain `.` (example `src/tree.test.ts`), an id such as `src/tree.test.ts.Tree.adds a node` must not be split at its first `.`: it is split at the longest known test file path that the id equals or continues with `.`.",
+    "The `### Ids` text says that `run <ids>` reports only the passed ids and ids nested under them: rows of other tests the runner ran anyway (the rest of a file) are left out, and a runner that reports the file itself as one passing test when a name filter matches nothing (node:test with `--test-name-pattern`, measured on node 22.23.5) must not have that row passed back for an id under the file.",
+    "The implementer's class `TestInterfaceReadme` (test_plan) passes, and these README tests, all green on main bb06b61 (measured), stay green: test_machine.MachineSlots.test_readme_has_the_section, test_controller.WorktreeSetup.test_readme_project_settings_documents_worktree_setup, test_auto_handoff.T179Acceptance.test_item7_readme, test_unmeasured_env.T200Acceptance.test_a6_readme_paragraph_and_porting_bullet, test_leftover_trees.T197Acceptance.test_7_readme, test_agents_quota.T174Acceptance.test_item4_readme_names_the_form_and_the_porting_section, test_accounts.T184Acceptance.test_10_readme."
+  ],
+  "needs_verifier": false,
+  "complexity": "simple",
+  "token_estimate": 3500000,
+  "token_basis": "One README section of about 25 lines and one structural test of about 40 lines; reading scripts/testiface.py covers()/check_result() and the README tests of acceptance 8. Calibrated on landed simple tickets of this pool with their recorded cost, cache reads included (#173 3.2M, #199 5.0M, #186 3.6M).",
+  "vision": "VISION 目的與成功指標: 每張票需要我介入幾次 (down) and 每張落地票的 token 與時間 (down). A project porting its tests learns the three id rules up front instead of finding them as unmeasured red checks; the requesting project spent about 1 h on its adapter and hit all three. Roughly one env page or retry fewer per newly ported project.",
+  "removes": "none: documentation only; it adds no gate, rule or step (it writes down the check testiface already makes).",
+  "id": "205",
+  "state": "ready",
+  "round": 0,
+  "created": "2026-11-29T04:22:52Z",
+  "request": "Issue #28 (from brain-dump via tabby_pool, 2026-11-29; read it in full on GitHub sai99claw/agent-control). A non-Python project (node:test + Playwright) had to write its own test-interface adapter (junit reporter to result.json schema 1, about 1 h), with three pitfalls.\n1. A built-in junit adapter: `tests.adapter: \"junit\"` (or the closest shape to the existing tests.* config, documented) with a command template and the junit XML path, mapping junit testcases to result.json schema 1. Ship it with tests and a node:test example in the docs.\n2. Docs (devloop/README.md test interface section): the id separator rule, what to do when file names contain \".\" (e.g. tree.test.ts), and that `run <ids>` must return only the requested ids (a name pattern that matches nothing must not report the file itself as one test; the junit adapter handles that case).\n3. On timeout, scripts/testiface.py sends SIGTERM to the test command's process group, waits a few seconds (documented, configurable with a default), then SIGKILL, so adapters can stop servers they started. Note: this touches process-killing code, which is in board/config.json hard_block patterns; that is expected, the ticket will stop for approval.\n\nGeneral rule for these tickets (decision D-105, user: \"A 是一個通用方案 要留給T porting 的地方 介面要乾淨\"): agent-control is a generic tool. Nothing project-specific (account names, paths under a home, model names, thresholds) is hard-coded in A: such values come from the project config (board/config.json devloop.*) with documented defaults. Each feature documents its config shape in devloop/README.md, and a section \"Porting from project wrappers\" says how a project that does this today in its own scripts (e.g. tabby_pool board/agents/rotate.sh, agy.sh, claude-api/claude) switches to the A feature. Interfaces are small and stable: one config key per concept, CLI commands with --reason/--by like the existing ones.\n\nvision: a project in any language plugs its tests into devloop without writing an adapter, and its test servers get a chance to shut down.\nremoves: nothing.\n",
+  "feedback": [],
+  "cases": null,
+  "history": [
+    {
+      "at": "2026-11-29T04:22:52Z",
+      "event": "opened"
+    }
+  ],
+  "cost": [
+    {
+      "role": "creator",
+      "model": "opus",
+      "effort": "xhigh",
+      "command": "claude",
+      "round": null,
+      "seconds": 513.1,
+      "at": "2026-11-29T04:22:49Z",
+      "outcome": "tickets",
+      "run_dir": "/home/user/agent-control-devloop/runs/creator/2026-11-29T035710Z-a1",
+      "input_tokens": 56,
+      "output_tokens": 53715,
+      "cache_read_tokens": 5344176,
+      "cache_write_tokens": 95951,
+      "usd": 2.9109510666666663,
+      "session_id": "857342e3-4966-4767-b85d-e53bfbcbba3d",
+      "subagent_input_tokens": 0,
+      "subagent_output_tokens": 0,
+      "subagent_cache_read_tokens": 0,
+      "subagent_cache_write_tokens": 0,
+      "split_over": [
+        "205",
+        "206",
+        "207"
+      ]
+    }
+  ],
+  "group": "g32"
+}
