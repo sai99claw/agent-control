@@ -72,9 +72,15 @@
     {
       "at": "2026-11-29T00:02:46Z",
       "event": "fixer started"
+    },
+    {
+      "at": "2026-11-29T00:02:50Z",
+      "event": "fixer agent started (round 1)"
     }
   ],
   "base": "93b50db628ff5acc320db5a3b7898f356f5054e3",
   "main_tried": "9e0bd8c68737f86e77b634fec86b8de5c3fdba99",
-  "fix_report": "/home/user/agent-control-devloop/runs/regression/g27/main-moved.json"
+  "fix_report": "/home/user/agent-control-devloop/runs/regression/g27/main-moved.json",
+  "fix_agent_round": 1,
+  "fix_start_sha": "dffc5e3e1898a3ce3c43a9247202160fd16759a3"
 }
