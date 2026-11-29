@@ -6,7 +6,8 @@ Five scripts, one git-backed ticket pool, one DAG file: agent-control's loop (D-
 
 ```
 you -> main session -> ticket_creator.py -> opener (LLM) -> pool: tickets + dag.json + their group
-ticket_controller.py (no LLM, the only driver)
+ticket_controller.py (no LLM, the only driver; its steps live in devloop/controller/: groups,
+  regression, landing, release, dispatch, idle)
   reads the DAG, follows each ticket's group, makes branch int/<group> from main at its first start,
   starts ticket_issuer.py --id N --target int/<group> (parallelism decided here)
 ticket_issuer.py

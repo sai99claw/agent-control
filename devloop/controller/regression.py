@@ -1,0 +1,279 @@
+"""Tick step 2, a group's regression and fix rounds: starting regression.py / auto_fixer.py as
+detached jobs, reading what they left, and the flaky lines of the pages that follow."""
+
+import os
+import signal
+import time
+
+from core import chain, osx, pages
+from core.pool import event
+
+from .common import GIB, LOOP, Stop, _first_line
+
+
+def flaky_entries(g):
+    """{id: message} of every id of the group's flaky events, first appearance first."""
+    seen = {}
+    for row in g.get("history") or []:
+        if str(row.get("event") or "").startswith("flaky:"):
+            for item in row.get("flaky") or []:
+                if isinstance(item, dict) and item.get("id") not in seen:
+                    seen[item.get("id")] = item.get("message")
+    return seen
+
+
+def red_stage(report):
+    """0 when a red regression report stopped at quick (summary "quick: ..."), else 1 (full).
+    Failure counts compare only within one stage: a round that turns quick green lets full run,
+    which may fail more cases without the round having made anything worse (#31)."""
+    return 0 if str(report.get("summary") or "").startswith("quick: ") else 1
+
+
+def flaky_line(g, fix=None):
+    """The page line naming every id of the group's flaky events once (first appearance first),
+    or "" when its history holds none; `fix` (issue #2) is appended as ' - fix ticket: <fix>'."""
+    seen = flaky_entries(g)
+    if not seen:
+        return ""
+    return "flaky (passed when run again): " + "; ".join(
+        str(ident) + ("" if msg is None else " (%s)" % _first_line(str(msg)))
+        for ident, msg in seen.items()) + ("" if fix is None else " - fix ticket: " + fix)
+
+
+def with_flaky(text, g, fix=None):
+    line = flaky_line(g, fix)
+    return text + "\n" + line if line else text
+
+
+class RegressionMixin:
+    """Controller step 2, regressions and fix rounds; mixed into ticket_controller.Controller."""
+
+    def start_regression(self, g):
+        out = self._regression_out(g["id"])
+        argv = ["python3", os.path.join(LOOP, "regression.py"), "--branch", g["branch"], "--out", out]
+        self._start_job(g["id"], "regression", argv, out)
+
+    def _regression_out(self, gid, kind="regression"):
+        """A fresh report path result-<seconds>[-<n>].json: a fix round's base report (fix_report)
+        must survive the next regression even when both start within the same second (#74)."""
+        folder, stamp = self.cfg.runs_dir(kind, gid), int(time.time())
+        out, n = os.path.join(folder, "result-%d.json" % stamp), 1
+        while os.path.exists(out):
+            out, n = os.path.join(folder, "result-%d-%d.json" % (stamp, n)), n + 1
+        return out
+
+    def start_fixer(self, gid, report_path, rnd):
+        avail = self.memory_short()
+        if avail is not None:                   # #145: the fix_retry path of advance_groups starts it later
+            self.set_group(gid, "pr", "fix round %d waits: memory short (%.1f GiB available)" % (rnd, avail / GIB),
+                           fix_retry=True, fix_report=report_path, fix_round=rnd - 1)
+            return
+        if self.restart_to is not None:         # #227: the restarted controller starts it (fix_retry)
+            self.set_group(gid, "pr", "fix round %d waits: restart on agent-control %s"
+                           % (rnd, self.restart_to[:12]),
+                           fix_retry=True, fix_report=report_path, fix_round=rnd - 1)
+            return
+        argv = ["python3", os.path.join(LOOP, "auto_fixer.py"), "--group", gid, "--report", report_path,
+                "--round", str(rnd)]
+        self._start_job(gid, "fixer", argv, report_path, state="fixing", before="fix round %d" % rnd,
+                        drop=("fix_retry", "paused"), fix_round=rnd, fix_report=report_path)
+
+    def _start_job(self, gid, kind, argv, out, state=None, before=None, drop=None, **fields):
+        """Spawn first, then one group write; a failed spawn writes nothing."""
+        log = os.path.join(self.cfg.runs_dir(kind, gid), "%s.log" % kind)
+        proc = osx.spawn(argv, cwd=self.cfg.root, env=self.cfg.env(), log_path=log)
+        self.children["%s:%s" % (kind, gid)] = proc
+        stamp = {"pid": proc.pid, "host": osx.host(), "boot": osx.boot_id(), "started": osx.now()}
+        if drop is None:
+            drop = ("paused",) if kind == "regression" else ()
+        self.set_group(gid, state, "%s started" % kind, job={"kind": kind, "stamp": stamp, "out": out},
+                       drop=drop, superseded=True, before=before, **fields)
+
+    def pause(self, gid, reason, text):
+        """Mark a group whose environment broke; a --forever controller leaves it alone until
+        `tickets.py rerun gN` removes the mark."""
+        mark = {"reason": reason, "at": osx.now(), "text": str(text or "")[:2000]}
+        return self.set_group(gid, None, "paused: %s" % reason, paused=mark)
+
+    def _env_page_text(self, gid):
+        rows = [(name, row) for name, row in self.pool.snapshot().inbox.items()
+                if row.get("kind") == "env" and row.get("ref") == gid]
+        return sorted(rows)[-1][1].get("text") if rows else ""
+
+    def job_fate(self, gid, job, rc):
+        """What happened to a regression that wrote no result: rc None (adopted and gone), the
+        signal that killed it, or its exit code; then its log's last non-empty line."""
+        stamp = job.get("stamp") or {}
+        if rc is None:
+            text = ("regression.py (pid %s, started %s) is no longer running and wrote no result; "
+                    "it was not this controller's child, so its exit status is unknown"
+                    % (stamp.get("pid"), stamp.get("started")))
+        elif rc < 0:
+            try:
+                name = signal.Signals(-rc).name
+            except ValueError:
+                name = "signal"
+            text = ("regression.py (pid %s) was killed by signal %s (%d) before it wrote a result"
+                    % (stamp.get("pid"), name, -rc))
+        else:
+            text = "regression.py (pid %s) exited with rc %s without writing a result" % (stamp.get("pid"), rc)
+        log = os.path.abspath(os.path.join(self.cfg.runs_dir("regression", gid), "regression.log"))
+        try:
+            with open(log, errors="replace") as fh:
+                lines = [ln.strip() for ln in fh.read().splitlines() if ln.strip()]
+        except OSError:
+            lines = []
+        return "%s; log %s: %s" % (text, log, lines[-1] if lines else "(empty)")
+
+    def after_regression(self, gid, job, rc):
+        report = {}
+        try:
+            report = osx.read_json(job.get("out"), {}) or {}
+        except osx.OSFailure:
+            report = {}
+        if not isinstance(report.get("summary"), str):
+            report = dict(report, summary=self.job_fate(gid, job, rc))
+        status = report.get("status") or "unmeasured"
+        flaky = report.get("flaky") if isinstance(report.get("flaky"), list) else []
+        if flaky:
+            def note(tx):
+                grp = tx.data.groups[gid]
+                event(grp, "flaky: %s passed when run again" % ", ".join(
+                    str(f.get("id") if isinstance(f, dict) else f) for f in flaky), flaky=flaky)
+                tx.put_group(grp)
+            self.pool.update(note, "group %s: flaky" % gid)
+        g = self.set_group(gid, None, "regression %s" % status, job=None,
+                           last_regression=report.get("summary"))
+        if status == "green":
+            if self.repo.sha(g["branch"]) != report.get("sha"):
+                return                          # branch moved while testing: test again
+            self.set_group(gid, "verified", "regression green", verified_sha=report["sha"])
+            self.land(self.pool.snapshot().groups[gid])
+            return
+        if status in ("env", "unmeasured"):
+            kind = "env" if status == "env" else "decision"
+            self.pool.report(kind, gid, "group %s: regression %s - %s. Fix the environment, then run "
+                             "`actl tickets rerun %s` (on the board: 環境修好了,重跑); a controller "
+                             "without --forever: run it again." % (gid, status, report.get("summary"), gid),
+                             **pages.ask(
+                                 "%s: the regression did not run (%s): verify it again once the environment is fixed?" % (gid, status),
+                                 [pages.option("rerun", "the controller verifies %s again (a --forever controller at its next tick); fix the environment first" % gid),
+                                  pages.option("ack", "the page goes away; %s stays paused until `actl tickets rerun %s`" % (gid, gid))],
+                                 "the regression measured nothing, so nothing is known to be wrong with %s's tickets" % gid))
+            self.pause(gid, status, report.get("summary"))
+            if not self.forever:
+                raise Stop(3, "regression %s" % status)
+            return
+        rnd = int(g.get("fix_round") or 0)
+        if self.drop_redder_round(g, report):
+            return
+        if rnd >= self.cfg.max_rounds:
+            self.set_group(gid, "stuck", "red after %d fix rounds" % rnd)
+            fix = self.flaky_fix(g, self.repo.sha(g["branch"]))
+            self.pool.report("decision", gid, chain.with_behind(with_flaky("group %s is still red after %d fix rounds:\n%s" % (
+                gid, rnd, report.get("summary")), g, fix), self.pool.snapshot(), gid), **self.red_ask(gid, rnd))
+            return
+        self.start_fixer(gid, job["out"], rnd + 1)
+
+    @staticmethod
+    def cancel_consequence(gid):
+        return ("%s's ready and merged tickets are cancelled (bringing them back takes new tickets); "
+                "the branch is kept" % gid)
+
+    def red_ask(self, gid, rnd):
+        return pages.ask(
+            "%s is still red after %d fix rounds: verify it again with your note, or cancel it?" % (gid, rnd),
+            [pages.option("group-ready", "fix rounds go back to 0 and every later fixer of %s gets your note as the user's ruling" % gid),
+             pages.option("group-cancel", self.cancel_consequence(gid))],
+            "the merged tickets and the branch are kept, and your note is the one thing the next rounds have that the last %d did not" % rnd)
+
+    def drop_redder_round(self, g, report):
+        """The red regression `report` measured the branch right after a fix round (its sha is the
+        round's fix_end_sha) and is redder than the red report the round started from (red at quick
+        after a red full, or red at the same stage with more failing cases; red_stage): keep
+        the round's head under refs/devloop/dropped/<gid>-r<N>, compare-and-swap the branch back to
+        fix_start_sha, and start the next round from the old report (no regression: the branch is
+        back at the head that report measured), or at devloop.max_rounds a stuck group and a
+        decision page. Returns True when the round was dropped; a lost swap resets nothing."""
+        gid, rnd = g["id"], int(g.get("fix_round") or 0)
+        start, end, base_path = g.get("fix_start_sha"), g.get("fix_end_sha"), g.get("fix_report")
+        if not (start and end and base_path) or report.get("status") != "red" or report.get("sha") != end:
+            return False
+        try:
+            base = osx.read_json(base_path, {}) or {}
+        except osx.OSFailure:
+            return False
+        if base.get("status") != "red":
+            return False
+        before, after = len(base.get("failures") or []), len(report.get("failures") or [])
+        if red_stage(report) > red_stage(base):
+            return False                        # #31: quick went green and full ran: progress
+        if red_stage(report) == red_stage(base) and after <= before:
+            return False
+        head = report["sha"]
+        ref = "refs/devloop/dropped/%s-r%d" % (gid, rnd)
+        if not self.repo.run("update-ref", ref, head, check=False).ok:
+            return False
+        dropped = self.repo.out("rev-list", "--reverse", "%s..%s" % (start, head)).split()
+        if not self.repo.move_ref(g["branch"], start, head):
+            self.repo.run("update-ref", "-d", ref, head, check=False)
+            return False                        # the branch moved: the next round starts from this report
+
+        def change(tx):
+            group = tx.data.groups[gid]
+            event(group, "fix round %d dropped: %d failing after it, %d before" % (rnd, after, before),
+                  dropped=dropped, ref=ref, failing_before=before, failing_after=after)
+            tx.put_group(group)
+        self.pool.update(change, "group %s: fix round %d dropped" % (gid, rnd))
+        if rnd < self.cfg.max_rounds:
+            self.start_fixer(gid, base_path, rnd + 1)
+            return True
+        self.set_group(gid, "stuck", "red after %d fix rounds" % rnd)
+        fix = self.flaky_fix(g, self.repo.sha(g["branch"]))
+        self.pool.report("decision", gid, chain.with_behind(with_flaky("group %s is still red after %d fix rounds; the last round made it "
+                         "redder (%d -> %d failing) and was dropped (%s):\n%s" % (
+                             gid, rnd, before, after, ref, base.get("summary")), g, fix), self.pool.snapshot(), gid),
+                         **self.red_ask(gid, rnd))
+        return True
+
+    def after_fixer(self, gid, rc):
+        g = self.pool.snapshot().groups.get(gid) or {}
+        rnd = int(g.get("fix_round") or 0)
+        if g.get("fix_agent_round") != g.get("fix_round"):
+            self.fixer_did_not_run(gid, rc, rnd)
+            return
+        end = {"fix_end_sha": self.repo.sha(g["branch"])} if g.get("branch") else {}
+        if rc == 3:
+            self.set_group(gid, "stuck", "fixer needs a decision", job=None, **end)
+            return
+        self.set_group(gid, "pr", "fixer done (rc %s): verify again" % rc, job=None, **end)
+
+    def fixer_did_not_run(self, gid, rc, rnd):
+        """auto_fixer ended (any rc, None for an adopted job) without starting the fixer agent:
+        the round is not counted, no regression starts, the group is paused with one page and
+        `fix_retry` makes the next start a fixer again. For rc 86 auto_fixer's env page is the page."""
+        self.set_group(gid, "pr", "fix round %d did not run (rc %s)" % (rnd, rc), job=None,
+                       fix_round=max(0, rnd - 1), fix_retry=True)
+        if rc == 86:
+            why = "devloop.worktree_setup failed for the fixer of %s" % gid
+            self.pause(gid, "env", self._env_page_text(gid) or why)
+        else:
+            why = ("group %s: fix round %d did not run: auto_fixer ended (rc %s) before starting the fixer "
+                   "agent: %s. The round was not counted and no regression was started. Fix the cause, "
+                   "then `actl tickets rerun %s` (on the board: 環境修好了,重跑); a controller without "
+                   "--forever: run it again." % (gid, rnd, "unknown" if rc is None else rc,
+                                                 self._fixer_log_tail(gid), gid))
+            self.pool.report("env", gid, why)
+            self.pause(gid, "fixer", why)
+        if not self.forever:
+            raise Stop(3, "fix round %d of %s did not run" % (rnd, gid))
+
+    def _fixer_log_tail(self, gid):
+        """The last non-empty line of runs/fixer/<gid>/fixer.log, or 'no fixer log'."""
+        path = os.path.join(self.cfg.worktree_root, "runs", "fixer", gid, "fixer.log")
+        try:
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                lines = [ln.strip() for ln in fh.read().splitlines() if ln.strip()]
+        except OSError:
+            lines = []
+        return lines[-1] if lines else "no fixer log"
