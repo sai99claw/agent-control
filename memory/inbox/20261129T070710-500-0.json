@@ -1,0 +1,7 @@
+{
+  "layer": "project",
+  "name": "project",
+  "text": "devloop/run_tests.py takes ids relative to the adapter roots (test_issuer.T213Acceptance), not dotted from the repo root (tests_devloop.test_issuer...); a root-dotted id ends as an ImportError, and the runner uses the current directory as the project, so run it from inside the worktree.",
+  "source": "#213 r3 verifier",
+  "at": "2026-11-29T07:07:10Z"
+}
