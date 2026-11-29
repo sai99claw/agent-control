@@ -1,7 +1,0 @@
-{
-  "layer": "role",
-  "name": "reviewer",
-  "text": "When a fix catches an exception raised by a signal handler, check that the handler disarms further signals before raising (here on_stop sets SIG_IGN), so the recovery step in the except clause cannot itself be interrupted by a second signal.",
-  "source": "#207 r2 reviewer",
-  "at": "2026-11-29T04:33:30Z"
-}

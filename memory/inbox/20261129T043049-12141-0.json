@@ -1,7 +1,0 @@
-{
-  "layer": "role",
-  "name": "reviewer",
-  "text": "When a change lengthens a step that runs inside an exception handler (a wait, a grace, a retry), check what the process's signal handlers raise during that step: a handler that raises lands in the except clause, where sibling except clauses cannot catch it.",
-  "source": "#207 r1 reviewer",
-  "at": "2026-11-29T04:30:48Z"
-}
