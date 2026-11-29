@@ -1,0 +1,7 @@
+{
+  "layer": "project",
+  "name": "project",
+  "text": "Every `actl doctor` case in the base set runs on the sandbox's default config and counts rows by substring; a new doctor check must add no row there (the sandbox puts a tripwire claude first on PATH, so a check that agent commands exist stays silent) and must not repeat a text an earlier row already carries.",
+  "source": "request (opener)",
+  "at": "2026-11-29T05:08:43Z"
+}

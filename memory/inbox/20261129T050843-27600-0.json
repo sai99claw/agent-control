@@ -1,0 +1,7 @@
+{
+  "layer": "project",
+  "name": "project",
+  "text": "devloop/README.md's layout is pinned by many cases: heading adjacency (a section's next heading), porting-bullet adjacency and position (first, last, between two named bullets) and table rows by prefix. A new section or bullet goes only into a gap whose neighbours no case pins; grep the tests for split('\\n## '), heads[i + 1], bullets[idx + 1] and lines[nxt] before choosing the spot.",
+  "source": "request (opener)",
+  "at": "2026-11-29T05:08:43Z"
+}

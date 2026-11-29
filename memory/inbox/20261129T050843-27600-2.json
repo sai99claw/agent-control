@@ -1,0 +1,7 @@
+{
+  "layer": "role",
+  "name": "creator",
+  "text": "When a feature needs the environment another program builds for a child (an adapter's HOME, config folder or shim), run that program with a stand-in child first on PATH instead of re-deriving its environment: the program's own code stays the only definition, and a one-minute probe with a stand-in that prints its environment measures it.",
+  "source": "request (opener)",
+  "at": "2026-11-29T05:08:43Z"
+}
