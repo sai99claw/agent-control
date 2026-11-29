@@ -23,13 +23,11 @@
   "vision": "VISION 目的與成功指標: 每張落地票的 token 與時間 (down) and 每張票需要我介入幾次 (down). A release that deployed and then failed its post-deploy check today costs one fix ticket (about 3-4M tokens by the calibration above), a second deploy and a 'failed twice' page; the requesting project hit it on three groups in a row. After this: one decision page, no ticket, no second deploy.",
   "removes": "the automatic run once more and the release fix ticket for a release that printed devloop-stage: deployed before failing (one opener run, one ticket and one release run fewer per such failure); it adds no gate.",
   "id": "209",
-  "state": "running",
+  "state": "merged",
   "round": 2,
   "created": "2026-11-29T04:38:14Z",
   "request": "Issue #29 (from brain-dump via tabby_pool, 2026-11-29; read it in full on GitHub sai99claw/agent-control). A project's release deployed successfully but returned rc 1, which devloop treats as \"product failed\" (auto fix ticket and a re-release), and the page said \"last step: (none printed)\". Cause: its release script edited a tracked file in the release checkout, so the build was \"<sha>-dirty\" and the project's own \"live commit == HEAD\" check failed after deploying.\n1. Document the release contract in one place in devloop/README.md: print `devloop-stage:` lines; rc 0 / 1 (product check failed, prod untouched) / 86 (environment); and a distinct way (an rc or a stage name, pick one and document it) to say \"deployed but post-deploy verification failed\", which never triggers an automatic second deploy: it pages the main session instead.\n2. After the release command, devloop checks the release checkout with `git status --porcelain --untracked-files=no` and names modified tracked files on the release page. `actl doctor` warns up front when the configured release command is known to write tracked files only if that can be checked cheaply; otherwise the post-release check is enough.\n\nGeneral rule for these tickets (decision D-105, user: \"A 是一個通用方案 要留給T porting 的地方 介面要乾淨\"): agent-control is a generic tool. Nothing project-specific (account names, paths under a home, model names, thresholds) is hard-coded in A: such values come from the project config (board/config.json devloop.*) with documented defaults. Each feature documents its config shape in devloop/README.md, and a section \"Porting from project wrappers\" says how a project that does this today in its own scripts (e.g. tabby_pool board/agents/rotate.sh, agy.sh, claude-api/claude) switches to the A feature. Interfaces are small and stable: one config key per concept, CLI commands with --reason/--by like the existing ones.\n\nvision: a release that already reached prod is never deployed again by mistake, and a dirty release checkout is named on the page.\nremoves: nothing.\n",
-  "feedback": [
-    "round 1: the ticket was revised during this round; the round was stopped and does not count, and the next round works on the revised ticket"
-  ],
+  "feedback": [],
   "cases": {
     "branch": "t/209-cases",
     "run": [
@@ -81,6 +79,11 @@
     {
       "at": "2026-11-29T04:45:06Z",
       "event": "cases ready"
+    },
+    {
+      "at": "2026-11-29T04:45:57Z",
+      "event": "merged",
+      "target": "int/g33"
     }
   ],
   "cost": [
@@ -172,16 +175,74 @@
       "subagent_output_tokens": 0,
       "subagent_cache_read_tokens": 0,
       "subagent_cache_write_tokens": 0
+    },
+    {
+      "role": "worker",
+      "model": "opus",
+      "effort": "medium",
+      "command": "claude",
+      "round": 2,
+      "seconds": 116.6,
+      "at": "2026-11-29T04:44:58Z",
+      "outcome": "done",
+      "run_dir": "/home/user/agent-control-devloop/runs/209/r2-worker",
+      "input_tokens": 28,
+      "output_tokens": 6443,
+      "cache_read_tokens": 864254,
+      "cache_write_tokens": 40199,
+      "usd": 0.6234147999999999,
+      "session_id": "2d771a08-9a01-423e-8204-5ae476c516bc",
+      "subagent_input_tokens": 0,
+      "subagent_output_tokens": 0,
+      "subagent_cache_read_tokens": 0,
+      "subagent_cache_write_tokens": 0
+    },
+    {
+      "role": "verifier",
+      "model": "opus",
+      "effort": "medium",
+      "command": "claude",
+      "round": 2,
+      "seconds": 116.6,
+      "at": "2026-11-29T04:44:58Z",
+      "outcome": "cases",
+      "run_dir": "/home/user/agent-control-devloop/runs/209/r2-verifier",
+      "input_tokens": 14,
+      "output_tokens": 2038,
+      "cache_read_tokens": 399063,
+      "cache_write_tokens": 36869,
+      "usd": 0.4155806,
+      "session_id": "42414b93-9efa-4362-8c6c-96ba0005a228",
+      "subagent_input_tokens": 0,
+      "subagent_output_tokens": 0,
+      "subagent_cache_read_tokens": 0,
+      "subagent_cache_write_tokens": 0
+    },
+    {
+      "role": "reviewer",
+      "model": "opus",
+      "effort": "medium",
+      "command": "claude",
+      "round": 2,
+      "seconds": 37.6,
+      "at": "2026-11-29T04:45:46Z",
+      "outcome": "review",
+      "run_dir": "/home/user/agent-control-devloop/runs/209/r2-reviewer",
+      "input_tokens": 16,
+      "output_tokens": 2590,
+      "cache_read_tokens": 440799,
+      "cache_write_tokens": 36686,
+      "usd": 0.4335117999999999,
+      "session_id": "34215cc8-a67e-47b6-8980-202653b598fd",
+      "subagent_input_tokens": 0,
+      "subagent_output_tokens": 0,
+      "subagent_cache_read_tokens": 0,
+      "subagent_cache_write_tokens": 0
     }
   ],
   "group": "g33",
   "target": "int/g33",
-  "run": {
-    "pid": 12762,
-    "host": "vm",
-    "boot": "0854a023-d8ca-40ef-a034-68be2615a2c9",
-    "started": "2026-11-29T04:39:26Z"
-  },
+  "run": null,
   "claimed_at": "2026-11-29T04:39:25Z",
   "branch_base": {
     "t/209-cases": "232bc8e3a27f5a0d6e2fb8464241c5d63df49d6d",
