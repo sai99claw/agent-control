@@ -5,11 +5,22 @@ runs with cwd = the worktree and AC_ROOT = the project root, its output kept in
 <worktrees>/runs/setup/<folder name>.log. A setup that fails (or runs past SETUP_TIMEOUT) raises
 SetupFailed and the worktree is removed again (a branch it was on stays). A reused worktree is
 not set up again.
+
+The verifier's t<N>-cases is not a worktree of the project repository but a clone of its own
+(cases_clone, #43): it holds only its cases branch at depth 1 - the base commit plus the
+verifier's own commits - and no remote, so no ref or object of the worker's t/<N> is in it. The
+project repository keeps refs/heads/t/<N>-cases as the branch every check reads: fetch_back
+copies the clone's commits into it, refresh moves the clone onto it after devloop moved it. A
+full clone would copy every object of the project's history (alternates would share them, but
+would expose the worker's objects too), so the clone is shallow: one checkout plus the pack of
+one commit.
 """
 
 import os
+import shutil
 
 from . import osx
+from .gitx import Git, TreeInUse, holders
 
 SETUP_TIMEOUT = 600   # seconds; tests lower it
 
@@ -83,3 +94,62 @@ def detached_tree(cfg, repo, path, ref):
     repo.detached(path, ref, root=cfg.worktree_root)
     _set_up_or_remove(cfg, repo, path)
     return path
+
+
+def is_clone(path):
+    """True when `path` is a repository of its own (a .git folder), not a linked worktree."""
+    return os.path.isdir(os.path.join(path, ".git"))
+
+
+def cases_clone(cfg, repo, path, branch, start=None):
+    """Make sure `path` is a clone holding only `branch` (created in `repo` from `start` when it
+    does not exist), then the setup when the clone is new (removed again if it fails). A linked
+    worktree or a folder git does not know at `path` (a leftover, Git.clear_leftover) is removed
+    first."""
+    if is_clone(path):
+        here = Git(path).out("rev-parse", "--abbrev-ref", "HEAD")
+        if here != branch:
+            raise osx.OSFailure("%s is on %s, expected %s" % (path, here, branch))
+        return path
+    if not repo.sha("refs/heads/" + branch):
+        repo.run("branch", branch, start or "HEAD")
+    remove_tree(repo, path)
+    if repo.clear_leftover(path, cfg.worktree_root):
+        raise TreeInUse(path, holders(path))
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    repo.run("clone", "-q", "--no-local", "--depth", "1", "--single-branch", "--no-tags",
+             "--branch", branch, "file://" + os.path.abspath(repo.common_root()), os.path.abspath(path))
+    Git(path).run("remote", "remove", "origin")
+    try:
+        setup(cfg, path)
+    except SetupFailed:
+        shutil.rmtree(path, ignore_errors=True)
+        raise
+    return path
+
+
+def fetch_back(repo, path, branch):
+    """Copy the clone's `branch` into `repo` (forced: the branch is the verifier's)."""
+    if is_clone(path):
+        repo.run("fetch", "-q", "--no-tags", path, "+refs/heads/%s:refs/heads/%s" % (branch, branch))
+
+
+def refresh(repo, path, branch):
+    """Put the clone at `path` on `repo`'s `branch` when devloop moved it (untracked files stay)."""
+    sha = repo.sha("refs/heads/" + branch)
+    if not is_clone(path) or not sha:
+        return
+    g = Git(path)
+    if g.sha("HEAD") == sha:
+        return
+    g.run("fetch", "-q", "--no-tags", "--depth", "1", "file://" + os.path.abspath(repo.common_root()),
+          "refs/heads/" + branch)
+    g.run("reset", "-q", "--hard", "FETCH_HEAD")
+
+
+def remove_tree(repo, path):
+    """Remove a linked worktree or a cases clone at `path` (other folders are clear_leftover's)."""
+    if is_clone(path) and os.path.realpath(path) != os.path.realpath(repo.common_root()):
+        shutil.rmtree(path, ignore_errors=True)
+    else:
+        repo.remove_worktree(path)

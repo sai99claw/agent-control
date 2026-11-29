@@ -448,7 +448,7 @@ class Issuer:
         had_cases = has_verifier(t) and bool((t.get("cases") or {}).get("run"))
         if need_cases:
             try:
-                worktrees.branch_tree(self.cfg, self.repo, self.cwt, self.cases_branch,
+                worktrees.cases_clone(self.cfg, self.repo, self.cwt, self.cases_branch,
                                       start=self.repo.sha(self.target))
             except worktrees.SetupFailed as exc:
                 raise Stuck("env", str(exc))
@@ -481,6 +481,8 @@ class Issuer:
                     wkept = end == "unchanged"
                     problems.append(text)
         self.pending = []
+        if ver:
+            worktrees.fetch_back(self.repo, self.cwt, self.cases_branch)
         if whand and whand.kind == "blocked":
             escalated = False   # an 'escalated' event after the last 'round start': its page is the page
             for h in self.ticket().get("history") or []:
@@ -718,12 +720,18 @@ class Issuer:
         throwaway = os.path.join(self.cfg.worktree_root, "rebase-t%s-cases" % self.id)
         cwt = None
         if has_cases:
-            if worktrees._exists(self.cwt):
-                cwt = self.cwt
-            else:
-                cwt = throwaway
-                self.repo.remove_worktree(throwaway)
-                self.repo.worktree(throwaway, self.cases_branch, root=self.cfg.worktree_root)
+            # The verifier's clone (#43): its uncommitted changes become a commit there and its
+            # commits come into the repository; the replay runs in a throwaway worktree.
+            if worktrees.is_clone(self.cwt):
+                g = Git(self.cwt)
+                abort_in_progress(g)
+                if g.dirty():
+                    g.run("commit", "-q", "-a", "-m", "devloop: uncommitted changes in %s at the "
+                          "start of round %d" % (self.cases_branch, r), env=DEVLOOP_WHO)
+                worktrees.fetch_back(self.repo, self.cwt, self.cases_branch)
+            cwt = throwaway
+            self.repo.remove_worktree(throwaway)
+            self.repo.worktree(throwaway, self.cases_branch, root=self.cfg.worktree_root)
         trees = [(self.cases_branch, cwt)] if has_cases else []
         trees.append((self.branch, self.wt))
         heads, own, after, starts, conflicts = {}, {}, {}, {}, {}
@@ -765,8 +773,6 @@ class Issuer:
                 if has_cases and after.get(self.cases_branch) != heads[self.cases_branch]:
                     self.repo.move_ref(self.cases_branch, heads[self.cases_branch],
                                        after[self.cases_branch])
-                    if cwt != throwaway:
-                        Git(cwt).run("reset", "--hard", heads[self.cases_branch])
                 raise Stuck("env", failed)
             kept = {}
             for branch, path in trees:
@@ -777,6 +783,8 @@ class Issuer:
         finally:
             if cwt == throwaway:
                 self.repo.remove_worktree(throwaway)
+        if has_cases:
+            worktrees.refresh(self.repo, self.cwt, self.cases_branch)
 
         def mutate(x):
             x["branch_base"] = dict(x.get("branch_base") or {}, **{b: target for b in heads})
@@ -1074,7 +1082,10 @@ class Issuer:
         if self.repo.sha("refs/heads/" + branch) is None:
             raise Stuck("env", "worktree missing: %s (branch %s does not exist)" % (path, branch))
         try:
-            worktrees.branch_tree(self.cfg, self.repo, path, branch)
+            if path == self.cwt:
+                worktrees.cases_clone(self.cfg, self.repo, path, branch)
+            else:
+                worktrees.branch_tree(self.cfg, self.repo, path, branch)
         except osx.OSFailure as exc:
             raise Stuck("env", "worktree missing: %s (making it again from %s failed: %s)"
                         % (path, branch, exc))
@@ -1145,7 +1156,7 @@ class Issuer:
     def cleanup(self):
         for path in (self.wt, self.cwt):
             try:
-                self.repo.remove_worktree(path)
+                worktrees.remove_tree(self.repo, path)
             except osx.OSFailure:
                 pass
 
@@ -1242,6 +1253,8 @@ class Issuer:
             if not worktrees._exists(path):
                 continue
             sha = wip_commit(path, "devloop: handoff of #%s in round %d (work in progress)" % (self.id, r))
+            if path == self.cwt:
+                worktrees.fetch_back(self.repo, path, branch)
             trees.append((branch, sha))
             if sha:
                 wip[branch] = sha
@@ -1281,12 +1294,14 @@ class Issuer:
                 if worktrees._exists(path):
                     wip_commit(path, "devloop: fresh restart of #%s in round %d (work in progress)"
                                % (self.id, r))
+                    if path == self.cwt:
+                        worktrees.fetch_back(self.repo, path, self.cases_branch)
             for branch in branches:
                 sha = self.repo.sha("refs/heads/" + branch)
                 if sha:
                     kept[branch] = self.keep_head(branch, sha, r, space="dropped")
             for path in paths:
-                self.repo.remove_worktree(path)
+                worktrees.remove_tree(self.repo, path)
                 self.repo.clear_leftover(path, root)
                 if os.path.lexists(path):
                     left.append(path)

@@ -4,13 +4,16 @@ auto_fixer.round_start."""
 import contextlib
 import io
 import os
+import shutil
+import subprocess
 import sys
+import types
 import unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from loop_harness import LoopCase, git  # noqa: E402
-from core import gitx  # noqa: E402
+from core import gitx, worktrees  # noqa: E402
 from core.gitx import Git, GitError  # noqa: E402
 
 
@@ -107,6 +110,92 @@ class LeftoverUnits(LoopCase):
         self.assertEqual(git(tree, "symbolic-ref", "--short", "HEAD"), "int/g1")
         self.assertFalse(os.path.exists(os.path.join(tree, "junk")))
         self.assertIn("gitx: removed leftover folder %s (not a git worktree)\n" % tree, err.getvalue())
+
+
+class CasesCloneUnits(LoopCase):
+    """#43: the verifier's t<N>-cases is a clone that holds nothing of the worker's t/<N>."""
+
+    leftover = LeftoverUnits.leftover
+
+    def setUp(self):
+        super().setUp()
+        self.root = os.path.join(self.tmp, "wt")
+        os.makedirs(self.root)
+        self.repo = Git(self.proj)
+        runs = os.path.join(self.root, "runs")
+        self.cfg = types.SimpleNamespace(
+            values={"worktree_setup": "touch .setup-done"}, worktree_root=self.root,
+            runs_dir=lambda *parts: os.makedirs(os.path.join(runs, *parts), exist_ok=True) or os.path.join(runs, *parts),
+            env=lambda: dict(os.environ))
+        self.base = git(self.proj, "rev-parse", "HEAD")
+        work = os.path.join(self.tmp, "t9")
+        git(self.proj, "worktree", "add", "-q", "-b", "t/9", work, self.base)
+        with open(os.path.join(work, "impl.txt"), "w") as fh:
+            fh.write("impl\n")
+        git(work, "add", "-A")
+        git(work, "commit", "-q", "-m", "worker")
+        self.worker = git(work, "rev-parse", "HEAD")
+        self.path = os.path.join(self.root, "t9-cases")
+
+    def commit_case(self, name):
+        with open(os.path.join(self.path, name), "w") as fh:
+            fh.write("case\n")
+        git(self.path, "add", name)
+        git(self.path, "commit", "-q", "-m", name)
+        return git(self.path, "rev-parse", "HEAD")
+
+    def test_the_clone_holds_only_its_branch_and_none_of_the_worker_objects(self):
+        worktrees.cases_clone(self.cfg, self.repo, self.path, "t/9-cases", start=self.base)
+        self.assertEqual(git(self.path, "branch", "-a"), "* t/9-cases")
+        self.assertEqual(git(self.path, "log", "--all", "--format=%H"), self.base)
+        self.assertNotEqual(subprocess.run(["git", "cat-file", "-e", self.worker], cwd=self.path,
+                                           capture_output=True).returncode, 0)
+        self.assertEqual(git(self.path, "remote"), "")
+        self.assertTrue(os.path.exists(os.path.join(self.path, ".setup-done")), "worktree_setup did not run")
+
+    def test_fetch_back_refresh_and_remove(self):
+        worktrees.cases_clone(self.cfg, self.repo, self.path, "t/9-cases", start=self.base)
+        sha = self.commit_case("case_a.txt")
+        worktrees.fetch_back(self.repo, self.path, "t/9-cases")
+        self.assertEqual(self.repo.sha("t/9-cases"), sha)
+        self.assertFalse(os.path.exists(os.path.join(self.proj, ".git", "shallow")))
+        # devloop moves the branch (a rebase): the clone follows, untracked files stay
+        side = os.path.join(self.tmp, "side")
+        git(self.proj, "worktree", "add", "-q", side, "t/9-cases")
+        with open(os.path.join(side, "case_b.txt"), "w") as fh:
+            fh.write("b\n")
+        git(side, "add", "-A")
+        git(side, "commit", "-q", "-m", "b")
+        git(self.proj, "worktree", "remove", "--force", side)
+        with open(os.path.join(self.path, "untracked.txt"), "w") as fh:
+            fh.write("u\n")
+        worktrees.refresh(self.repo, self.path, "t/9-cases")
+        self.assertEqual(git(self.path, "rev-parse", "HEAD"), self.repo.sha("t/9-cases"))
+        self.assertTrue(os.path.exists(os.path.join(self.path, "untracked.txt")))
+        # an existing clone is reused as it is
+        self.assertEqual(worktrees.cases_clone(self.cfg, self.repo, self.path, "t/9-cases"), self.path)
+        self.assertTrue(os.path.exists(os.path.join(self.path, "untracked.txt")))
+        worktrees.remove_tree(self.repo, self.path)
+        self.assertFalse(os.path.exists(self.path))
+        self.assertEqual(self.repo.sha("t/9-cases"), git(self.proj, "rev-parse", "t/9-cases"))
+
+    def test_a_leftover_folder_or_old_worktree_is_replaced_by_a_clone(self):
+        git(self.proj, "branch", "t/9-cases", self.base)
+        self.repo.worktree(self.path, "t/9-cases")
+        worktrees.cases_clone(self.cfg, self.repo, self.path, "t/9-cases")
+        self.assertTrue(worktrees.is_clone(self.path))
+        self.assertNotIn(self.path, git(self.proj, "worktree", "list"))
+        shutil.rmtree(self.path)
+        self.leftover(self.path)
+        worktrees.cases_clone(self.cfg, self.repo, self.path, "t/9-cases")
+        self.assertTrue(worktrees.is_clone(self.path))
+        self.assertFalse(os.path.exists(os.path.join(self.path, "junk")))
+
+    def test_a_failed_setup_removes_the_clone(self):
+        self.cfg.values["worktree_setup"] = "exit 3"
+        with self.assertRaises(worktrees.SetupFailed):
+            worktrees.cases_clone(self.cfg, self.repo, self.path, "t/9-cases", start=self.base)
+        self.assertFalse(os.path.exists(self.path))
 
 
 if __name__ == "__main__":
