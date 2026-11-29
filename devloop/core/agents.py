@@ -62,7 +62,7 @@ import subprocess
 import sys
 import time
 
-from . import cooldown, inflight, osx, rotation, slots
+from . import accounts, cooldown, inflight, osx, rotation, slots
 
 PROMPTS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "prompts")
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
@@ -412,8 +412,13 @@ class Pending:
             self.log = os.path.join(self.run_dir, "agent-%d.log" % self.logs)
             self.attempt_started = time.time()
             argv, more = with_delegate(argv, self.delegate)
+            run_env = dict(env, **more) if more else env
             try:
-                self.proc = osx.spawn(argv, cwd=self.cwd, env=dict(env, **more) if more else env,
+                account = accounts.account_of(argv)
+                if account is not None and accounts.find_cli(
+                        account.split("/")[0], (os.environ if run_env is None else run_env).get("PATH", "")) is None:
+                    raise osx.OSFailure("%s is not on PATH" % account.split("/")[0])
+                self.proc = osx.spawn(argv, cwd=self.cwd, env=run_env,
                                       log_path=self.log, stdin_text=self.prompt)
             except osx.CwdMissing:
                 raise
@@ -763,10 +768,11 @@ class Pending:
         prices = getattr(self.cfg, "prices", None) if self.cfg is not None else None
         usage = usage_from_log(self.log, (prices or {}).get(cost["model"]))
         if os.path.basename(self.argv[0]) == "claude":
+            config_dir = accounts.claude_config_dir(self.argv)
             if usage.get("input_tokens") is None:
-                usage = usage_from_transcript(self.cwd, self.attempt_started) or usage
+                usage = usage_from_transcript(self.cwd, self.attempt_started, config_dir) or usage
             if not usage.get("from_transcript"):
-                usage.update(subagent_usage(self.cwd, usage.get("session_id")))
+                usage.update(subagent_usage(self.cwd, usage.get("session_id"), config_dir))
         cost.update(usage)
         return cost
 
@@ -1072,10 +1078,10 @@ def usage_from_log(log, price=None):
     return out
 
 
-def _transcript_folder(cwd):
-    """The CLI's transcript folder for `cwd`: ~/.claude/projects/<abspath with every
-    non-alphanumeric character turned into "-">."""
-    return os.path.join(os.path.expanduser("~"), ".claude", "projects",
+def _transcript_folder(cwd, config_dir=None):
+    """The CLI's transcript folder for `cwd`: <config_dir, else ~/.claude>/projects/<abspath with
+    every non-alphanumeric character turned into "-">."""
+    return os.path.join(config_dir or os.path.join(os.path.expanduser("~"), ".claude"), "projects",
                         re.sub(r"[^A-Za-z0-9]", "-", os.path.abspath(cwd)))
 
 
@@ -1099,7 +1105,7 @@ def _sum_transcript(path, totals, seen):
             totals["cache_write_tokens"] += usage.get("cache_creation_input_tokens") or 0
 
 
-def subagent_usage(cwd, session_id):
+def subagent_usage(cwd, session_id, config_dir=None):
     """The tokens a claude session's subagents spent: the sums of every transcript file under
     <transcript folder>/<session_id>/subagents/ (any depth), each message id once; 0 when there is
     none. All None when session_id is not a non-empty string or the session's own transcript
@@ -1107,7 +1113,7 @@ def subagent_usage(cwd, session_id):
     out = dict.fromkeys(SUBAGENT)
     if not isinstance(session_id, str) or not session_id:
         return out
-    folder = _transcript_folder(cwd)
+    folder = _transcript_folder(cwd, config_dir)
     if not os.path.isfile(os.path.join(folder, session_id + ".jsonl")):
         return out
     totals = dict.fromkeys(TOKENS, 0)
@@ -1122,13 +1128,14 @@ def subagent_usage(cwd, session_id):
     return {"subagent_" + k: v for k, v in totals.items()}
 
 
-def usage_from_transcript(cwd, since):
-    """Sum the usage of a stopped run from the CLI transcript written under ~/.claude/projects.
+def usage_from_transcript(cwd, since, config_dir=None):
+    """Sum the usage of a stopped run from the CLI transcript written under ~/.claude/projects
+    (<config_dir>/projects when given: a claude login account's folder).
 
     The transcript folder is the run's cwd with every non-alphanumeric character turned into "-";
     the run's file is the newest one there that was written after it started. The totals include
     its subagents' transcripts, whose part is also in the subagent_* fields (subagent_usage)."""
-    folder = _transcript_folder(cwd)
+    folder = _transcript_folder(cwd, config_dir)
     try:
         files = [f for f in glob.glob(os.path.join(folder, "*.jsonl")) if os.path.getmtime(f) >= since - 5]
     except OSError:
@@ -1146,7 +1153,7 @@ def usage_from_transcript(cwd, since):
         return None
     out = dict(EMPTY)
     out["session_id"] = os.path.basename(path)[:-6]
-    sub = subagent_usage(cwd, out["session_id"])
+    sub = subagent_usage(cwd, out["session_id"], config_dir)
     out.update(sub)
     out.update({k: totals[k] + (sub["subagent_" + k] or 0) for k in TOKENS})
     out["from_transcript"] = True

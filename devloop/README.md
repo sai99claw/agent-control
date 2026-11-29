@@ -537,6 +537,14 @@ which lies outside every repository so that no key or login file is ever committ
   `needs human` and `quota until <time> (<model>)` from the cooldown file, or `ready`. A broken
   account prints `<id> | broken: <problem>`. `actl accounts add <cli> <name> --kind
   login|api_key [--priority P]` creates an account and prints what to do next.
+- claude: `devloop/adapters/claude --account claude/<name> <claude arguments>` runs the claude CLI
+  on that account with every argument after the id unchanged: a login account's folder as
+  `CLAUDE_CONFIG_DIR`, an api_key account's key in its `key_env` (else `ANTHROPIC_API_KEY`), no
+  other credential variable, HOME the real home. The claude CLI it runs is the first one on PATH
+  (besides the adapter). The adapter is named claude so devloop treats it as the claude CLI: the
+  ticket's `--effort` is appended, and transcripts are read from the account's folder. An account
+  that cannot run (no folder, broken, disabled, unusable key) is refused with one line
+  `<id> is not logged in: <problem>; then run ...`, so devloop parks it as a login failure.
 
 ## Agents, models and tests (D-084)
 
@@ -726,6 +734,10 @@ change in the wrapper.
   a controller restart, and restoring the saved command by hand later) runs
   `actl release pause --reason ...` instead, and `actl release resume` when the owner agrees;
   `actl tickets release gN` still releases one group now. No config key, no restart.
+- API-key Claude (claude-api/claude): a wrapper that runs claude with a key drops the wrapper:
+  `actl accounts add claude <name> --kind api_key`, put the key into the account's key file and use
+  [<agent-control>/devloop/adapters/claude, --account, claude/<name>, <the usual claude arguments>]
+  where the wrapper was (or an accounts entry, see '## Accounts and keys').
 - Delegating bulk reading: a project that does this in its own wrapper or prompt rules (adds the
   Agent tool to a claude command, sets CLAUDE_CODE_SUBAGENT_MODEL in a wrapper such as
   claude-api/claude, writes a "use a cheap subagent for reading" rule into its agent rules) lists

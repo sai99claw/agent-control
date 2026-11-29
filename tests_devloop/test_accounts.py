@@ -953,6 +953,93 @@ print(json.dumps(%r if mode == "f1" else %r))
 
 # ---- claude adapter: unit tests ----
 
+class ClaudeAdapterUnits(unittest.TestCase):
+    """accounts' adapter helpers: find_cli, refusal problems, account_of, CREDENTIAL_VARS."""
+
+    def setUp(self):
+        import tempfile
+        from core import accounts
+        self.acc = accounts
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(__import__("shutil").rmtree, self.tmp, True)
+
+    def _exe(self, folder, name="claude", mode=0o755):
+        os.makedirs(folder, exist_ok=True)
+        path = os.path.join(folder, name)
+        with open(path, "w") as fh:
+            fh.write("#!/bin/sh\n")
+        os.chmod(path, mode)
+        return path
+
+    def test_credential_vars(self):
+        self.assertEqual(self.acc.CREDENTIAL_VARS, (
+            "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "OPENAI_API_KEY",
+            "CODEX_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"))
+
+    def test_find_cli_skips_a_non_executable_file(self):
+        a = os.path.join(self.tmp, "a")
+        self._exe(a, mode=0o644)
+        good = self._exe(os.path.join(self.tmp, "b"))
+        self.assertEqual(self.acc.find_cli("claude", a + os.pathsep + os.path.dirname(good)), good)
+        self.assertIsNone(self.acc.find_cli("claude", a))
+
+    def test_find_cli_skips_the_adapters_folder_and_links_to_it(self):
+        good = self._exe(os.path.join(self.tmp, "b"))
+        link = os.path.join(self.tmp, "l")
+        os.makedirs(link)
+        os.symlink(os.path.join(self.acc.adapters_dir(), "claude"), os.path.join(link, "claude"))
+        path = os.pathsep.join([self.acc.adapters_dir(), link, os.path.dirname(good)])
+        self.assertEqual(self.acc.find_cli("claude", path), good)
+
+    def test_account_of_follows_a_link_to_the_adapter(self):
+        link = os.path.join(self.tmp, "claude")
+        os.symlink(os.path.join(self.acc.adapters_dir(), "claude"), link)
+        self.assertEqual(self.acc.account_of([link, "--account", "claude/a1", "-p"]), "claude/a1")
+        self.assertIsNone(self.acc.account_of([link, "--account", "claude/"]))
+        self.assertIsNone(self.acc.account_of([self._exe(os.path.join(self.tmp, "x")), "--account", "claude/a1"]))
+
+    def _account(self, name, data, key=None):
+        d = os.path.join(self.tmp, "reg", "claude", name)
+        os.makedirs(d)
+        with open(os.path.join(d, "account.json"), "w") as fh:
+            fh.write(data if isinstance(data, str) else json.dumps(data))
+        if key is not None:
+            with open(os.path.join(d, "key"), "w") as fh:
+                fh.write(key)
+            os.chmod(os.path.join(d, "key"), 0o600)
+        return self.acc.load(os.path.join(self.tmp, "reg"), "claude", name)
+
+    def test_refusal_problem_for_each_account_json_problem(self):
+        for name, data in (("j1", "not json"), ("j2", {"cli": "codex", "kind": "login"}),
+                           ("j3", {"cli": "claude", "kind": "x"}),
+                           ("j4", {"cli": "claude", "kind": "login", "priority": -1}),
+                           ("j5", {"cli": "claude", "kind": "login", "enabled": "no"}),
+                           ("j6", {"cli": "claude", "kind": "login", "key_env": "1X"})):
+            account = self._account(name, data)
+            self.assertIsNotNone(account["problem"], name)
+            self.assertEqual(self.acc.account_problem(account), account["problem"])
+            line = self.acc.refusal("claude/" + name, account["problem"])
+            self.assertEqual(line, "claude/%s is not logged in: %s; then run `actl tickets login-ok claude/%s`"
+                             % (name, account["problem"], name))
+        missing = self.acc.load(os.path.join(self.tmp, "reg"), "claude", "none")
+        self.assertTrue(self.acc.account_problem(missing).startswith("no account folder "))
+        off = self._account("off", {"cli": "claude", "kind": "login", "enabled": False})
+        self.assertEqual(self.acc.account_problem(off), '%s/account.json has "enabled": false' % off["dir"])
+        ok = self._account("k1", {"cli": "claude", "kind": "api_key"}, key="sk-fixture-SECRET-1")
+        self.assertIsNone(self.acc.account_problem(ok))
+        empty = self._account("k2", {"cli": "claude", "kind": "api_key"}, key="")
+        self.assertIn("is empty", self.acc.account_problem(empty))
+
+    def test_adapter_env_keeps_a_set_git_config_global(self):
+        account = self._account("a1", {"cli": "claude", "kind": "login"})
+        env = self.acc.adapter_env(account, {"GIT_CONFIG_GLOBAL": "/x", "ANTHROPIC_API_KEY": "p",
+                                             "CLAUDE_CONFIG_DIR": "/e", "OTHER": "o"})
+        self.assertEqual(env["GIT_CONFIG_GLOBAL"], "/x")
+        self.assertEqual(env["CLAUDE_CONFIG_DIR"], account["dir"])
+        self.assertEqual(env["OTHER"], "o")
+        self.assertNotIn("ANTHROPIC_API_KEY", env)
+
+
 # ---- codex adapter: acceptance ----
 
 # ---- codex adapter: unit tests ----

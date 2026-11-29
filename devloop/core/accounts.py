@@ -161,3 +161,97 @@ def logged_in(account):
         except OSError:
             return False
     return False
+
+
+# ---- adapters: devloop/adapters/<cli> --account <cli>/<name> <the CLI's own arguments> ----
+
+CREDENTIAL_VARS = ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_OAUTH_TOKEN", "OPENAI_API_KEY",
+                   "CODEX_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY")
+KEY_ENV = {"claude": "ANTHROPIC_API_KEY"}
+CONFIG_DIR_ENV = {"claude": "CLAUDE_CONFIG_DIR"}
+
+
+def adapters_dir():
+    """The absolute devloop/adapters folder of the running code."""
+    return os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "adapters")
+
+
+def account_of(argv):
+    """'<cli>/<name>' when argv is an adapter command `<adapters>/<cli> --account <cli>/<name> ...`,
+    else None."""
+    if len(argv) < 3 or argv[1] != "--account" or not isinstance(argv[2], str):
+        return None
+    cli, _, name = argv[2].partition("/")
+    if cli not in CLIS or not name:
+        return None
+    if os.path.realpath(argv[0]) != os.path.realpath(os.path.join(adapters_dir(), cli)):
+        return None
+    return argv[2]
+
+
+def find_cli(cli, path):
+    """The first executable file named `cli` in the folders of PATH string `path` whose realpath
+    is not inside adapters_dir(); None when there is none."""
+    own = os.path.realpath(adapters_dir()) + os.sep
+    for folder in (path or "").split(os.pathsep):
+        if not folder:
+            continue
+        cand = os.path.join(folder, cli)
+        if os.path.isfile(cand) and os.access(cand, os.X_OK) and not os.path.realpath(cand).startswith(own):
+            return cand
+    return None
+
+
+def refusal(account_id, problem):
+    """The line an adapter prints when the account cannot run (a LOGIN_SIGNS phrase)."""
+    return "%s is not logged in: %s; then run `actl tickets login-ok %s`" % (account_id, problem, account_id)
+
+
+def account_problem(account):
+    """Why loaded `account` cannot run, or None (an api_key account's key is read to check it)."""
+    cli, name = account["cli"], account["name"]
+    if not os.path.isdir(account["dir"]):
+        return "no account folder %s; add it with actl accounts add %s %s --kind login|api_key" % (
+            account["dir"], cli, name)
+    if account["problem"] is not None:
+        return account["problem"]
+    if account["enabled"] is False:
+        return '%s has "enabled": false' % os.path.join(account["dir"], "account.json")
+    if account["kind"] == "api_key":
+        try:
+            read_key(account)
+        except KeyProblem as exc:
+            return str(exc)
+    return None
+
+
+def adapter_env(account, environ):
+    """The environment a CLI starts with for `account`: `environ` minus CREDENTIAL_VARS, the
+    account's key_env and its CLI's config folder variable; HOME the real home;
+    GIT_CONFIG_GLOBAL the real ~/.gitconfig when it exists and none is set; a login account's
+    folder in its CLI's config folder variable, an api_key account's key in key_env (else KEY_ENV)."""
+    cli = account["cli"]
+    drop = set(CREDENTIAL_VARS) | {account.get("key_env"), CONFIG_DIR_ENV.get(cli)}
+    env = {k: v for k, v in environ.items() if k not in drop}
+    home = real_home()
+    env["HOME"] = home
+    gitconfig = os.path.join(home, ".gitconfig")
+    if "GIT_CONFIG_GLOBAL" not in env and os.path.isfile(gitconfig):
+        env["GIT_CONFIG_GLOBAL"] = gitconfig
+    if account["kind"] == "login":
+        if CONFIG_DIR_ENV.get(cli):
+            env[CONFIG_DIR_ENV[cli]] = account["dir"]
+    else:
+        env[account.get("key_env") or KEY_ENV[cli]] = read_key(account)
+    return env
+
+
+def claude_config_dir(argv):
+    """The account folder of a claude login account's adapter command, else None."""
+    aid = account_of(argv)
+    if aid is None or not aid.startswith("claude/"):
+        return None
+    account = load(registry_dir(), "claude", aid.split("/", 1)[1])
+    if account["problem"] is not None or account["kind"] != "login":
+        return None
+    return account["dir"]

@@ -1,0 +1,43 @@
+#!/usr/bin/env python3
+"""claude adapter: `claude --account claude/<name> <claude arguments>` runs the claude CLI found on
+PATH (not this adapter) with those arguments on that account: a login account's folder as
+CLAUDE_CONFIG_DIR, an api_key account's key in its key_env (else ANTHROPIC_API_KEY), no other
+credential. It is named claude so devloop treats it as the claude CLI. When the account cannot
+run it prints one '<id> is not logged in: ...' line and exits 1 without starting claude."""
+
+import os
+import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from core import accounts  # noqa: E402
+
+CLI = "claude"
+
+
+def main(argv):
+    if len(argv) < 3 or argv[1] != "--account" or argv[2].partition("/")[0] != CLI \
+            or not argv[2].partition("/")[2]:
+        sys.stderr.write("claude adapter: usage: claude --account claude/<name> <claude arguments>\n")
+        return 2
+    account_id, rest = argv[2], argv[3:]
+    account = accounts.load(accounts.registry_dir(), CLI, account_id.split("/", 1)[1])
+    problem = accounts.account_problem(account)
+    if problem is not None:
+        sys.stdout.write(accounts.refusal(account_id, problem) + "\n")
+        sys.stdout.flush()
+        return 1
+    program = accounts.find_cli(CLI, os.environ.get("PATH", ""))
+    if program is None:
+        sys.stderr.write("claude adapter: no claude program on PATH (besides this adapter)\n")
+        return 127
+    try:
+        env = accounts.adapter_env(account, os.environ)
+    except accounts.KeyProblem as exc:
+        sys.stdout.write(accounts.refusal(account_id, str(exc)) + "\n")
+        sys.stdout.flush()
+        return 1
+    os.execve(program, [program] + rest, env)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
