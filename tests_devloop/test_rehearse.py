@@ -270,5 +270,153 @@ sys.exit(1 if home.endswith("/agy/a1") and FAIL_AGY else 0)
                         "actl doctor --rehearse right after the actl doctor line")
 
 
+class T217Acceptance(LoopCase):
+    """Gitignored files (.env* by default) in the main checkout that the rehearsal worktree lacks."""
+
+    RUN_PY = r'''import json, os, sys
+ids = sys.argv[1:]
+json.dump({"schema": 1, "ids": [{"id": i, "status": "pass"} for i in ids], "environment_suspect": []},
+          open(os.path.join(os.environ["AC_TEST_OUT"], "result.json"), "w"))
+sys.exit(0)
+'''
+    MARK = " is gitignored and in the main checkout but not in devloop's worktrees"
+    WEB = "web/.env.development.local"
+
+    def setUp(self):
+        super().setUp()
+        scripts = os.path.join(self.tmp, "t217-scripts")
+        os.makedirs(scripts)
+        run_script = os.path.join(scripts, "run.py")
+        with open(run_script, "w") as fh:
+            fh.write(self.RUN_PY)
+        path = os.path.join(self.proj, "board", "config.json")
+        with open(path) as fh:
+            cfg = json.load(fh)
+        cfg["tests"] = {"preflight": "python3 -c pass", "run": "python3 %s" % run_script}
+        with open(path, "w") as fh:
+            json.dump(cfg, fh)
+        self.config(rehearse_ids={"unit": "t_ok"}, agents={r: AGENT for r in ROLES})
+        with open(os.path.join(self.proj, ".gitignore"), "w") as fh:
+            fh.write(".env*\nnode_modules/\n")
+        git(self.proj, "add", "-A")
+        git(self.proj, "commit", "-q", "-m", "ignore env and node_modules")
+        for rel in (self.WEB, ".env", "node_modules/x/.env"):
+            full = os.path.join(self.proj, rel)
+            os.makedirs(os.path.dirname(full), exist_ok=True)
+            with open(full, "w") as fh:
+                fh.write("SECRET=1\n")
+        self.rehearse_tree = os.path.join(self.tmp, "wt", "rehearse")
+
+    # ------------------------------------------------------------ helpers
+
+    def _doctor(self):
+        cmd = ["python3", os.path.join(LOOP, "doctor.py"), "--rehearse"]
+        res = subprocess.run(cmd, cwd=self.proj, env=self.env, capture_output=True, text=True, timeout=300)
+        return res, res.stdout.splitlines()
+
+    def _row(self, rel):
+        return ("warning: %s is gitignored and in the main checkout but not in devloop's worktrees after "
+                "devloop.worktree_setup: builds and tests in agent worktrees run without it  -> fix: copy it "
+                "in devloop.worktree_setup, or commit a default the tests can use" % rel)
+
+    def _rows(self, lines):
+        return [l for l in lines if self.MARK in l]
+
+    def _check_run(self, res, lines, want):
+        """The rows equal the rows for `want` (in order), the rehearsal ran, rc 0."""
+        rows = self._rows(lines)
+        self.assertEqual(rows, [self._row(r) for r in want], "rc %d" % res.returncode)
+        self.assertEqual(res.returncode, 0, "the rows never change the exit code")
+        envs = [i for i, l in enumerate(lines) if l.startswith("environment ")]
+        self.assertTrue(envs, "an environment is rehearsed")
+        self.assertEqual(lines[envs[0]], "environment plain (HOME=%s): ok" % self.env.get("HOME", ""))
+        trees = [i for i, l in enumerate(lines) if l.startswith("rehearse: worktree ")]
+        self.assertEqual(len(trees), 1)
+        for row in rows:
+            k = lines.index(row)
+            self.assertTrue(trees[0] < k < envs[0], "the row is after the setup and before the first environment")
+        self.assertFalse(os.path.exists(self.rehearse_tree), "the rehearsal worktree is removed")
+
+    # ------------------------------------------------------------ item 2
+
+    def test_default_rows_in_git_order(self):
+        res, lines = self._doctor()
+        self._check_run(res, lines, [".env", self.WEB])
+        self.assertEqual([l for l in lines if "node_modules" in l], [], "ignored folders are not looked into")
+
+    # ------------------------------------------------------------ item 3
+
+    def test_setup_copy_gives_no_row(self):
+        self.config(worktree_setup='mkdir -p web && cp "$AC_ROOT/web/.env.development.local" web/')
+        res, lines = self._doctor()
+        self._check_run(res, lines, [".env"])
+
+    def test_empty_list_turns_check_off(self):
+        res, lines = self._doctor()
+        self._check_run(res, lines, [".env", self.WEB])    # anchor: the check is on by default
+        self.config(rehearse_ignored_files=[])
+        res, lines = self._doctor()
+        self._check_run(res, lines, [])
+
+    def test_patterns_path_and_name(self):
+        self.config(rehearse_ignored_files=["web/*.local"])    # with `/`: against the relative path
+        res, lines = self._doctor()
+        self._check_run(res, lines, [self.WEB])
+        self.config(rehearse_ignored_files=[".env"])           # without `/`: against the name
+        res, lines = self._doctor()
+        self._check_run(res, lines, [".env"])
+
+    # ------------------------------------------------------------ item 1
+
+    def test_config_check(self):
+        from core import config as cfgmod
+        self.assertTrue("rehearse_ignored_files" in cfgmod.DEFAULTS, "devloop.rehearse_ignored_files is a known key")
+        self.assertEqual(cfgmod.DEFAULTS["rehearse_ignored_files"], [".env*"])
+        for good in ([], [".env*"], ["web/*.local", "*.pem"]):
+            self.config(rehearse_ignored_files=good)
+            cfgmod.Config(self.proj)
+        for bad in ("x", None, 5, True, {}, {".env*": 1}, [""], [3], [None], [[".env*"]], [".env*", ""]):
+            self.config(rehearse_ignored_files=bad)
+            with self.assertRaises(osx.OSFailure, msg=json.dumps(bad)) as cm:
+                cfgmod.Config(self.proj)
+            self.assertIn("devloop.rehearse_ignored_files", str(cm.exception), json.dumps(bad))
+
+    def test_config_check_cli(self):
+        self.config(rehearse_ignored_files=["web/*.local"])
+        res, lines = self._doctor()
+        self.assertEqual(self._rows(lines), [self._row(self.WEB)], "anchor: a valid list is used (rc %d)"
+                         % res.returncode)
+        self.config(rehearse_ignored_files="x")
+        res, lines = self._doctor()
+        self.assertEqual(res.returncode, 2)
+        self.assertTrue(any("devloop.rehearse_ignored_files" in l for l in (res.stdout + res.stderr).splitlines()),
+                        "a line names devloop.rehearse_ignored_files")
+
+    # ------------------------------------------------------------ item 4
+
+    def test_readme(self):
+        with open(os.path.join(LOOP, "README.md")) as fh:
+            text = fh.read()
+        title = "## Rehearsal (`actl doctor --rehearse`)"
+        self.assertIn(title, text)
+        section = text.split(title, 1)[1].split("\n## ", 1)[0]
+        paras = [p for p in section.split("\n\n") if "rehearse_ignored_files" in p]
+        self.assertTrue(paras, "a paragraph of the Rehearsal section names devloop.rehearse_ignored_files")
+        para = " ".join(paras[0].split())
+        self.assertIn('".env*"', para, "the default")
+        self.assertIn("is gitignored and in the main checkout but not in devloop's worktrees", para, "the row")
+        bullets = [l for l in text.splitlines() if l.startswith("- ")]
+        names = [b for b in bullets if b.startswith(("- Long waits:", "- Gitignored env files:",
+                                                      "- Leftover worktree folders:"))]
+        self.assertEqual([n.split(":")[0] for n in names],
+                         ["- Long waits", "- Gitignored env files", "- Leftover worktree folders"])
+        a = bullets.index(names[0])
+        self.assertEqual(bullets[a + 1], names[1], "the bullet right after Long waits")
+        self.assertEqual(bullets[a + 2], names[2], "Leftover worktree folders right after the bullet")
+        bullet = " ".join(text.split("\n- Gitignored env files:", 1)[1].split("\n- ", 1)[0].split())
+        self.assertIn("devloop.worktree_setup", bullet)
+        self.assertIn("devloop.rehearse_ignored_files", bullet)
+
+
 if __name__ == "__main__":
     unittest.main()
