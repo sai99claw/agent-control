@@ -3,5 +3,6 @@
   "ref": "g33",
   "text": "group g33 landed and released: #208, #209, #210, #220, #221, #222, #223, #228 (e265d3e0da73); release log: /home/user/agent-control-devloop/runs/release/g33.log",
   "at": "2026-11-29T07:49:15Z",
-  "acked": false
+  "acked": true,
+  "acked_at": "2026-11-29T07:49:26Z"
 }
