@@ -29,7 +29,12 @@
     "round 1: the ticket was revised during this round and the revision threw out the verifier's cases (cases_wrong); the verifier writes them again next round and the worker works on the revised ticket",
     "round 2: the ticket was revised during this round and the revision threw out the verifier's cases (cases_wrong); the verifier writes them again next round and the worker works on the revised ticket"
   ],
-  "cases": null,
+  "cases": {
+    "branch": "t/213-cases",
+    "run": [
+      "test_issuer.T213Acceptance"
+    ]
+  },
   "history": [
     {
       "at": "2026-11-29T05:08:45Z",
@@ -110,6 +115,10 @@
       "at": "2026-11-29T06:48:53Z",
       "event": "round start",
       "round": 3
+    },
+    {
+      "at": "2026-11-29T07:08:01Z",
+      "event": "cases ready"
     }
   ],
   "cost": [
