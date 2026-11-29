@@ -489,6 +489,7 @@ way. After `testiface: unmeasured: timeout after <T>s` the command's log gets on
 `testiface: timeout: SIGTERM sent to the test command's process group; it ended within the grace of <G>s`
 when the group ended within the grace, else
 `testiface: timeout: SIGTERM sent to the test command's process group; SIGKILL after the grace of <G>s`.
+The issuer's red check, case runs and blocked-worker check pass the issuer's time left as AC_TEST_TIMEOUT, so `tests.timeout_seconds.run` is their limit while the issuer has more time left than that.
 A stop of testiface itself by SIGTERM, SIGINT or SIGHUP gives the group 2 s.
 A test command that starts servers keeps them in its own process group (no new session) and stops
 them when it gets SIGTERM.

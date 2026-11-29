@@ -896,7 +896,7 @@ class Issuer:
         try:
             slot = self.test_slot()
             try:
-                out = testrun.run(self.cfg, tree, "run", ids, timeout=min(1800, self.left()),
+                out = testrun.run(self.cfg, tree, "run", ids, timeout=self.left(),
                                   keep_dir=os.path.join(self.cfg.runs_dir(self.id), "red-check"))
             finally:
                 slot.release()
