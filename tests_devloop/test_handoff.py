@@ -708,6 +708,14 @@ class T211Acceptance(LoopCase):
         ho = [k for k, p in enumerate(ip) if p.startswith("A handoff request")]
         self.assertEqual(len(ho), 1)
         self.assertIn("--fresh", "\n".join(ip[ho[0] + 1:]))
+        # the one README structure case this ticket changes: test_b8_porting_bullet pins the new order
+        src = self._read("tests_devloop", "test_regression_fixer.py")
+        b8 = src.split("def test_b8_porting_bullet(self):")[1].split("\n    def ")[0].split("\nclass ")[0]
+        for k, name in ((1, "Stopping test servers"), (2, "Restarting a ticket from its target's head"),
+                        (3, "Handing a ticket over")):
+            self.assertRegex(b8, r"names\[i \+ %d\],? *(==)? *[\"']%s[\"']" % (k, re.escape(name)),
+                             "test_b8 does not pin %s at i + %d" % (name, k))
+        self.assertIn("tests.timeout_grace_seconds", b8, "an other check of test_b8 was dropped")
 
 
 if __name__ == "__main__":
