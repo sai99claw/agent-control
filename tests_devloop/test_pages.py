@@ -12,7 +12,9 @@ import signal
 import subprocess
 import sys
 import tempfile
+import threading
 import time
+import types
 import unittest
 from unittest import mock
 
@@ -878,11 +880,17 @@ class T123Acceptance(LoopCase):
             if not wrote:
                 wrote.append(1)
                 self.page("c2", "request", kind="created")
-            real_sleep(0)
-        buf = io.StringIO()
-        with mock.patch.object(tickets.time, "sleep", sleep), mock.patch("sys.stdout", buf):
-            rc = tickets.cmd_wait(self.pool, argparse.Namespace(kind=None, timeout=30), 0.01)
-        self.assertEqual(rc, 0)
+            real_sleep(s)
+        clock = types.SimpleNamespace(**vars(time))
+        clock.sleep = sleep
+        buf, got = io.StringIO(), []
+        with mock.patch.object(tickets, "time", clock), mock.patch("sys.stdout", buf):
+            waiter = threading.Thread(target=lambda: got.append(
+                tickets.cmd_wait(self.pool, argparse.Namespace(kind=None, timeout=10), 0.01)), daemon=True)
+            waiter.start()
+            waiter.join(20)
+        self.assertFalse(waiter.is_alive(), "tickets.cmd_wait did not return within 20 s")
+        self.assertEqual(got, [0])
         self.assertIn("c2", buf.getvalue())
 
 
