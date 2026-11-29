@@ -5,7 +5,8 @@
     python3 devloop/tickets.py list [--all]         # tickets and groups, open ones by default
     python3 devloop/tickets.py show 203
     python3 devloop/tickets.py ready 203            # after you decided on a stuck ticket: try again
-    python3 devloop/tickets.py ready g7             # a stuck group: verify it again (merged tickets kept)
+    python3 devloop/tickets.py ready g7             # a stuck group: verify it again (merged tickets kept);
+                                                    # one waiting for your manual check (verify: manual): land it
     python3 devloop/tickets.py cancel 203 --why "no longer needed"
     python3 devloop/tickets.py cancel g7 --why "..."   # a stuck or open group: cancel its ready and merged tickets
     python3 devloop/tickets.py rerun g7 --why "disk freed"   # environment fixed: verify a paused group again
@@ -113,6 +114,16 @@ def cmd_ready_group(pool, cfg, gid, why, note=None, by=None, page=None, via=None
         if g.get("state") != "stuck":
             raise osx.OSFailure("group %s is %s, not stuck; only a stuck group goes back to the regression"
                                 % (gid, g.get("state")))
+        if g.get("manual_wait"):         # #45: the user looked at a manual group: it lands as verified
+            g["state"], g["manual_ok"] = "verified", g.pop("manual_wait")
+            detail = {"why": why, "sha": g["manual_ok"]}
+            if note is not None:
+                detail["note"] = note
+            event(g, "manual check approved by the user", by=by or "user", **detail)
+            tx.put_group(g)
+            ack_in(tx, page, by)
+            close_pages(tx, gid, "tickets ready")
+            return "manual"
         if not any(tx.data.tickets.get(m, {}).get("state") == "merged" for m in g.get("members") or []):
             raise osx.OSFailure("group %s has no merged ticket; ready its tickets one by one instead" % gid)
         if not Git(cfg.root).sha("refs/heads/" + g["branch"]):
@@ -130,7 +141,10 @@ def cmd_ready_group(pool, cfg, gid, why, note=None, by=None, page=None, via=None
         tx.put_group(g)
         ack_in(tx, page, by)
         close_pages(tx, gid, "tickets ready")
-    pool.update(change, "group %s: ready again (main)" % gid)
+    if pool.update(change, "group %s: ready again (main)" % gid) == "manual":
+        print("group %s: manual check approved; it lands at the controller's next tick (a controller "
+              "without --forever: run it again)" % gid)
+        return 0
     print("group %s goes back to the regression (fix rounds reset to 0)" % gid)
     return 0
 

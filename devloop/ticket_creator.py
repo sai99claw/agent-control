@@ -56,13 +56,14 @@ from core.pool import Snapshot, close_pages, event, frozen_reason, leave_group, 
 
 PROMPTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "prompts")
 TEXT_FIELDS = ("title", "objective", "outline", "test_plan", "notes")
-EDITABLE = TEXT_FIELDS + ("acceptance", "needs_verifier", "complexity", "effort", "token_estimate",
+EDITABLE = TEXT_FIELDS + ("acceptance", "needs_verifier", "verify", "complexity", "effort", "token_estimate",
                           "token_basis", "hard_block_approval")
 
 
 def editable(cfg):
     """Fields the opener may set: the fixed ones plus the project's required ones."""
     return EDITABLE + tuple(k for k in (cfg.required_fields or {}) if k not in EDITABLE)
+VERIFY_MODES = ("tests", "manual")   # #45: "manual" = no verifier or red check; the user looks before landing
 REVISE_TIMEOUT = 540          # the longest one revising opener run may take
 
 
@@ -230,6 +231,10 @@ def check_new(result, snap, cfg=None):
             out.append(where + ": \"token_estimate\" must be a positive whole number of tokens")
         if not isinstance(t.get("needs_verifier"), bool):
             out.append(where + ": \"needs_verifier\" must be true or false")
+        if t.get("verify", "tests") not in VERIFY_MODES:
+            out.append(where + ": \"verify\" must be \"tests\" or \"manual\", or left out")
+        elif t.get("verify") == "manual" and t.get("needs_verifier") is not False:
+            out.append(where + ": \"verify\": \"manual\" has no verifier: set \"needs_verifier\" to false")
         if t.get("complexity") not in ("simple", "complex"):
             out.append(where + ": \"complexity\" must be \"simple\" or \"complex\"")
         if t.get("effort") is not None and t.get("effort") not in agents.EFFORTS:

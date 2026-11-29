@@ -7,7 +7,8 @@ Tickets:
 ```json
 {"kind": "tickets",
  "tickets": [{"key": "new-1", "title": "...", "objective": "...", "acceptance": ["..."],
-              "outline": "...", "test_plan": "...", "needs_verifier": true, "complexity": "simple",
+              "outline": "...", "test_plan": "...", "needs_verifier": true, "verify": "tests",
+              "complexity": "simple",
               "token_estimate": 400000, "token_basis": "..."}],
  "dag": {"new-1": {"depends_on": [], "group": "new-g1"}}}
 ```
