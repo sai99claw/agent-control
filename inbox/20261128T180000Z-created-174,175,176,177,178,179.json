@@ -3,5 +3,6 @@
   "ref": "174,175,176,177,178,179",
   "text": "opened #174 agy's RESOURCE_EXHAUSTED message is quota and 'Resets in 2h14m' is its reset; #175 A command whose credit balance is too low is parked for a human until `actl tickets login-ok`; #176 A waiting agent run starts again on the chain board/config.json has at that moment; #177 `actl tickets handoff N` hands a running ticket to a fresh issuer with its work kept; #178 A ready ticket marked parked waits off the dispatch until one command of its role's chain is free; #179 An issuer hands its ticket off instead of waiting longer than devloop.handoff_wait_minutes on a parked chain",
   "at": "2026-11-28T18:00:00Z",
-  "acked": false
+  "acked": true,
+  "acked_at": "2026-11-29T05:27:02Z"
 }
