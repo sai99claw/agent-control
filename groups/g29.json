@@ -25,7 +25,12 @@
       "event": "dag: member #191 moved in from g27",
       "by": "main-session",
       "why": "g27 deadlock (see #181 move): #191 depends on #181, goes with it"
+    },
+    {
+      "at": "2026-11-29T00:03:57Z",
+      "event": "main moved to 2902af1aa432: fast-forwarded int/g29 to it"
     }
   ],
-  "base": "9e0bd8c68737f86e77b634fec86b8de5c3fdba99"
+  "base": "9e0bd8c68737f86e77b634fec86b8de5c3fdba99",
+  "main_tried": "2902af1aa4327ef652c2859d53ac8e65d1231c19"
 }
