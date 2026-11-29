@@ -2880,6 +2880,36 @@ class RedCheck(LoopCase):
         self._round_two("unnamed", "result.json")
 
 
+class T212Acceptance(LoopCase):
+    """#212: the red check's test run is limited by tests.timeout_seconds.run and the issuer's time
+    left, without a fixed 1800 s cap."""
+
+    # the harness default of 120 s would make the time left the smaller limit before and after
+    loop_extra = {"issuer_timeout_seconds": 3600}
+
+    def test_a1_red_check_sees_the_projects_run_limit_above_1800(self):
+        record = os.path.join(self.tmp, "seen-timeouts.txt")
+        path = os.path.join(self.proj, "board", "config.json")
+        with open(path) as fh:
+            cfg = json.load(fh)
+        cfg["tests"]["run"] = 'echo "$PWD $AC_TEST_TIMEOUT" >> %s; %s run' % (record, TESTS)
+        cfg["tests"]["timeout_seconds"] = {"run": 2400}
+        with open(path, "w") as fh:
+            json.dump(cfg, fh)
+        git(self.proj, "commit", "-q", "-am", "tests: run limit 2400")
+        self.add(1)
+        res = self.controller()
+        self.assertEqual(res.returncode, 0, res.stderr[-2000:])
+        self.assertEqual(self.state(1), "landed")
+        self.assertTrue(os.path.exists(record), "the run command never ran")
+        with open(record) as fh:
+            lines = [ln.split() for ln in fh.read().splitlines() if ln.strip()]
+        red = [ln for ln in lines if ln and ln[0].endswith("/red-t1")]
+        self.assertTrue(red, "no test run in <worktrees>/red-t1 was recorded")
+        for ln in red:
+            self.assertEqual(ln[1:], ["2400"], "the red check's AC_TEST_TIMEOUT")
+
+
 class T202Acceptance(LoopCase):
     """#202: cases that already pass before the change are quoted with what they reported and their source."""
 
