@@ -1,0 +1,7 @@
+{
+  "kind": "created",
+  "ref": "201,202,203,204",
+  "text": "opened #201 The verifier prompt warns that a negative check alone passes on code that lacks the feature; #202 When cases already pass before the change, the red check's feedback quotes what each passing case reported and its source; #203 A round whose only problem is the red check rejecting the verifier's cases does not count toward devloop.max_rounds; #204 The same red-check rejection in devloop.max_same_red_checks rounds in a row goes to the opener as a revision of the test plan",
+  "at": "2026-11-29T03:57:06Z",
+  "acked": false
+}
