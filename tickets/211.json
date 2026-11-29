@@ -30,7 +30,12 @@
   "feedback": [
     "round 1: the ticket was revised during this round; the round was stopped and does not count, and the next round works on the revised ticket"
   ],
-  "cases": null,
+  "cases": {
+    "branch": "t/211-cases",
+    "run": [
+      "test_handoff.T211Acceptance"
+    ]
+  },
   "history": [
     {
       "at": "2026-11-29T05:08:45Z",
@@ -88,6 +93,10 @@
       "onto": "int/g34",
       "base": "00c7e35b61d1a1beb5cbff4ad3bb71dd757887ef",
       "replayed": 1
+    },
+    {
+      "at": "2026-11-29T06:29:49Z",
+      "event": "cases ready"
     }
   ],
   "cost": [
