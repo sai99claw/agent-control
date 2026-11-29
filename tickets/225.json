@@ -34,6 +34,11 @@
       "at": "2026-11-29T07:38:18Z",
       "event": "dispatched",
       "target": "int/g36"
+    },
+    {
+      "at": "2026-11-29T07:38:20Z",
+      "event": "issuer started",
+      "target": "int/g36"
     }
   ],
   "cost": [
@@ -70,6 +75,11 @@
   ],
   "group": "g36",
   "target": "int/g36",
-  "run": null,
+  "run": {
+    "pid": 7046,
+    "host": "vm",
+    "boot": "45162423-20c3-4aee-860d-32cc98842c5a",
+    "started": "2026-11-29T07:38:19Z"
+  },
   "claimed_at": "2026-11-29T07:38:18Z"
 }
