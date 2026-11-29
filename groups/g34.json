@@ -31,8 +31,12 @@
     {
       "at": "2026-11-29T07:18:14Z",
       "event": "all tickets merged or stuck: PR ready"
+    },
+    {
+      "at": "2026-11-29T07:37:34Z",
+      "event": "main moved to 44bca065675b: merged it into int/g34"
     }
   ],
   "base": "ade9a6d06099a113ca69caf737483f9b09c29adc",
-  "main_tried": "e9d0aed7afb40f9ec776e81a50f13567e9ff2078"
+  "main_tried": "44bca065675bf1ef652e7bc2d110e638463b6606"
 }
