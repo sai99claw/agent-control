@@ -31,7 +31,12 @@
     "round 3: verifier cases: 4 failing:\n- test_issuer.T213Acceptance.test_item1_2_4_6_worker_stopped_by_issuers_time_left AssertionError \n- test_issuer.T213Acceptance.test_item1_2_worker_past_agent_timeout_names_its_key AssertionError \n- test_issuer.T213Acceptance.test_item3_slot_wait_is_reported_and_not_counted AssertionError \n- test_issuer.T213Acceptance.test_item5_red_check_on_issuers_time_left_says_so AssertionError ",
     "round 4: the ticket was revised during this round and the revision threw out the verifier's cases (cases_wrong); the verifier writes them again next round and the worker works on the revised ticket"
   ],
-  "cases": null,
+  "cases": {
+    "branch": "t/213-cases",
+    "run": [
+      "test_issuer.T213Acceptance"
+    ]
+  },
   "history": [
     {
       "at": "2026-11-29T05:08:45Z",
@@ -155,6 +160,10 @@
       "at": "2026-11-29T07:13:49Z",
       "event": "round start",
       "round": 5
+    },
+    {
+      "at": "2026-11-29T07:16:16Z",
+      "event": "cases ready"
     }
   ],
   "cost": [
