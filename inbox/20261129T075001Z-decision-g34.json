@@ -3,7 +3,7 @@
   "ref": "g34",
   "text": "group g34: the fixer needs your decision: Merging main into int/g34 conflicts in devloop/README.md `## Porting from project wrappers`, and the conflict cannot be resolved without breaking a pinned case. Measured: on main, #209's case tests_devloop/test_release.py DeployedStageUnits.test_readme_porting_bullet_sits_after_accounts_that_need_a_human requires the bullet directly after `- Accounts that need a human:` to be `- Release outcomes:` (followed by `- Release checkout:`, pinned by ReleaseCheckoutUnits). In this group, #219 acceptance item 11(b) (tests/test_project_config.py T219Acceptance.test_item_11_devloop_readme_bullets) requires the bullet directly after `- Accounts that need a human:` to be `- Copied agent wrappers (new projects):`, then `- Time limits:` (#213 item 8, T213Acceptance.test_item8_readme_porting_bullet), then `- Changing a chain:`. Only one bullet can follow `Accounts that need a human`, so #209 (landed on main) and #219/#213 (frozen in g34) contradict. I aborted the merge; nothing is committed. Proposed new ticket: move the two release porting bullets (`- Release outcomes:`, `- Release checkout:`) to sit right after `- Handing a ticket over:` (no case pins what follows Handing a ticket over or precedes Vacuous negative checks), and change only DeployedStageUnits' pin bullets[idx-1] from `Accounts that need a human:` to `Handing a ticket over:`; every other pin (outcomes->checkout, T219, T213, T211's Changing->Stopping->Restarting->Handing, test_adapter_junit's Test adapters->Accounts) stays.\nlater groups waiting for g34 to land: 2 (g35, g36)",
   "at": "2026-11-29T07:50:01Z",
-  "acked": false,
+  "acked": true,
   "question": "#209 on main and #219/#213 in g34 both pin the porting bullet right after `Accounts that need a human`; which order wins?",
   "options": [
     {
@@ -17,5 +17,7 @@
       "consequence": "#211, #212, #213, #219 do not land and must be reopened against current main."
     }
   ],
-  "recommendation": "Keeping g34's order and moving the release bullets changes one pin of one test outside the group, while the other order would change pins in both #219 and #213 cases."
+  "recommendation": "Keeping g34's order and moving the release bullets changes one pin of one test outside the group, while the other order would change pins in both #219 and #213 cases.",
+  "acked_at": "2026-11-29T07:50:19Z",
+  "acked_by": "answer"
 }
