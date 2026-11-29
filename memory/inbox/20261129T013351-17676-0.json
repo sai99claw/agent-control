@@ -1,0 +1,7 @@
+{
+  "layer": "role",
+  "name": "creator",
+  "text": "Before anchoring a README bullet as right before or after bullet X, grep the merged and landed cases for X to see whether one already pins X's neighbour. Anchor on the pinned neighbour instead.",
+  "source": "#187 revise (opener)",
+  "at": "2026-11-29T01:33:50Z"
+}
