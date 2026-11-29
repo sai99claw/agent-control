@@ -1,0 +1,7 @@
+{
+  "layer": "role",
+  "name": "creator",
+  "text": "When a ticket appends to a README spot that a depended-on ticket also appends to, read that ticket's acceptance cases (on its cases branch or the integration branch) for assertions that count paragraphs or pin the end of the spot, and name in the acceptance the one assertion this ticket changes.",
+  "source": "#230 revise (opener)",
+  "at": "2026-11-29T10:37:45Z"
+}
