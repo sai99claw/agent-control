@@ -26,7 +26,9 @@
   "round": 1,
   "created": "2026-11-28T18:31:36Z",
   "request": "Source: GitHub issue sai99claw/agent-control#18 part 2 (from tabby_pool).\n\nGeneral rule for these tickets (decision D-105, user: \"A 是一個通用方案 要留給T porting 的地方 介面要乾淨\"): agent-control is a generic tool. Nothing project-specific (account names, paths under a home, model names, thresholds) is hard-coded in A: such values come from the project config (board/config.json devloop.*) with documented defaults. Each feature documents its config shape in devloop/README.md, and a section \"Porting from project wrappers\" says how a project that does this today in its own scripts (e.g. tabby_pool board/agents/rotate.sh, agy.sh, claude-api/claude) switches to the A feature. Interfaces are small and stable: one config key per concept, CLI commands with --reason/--by like the existing ones.\n\nCheap models for bulk reading. A devloop-level setting per role (e.g. `devloop.delegate_reading`: a list of roles)\nadds one guidance line to that role's prompt: hand broad reading, searching and file sweeps to a cheaper model (a\nsubagent) and keep only its conclusion; do the judging and the edits yourself. For the claude CLI devloop also makes\nthe Agent tool available to that run (where devloop builds claude's flags); for other CLIs only the prompt line is\nadded. The subagent model is configurable (documented default), not hard-coded. Token rows show the subagent share\nwhen the CLI's usage output reports it (claude transcript); when a CLI does not report it, the row says unknown, not 0.\n\nvision: agents spend expensive tokens on judging and edits, not on bulk reading.\nremoves: nothing.\n",
-  "feedback": [],
+  "feedback": [
+    "round 1: the ticket was revised during this round; the round was stopped and does not count, and the next round works on the revised ticket"
+  ],
   "cases": null,
   "history": [
     {
@@ -64,6 +66,12 @@
       ],
       "cases_wrong": false,
       "run": "revise-2026-11-29T000653Z"
+    },
+    {
+      "at": "2026-11-29T00:07:55Z",
+      "event": "feedback",
+      "round": 1,
+      "free": "revision"
     }
   ],
   "cost": [
@@ -105,6 +113,40 @@
       "cache_write_tokens": 27118,
       "usd": 0.39055239999999997,
       "session_id": "1a1f83f9-51ab-4cfe-9220-060e034b2c81"
+    },
+    {
+      "role": "worker",
+      "model": "opus",
+      "effort": "medium",
+      "command": "claude",
+      "round": 1,
+      "seconds": 264.7,
+      "at": "2026-11-29T00:06:53Z",
+      "outcome": "revise",
+      "run_dir": "/home/user/agent-control-devloop/runs/181/r1-worker",
+      "input_tokens": 46,
+      "output_tokens": 13588,
+      "cache_read_tokens": 1699664,
+      "cache_write_tokens": 90203,
+      "usd": 1.3335008000000002,
+      "session_id": "077fe5d7-a72d-41bc-ba25-f92248897c64"
+    },
+    {
+      "role": "verifier",
+      "model": "opus",
+      "effort": "medium",
+      "command": "claude",
+      "round": 1,
+      "seconds": 325.9,
+      "at": "2026-11-29T00:07:54Z",
+      "outcome": "cases",
+      "run_dir": "/home/user/agent-control-devloop/runs/181/r1-verifier",
+      "input_tokens": 26,
+      "output_tokens": 10878,
+      "cache_read_tokens": 779037,
+      "cache_write_tokens": 78804,
+      "usd": 1.0039034000000002,
+      "session_id": "a72c1360-16e2-4a9f-8433-0e067fda9edb"
     }
   ],
   "group": "g29",
