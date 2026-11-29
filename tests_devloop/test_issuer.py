@@ -439,7 +439,7 @@ class T213Acceptance(LoopCase):
         self._set_config(agent_timeout_seconds=3, machine_slots=1)
         self.add(1, needs_verifier=False)
         self.plan(worker={"1": ["sleep", "ok"]})
-        folder = os.path.join(self.tmp, "wt", "slots")
+        folder = os.path.join(self.tmp, "machine", "slots")
         os.makedirs(folder, exist_ok=True)
         slot = os.path.join(folder, "slot-0")
         open(slot, "a").close()
