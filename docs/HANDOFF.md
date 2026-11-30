@@ -773,3 +773,11 @@ Source: `sai99claw/tabby_pool` default branch, commit 7a5c0cfb (read 2026-10-21 
 - CLAUDE.md 補上 `phase` 這種頁和 `actl phase` 指令。
 - GitHub 改用 `gh api`(REST),內建的 GitHub MCP 已停用。開著的 issue:#3、#47(偶發測試)、#48(stable TODO)。
 - devloop 還停著，要不要恢復等使用者說。
+
+## 2026-11-30 晚:issue #46、#49 修好(主線直接改)
+- main = 24c5bbe 之後(已推)。全套驗證 2504 個全綠。
+- #46:log 裡有 codex 事件、純文字寫著「額度用完」時，現在算額度用完，chain 會換下一個帳號(fbc0584)。
+- #49:每個專案只准一個記憶整理程序(用 flock),被取代的那個自己退出;chain 只因 no_credit/needs_login 停住時，整理程序直接結束，不再重跑;同一筆記錄只發一頁(9feef2b)。
+  T 那邊已經在跑的舊版整理程序要手動停一次(`memory_keeper.py`、ppid 1)。issuer 沒改，因為 #33 的等待本來就是這樣設計的;使用者要的話再改。
+- 驗證時找到的 bug:兩個 issuer 同時從驗證者的淺 clone 抓回案例，會撞上 "did not send all necessary objects"。是 #43 帶進來的，已用鎖讓它們依序抓、失敗重試一次(24c5bbe)。
+- 開著的 issue:#3、#47、#48。
