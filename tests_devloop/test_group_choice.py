@@ -185,14 +185,12 @@ class T119Acceptance(LoopCase):
         # the DAG entry has no verify field (a ticket's own `verify` field is #45's, not the DAG's)
         self.assertNotIn('"verify"', text.split('"dag":', 1)[1].split("\n", 1)[0])
         self.assertNotIn("why_alone", text)
-        prompts = os.path.join(LOOP, "prompts", "creator")
-        with open(os.path.join(prompts, "03-handin.md")) as fh:
-            handin = fh.read()
+        with open(os.path.join(LOOP, "prompts", "creator.md")) as fh:
+            prompt = fh.read()
+        handin = prompt.split("# Your hand-in", 1)[1]
         self.assertRegex(handin, r'\{\s*"depends_on":\s*\[\],\s*"group":\s*"new-g1"\s*\}')
-        with open(os.path.join(prompts, "02-rules.md")) as fh:
-            rules = fh.read()
-        m = re.search(r"^# Rules for the DAG\n(.*?)(?=^# |\Z)", rules, re.S | re.M)
-        self.assertTrue(m, "02-rules.md has no 'Rules for the DAG' section")
+        m = re.search(r"^# Rules for the DAG\n(.*?)(?=^# |\Z)", prompt, re.S | re.M)
+        self.assertTrue(m, "creator.md has no 'Rules for the DAG' section")
         section = m.group(1)
         for word in ("`group`", "new-g1", "new-g2", "`notes`"):
             self.assertIn(word, section)

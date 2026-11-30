@@ -9,15 +9,10 @@ regression afterwards). Two kinds of red:
     told whether main still needs merging.
   * tests red: a fixer agent gets the red list, the group's tickets and what each changed, and
     commits fixes on the integration branch. It fixes by the tickets' current content: a merged
-    ticket is frozen and cannot be revised. A verifier's case T<id>Acceptance may be changed only
-    to match that ticket's current acceptance text, never looser than the ticket; every changed
-    case is listed in the hand-in's `cases_changed` (ticket, case, the acceptance item it now
-    matches) and appended, with the fix round, to the group's `cases_changed`. A test that is not
-    an acceptance case may be changed only when a ticket of the group explicitly changes the
-    behaviour it asserts; each is listed in `tests_changed` (test, ticket, acceptance item) and
-    appended, with the fix round, to the group's `tests_changed`. Both lists are checked against
-    the round's real diff (refuse_undeclared, issue #36): a changed case or test file that is not
-    declared, or not of a ticket of the group, refuses the round - HEAD kept under
+    ticket is frozen and cannot be revised. It only makes tests that passed before and fail now
+    pass again, in code: it changes no test and no acceptance case (D-110), and a fixer that thinks
+    a test is wrong hands in kind `decision`. The round's real diff is checked (refuse_test_changes,
+    issue #36): any changed acceptance case or test file refuses the round - HEAD kept under
     refs/devloop/refused/<gid>-r<round>, the branch reset to the round's start, a decision page,
     exit 3. When two tickets of
     the group contradict each other the fixer hands in kind `decision` (where they contradict,
@@ -187,11 +182,8 @@ def fix(cfg, pool, gid, report, live=None, rnd=None, report_path=None):
         pool.report("decision", gid, chain.with_behind("group %s: the fixer needs your decision: %s" % (
             gid, (hand.result or {}).get("text")), pool.snapshot(), gid), **_page_keys(hand.result))
         return 3
-    if hand.kind == "done" and refuse_undeclared(pool, g, gid, branch, rnd, start, main, group, hand.result):
+    if hand.kind == "done" and refuse_test_changes(pool, g, gid, branch, rnd, start, main):
         return 3
-    if hand.kind == "done":
-        _record_cases(pool, gid, rnd, (hand.result or {}).get("cases_changed"))
-        _record_tests(pool, gid, rnd, (hand.result or {}).get("tests_changed"))
     if g.dirty():
         return 1
     return 0 if g.sha(branch) != before else 1
@@ -263,43 +255,30 @@ def _brought_back(pool, gid, rnd, how, count):
 case_mark = casediff.case_mark
 
 
-def undeclared(g, start, main, members, result):
-    """What the fix round's commits (start..HEAD) changed that the hand-in did not declare or the
-    fixer may not change, as lines; [] when all is declared and allowed. A changed acceptance case
-    must be listed in `cases_changed` with its own ticket, a member of the group; a changed test
-    file (beyond its acceptance cases) must be named by a `tests_changed` entry whose ticket is a
-    member. When the round merged main, what is at HEAD exactly as on main is not the fixer's change."""
+def test_changes(g, start, main):
+    """What the fix round's commits (start..HEAD) changed in acceptance cases and test files, as
+    lines; [] when they changed none. The fixer may change neither (D-110), declared or not. When
+    the round merged main, what is at HEAD exactly as on main is not the fixer's change."""
     head = g.sha("HEAD")
     if not head or head == start:
         return []
     merged = main if main and g.sha(main) and not g.is_ancestor(main, start) else None
     changed_cases, changed_tests = casediff.round_changes(g, start, head, also=merged)
-    members = {str(m) for m in members}
-    result = result or {}
-    declared = [c for c in result.get("cases_changed") or [] if isinstance(c, dict)]
-    tests = [t for t in result.get("tests_changed") or [] if isinstance(t, dict)]
     out = []
     for path, name, ident in changed_cases:
         if name is None:
             out.append("%s: a case file that does not parse" % path)
-        elif ident not in members:
-            out.append("%s %s: an acceptance case of #%s, not a ticket of this group" % (path, name, ident))
-        elif not any(str(c.get("ticket")) == ident and name in str(c.get("case") or "") for c in declared):
-            out.append("%s %s: changed but not in cases_changed" % (path, name))
-    for path in changed_tests:
-        named = [t for t in tests if casediff.names_test(t.get("test"), path)]
-        if not named:
-            out.append("%s: test file changed but not in tests_changed" % path)
-        elif not any(str(t.get("ticket")) in members for t in named):
-            out.append("%s: tests_changed names no ticket of this group for it" % path)
+        else:
+            out.append("%s %s: an acceptance case of #%s changed" % (path, name, ident))
+    out += ["%s: test file changed" % path for path in changed_tests]
     return out
 
 
-def refuse_undeclared(pool, g, gid, branch, rnd, start, main, group, result):
-    """Issue #36: check a `done` round against its real diff (undeclared). When something is
-    undeclared or not allowed, keep the round's HEAD under refs/devloop/refused/<gid>-r<rnd>, put
-    `branch` back on `start`, write one decision page and return True (the group stops)."""
-    found = undeclared(g, start, main, group.get("members") or [], result)
+def refuse_test_changes(pool, g, gid, branch, rnd, start, main):
+    """Issue #36 / D-110: check a `done` round against its real diff (test_changes). When it changed
+    a case or a test, keep the round's HEAD under refs/devloop/refused/<gid>-r<rnd>, put `branch`
+    back on `start`, write one decision page and return True (the group stops)."""
+    found = test_changes(g, start, main)
     if not found:
         return False
     head = g.sha("HEAD")
@@ -307,16 +286,15 @@ def refuse_undeclared(pool, g, gid, branch, rnd, start, main, group, result):
     g.run("update-ref", ref, head)
     g.run("reset", "-q", "--hard", start)
     pool.report("decision", gid, chain.with_behind(
-        "group %s: fix round %d refused: its commits change acceptance cases or tests the hand-in did not "
-        "declare or the fixer may not change: %s; %s is back on %s, the round's HEAD %s is kept under %s"
+        "group %s: fix round %d refused: its commits change acceptance cases or tests, which the fixer may "
+        "not change: %s; %s is back on %s, the round's HEAD %s is kept under %s"
         % (gid, rnd, "; ".join(found[:10]), branch, start[:12], head[:12], ref), pool.snapshot(), gid),
-        **pages.ask("%s: the fixer changed cases or tests it did not declare: run the fix again?" % gid,
+        **pages.ask("%s: the fixer changed cases or tests, which it may not do: run the fix again?" % gid,
                     [pages.option("group-ready", "the next fixer starts from the branch before this round",
-                                  "Fix again. Change an acceptance case only to match its ticket and list it in "
-                                  "cases_changed; change another test only on a ticket's explicit basis and list "
-                                  "it in tests_changed."),
+                                  "Fix again in code only. Change no test and no acceptance case; if one is "
+                                  "wrong, hand in a decision."),
                      pages.option("group-cancel", "the group's tickets are cancelled")],
-                    "an undeclared change to a case or test is never landed"))
+                    "a fixer's change to a case or test is never landed"))
     return True
 
 
@@ -329,48 +307,8 @@ def ruling_section(group):
     text = agents.web_guarded(last["text"]) if last.get("via") == "web" else last["text"]
     return ("## The user's ruling for this group\n\n%s\n\n"
             "This ruling is the only thing that allows you to go beyond the tickets' text: where it says so, "
-            "you may change code or an acceptance case of a frozen ticket in a way its ticket does not say. "
-            "List every case you change on its strength in `cases_changed`, with the part of the ruling it "
-            "follows as its `acceptance`.\n" % text)
-
-
-def cases_entries(cases, rnd):
-    """The `cases_changed` entries of a fixer hand-in, each stamped with the fix round."""
-    if not isinstance(cases, list):
-        return []
-    return [dict(c, round=rnd) for c in cases if isinstance(c, dict)]
-
-
-def _record_cases(pool, gid, rnd, cases):
-    entries = cases_entries(cases, rnd)
-    if not entries:
-        return
-
-    def change(tx):
-        group = tx.data.groups.get(gid)
-        if group is not None:
-            group.setdefault("cases_changed", []).extend(entries)
-            tx.put_group(group)
-    try:
-        pool.update(change, "group %s: fixer changed %d case(s) in fix round %d" % (gid, len(entries), rnd))
-    except osx.OSFailure as exc:
-        print("auto_fixer: could not record cases_changed: %s" % exc, file=sys.stderr)
-
-
-def _record_tests(pool, gid, rnd, tests):
-    entries = cases_entries(tests, rnd)
-    if not entries:
-        return
-
-    def change(tx):
-        group = tx.data.groups.get(gid)
-        if group is not None:
-            group.setdefault("tests_changed", []).extend(entries)
-            tx.put_group(group)
-    try:
-        pool.update(change, "group %s: fixer changed %d test(s) in fix round %d" % (gid, len(entries), rnd))
-    except osx.OSFailure as exc:
-        print("auto_fixer: could not record tests_changed: %s" % exc, file=sys.stderr)
+            "you may change code in a way a frozen ticket does not say. It never allows changing a test or "
+            "an acceptance case.\n" % text)
 
 
 def _record_cost(pool, gid, cost):

@@ -1,9 +1,10 @@
 """Layered memory (D-013, D-053 ⑥, D-055 ①, D-088).
 
 Layers (what belongs where is in prompts/consolidator.md, the one text of the contract):
-    role     memory/role/<role>.md     principles for doing this role well, any project
+    role     memory/role/<role>.md     how this role works on this project: its principles and
+                                       practices here (memory is local to the project, D-109/D-112)
     model    memory/model/<model>.md   how this model tends to go wrong, any project
-    project  memory/project.md         this project's design reasons and invariants
+    project  memory/project.md         design reasons and invariants every role needs
 
 The names above (rel()) are the keys of memory files everywhere (memory/state.json, the board,
 the keeper job). The files themselves live in the folder devloop.memory names (Config.memory_dir,
@@ -276,7 +277,7 @@ def readers(cfg, layer, name):
     return found
 
 
-PROMPTS = {"creator": ("creator/01-role.md", "creator/02-rules.md", "creator/03-handin.md"),
+PROMPTS = {"creator": ("creator.md", "reviser.md"),
            "worker": ("worker.md",), "verifier": ("verifier.md",), "reviewer": ("reviewer.md",),
            "fixer": ("fixer.md",), "consolidator": ("consolidator.md", "consolidator_peer.md")}
 

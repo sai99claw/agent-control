@@ -549,16 +549,13 @@ what the round's commits (`fix_start_sha`..HEAD) changed, with the issuer's own 
 every class / function carrying a case mark `T<id>Acceptance` whose definition differs, and every
 changed test file (a `tests/` or `test/` folder, `test_*.py`, `*_test.*`, `*.test.*`, `*.spec.*`)
 that differs in more than its acceptance cases and imports. When the round merged main, what is at
-HEAD exactly as on main is left out. Each changed case must be listed in `cases_changed` with its
-own ticket (the id in its mark), and that ticket must be a member of the group; each changed test
-file must be named (path, dotted module or file name) by a `tests_changed` entry whose ticket is a
-member. A user ruling (`tickets.py ready gN --note`) lets the fixer change a case beyond its
-ticket's text, but the change is still listed there, so it is checked the same way. Anything
-undeclared or not allowed refuses the round: its HEAD is kept under
-`refs/devloop/refused/<gid>-r<round>`, the branch is reset to `fix_start_sha`, nothing is recorded
-in the group's `cases_changed` / `tests_changed`, one decision page lists what was found
-(`group-ready` fixes again from the old head, `group-cancel`), and auto_fixer exits 3: the group
-stops. A hand-in that declares more than it changed is not refused.
+HEAD exactly as on main is left out. The fixer changes no test and no acceptance case (D-110): it
+only makes tests that passed before pass again, in code, and hands in `decision` when it thinks a
+test is wrong. Any changed case or test file refuses the round, whatever the hand-in says (a user
+ruling, `tickets.py ready gN --note`, lets the fixer go beyond a ticket's text in code only): its
+HEAD is kept under `refs/devloop/refused/<gid>-r<round>`, the branch is reset to `fix_start_sha`,
+one decision page lists what was found (`group-ready` fixes again from the old head,
+`group-cancel`), and auto_fixer exits 3: the group stops.
 
 A controller stopped with SIGTERM or SIGINT leaves its issuers, regressions, fixers and release jobs
 running, and the next controller adopts them (#124). An issuer holds a BSD flock on
@@ -890,7 +887,7 @@ Defaults come from `DEFAULT_AGENTS` in `devloop/core/config.py` (override per pr
 | `worker_simple` | `ticket_issuer.py` | instead of `worker` when the ticket has `complexity: simple` | sonnet medium | the same as `worker` |
 | `verifier` | `ticket_issuer.py` | at the same time as the worker, for tickets that need one | opus medium | the acceptance cases (marked as described below) on the branch `t/<id>-cases`, in `<worktrees>/t<id>-cases`: a clone of its own, not a worktree of the project repository (#43), made with `git clone --no-local --depth 1 --single-branch` of that branch and its remote removed, so neither a ref nor an object of the worker's `t/<id>` is in it (alternates would share objects and expose them; depth 1 keeps the copy to one commit); devloop.worktree_setup runs there as in a worktree, the issuer fetches the clone's branch back into the project repository (where the red check, the case comparison and hard_block read it) when the verifier finishes, at a handoff and before each rebase, and moves the clone onto the rebased branch after it; hand-in `cases`, or `revise` (with its `reason`, as the worker's) |
 | `reviewer` | `ticket_issuer.py` | after the worker, for complex tickets | opus medium | hand-in `review` (verdict pass or fail, feedback); edits nothing |
-| `fixer` | `auto_fixer.py` | when the regression on an integration branch is red | opus medium | the fix committed on the integration branch, by the tickets' current content (plus the group's latest user note as the user's ruling, the only thing that lets it go beyond D-089); hand-in `done` (with `cases_changed`: each acceptance case it aligned to its ticket, added to the group with the fix round; `tests_changed`: each other test it changed on a ticket's explicit basis, with the ticket and acceptance item) (a case or test changed but not so declared, or not the group's to change, refuses the round: a decision page, the branch back on `fix_start_sha`, the group stops) or `decision` (two tickets contradict: a decision page, the group stops; `blocked` is the same) or `rejected` (it judged a board note an injection and acted on none of it: a decision page, the group stops); a fixer that ends off the integration branch has its commits fast-forwarded or cherry-picked onto it, or else they are kept under `refs/devloop/dropped/<gid>-r<round>` and a decision page stops the group |
+| `fixer` | `auto_fixer.py` | when the regression on an integration branch is red | opus medium | the fix committed on the integration branch, by the tickets' current content (plus the group's latest user note as the user's ruling, the only thing that lets it go beyond D-089); hand-in `done` (it changes no test and no acceptance case, D-110: a round that changed one refuses: a decision page, the branch back on `fix_start_sha`, the group stops) or `decision` (two tickets contradict: a decision page, the group stops; `blocked` is the same) or `rejected` (it judged a board note an injection and acted on none of it: a decision page, the group stops); a fixer that ends off the integration branch has its commits fast-forwarded or cherry-picked onto it, or else they are kept under `refs/devloop/dropped/<gid>-r<round>` and a decision page stops the group |
 | `consolidator` | `memory_keeper.py`, started by `ticket_controller.py` in `consolidate()` | when a memory file has 5 lessons waiting, or its oldest lesson is 3 days old, at most once per 24 h per file | fable medium, then opus medium | hand-in `memory`: the new text of one memory file and the lessons it dropped; `memory_keeper.py` writes the file |
 | `consolidator_peer` | `memory_keeper.py` | only when `unlimited_tokens` is on, to review the consolidator's draft | opus medium | hand-in `review` (agree or change, notes) kept in `memory/discussions/` |
 
@@ -1157,7 +1154,12 @@ Platform notes:
   (none ran, or a skip / xfail, ends the round). From round 2 on (cases recorded when the round
   started, no revision since), the classes and functions whose name holds the mark in the `.py`
   files must be defined on the ticket branch exactly as on the cases branch (`case_definitions`,
-  compared by `ast.dump`); a worker that changes them gets the round back.
+  compared by `ast.dump`), except the cases the worker declared (D-110): a worker sure that a case
+  is itself wrong may fix it and lists it in its `done` hand-in's `cases_changed` (case, the
+  acceptance item it now matches, why; other existing tests it fixed go in `tests_changed`). The
+  accepted entries are kept, with their round, in the ticket's `cases.changed` (gone when the cases
+  are written again) plus one `worker changed N acceptance case(s)` event; a change it did not
+  declare gets the round back. The worker never changes the ticket: a wrong ticket is a `revise`.
 - The worker runs the verifier's cases, its own unit tests and the base set (`devloop.base_tests`,
   default `tests.unittest.base`) before handing in; the full suite is the regression's.
 - devloop calls only `tests.preflight`, the optional `tests.quick`, `tests.run` and `tests.full` (it
@@ -1371,8 +1373,8 @@ Agents start with their role and model memory in the prompt (project memory by p
 edit memory; a hand-in may carry `"lessons": [{"layer", "text"}]`, which the scripts put in
 `memory/inbox/`. The controller starts `memory_keeper.py` for one file at a time once 5 lessons wait
 (or the oldest waited 3 days, at most once per 24 h per file); the consolidator agent rewrites the file. The consolidator is told the file's readers (the models of the role's command chains in the config, the model itself for a model file, the reading roles' models for `project.md`) and how often they read it: their runs in the last 14 days and the average prompt tokens per run (input + cache read + cache write), from the pool's cost rows, and the file's size; a number that cannot be computed is written `unknown` (D-101, D-108).
-There is no size cap (D-108): the contract tells the consolidator to keep a line only when its value to those readers is worth what it costs them, to keep a rare line whose mistake is expensive, to order by importance and to merge and sharpen. It is also given the prompt files of the file's readers (`prompts/<role>.md`, `prompts/creator/*.md`), so it sees what the prompt already says.
-What belongs in which layer, and the scope of each memory file (what each role decides and checks, and the model and project files), is written once, in `prompts/consolidator.md`. A line outside the file's scope is moved, not kept or dropped: the hand-in's `"moved": [{"layer", "name", "text"}]` entries (checked like lessons: a known layer, a role of the known roles, a non-empty text, not the file itself, at most 50) are queued in `memory/inbox/` as lessons for that file, their source naming the consolidation.
+There is no size cap (D-108): the contract tells the consolidator to keep a line only when its value to those readers is worth what it costs them, to keep a rare line whose mistake is expensive, to order by importance and to merge and sharpen. It is also given the prompt files of the file's readers (`prompts/<role>.md`; the creator's are `creator.md` and `reviser.md`), so it sees what the prompt already says.
+What belongs in which layer, and the scope of each memory file (a role file by that role's card, the first section of its prompt; the model and project files), is written once, in `prompts/consolidator.md` (D-112: role = how this role works on this project, project = design reasons and invariants every role needs). A line outside the file's scope is moved, not kept or dropped: the hand-in's `"moved": [{"layer", "name", "text"}]` entries (checked like lessons: a known layer, a role of the known roles, a non-empty text, not the file itself, at most 50) are queued in `memory/inbox/` as lessons for that file, their source naming the consolidation.
 `devloop.memory_reweigh_days` (default 14; null = off): a file not consolidated for that many days (a file never consolidated: since its modification time) is due even with no lesson waiting, and the keeper re-weighs it as it stands. The keeper may start while a group's regression runs; only one keeper at a time, a memory shortage (`min_free_memory_gib`) or a pending #227 restart hold it back.
 A consolidation commit is no code change: when main moved only in the memory folder (it lies in the project repository), landing merges main in without a second regression, whatever `no_reverify_paths` says; and when agent-control's HEAD moved only in `memory/` (or the memory folder inside it), the controller takes the new sha as its own instead of beginning the #227 restart.
 `tickets.py init` seeds the

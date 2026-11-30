@@ -20,7 +20,9 @@ not counted)):
      and ends the round, free; the same check runs after the hand-ins and right before step 6
   2. the verifier's branch is merged into the ticket branch; from round 2 on (cases recorded
      when the round started, no revision since) the ticket branch must define the verifier's
-     acceptance cases exactly as the cases branch does (case_definitions), else the round ends
+     acceptance cases exactly as the cases branch does (case_definitions), except the cases the
+     worker declared in its hand-in's cases_changed (D-110: sure the case itself is wrong; kept
+     in the ticket's cases["changed"]), else the round ends
   3. hard_block check on what the ticket changes
   4. reviewer, when the ticket asks for one
   5. the verifier's cases run on the ticket branch
@@ -556,7 +558,8 @@ class Issuer:
                 return ("merging the verifier's branch %s into %s failed (%s); merge it "
                         "yourself and resolve" % (cases["branch"], self.branch, why)), costs
         if r >= 2 and had_cases and cases.get("branch") and not revised_since_round_start(self.ticket()):
-            changed = self.cases_changed(g, cases["branch"])
+            declared = (whand.result or {}).get("cases_changed") if whand and whand.kind == "done" else None
+            changed = self.cases_changed(g, cases["branch"], declared, r)
             if changed:
                 return changed, costs
 
@@ -867,17 +870,39 @@ class Issuer:
             time.sleep(1)
         return "%s kept moving while merging; try again" % self.target
 
-    def cases_changed(self, g, cases_branch):
-        """What the ticket branch changed in the verifier's acceptance cases, or None."""
+    def cases_changed(self, g, cases_branch, declared=None, r=None):
+        """What the ticket branch changed in the verifier's acceptance cases without declaring it,
+        or None (D-110). A case the worker is sure is wrong may be changed when its hand-in lists it
+        in `cases_changed` (an entry whose "case" names the class or function); the accepted
+        entries are kept, with their round, in the ticket's cases["changed"], so a later round
+        need not declare them again (a rewrite of the cases drops them with the cases)."""
         mark = case_mark(self.id)
         keys = changed_definitions(case_definitions(g, g.sha("HEAD"), mark),
                                    case_definitions(self.repo, self.repo.sha(cases_branch), mark))
         if not keys:
             return None
-        return ("this branch changes the verifier's acceptance cases (%s): %s; put them back as "
-                "they are on %s, or hand in revise if the cases are wrong"
-                % (mark, ", ".join("%s %s" % (p, n or "(does not parse)") for p, n in keys[:10]),
-                   cases_branch))
+        kept = [c for c in ((self.ticket().get("cases") or {}).get("changed") or []) if isinstance(c, dict)]
+        fresh = [dict(c, round=r) for c in (declared if isinstance(declared, list) else [])
+                 if isinstance(c, dict) and str(c.get("case") or "").strip()]
+
+        def named(name, entries):
+            return name is not None and any(name in str(c.get("case")) for c in entries)
+        undeclared = [(p, n) for p, n in keys if not named(n, kept + fresh)]
+        if undeclared:
+            return ("this branch changes the verifier's acceptance cases (%s) without declaring them: %s; "
+                    "put them back as they are on %s, or, only when you are sure a case is itself wrong, "
+                    "keep the fix and list the case in cases_changed (or hand in revise if the ticket is wrong)"
+                    % (mark, ", ".join("%s %s" % (p, n or "(does not parse)") for p, n in undeclared[:10]),
+                       cases_branch))
+        used = [c for c in fresh if any(n in str(c.get("case")) for _, n in keys)]
+        if used:
+            def keep(x):
+                if x.get("cases"):
+                    x["cases"]["changed"] = list(x["cases"].get("changed") or []) + used
+                event(x, "worker changed %d acceptance case(s)" % len(used),
+                      cases=[str(c.get("case")) for c in used])
+            self.save(keep, "worker declared %d changed case(s)" % len(used))
+        return None
 
     def run_cases(self, t):
         ids = (t.get("cases") or {}).get("run") or []
@@ -1042,8 +1067,9 @@ class Issuer:
             "index": (os.path.join(cwd, self.cfg.index_path) if self.cfg.index_path else "(no code index)"),
             "tests_rule": (
                 "Write unit tests for the code you write (its helpers and internal pieces). The "
-                "acceptance cases - one per acceptance item - belong to the verifier: do not write or "
-                "change those, and never name a test of yours with %s, the verifier's mark."
+                "acceptance cases - one per acceptance item - belong to the verifier: do not write those, "
+                "change one only when you are sure it is itself wrong (see below), and never name a "
+                "test of yours with %s, the verifier's mark."
                 % case_mark(self.id)
                 if has_verifier(t) else
                 "This ticket has no verifier: write unit tests for your code and the acceptance cases "

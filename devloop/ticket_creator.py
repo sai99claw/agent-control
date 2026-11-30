@@ -14,16 +14,16 @@
                                             # object is written unchanged as 'origin' on every
                                             # opened ticket (not opener-editable); not an object -> 2
 
-Opening: the prompt chain in devloop/prompts/creator/ (read in file-name order), the reference
+Opening: the creator prompt devloop/prompts/creator.md (its role card first), the reference
 ticket devloop/prompts/ticket.example.json and the live part of the DAG go to the opener agent. Its hand-in is
 validated here (fields, DAG references, no cycles) and written to the pool in one push; one retry
 with the validation errors if it is wrong. Anything that touches direction, business logic or
 user experience the request does not settle comes back as a question for the main session.
 
 Revising (run by ticket_issuer in its own process when a worker or verifier hands in kind
-"revise", or by the main session / the user answering a page): the opener reads the ticket and the
-reason and either fixes the ticket, keeps it (and says why), or asks the main session. What it
-decided is printed for the caller; revise() also fills an `outcome` dict for the issuer.
+"revise", or by the main session / the user answering a page; its prompt is creator.md's role card
+followed by the prompts/reviser.md template): the opener reads the ticket and the reason and
+either fixes the ticket, keeps it (and says why), or asks the main session. What it decided is printed for the caller; revise() also fills an `outcome` dict for the issuer.
 
 Cost: every opener run leaves its cost row in the pool. An opening run's row is split over the tickets
 it opened (integer token fields value // N, the lowest id also gets the remainder; usd and seconds
@@ -103,16 +103,20 @@ def rejected(pool, ref, text, via, cost=None):
 
 
 def chain():
-    parts = []
-    for path in sorted(glob.glob(os.path.join(PROMPTS, "creator", "*.md"))):
-        try:
-            with open(path) as fh:
-                parts.append(fh.read())     # plain text: the chain has no placeholders
-        except OSError as exc:
-            raise osx.OSFailure(osx.explain(exc, "cannot read prompt %s" % path))
-    if not parts:
-        raise osx.OSFailure("no prompt chain in %s" % os.path.join(PROMPTS, "creator"))
-    return "\n\n".join(parts)
+    path = os.path.join(PROMPTS, "creator.md")
+    try:
+        with open(path) as fh:
+            return fh.read()     # plain text: the creator prompt has no placeholders
+    except OSError as exc:
+        raise osx.OSFailure(osx.explain(exc, "cannot read prompt %s" % path))
+
+
+def role_card():
+    """The creator prompt's first section, its role card (D-109): the revising opener's prompt
+    (reviser.md, a template rendered on its own) starts with it too."""
+    text = chain()
+    cut = text.find("\n# ", 1)
+    return text if cut < 0 else text[:cut + 1]
 
 
 def example():
@@ -736,7 +740,7 @@ def _revise(cfg, pool, ident, source, reason, via, by, cur, outcome):
                "next feedback); or ask the user:\n\n> " + reason)
     else:
         why = "The %s working on it says the ticket is wrong:\n\n> %s" % (source, reason)
-    prompt = agents.render("reviser.md", {
+    prompt = role_card() + "\n" + agents.render("reviser.md", {
         "ticket_id": ident, "source": source, "reason": reason, "why": why,
         "ticket_json": json.dumps({k: t.get(k) for k in editable(cfg) + ("cases",)}, indent=2, ensure_ascii=False),
         "dag_json": json.dumps(snap.dag.get(ident) or {}, indent=2, ensure_ascii=False),

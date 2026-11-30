@@ -767,10 +767,8 @@ class T12Acceptance(LoopCase):
             return fh.read()
 
     def test_creator_chain_forbids_full_suite_for_worker_and_verifier(self):
-        text = ""
-        for path in sorted(glob.glob(os.path.join(LOOP, "prompts", "creator", "*.md"))):
-            with open(path) as fh:
-                text += fh.read()
+        with open(os.path.join(LOOP, "prompts", "creator.md")) as fh:
+            text = fh.read()
         for sentence in self.SENTENCES:
             self.assertIn(sentence, text)
 
@@ -986,7 +984,7 @@ class FixGroupRule(unittest.TestCase):
 
     def test_rules_file_and_chain_contain_the_sentence(self):
         import ticket_creator
-        with open(os.path.join(LOOP, "prompts", "creator", "02-rules.md")) as f:
+        with open(os.path.join(LOOP, "prompts", "creator.md")) as f:
             self.assertIn(self.SENTENCE, f.read())
         self.assertIn(self.SENTENCE, ticket_creator.chain())
 
