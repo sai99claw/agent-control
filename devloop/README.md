@@ -69,8 +69,8 @@ Run them from the project (or set `AC_ROOT` to it).
 ## Project phase
 
 `devloop.phase` (D-114) says what the loop runs: `"explore"` (finding out what the user wants),
-`"iterate"` (the default: the full loop as described here) or `"stable"` (iterate for now; its extra
-gates come in a later change). The key is the starting phase; `actl phase set <phase> --reason R`
+`"iterate"` (the default: the full loop as described here) or `"stable"` (iterate plus the extra
+gates listed below). The key is the starting phase; `actl phase set <phase> --reason R`
 writes the pool record `phase.json` (phase, at, by, reason and a history of switches), which wins
 once it exists, so a switch needs no edit of the committed config and no controller restart: the
 controller, the issuer (at each round start) and the opener read it from the pool. One helper,
@@ -97,6 +97,13 @@ its own (newer) sha as usual and marks the held ones `superseded`. Tickets merge
 are not given cases afterwards. `actl doctor` prints the phase as an info row, `api/status` has
 `phase`, and the board shows it under the four numbers. Not relaxed in any phase: hard_block,
 main only moving through the controller, web text being data.
+
+In stable (so far): every ticket gets the reviewer, not only `complexity: "complex"` ones
+(`reviewer_all`; the issuer reads it at each round start). Still to come, each a switch that stays
+off until it takes effect: the user's yes before a green group lands (`user_gate`), a staged
+release with rollback (`devloop.release_stages`), the sandbox on by default (`sandbox_default`), a
+flaky case's fix ticket landing before its group (`flaky_gate`) and a daily spending cap
+(`daily_cap`). Until then stable runs as iterate in every other respect.
 
 ## Doctor (`actl doctor`)
 
