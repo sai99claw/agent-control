@@ -1162,7 +1162,7 @@ class LocalMemoryRepo(LoopCase):
         self.assertEqual(git(self.local, "status", "--porcelain"), "")
         for role in ("creator", "worker", "verifier", "reviewer", "fixer", "consolidator"):
             self.assertTrue(os.path.isfile(os.path.join(self.local, "role", role + ".md")), role)
-        self.assertTrue(os.path.isfile(os.path.join(self.local, "model", "python3.md")))
+        self.assertTrue(os.path.isfile(os.path.join(self.local, "model", "fake.md")))
         self.assertTrue(os.path.isfile(os.path.join(self.local, "project.md")))
         self.assertIn("/.devloop/memory/", self.read(os.path.join(self.proj, ".gitignore")).splitlines())
         self.assertEqual(git(self.proj, "status", "--porcelain"), "?? .gitignore")
@@ -1204,7 +1204,7 @@ class LocalMemoryRepo(LoopCase):
         seed = self.read(os.path.join(HOME, "memory", "role", "verifier.md"))
         self.assertIsNotNone(seed, "agent-control's seed has a verifier file")
         before = {p: self.read(os.path.join(HOME, "memory", p)) for p in ("role/worker.md", "project.md")}
-        self.assertEqual(memory.seed(self.cfg(), self.pool, ["python3"]), 1)
+        self.assertEqual(memory.seed(self.cfg(), self.pool, ["fake"]), 1)
         self.assertEqual(self.read(os.path.join(self.local, "role", "worker.md")), "mine\n")
         self.assertEqual(self.read(os.path.join(self.local, "role", "verifier.md")), seed)
         self.assertEqual(git(self.local, "status", "--porcelain"), "")
@@ -1265,7 +1265,7 @@ class LocalMemoryRepo(LoopCase):
         err = io.StringIO()
         with mock.patch("sys.stderr", err):
             memory.ensure(self.cfg())
-            memory.seed(self.cfg(), self.pool, ["python3"])
+            memory.seed(self.cfg(), self.pool, ["fake"])
         self.assertEqual(err.getvalue(), "")
         self.assertEqual(self.read(os.path.join(self.local, "role", "worker.md")), "CHECKOUT-WORKER\n")
         self.assertNotEqual(self.read(os.path.join(self.local, "role", "reviewer.md")), "LATER\n")

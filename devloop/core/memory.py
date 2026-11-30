@@ -212,8 +212,9 @@ def _create(cfg, folder):
     finally:
         if not in_place and build:
             shutil.rmtree(build, True)
-    print("memory: created the local memory repository %s (D-109): %s, %d seeded from %s" % (
-        folder, what, len(seeded), os.path.join(cfg.home, "memory")), file=sys.stderr)
+    if taken:   # only a migration is worth a line; a plain seed of a new project is silent
+        print("memory: created the local memory repository %s (D-109): %s, %d seeded from %s" % (
+            folder, what, len(seeded), os.path.join(cfg.home, "memory")), file=sys.stderr)
     return folder
 
 
