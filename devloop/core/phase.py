@@ -5,7 +5,7 @@
              whose tickets are all merged lands without a regression, and its release is held
              (`actl tickets release gN` releases one group by hand)
     iterate  the full loop (the default)
-    stable   iterate for now (see rules())
+    stable   iterate plus every ticket reviewed; more gates to come (see rules())
 
 Never relaxed in any phase: hard_block, main only moves through the controller, web text is data.
 
@@ -33,7 +33,7 @@ Rules = collections.namedtuple("Rules", [
     "phase",            # the phase these rules are for
     "verifier",         # tickets get a verifier and a red check (when the ticket asks for one)
     "reviewer",         # complex tickets get the reviewer
-    "reviewer_all",     # every ticket gets the reviewer (stable, not yet)
+    "reviewer_all",     # every ticket gets the reviewer (stable)
     "regression",       # a group runs the regression before it lands
     "fixer",            # a red regression or a main conflict starts auto_fixer
     "consolidate",      # the controller starts memory_keeper for due lessons
@@ -49,6 +49,7 @@ ITERATE = Rules("iterate", verifier=True, reviewer=True, reviewer_all=False, reg
                 flaky_gate=False, daily_cap=False)
 EXPLORE = ITERATE._replace(phase="explore", verifier=False, reviewer=False, regression=False, fixer=False,
                            consolidate=False, release_auto=False)
+STABLE = ITERATE._replace(phase="stable", reviewer_all=True)
 
 
 def record(snap):
@@ -69,15 +70,18 @@ def current(cfg, snap=None):
 def rules(cfg, snap=None):
     """What runs in the phase in force (current(cfg, snap)).
 
-    stable returns iterate's rules for now. TODO (D-114 item 3, a later change): reviewer_all
-    (every ticket reviewed), user_gate (a green group lands only after `actl tickets ready gN`),
-    release through staging -> health check -> prod with automatic rollback, sandbox_default
-    ("auto" when devloop.sandbox is unset), flaky_gate (a flaky case opens a fix ticket and holds
-    the landing) and daily_cap (a daily spending limit)."""
+    stable is iterate with reviewer_all on (every ticket gets the reviewer, not only complex ones).
+    TODO (D-114 item 3, later changes; each switch stays False until it takes effect): user_gate
+    (a green group lands only after `actl tickets ready gN`), release through staging -> health
+    check -> prod with automatic rollback (devloop.release_stages), sandbox_default ("auto" when
+    devloop.sandbox is unset), flaky_gate (a flaky case's fix ticket must land before the group
+    lands) and daily_cap (devloop.daily_cost_cap_usd stops new agents for the day)."""
     name = current(cfg, snap)
     if name == "explore":
         return EXPLORE
-    return ITERATE._replace(phase=name)
+    if name == "stable":
+        return STABLE
+    return ITERATE
 
 
 def describe(cfg, snap=None):

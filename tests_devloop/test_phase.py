@@ -23,8 +23,13 @@ class PhaseRules(unittest.TestCase):
                         and it.release_auto)
         self.assertFalse(ex.verifier or ex.reviewer or ex.regression or ex.fixer or ex.consolidate
                          or ex.release_auto)
-        self.assertEqual(st._replace(phase="iterate"), it, "stable is iterate for now")
+        self.assertEqual(st._replace(phase="iterate", reviewer_all=False), it,
+                         "stable is iterate plus reviewer_all so far")
         self.assertEqual(st.phase, "stable")
+        self.assertTrue(st.reviewer_all)
+        self.assertFalse(it.reviewer_all or ex.reviewer_all)
+        for name in ("user_gate", "sandbox_default", "flaky_gate", "daily_cap"):
+            self.assertFalse(getattr(st, name), name + " does not take effect yet, so it stays off")
 
     def test_pool_record_wins_over_the_config_default(self):
         snap = types.SimpleNamespace(raw={"phase": {"phase": "explore"}})
@@ -165,6 +170,36 @@ class PhaseLoop(LoopCase):
         self.assertFalse(g2.get("no_regression"))
         self.assertEqual(self.snap().groups[g1]["release"], "superseded")
         self.assertEqual(self.released_words()[0], g2["id"])
+
+    # ------------------------------------------------------------ stable
+
+    def reviewer_calls(self, ident=1):
+        path = os.path.join(os.path.dirname(self.plan_path), "count-reviewer-%s" % ident)
+        return os.path.exists(path)
+
+    def test_stable_reviews_a_simple_ticket(self):
+        self.config(phase="stable")
+        self.add(1, complexity="simple")
+        res = self.controller()
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(self.state(1), "landed")
+        self.assertTrue(self.reviewer_calls(1), "stable reviews every ticket")
+
+    def test_iterate_does_not_review_a_simple_ticket(self):
+        self.add(1, complexity="simple")
+        res = self.controller()
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(self.state(1), "landed")
+        self.assertFalse(self.reviewer_calls(1), "iterate reviews only complex tickets")
+
+    def test_stable_switch_reaches_the_issuer_rules(self):
+        import ticket_issuer
+        iss = ticket_issuer.Issuer.__new__(ticket_issuer.Issuer)
+        iss.round_rules = phase.rules(types.SimpleNamespace(values={"phase": "stable"}))
+        self.assertTrue(iss.reviews({"complexity": "simple"}))
+        iss.round_rules = phase.ITERATE
+        self.assertFalse(iss.reviews({"complexity": "simple"}))
+        self.assertTrue(iss.reviews({"complexity": "complex"}))
 
     # ------------------------------------------------------------ actl phase
 
