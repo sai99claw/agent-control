@@ -67,7 +67,7 @@ class T179Acceptance(LoopCase):
             return json.load(fh)["devloop"]["agents"]
 
     def chain(self, path, **devloop):
-        self.config(agents=dict(self.agents_cfg(), worker=[[path]], worker_simple=[[path]]), **devloop)
+        self.config(agents=dict(self.agents_cfg(), worker=[[path, "--model", "m"]], worker_simple=[[path, "--model", "m"]]), **devloop)
 
     def fake_chain(self):
         self.chain(self.script("#!/bin/sh\nexec python3 %s\n" % os.path.join(HERE, "fake_agent.py")))
@@ -231,7 +231,7 @@ class T179Acceptance(LoopCase):
         self.assert_new_names()
         from core import agents
         until = self.stamp(time.time() + 600)
-        self.write_cool({"agy.sh": self.quota_rec(until)})
+        self.write_cool({"agy.sh m": self.quota_rec(until)})
         calls = []
         p = self.start_agent(lambda phase, **kw: calls.append(phase), handoff_after=60)
         th, box = self.run_finish(p)
@@ -241,7 +241,7 @@ class T179Acceptance(LoopCase):
         self.assertEqual(kind, "raised", exc)
         self.assertIsInstance(exc, agents.LongWait)
         self.assertEqual(exc.until, calendar.timegm(time.strptime(until, self.FMT)))
-        self.assertEqual(exc.parked, [{"command": "agy.sh", "state": "quota", "until": until}])
+        self.assertEqual(exc.parked, [{"command": "agy.sh m", "state": "quota", "until": until}])
         self.assertIsNone(exc.row)
         self.assertNotIn("wait", calls)
         self.assertIsNone(p.stop())
@@ -249,7 +249,7 @@ class T179Acceptance(LoopCase):
     def test_item2c_a_near_quota_reset_waits_as_before(self):
         self.assert_new_names()
         until = time.time() + 8
-        self.write_cool({"agy.sh": self.quota_rec(self.stamp(until))})
+        self.write_cool({"agy.sh m": self.quota_rec(self.stamp(until))})
         calls = []
         p = self.start_agent(lambda phase, **kw: calls.append(phase), handoff_after=60)
         th, box = self.run_finish(p)
@@ -296,20 +296,20 @@ class T179Acceptance(LoopCase):
     def test_items3_4_a_far_quota_reset_hands_off_without_a_page(self):
         self.assert_new_names()
         until = self.stamp(time.time() + 7200)
-        self.write_cool({"agy.sh": self.quota_rec(until)})
+        self.write_cool({"agy.sh m": self.quota_rec(until)})
         self.fake_chain()
         self.running_ticket()
         began = osx.now()
         proc = self.start_issuer()
         self.assertEqual(self.wait_exit(proc, 30), 4, self.issuer_err())
         t = self.snap().ticket("1")
-        self.assert_handed(t, "every worker_simple command is parked: agy.sh until %s" % until, until, began)
+        self.assert_handed(t, "every worker_simple command is parked: agy.sh m until %s" % until, until, began)
         self.assertEqual(self.worker_rows(t), [], t.get("cost"))
         self.assertEqual(self.env_pages("1"), [])
 
     def test_item3_a_near_quota_reset_waits(self):
         self.assert_new_names()
-        self.write_cool({"agy.sh": self.quota_rec(self.stamp(time.time() + 600))})
+        self.write_cool({"agy.sh m": self.quota_rec(self.stamp(time.time() + 600))})
         self.fake_chain()
         self.running_ticket()
         proc = self.start_issuer()

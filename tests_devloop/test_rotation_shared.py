@@ -10,6 +10,8 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from loop_harness import LoopCase, git  # noqa: E402
+
+X = ["--model", "x"]     # D-113: every configured command names its model
 from core.pool import Pool  # noqa: E402
 
 
@@ -94,15 +96,15 @@ class T225Acceptance(LoopCase):
         cfg = Config(self.p1)
         self.assertEqual(rotation.path(cfg), self.rot)
         m1, m2 = self._script("m1"), self._script("m2")
-        self._agents(self.p1, worker=[{"rotate": [[m1], [m2]]}])
+        self._agents(self.p1, worker=[{"rotate": [[m1] + X, [m2] + X]}])
         # an old per-project record under the member key: it must not be read
         os.makedirs(os.path.dirname(self.old1), exist_ok=True)
-        stale = {"version": 1, "tiers": {'["m1", "m2"]': {"last": 0}, "worker/0": {"last": 0}}}
+        stale = {"version": 1, "tiers": {'["m1 x", "m2 x"]': {"last": 0}, "worker/0": {"last": 0}}}
         with open(self.old1, "w") as fh:
             json.dump(stale, fh)
         self.assertEqual(self._first(self.p1, "worker"), m1)
         self.assertTrue(os.path.exists(self.rot + ".lock"), "no rotation.json.lock beside the file")
-        self.assertEqual(self._tiers(), {'["m1", "m2"]': {"last": 0}})
+        self.assertEqual(self._tiers(), {'["m1 x", "m2 x"]': {"last": 0}})
         with open(self.old1) as fh:
             self.assertEqual(json.load(fh), stale, "<worktrees>/rotation.json was rewritten")
         self.assertFalse(os.path.exists(self.old2))
@@ -111,24 +113,24 @@ class T225Acceptance(LoopCase):
 
     def test_item2_key_is_the_members_cooldown_keys_in_configured_order(self):
         a, b = self._script("m1.sh"), self._script("m2.sh")
-        self._agents(self.p1, worker=[[self._script("solo")], {"rotate": [[a], [b, "--model", "opus"]]}])
+        self._agents(self.p1, worker=[[self._script("solo")] + X, {"rotate": [[a] + X, [b, "--model", "opus"]]}])
         order = self._order(self.p1, "worker")
         self.assertEqual([argv[0] for _, argv in order][1], a)
-        self.assertEqual(self._tiers(), {'["m1.sh", "m2.sh opus"]': {"last": 0}})
+        self.assertEqual(self._tiers(), {'["m1.sh x", "m2.sh opus"]': {"last": 0}})
         order = self._order(self.p1, "worker")
         self.assertEqual(order[1][1], [b, "--model", "opus"])
-        self.assertEqual(self._tiers(), {'["m1.sh", "m2.sh opus"]': {"last": 1}})
+        self.assertEqual(self._tiers(), {'["m1.sh x", "m2.sh opus"]': {"last": 1}})
 
     # ------------------------------------------------------------ item 3
 
     def test_item3_two_projects_continue_one_turn(self):
         m1, m2 = self._script("m1"), self._script("m2")
         for proj in (self.p1, self.p2):
-            self._agents(proj, worker=[{"rotate": [[m1], [m2]]}])
+            self._agents(proj, worker=[{"rotate": [[m1] + X, [m2] + X]}])
         self.assertEqual(self._first(self.p1, "worker"), m1)
         self.assertEqual(self._first(self.p2, "worker"), m2, "P2 did not continue P1's turn")
         self.assertEqual(self._first(self.p1, "worker"), m1)
-        self.assertEqual(self._tiers(), {'["m1", "m2"]': {"last": 0}})
+        self.assertEqual(self._tiers(), {'["m1 x", "m2 x"]': {"last": 0}})
         self.assertFalse(os.path.exists(self.old1), "P1 wrote <worktrees>/rotation.json")
         self.assertFalse(os.path.exists(self.old2), "P2 wrote <worktrees>/rotation.json")
 
@@ -136,21 +138,21 @@ class T225Acceptance(LoopCase):
 
     def test_item4_roles_share_a_tier_of_the_same_members(self):
         m1, m2 = self._script("m1"), self._script("m2")
-        self._agents(self.p1, worker=[{"rotate": [[m1], [m2]]}], verifier=[{"rotate": [[m1], [m2]]}])
+        self._agents(self.p1, worker=[{"rotate": [[m1] + X, [m2] + X]}], verifier=[{"rotate": [[m1] + X, [m2] + X]}])
         self.assertEqual(self._first(self.p1, "worker"), m1)
         self.assertEqual(self._first(self.p1, "verifier"), m2, "verifier did not continue worker's turn")
-        self.assertEqual(self._tiers(), {'["m1", "m2"]': {"last": 1}})
+        self.assertEqual(self._tiers(), {'["m1 x", "m2 x"]': {"last": 1}})
 
     def test_item4_other_members_order_or_model_count_apart(self):
         m1, m2, m3 = self._script("m1"), self._script("m2"), self._script("m3")
-        self._agents(self.p1, verifier=[{"rotate": [[m1], [m2]]}])
+        self._agents(self.p1, verifier=[{"rotate": [[m1] + X, [m2] + X]}])
         self.assertEqual(self._first(self.p1, "verifier"), m1)
-        shared = {'["m1", "m2"]': {"last": 0}}
+        shared = {'["m1 x", "m2 x"]': {"last": 0}}
         self.assertEqual(self._tiers(), shared)
         variants = [
-            ("other members", [[m1], [m3]], '["m1", "m3"]'),
-            ("other order", [[m2], [m1]], '["m2", "m1"]'),
-            ("other model", [[m1, "--model", "opus"], [m2]], '["m1 opus", "m2"]'),
+            ("other members", [[m1] + X, [m3] + X], '["m1 x", "m3 x"]'),
+            ("other order", [[m2] + X, [m1] + X], '["m2 x", "m1 x"]'),
+            ("other model", [[m1, "--model", "opus"], [m2] + X], '["m1 opus", "m2 x"]'),
         ]
         for label, members, key in variants:
             with self.subTest(variant=label):
@@ -161,7 +163,7 @@ class T225Acceptance(LoopCase):
                 self.assertEqual(order[0][1], members[1], "second start of its own tier")
                 tiers = self._tiers()
                 self.assertEqual(tiers.get(key), {"last": 1})
-                self.assertEqual(tiers.get('["m1", "m2"]'), {"last": 0}, "the shared tier moved")
+                self.assertEqual(tiers.get('["m1 x", "m2 x"]'), {"last": 0}, "the shared tier moved")
 
 
 if __name__ == "__main__":

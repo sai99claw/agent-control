@@ -72,7 +72,7 @@ class LongWaitUnits(LoopCase):
     def start(self, handoff_after, calls, commands=None):
         with open(os.path.join(self.proj, "board", "config.json")) as fh:
             ag = json.load(fh)["devloop"]["agents"]
-        self.config(agents=dict(ag, worker=[[self.agy]]), poll_seconds=1)
+        self.config(agents=dict(ag, worker=[[self.agy, "--model", "m"]]), poll_seconds=1)
         if commands is not None:
             self.write(commands)
         return agents.start(Config(self.proj), "worker", "p", self.proj, os.path.join(self.tmp, "run"), 60,
@@ -92,7 +92,7 @@ class LongWaitUnits(LoopCase):
 
     def test_far_quota_raises_with_its_until(self):
         until = stamp(time.time() + 600)
-        self.write({"agy.sh": {"state": "quota", "until": until, "since": stamp(time.time()), "text": "q"}})
+        self.write({"agy.sh m": {"state": "quota", "until": until, "since": stamp(time.time()), "text": "q"}})
         p = self.start(60, [])
         with self.assertRaises(agents.LongWait) as ctx:
             p.finish()
@@ -102,7 +102,7 @@ class LongWaitUnits(LoopCase):
     def test_near_quota_and_no_threshold_wait(self):
         for after in (60, None):
             calls = []
-            p = self.start(after, calls, {"agy.sh": {"state": "quota", "until": stamp(time.time() + 8),
+            p = self.start(after, calls, {"agy.sh m": {"state": "quota", "until": stamp(time.time() + 8),
                                                      "since": stamp(time.time()), "text": "q"}})
             hand = p.finish()
             self.assertEqual(calls[:1], ["wait"])
@@ -126,7 +126,7 @@ class IssuerAutoHandoff(LoopCase):
         os.chmod(agy, 0o755)
         with open(os.path.join(self.proj, "board", "config.json")) as fh:
             ag = json.load(fh)["devloop"]["agents"]
-        self.config(agents=dict(ag, worker=[[agy]], worker_simple=[[agy]]), poll_seconds=1)
+        self.config(agents=dict(ag, worker=[[agy, "--model", "m"]], worker_simple=[[agy, "--model", "m"]]), poll_seconds=1)
         self.add(1, state="running", target="int/g1", group="g1", needs_verifier=False)
 
         def change(tx):
@@ -167,11 +167,11 @@ class IssuerAutoHandoff(LoopCase):
     def test_far_quota_hands_off_without_a_page(self):
         until = stamp(time.time() + 7200)
         osx.write_json(self.cool, {"version": 1, "commands": {
-            "agy.sh": {"state": "quota", "until": until, "since": stamp(time.time()), "text": "q"}}})
+            "agy.sh m": {"state": "quota", "until": until, "since": stamp(time.time()), "text": "q"}}})
         rc, err = self.issuer()
         self.assertEqual(rc, 4, err[-2000:])
         t = self.snap().ticket("1")
         self.assertEqual(t["parked"]["until"], until)
-        self.assertEqual(t["parked"]["text"], "every worker_simple command is parked: agy.sh until %s" % until)
+        self.assertEqual(t["parked"]["text"], "every worker_simple command is parked: agy.sh m until %s" % until)
         self.assertFalse([v for v in self.snap().inbox.values() if v.get("ref") == "1" and v.get("kind") == "env"])
 

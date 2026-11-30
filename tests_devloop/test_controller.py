@@ -569,7 +569,8 @@ class T178Acceptance(LoopCase):
         os.chmod(self.agy, 0o755)
         with open(os.path.join(self.proj, "board", "config.json")) as fh:
             self.agents_cfg = json.load(fh)["devloop"]["agents"]
-        self.config(agents=dict(self.agents_cfg, worker=[[self.agy]], worker_simple=[[self.agy]]))
+        self.config(agents=dict(self.agents_cfg, worker=[[self.agy, "--model", "m"]],
+                                worker_simple=[[self.agy, "--model", "m"]]))
 
     # ------------------------------------------------------------ helpers
 
@@ -595,7 +596,8 @@ class T178Acceptance(LoopCase):
         self.pool.update(change, "test: group g1")
 
     def held_setup(self, record, extra=()):
-        self.write_cooldown({"agy.sh": record})
+        # a login record is keyed by the program, a quota record by the program and its --model
+        self.write_cooldown({"agy.sh" if record.get("state") == "needs_login" else "agy.sh m": record})
         self.add(1, needs_verifier=False, group="g1", parked=self.mark())
         for ident in extra:
             self.add(ident, needs_verifier=False, group="g1")
@@ -633,7 +635,7 @@ class T178Acceptance(LoopCase):
         # ticket 2 is complex, so it runs on the free worker chain (AGENT) while ticket 1's
         # worker_simple chain [[agy.sh]] stays parked
         self.config(max_parallel=1,
-                    agents=dict(self.agents_cfg, worker=AGENT, worker_simple=[[self.agy]]))
+                    agents=dict(self.agents_cfg, worker=AGENT, worker_simple=[[self.agy, "--model", "m"]]))
         self.write_cooldown({"agy.sh": self.login_record()})
         self.add(1, needs_verifier=False, group="g1", parked=self.mark())
         self.add(2, needs_verifier=False, complexity="complex", group="g1")
@@ -681,7 +683,7 @@ class T178Acceptance(LoopCase):
             ticket_controller.Controller(Config(self.proj), self.pool).report_idle()
         pages = self.idle_pages()
         self.assertEqual(len(pages), 1, pages)
-        self.assertIn("#1 ready, held until a worker_simple command is free: agy.sh until %s" % until,
+        self.assertIn("#1 ready, held until a worker_simple command is free: agy.sh m until %s" % until,
                       pages[0]["text"].splitlines(), pages[0]["text"])
 
     # ------------------------------------------------------------ item 6
@@ -1862,7 +1864,7 @@ class HeldTicketUnits(LoopCase):
             os.environ.pop(key, None)
         self.cool = os.environ["AC_COOLDOWN_FILE"]
         self.a = [os.path.join(self.tmp, "bin", "agy.sh"), "--model", "m1"]
-        self.b = ["api/claude"]
+        self.b = ["api/claude", "--model", "x"]
         self.config(agents=dict({r: AGENT for r in ROLES}, worker=[self.a, self.b], worker_simple=[self.a, self.b]))
 
     def records(self, **commands):
@@ -1925,7 +1927,7 @@ class HeldTicketUnits(LoopCase):
         lines = ticket_controller.idle_lines(self.snapshot(self.ticket()), self.ctl().cfg)
         self.assertEqual(lines, ["#1 ready, held until a worker_simple command is free: agy.sh m1 until %s; "
                                  "claude needs a login (actl tickets login-ok claude)" % until])
-        self.assertEqual(ticket_controller.held_part(self.b, {"state": "no_credit", "until": until}),
+        self.assertEqual(ticket_controller.held_part(["api/claude"], {"state": "no_credit", "until": until}),
                          "api/claude has no credit, re-checked after %s (actl tickets login-ok api/claude)" % until)
 
     def test_idle_lines_of_a_stand_in_snapshot_read_the_config_itself(self):

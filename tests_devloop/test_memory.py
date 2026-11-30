@@ -96,7 +96,7 @@ class Memory(LoopCase):
         for role in ("creator", "worker", "verifier", "reviewer", "fixer", "consolidator"):
             self.assertIn("memory/role/%s.md" % role, mem)
         self.assertIn("memory/project.md", mem)
-        self.assertIn("memory/model/python3.md", mem)   # the fake agent's command has no --model
+        self.assertIn("memory/model/fake.md", mem)   # the fake agent names --model fake (D-113)
 
     def test_lessons_are_collected_and_five_get_consolidated_by_the_keeper(self):
         self.run_py("tickets.py", "init")
@@ -677,7 +677,7 @@ class T15Acceptance(LoopCase):
     def test_item3_worker_and_verifier_prompts_read_the_folder(self):
         self.put("role/worker.md", "# Role memory: worker\n\n- T15-F-WORKER-MARK\n")
         self.put("role/verifier.md", "# Role memory: verifier\n\n- T15-F-VERIFIER-MARK\n")
-        self.put("model/python3.md", "# Model memory: python3\n\n- T15-F-PYTHON3-MARK\n")
+        self.put("model/fake.md", "# Model memory: fake\n\n- T15-F-PYTHON3-MARK\n")
         self.pool_put("memory/role/worker.md", "# Role memory: worker\n\n- T15-POOL-WORKER-MARK\n")
         self.config(memory=self.F)
         self.add(1, needs_verifier=True)
@@ -778,7 +778,7 @@ class T15Acceptance(LoopCase):
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         for role in ("creator", "worker", "verifier", "reviewer", "fixer", "consolidator"):
             self.assertTrue(os.path.isfile(os.path.join(self.F, "role", "%s.md" % role)), role)
-        self.assertTrue(os.path.isfile(os.path.join(self.F, "model", "python3.md")))
+        self.assertTrue(os.path.isfile(os.path.join(self.F, "model", "fake.md")))
         self.assertTrue(os.path.isfile(os.path.join(self.F, "project.md")))
         mem = os.path.join(self.pool_path, "memory")
         self.assertFalse(os.path.exists(os.path.join(mem, "role")))
@@ -837,8 +837,8 @@ class T17Acceptance(LoopCase):
         opus = self.home("model/opus.md")
         self.assertIsNotNone(opus, "HOME/memory/model/opus.md exists (ticket premise)")
         self.assertEqual(self.read(os.path.join(self.F, "model", "opus.md")), opus)
-        self.assertEqual(self.read(os.path.join(self.F, "model", "python3.md")),
-                         self.MODEL_HEADING.format("python3").encode())
+        self.assertEqual(self.read(os.path.join(self.F, "model", "fake.md")),
+                         self.MODEL_HEADING.format("fake").encode())
         self.assertEqual(self.read(os.path.join(self.F, "project.md")), self.PROJECT_HEADING.encode())
 
     # ------------------------------------------------------------ item 2

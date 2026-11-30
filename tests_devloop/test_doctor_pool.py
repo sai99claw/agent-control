@@ -32,7 +32,7 @@ class T226Acceptance(GitIsolatedCase):
         self.home = os.path.realpath(self.ac)
         self.proj = os.path.join(self.tmp, "one")
         os.makedirs(os.path.join(self.proj, "board"))
-        agent = [sys.executable, FAKE_AGENT]
+        agent = [sys.executable, FAKE_AGENT, "--model", "fake"]
         self.loop = {"release": "true", "notify": "true",
                      "agents": {role: agent for role in (
                          "creator", "worker", "worker_simple", "verifier", "reviewer", "fixer",

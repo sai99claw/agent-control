@@ -179,7 +179,7 @@ class SpawnTest(LoopCase):
         self.bin = os.path.join(self.tmp, "box-bin")
         os.makedirs(self.bin)
         self.record = os.path.join(self.tmp, "box-argv.json")
-        self.command = [sys.executable, "-c", "print('agent ran')"]
+        self.command = [sys.executable, "-c", "print('agent ran')", "--model", "m"]   # python -c: the rest is sys.argv
         self.config(agents=dict({r: self.command for r in ROLES}))
 
     def fake_bwrap(self):

@@ -106,6 +106,10 @@ one, `actl doctor: no findings` when there is none, and exits 1 when any row is 
   `warning: devloop.agents.<role>: the accounts entry <its patterns as JSON> selects no account in <registry folder>`
   (fix: `actl accounts list`); a role whose chain is left with no command gives instead one error
   row with devloop's text (`... selects no command ...`) and no warning for that role's entries.
+- Every agent command names its model (D-113): a configured command (a wrapper script too) without
+  `--model <name>`, or an accounts entry that gives an account no model (neither the entry's
+  `"model"` nor the account's registry `"model"`), is one error row with devloop's text, naming the
+  role's chain place, the command or account and the fix; the same text refuses that chain at start.
 - Last, when devloop's settings load and the pool folder (devloop.pool) is a git repository
   (has `.git`) whose real path is agent-control's folder or lies under it, and the pool has no
   remote named devloop.pool_remote (null counts as none), one warning row:
@@ -648,7 +652,7 @@ whose text starts `cannot clear <path>` and names the pids holding it when they 
 merges) report it as they report any git failure. No `devloop.*` key.
 
 `devloop.prices` (default null; `{}` is the same): maps a model name (the row's `model`: the value
-after `--model`, else the command's file name) to `{"input": n, "cached_input": n, "output": n}`,
+after `--model`; every configured command has one, D-113) to `{"input": n, "cached_input": n, "output": n}`,
 US dollars per million tokens, each a number >= 0. A codex agent run's cost row sums the
 `turn.completed` usage of its `exec --json` events: `input_tokens` is the sum of input minus the sum
 of cached input (codex counts cached input inside input), `cache_read_tokens` the cached sum,
@@ -924,7 +928,8 @@ which lies outside every repository so that no key or login file is ever committ
   entry in its place, in ascending priority: a level of one account is a command, the accounts of
   one level take turns as a `{"rotate": [...]}` tier (in id order), and the next level is used when
   every account of a level is out of quota or parked (login, no credit). `"model"` is null, one model
-  name, or an object of account id or CLI name -> model (an account's own `"model"` otherwise);
+  name, or an object of account id or CLI name -> model (an account's own `"model"` otherwise),
+  and every selected account must get one this way (D-113);
   `"effort"` is null or low … max. Each account runs through its adapter (claude with the role's
   usual tools, codex `exec --json`, agy with `--max-effort` from `devloop.agy_efforts`, an object
   of agy model -> its top effort, and `--chrome-shim` from `devloop.agy_chrome_shim`, null or the
@@ -935,7 +940,8 @@ which lies outside every repository so that no key or login file is ever committ
   one key per role of devloop's default chains (`DEFAULT_AGENTS` in devloop/core/config.py), each a
   list of one accounts entry per command of that role's default chain, in chain order, with
   `"accounts"` = the ids of the registry's enabled accounts without a problem in (priority, id) order,
-  `"model": {"claude": <the default command's --model>}` and `"effort"` = its `--effort`. With no such
+  `"model": {"claude": <the default command's --model>}` and `"effort"` = its `--effort`; an account
+  of another CLI is listed only when its registry file gives its `"model"` (D-113). With no such
   account nothing is written and init says how to add one. `actl init --print-agents` prints the
   same block for the project's registry and writes nothing; an existing board/config.json is never changed
   (`actl init` refuses it). The block names explicit ids because the registry is shared by every project
@@ -1526,8 +1532,9 @@ its runs and tokens (input + output + cache read, 未知 when no row recorded th
 額度用完(<model>),到 <reset>, 沒有額度,到 <re-check> 再試, or 要重新登入(actl tickets login-ok <name>).
 A reset still ahead is shown as its local time and the time left, `14:20(尚餘 1h 23m)` (`MM-DD HH:MM`
 when it is on another day); the same countdown follows 等到 in a group's state (票, the group
-detail, the DAG lane) and a ticket's quota note, and a 進行中 row in 額度用完,到 … gets it in its
-detail cell (`span.left`, `data-left`, also on the DAG line). A reset that has passed shows its stamp as before.
+detail, the DAG lane) and a ticket's quota note, and a 進行中 row in 額度用完,到 … shows it in its
+state text (額度用完,到 14:20(尚餘 1h 23m), the same on the DAG line, #38) and its detail cell
+(`span.left`, `data-left`, also on the DAG line). A reset that has passed shows its stamp as before.
 
 The code is three modules: `board_data.py` (reads the pool, runs/, the cooldown file and the accounts
 registry into plain values), `board_render.py` (HTML and SVG from those values) and `board.py` (web

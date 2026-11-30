@@ -511,6 +511,8 @@ def for_prompt(cfg, role, model):
     the folder lacks, say the model of a chain changed after init, reads as its seed)."""
     parts = []
     for layer, name in (("role", role), ("model", model)):
+        if name is None:            # a command without --model has no model memory (D-113)
+            continue
         text = read(cfg, rel(layer, name))
         if text is None:
             text = _home_text(cfg, layer, name)

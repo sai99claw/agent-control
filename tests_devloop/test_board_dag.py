@@ -747,7 +747,7 @@ class T83Acceptance(BoardLiveTab):
         lines = self.live(self.node(self.page()))
         self.assertEqual([("".join(el.itertext()), el.get("data-wait")) for el in lines], [
             ("驗證者寫案例 第 2/3 輪 · m-v · 14 分 · 額度用完,到 "
-             + board.live_clock(board.pool_seconds(self.UNTIL)), "quota")])
+             + board.countdown(self.UNTIL, self.S + 860), "quota")])
 
     # ---- item 6
     def test_ended_other_tickets_and_ticketless_agents_add_no_line(self):
@@ -1547,7 +1547,7 @@ class T82Acceptance(BoardLiveTab):
         lane = self.lane(self.page())
         self.assertEqual(self.title(lane), "g21 · PR(待驗) · 修補第 2/3 輪 · 額度用完,到 %s · %s 起 · 14 分 · "
                          "上次 regression:紅 3 條 · 2 張 · 鏈上第 1 個"
-                         % (board.live_clock(board.pool_seconds(until)), self.hhmm(self.S)))
+                         % (board.countdown(until, self.S + 860), self.hhmm(self.S)))
         self.assertEqual(lane.get("data-now"), "fixer")
 
     # ---- item 5

@@ -2302,7 +2302,7 @@ class MachineSlots(LoopCase):
 
     def test_an_agent_past_its_timeout_after_taking_a_free_slot_is_timed_out(self):
         from core import agents
-        self.config(machine_slots=1, agents=dict(self.agents_cfg(), worker=["sleep", "30"]))
+        self.config(machine_slots=1, agents=dict(self.agents_cfg(), worker=["sh", "-c", "sleep 30", "sh", "--model", "m"]))
         began = time.time()
         hand = agents.run(self.cfg(), "worker", "go", self.proj, os.path.join(self.tmp, "run"), 1.5)
         self.assertTrue(hand.timed_out)
@@ -2314,7 +2314,7 @@ class MachineSlots(LoopCase):
         sum. Simulated: waited set by hand makes the wait for the process longer."""
         from core import agents
         from unittest import mock
-        self.config(machine_slots=1, agents=dict(self.agents_cfg(), worker=["sleep", "30"]))
+        self.config(machine_slots=1, agents=dict(self.agents_cfg(), worker=["sh", "-c", "sleep 30", "sh", "--model", "m"]))
         p = agents.start(self.cfg(), "worker", "go", self.proj, os.path.join(self.tmp, "run"), 5)
         self.addCleanup(p.stop)
         p.started -= 100            # as if it had waited 100 s for its slot

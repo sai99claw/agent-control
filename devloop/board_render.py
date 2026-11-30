@@ -158,7 +158,7 @@ def render_live_tab(cfg, snap, key, query, now):
     """One row per running opener, agent, agent-less issuer, regression, fixer and release (and per
     record whose process ended without handing in), oldest first. Writes and creates nothing."""
     from core import host as hostmod
-    rows = live_rows(cfg, snap)
+    rows = live_rows(cfg, snap, now)
     ended = [r for r in rows if r["state"] == "ended"]
     holds = live_hold_rows(cfg)
     rows = holds + [r for r in rows if r["state"] != "ended"] + live_ticket_rows(snap) + live_decision_rows(snap, now) + ended
@@ -709,7 +709,7 @@ def render_dag_tab(cfg, snap, query, now):
         return "\n".join(out)
     layers = dag_layers(snap, shown)
     out.append('<div class="scroll dagbox">%s</div></section>' % dag_svg(
-        snap, shown, layers, blocked, blockers, cfg, [r for r in live_rows(cfg, snap) if r["state"] != "ended"], now))
+        snap, shown, layers, blocked, blockers, cfg, [r for r in live_rows(cfg, snap, now) if r["state"] != "ended"], now))
     return "\n".join(out)
 
 

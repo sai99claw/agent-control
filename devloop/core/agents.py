@@ -214,12 +214,15 @@ def with_delegate(argv, model):
 
 
 def model_of(argv):
+    """The value of argv's `--model`, else None. Every configured command names one (D-113); a
+    command without it has no model, never its program's name (no model memory is named after a
+    program)."""
     argv = argv or []
     if "--model" in argv:
         i = argv.index("--model")
-        if i + 1 < len(argv):
+        if i + 1 < len(argv) and argv[i + 1] and not argv[i + 1].startswith("-"):
             return argv[i + 1]
-    return os.path.basename(argv[0]) if argv else "unknown"
+    return None
 
 
 def command_name(argv, configured=False):
