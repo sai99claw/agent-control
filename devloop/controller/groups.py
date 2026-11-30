@@ -34,6 +34,9 @@ class GroupsMixin:
                     continue                   # an earlier group still holds the chain
                 if g.get("paused") and self.forever:
                     continue                   # waits for `tickets.py rerun gN`
+                if not self.rules.regression:
+                    self.verify_without_regression(g, behind)
+                    continue
                 if self.memory_short() is not None:
                     continue                   # #145: no regression or fix round while memory is short
                 if self.restart_to is not None:
@@ -47,6 +50,22 @@ class GroupsMixin:
                 self.start_regression(g)
             elif state == "verified":
                 self.land(g)
+
+    def verify_without_regression(self, g, behind):
+        """D-114: a phase without a regression (explore). A PR whose branch contains main becomes
+        verified at its head (no_regression marks it) and lands; one that conflicts with main goes
+        to fix_main_moved (a phase without a fixer stops it there)."""
+        if self.restart_to is not None:
+            return                             # #227: the restarted controller lands it
+        if behind:
+            self.fix_main_moved(g)
+            return
+        head = self.repo.sha("refs/heads/" + g["branch"]) if g.get("branch") else None
+        if not head:
+            return
+        self.set_group(g["id"], "verified", "phase %s: no regression, verified at %s" % (self.rules.phase, head[:12]),
+                       verified_sha=head, no_regression=True, drop=("fix_retry", "paused"))
+        self.land(self.pool.snapshot().groups[g["id"]])
 
     def follow_main(self, g):
         """Merge main into a waiting integration branch (any state but landed, cancelled or
@@ -124,6 +143,16 @@ class GroupsMixin:
         report = os.path.join(self.cfg.runs_dir("regression", gid), "main-moved.json")
         osx.write_json(report, {"status": "main_moved", "summary": "%s moved; merge it in" % main})
         rnd = int(g.get("fix_round") or 0)
+        if not self.rules.fixer:               # D-114: explore runs no fixer; the user decides
+            self.set_group(gid, "stuck", "%s conflicts with the branch; phase %s runs no fixer" % (main, self.rules.phase))
+            self.pool.report("decision", gid, chain.with_behind(
+                "group %s conflicts with %s and phase %s runs no fixer" % (gid, main, self.rules.phase),
+                self.pool.snapshot(), gid), **pages.ask(
+                "%s conflicts with %s and phase %s runs no fixer: try again, or cancel it?" % (gid, main, self.rules.phase),
+                [pages.option("group-ready", "%s is tried again; it still stops here while %s conflicts with it" % (gid, main)),
+                 pages.option("group-cancel", self.cancel_consequence(gid), note="")],
+                "cancel it and open the change again from the current %s, or switch to iterate so the fixer merges it" % main))
+            return
         if rnd >= self.cfg.max_rounds:
             self.set_group(gid, "stuck", "main kept moving")
             self.pool.report("decision", gid, chain.with_behind("group %s cannot catch up with %s" % (gid, main),

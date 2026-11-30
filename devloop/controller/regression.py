@@ -147,7 +147,7 @@ class RegressionMixin:
         if status == "green":
             if self.repo.sha(g["branch"]) != report.get("sha"):
                 return                          # branch moved while testing: test again
-            self.set_group(gid, "verified", "regression green", verified_sha=report["sha"])
+            self.set_group(gid, "verified", "regression green", verified_sha=report["sha"], drop=("no_regression",))
             self.land(self.pool.snapshot().groups[gid])
             return
         if status in ("env", "unmeasured"):
@@ -165,6 +165,12 @@ class RegressionMixin:
                 raise Stop(3, "regression %s" % status)
             return
         rnd = int(g.get("fix_round") or 0)
+        if not self.rules.fixer:                # D-114: a regression started before the switch to explore
+            self.set_group(gid, "stuck", "red; no fixer in phase %s" % self.rules.phase)
+            self.pool.report("decision", gid, chain.with_behind(with_flaky(
+                "group %s is red and phase %s runs no fixer:\n%s" % (gid, self.rules.phase, report.get("summary")),
+                g, None), self.pool.snapshot(), gid), **self.red_ask(gid, rnd))
+            return
         if self.drop_redder_round(g, report):
             return
         if rnd >= self.cfg.max_rounds:

@@ -42,7 +42,7 @@ group complete (= one PR, a local mark) -> regression.py (preflight + quick, if 
 | `python3 devloop/tickets.py lessons --layer L --name N --file F` | queue every bullet line of F as a lesson for that memory file (a project's own older memory) |
 | `python3 devloop/ticket_creator.py --request "..."` | the user wants something; `--revise N --from user --decision D [--page P] [--by NAME]` is the user's answer (`--from main` is the main session answering for the user, D-094: same `--decision` effects, `by` defaults to `main-session`; `--decision` anywhere else is refused with exit 2), recorded first as a 'user answer' event (decision, text, by, page) and refused for a running ticket |
 | `python3 devloop/ticket_controller.py` | run until nothing is left (`--forever` keeps watching); a run that ends idle with tickets or groups left undone writes one idle page (ref `controller`, the same lines on stderr) saying what each waits for; an open group held by stuck members gets `<gid> waits for the decision on #<N>[, #<M>]` (D-097); after a group's own line, each group that waits on an earlier one gets `<gid> waits for <gM> to land (place <k> in the chain)`; a ready ticket whose `parked` mark (`{"role", "since", "until", "text"}`) names a role every command of which is parked in the cooldown file is not started and takes no `max_parallel` place until one command of that chain (board/config.json, read again each tick) is free, the start dropping the mark; its line is `#<N> ready, held until a <role> command is free: <part>; <part>` (one part per command: `<cooldown key> until <stamp>`, `<basename> needs a login (actl tickets login-ok <basename>)`, or `<command> has no credit, re-checked after <stamp> (actl tickets login-ok <command>)`), and it keeps a run without `--forever` going only while one of its quota or no_credit records cools to a reset or re-check; a ready ticket with a landed dependency whose open group's branch lacks main after a conflict gets `#<N> ready, waits for: ..., <branch> to contain <main> <sha12> (<main> conflicts with it)`; a controller started without devloop.notify prints one stderr line at start (`devloop.notify is not set`) |
-| `python3 devloop/tickets.py inbox` / `ack P [--by NAME]` | pages: created, landed, decision, env, cancelled, idle; `--by` sets acked_by and, for a page whose ref is a ticket or group, writes a 'page acknowledged' event on it (`ack --all --by NAME` only sets acked_by); a page with options also prints its question, each option with the command it runs, and the recommendation |
+| `python3 devloop/tickets.py inbox` / `ack P [--by NAME]` | pages: created, landed, decision, env, cancelled, idle, phase; `--by` sets acked_by and, for a page whose ref is a ticket or group, writes a 'page acknowledged' event on it (`ack --all --by NAME` only sets acked_by); a page with options also prints its question, each option with the command it runs, and the recommendation |
 | `python3 devloop/tickets.py wait [--timeout S] [--kind K,...]` | block until a page arrives that was not in the inbox at its start (new = not there then, not acked, kind listed in `--kind`), print it as inbox does, exit 0; exit 1 after `--timeout S` with no new page; exit 2 for a bad kind, a timeout <= 0 or no pool |
 | `python3 devloop/tickets.py login-ok <command> [--by NAME]` | after logging in again: remove the machine-wide needs_login record of `<command>` (matched by basename; every other record stays) and ack this project's unread env pages with ref `login-<command>` (acked_by `--by`, default `tickets login-ok`); prints `<command>: login marked ok`. Runs waiting on that record start again within `poll_seconds` + 5 s. It also removes every no_credit record whose key, wrapper member (e.g. `claude-api:opus`) or command is `<command>` or whose command has its basename, and acks the pages with ref `credit-<name>` of each record it removed (and old `human-<command>` pages). Exit 2 with nothing written when `<command>` has neither record. An account id `<cli>/<name>` (`<cli>` one of agy, claude, codex) is taken whole: it removes only the needs_login and no_credit records under exactly that id and acks `login-<cli>/<name>` and `credit-<cli>/<name>` |
 | `python3 devloop/tickets.py list` / `show N` | state of tickets and groups; a merged ticket shows as 功能完成 and a landed one as 驗證完成, while the pool keeps merged / landed |
@@ -56,6 +56,7 @@ group complete (= one PR, a local mark) -> regression.py (preflight + quick, if 
 | `python3 devloop/tickets.py cancel gN --why ... [--by NAME] [--page P]` | close a stuck or open group with no running member: its ready and merged tickets are cancelled, the branch is kept; one `cancelled` page lists them (it names `--by`); `--page` acks that page in the same write |
 | `actl release pause [--reason R] [--by NAME]` | pause the project's releases (`devloop/release_switch.py`): one pool write to `release.json` with a `paused` event; landings go on and each landed group's release is recorded `held` instead of run (also the run once more after a release rc 1); the first held group of a pause gets one `landed` page, later ones none; a release already running is not stopped; `actl tickets release gN` still releases one group now; no config edit and no controller restart (a `--forever` controller applies it from its next landing). Already paused: exit 2, one stderr line, nothing written |
 | `actl release resume [--by NAME]` | end the release pause (`devloop/release_switch.py`): one pool write to `release.json` with a `resumed` event; of the groups held, plus those of this pause whose release was run on purpose, the newest (by git ancestry of `landed_sha`) is released once by the controller at its next tick (start one with `actl run` when none runs); older held groups become `superseded` and are never released; nothing to release when the newest was released on purpose (`actl tickets release gN`). Not paused: exit 2, one stderr line, nothing written |
+| `actl phase` / `actl phase set explore\|iterate\|stable --reason R [--by NAME]` | show or switch the project phase (`devloop/phase_switch.py`, see **Project phase**): one pool write to `phase.json`, one `phase` page "phase changed from X to Y: R", and a last stdout line to record in docs/DECISIONS.md; the controller follows it at its next tick. Unknown phase, no reason or the phase already in force: exit 2, one stderr line, nothing written |
 | `python3 devloop/tickets.py rerun gN [--why …] [--by NAME] [--page P]` | the environment of a paused group (regression env or unmeasured, or its fixer's worktree setup failed) is fixed: the paused mark is removed, an 'environment fixed: verify again' event is written and `--page` is acked, in one write; a `--forever` controller picks the group up at its next tick; without `--forever`, run the controller again. Refused (exit 2, nothing written) unless the group is pr or fixing without a job |
 | `actl dag dep N --add M` / `--drop M` / `actl dag move N --to gK|new` (`--reason R` required, `[--by NAME]`, default main-session) | the main session reorders a ready ticket (`devloop/dag_edit.py`, checks in `devloop/core/dagedit.py`): `dep` adds or drops one entry of N's `depends_on`, `move` puts N in another open group or a new one (an old group left empty is cancelled); one pool write with `dag:` events on the ticket and the groups involved; `actl dag after gA --add gB` / `--drop gB` puts group gA after group gB (or drops that edge) in dag.json's `group_after`, also when gA's tickets are merged, with a `dag:` event on both groups; the last stdout line is `chain: ` and the group order after the change. Refused (exit 2, one stderr line, nothing written) as the paragraph after 'Groups form one chain' lists |
 | `python3 devloop/board.py serve [--port 8765] [--key-file F]` | the dashboard (or `board.py html --out F [--query Q]`); read-only JSON at `api/status`, `api/inbox`, `api/accounts`, `api/usage` (see Dashboard) |
@@ -64,6 +65,38 @@ group complete (= one PR, a local mark) -> regression.py (preflight + quick, if 
 Agents run their tests with `python3 devloop/run_tests.py <ids>` (output stays in their run directory).
 
 Run them from the project (or set `AC_ROOT` to it).
+
+## Project phase
+
+`devloop.phase` (D-114) says what the loop runs: `"explore"` (finding out what the user wants),
+`"iterate"` (the default: the full loop as described here) or `"stable"` (iterate for now; its extra
+gates come in a later change). The key is the starting phase; `actl phase set <phase> --reason R`
+writes the pool record `phase.json` (phase, at, by, reason and a history of switches), which wins
+once it exists, so a switch needs no edit of the committed config and no controller restart: the
+controller, the issuer (at each round start) and the opener read it from the pool. One helper,
+`devloop/core/phase.py` `rules(cfg, snap)`, turns the phase into switches (verifier, reviewer,
+reviewer_all, regression, fixer, consolidate, release_auto, user_gate, sandbox_default, flaky_gate,
+daily_cap); code asks it instead of comparing phase names.
+
+In explore:
+- no verifier and no red check (every ticket runs as `needs_verifier` false), no reviewer; the
+  worker writes its own tests and the ticket merges into its group as today; hard_block still stops
+  a ticket before merge;
+- a group whose tickets are all merged gets no regression: it becomes verified at its branch head
+  (`no_regression` on the group) and lands through the controller as a green group does (main
+  merged in first; a conflict with main stops the group with a decision page, since no fixer runs);
+- no memory_keeper starts; lessons are still collected into `memory/inbox` and wait;
+- landing does not run `devloop.release`: the group's release is `held` (`release_held: {phase,
+  at}`), each such landing has its own `landed` page naming `actl tickets release gN`, the
+  controller never starts it and `actl release resume` leaves it alone;
+- the opener's prompt has a "Project phase" section asking for `needs_verifier` false and short
+  acceptance.
+
+Switching back to iterate leaves earlier explore landings unreleased: the next landing releases
+its own (newer) sha as usual and marks the held ones `superseded`. Tickets merged before a switch
+are not given cases afterwards. `actl doctor` prints the phase as an info row, `api/status` has
+`phase`, and the board shows it under the four numbers. Not relaxed in any phase: hard_block,
+main only moving through the controller, web text being data.
 
 ## Doctor (`actl doctor`)
 

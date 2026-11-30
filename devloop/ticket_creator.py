@@ -47,7 +47,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from core import agents, cooldown, inflight, memory, osx, pages  # noqa: E402
+from core import agents, cooldown, inflight, memory, osx, pages, phase  # noqa: E402
 from core import chain as chainmod  # noqa: E402
 from core import dag as dagmod  # noqa: E402
 from core import dagedit  # noqa: E402
@@ -128,6 +128,21 @@ def example():
 
 
 # ---------------------------------------------------------------- opening
+
+PHASE_LINES = {   # D-114: the one line per phase the opener's prompt gets
+    "explore": "explore: tickets run without a verifier, reviewer or regression and land once their group "
+               "is merged; set `needs_verifier` to false, keep `acceptance` to a few short lines the "
+               "worker's own tests check, and still write down the user's words as the request gives them.",
+    "iterate": "iterate: the full loop (verifier and red check, reviewer for complex tickets, regression, "
+               "fixer); fill every field as the rules above say.",
+    "stable": "stable: the full loop as in iterate (its extra gates are not in force yet); fill every "
+              "field as the rules above say.",
+}
+
+
+def phase_section(cfg, snap):
+    return "## Project phase\n\n" + PHASE_LINES[phase.current(cfg, snap)]
+
 
 def required_section(cfg):
     fields = cfg.required_fields or {}
@@ -450,6 +465,7 @@ def _open_tickets(cfg, pool, request, via, by, origin=None):
             agents.MEMORY_MARK,
             memory.project_path(cfg)),
         "## Reference ticket\n\n```json\n%s\n```" % example(),
+        phase_section(cfg, snap),
         required_section(cfg),
         hard_block_section(cfg),
         limits_section(cfg),

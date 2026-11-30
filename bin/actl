@@ -36,6 +36,8 @@ TABLE='actl [-C <project dir>] <command> [args…]
                                      devloop/tickets.py (the pool)
   dag dep|move|after …               devloop/dag_edit.py (the main session reorders a ready ticket: depends_on, group; or groups)
   release pause|resume [--reason R] [--by NAME]   devloop/release_switch.py (pause holds releases; resume releases the newest held landing once)
+  phase [show] | phase set explore|iterate|stable --reason R [--by NAME]
+                                     devloop/phase_switch.py (the project phase, D-114; the controller follows it at its next tick)
   board serve|html …                 devloop/board.py
   accounts list|add …                devloop/accounts.py (the agy, claude and codex accounts registry; works outside a project)
   check                              board/config.json is usable by this A: prints "ok <project root>"
@@ -97,7 +99,7 @@ case "$CMD" in
         fi
         export AC_HOME
         exec python3 "$AC_HOME/devloop/accounts.py" "$@" ;;
-    new|run|tickets|dag|release|board|test|check|doctor|migrate|init) ;;
+    new|run|tickets|dag|release|phase|board|test|check|doctor|migrate|init) ;;
     *)
         echo "actl: unknown command '$CMD'" >&2
         printf '%s\n' "$TABLE" >&2
@@ -130,6 +132,7 @@ case "$CMD" in
     tickets) exec python3 "$AC_HOME/devloop/tickets.py" "$@" ;;
     dag) exec python3 "$AC_HOME/devloop/dag_edit.py" "$@" ;;
     release) exec python3 "$AC_HOME/devloop/release_switch.py" "$@" ;;
+    phase) exec python3 "$AC_HOME/devloop/phase_switch.py" "$@" ;;
     board) exec python3 "$AC_HOME/devloop/board.py" "$@" ;;
     test) exec python3 "$AC/testiface.py" "$@" ;;
     doctor) exec python3 "$AC_HOME/devloop/doctor.py" "$@" ;;
