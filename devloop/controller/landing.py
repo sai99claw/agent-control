@@ -99,6 +99,7 @@ class LandingMixin:
                                      [pages.option("ack", "nothing is run: push %s to %s by hand; %s stays landed" % (main, self.cfg.remote, gid))],
                                      "the landing itself succeeded; only the push is missing"))
         rel_log = release.log_path(self.cfg, gid)
+        rules = self.rules
 
         def change(tx):
             for i in ids:
@@ -112,6 +113,12 @@ class LandingMixin:
             grp["state"], grp["landed_sha"], grp["release"] = "landed", sha, "pending"
             grp["release_log"] = rel_log
             event(grp, "landed")
+            if not rules.release_auto:          # D-114: the phase holds it; no pause takes part
+                release_pause.hold_for_phase(grp, rules.phase)
+                event(grp, "release held", phase=rules.phase)
+                tx.put_group(grp)
+                close_pages(tx, gid, "superseded", before)
+                return "phase", False
             mark = release_pause.paused(tx.data)
             first = mark is not None and release_pause.hold(tx, grp, mark)
             if mark is not None:
@@ -126,6 +133,12 @@ class LandingMixin:
         mark, first = self.pool.update(change, "group %s landed" % gid)
         self.repo.remove_worktree(os.path.join(self.cfg.worktree_root, "fix-" + gid))
         self.repo.remove_worktree(os.path.join(self.cfg.worktree_root, "preview-" + gid))
+        if mark == "phase":
+            head = "group %s landed%s: #%s (%s); its release is held" % (
+                gid, " without a regression (phase %s)" % rules.phase if g.get("no_regression") else "",
+                ", #".join(ids), sha[:12])
+            self.pool.report("landed", gid, "\n".join([head] + release_pause.phase_page_lines(rules.phase, gid)))
+            return
         if mark is not None:
             self.release_held(gid, sha, ids, mark, first, "group %s landed: #%s (%s); its release is held "
                               "because releases are paused" % (gid, ", #".join(ids), sha[:12]))

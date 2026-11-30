@@ -9,7 +9,7 @@ import json
 import os
 import sys
 
-from . import accounts, agents as agents_mod, cooldown, machine, osx
+from . import accounts, agents as agents_mod, cooldown, machine, osx, phase as phase_mod
 from .gitx import Git
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # .../loop
@@ -131,6 +131,8 @@ KEYS = [
     ("sandbox", "string?", None),               # #44: null/"off" | "auto" | "bwrap" | "sandbox-exec": agents write only
                                                 # their cwd, run dir, temp dir and account folder (core/sandbox.py)
     ("sandbox_writable", "list", []),           # #44: more paths sandboxed agents may write (absolute or ~/...)
+    ("phase", "string", "iterate"),             # D-114: "explore" | "iterate" | "stable", the starting phase;
+                                                # `actl phase set` (the pool's phase.json) wins once used
     ("agents", "object", DEFAULT_AGENTS),
 ]
 DEFAULTS = {key: default for key, _, default in KEYS}
@@ -295,6 +297,10 @@ class Config:
         if shim is not None and not (isinstance(shim, str) and os.path.isabs(shim)):
             raise osx.OSFailure("board/config.json devloop.agy_chrome_shim must be null or the absolute "
                                 "path of the Chrome program to wrap, not %r" % (shim,))
+        phase = self.values.get("phase")
+        if phase not in phase_mod.PHASES:
+            raise osx.OSFailure('board/config.json devloop.phase must be "explore", "iterate" or "stable", '
+                                'not %r' % (phase,))
         box = self.values.get("sandbox")
         if box not in ("off", "auto", "bwrap", "sandbox-exec") and box is not None:
             raise osx.OSFailure('board/config.json devloop.sandbox must be null, "off", "auto", "bwrap" '

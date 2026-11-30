@@ -8,6 +8,11 @@ write: while paused, a landed group's release is recorded "held" (release_held: 
 instead of run, and the first group held under a pause gets the one page of that pause.
 resume() ends the pause: the newest candidate stays held (the controller starts its release when
 not paused) and every other held group becomes "superseded" (release_superseded: {by, at}).
+
+A group that lands while the project phase does not release automatically (explore, D-114) is
+held by the phase instead (release_held: {phase, at}; hold_for_phase): no pause takes part, every
+such landing has its own page, the controller never starts its release (only `actl tickets
+release gN` does), resume() leaves it alone, and the next landing that releases supersedes it.
 """
 
 from . import chain, osx
@@ -62,6 +67,23 @@ def hold(tx, grp, mark):
     return first
 
 
+def phase_held(grp):
+    """True when `grp`'s release is held by the project phase (hold_for_phase), not by a pause."""
+    return grp.get("release") == "held" and bool((grp.get("release_held") or {}).get("phase"))
+
+
+def hold_for_phase(grp, name):
+    """Set `grp`'s release held by the phase `name` (the caller writes the event and the group)."""
+    grp["release"], grp["release_held"] = "held", {"phase": name, "at": osx.now()}
+
+
+def phase_page_lines(name, gid):
+    """The line a phase-held group's landed page carries after its first line."""
+    return ["the project phase is %s (D-114): landing does not release; `actl tickets release %s` releases "
+            "this group now; after `actl phase set iterate` the next landing releases its own newer sha as "
+            "usual and this one stays unreleased" % (name, gid)]
+
+
 def supersede(tx, grp, by):
     """Inside the caller's change(tx): `grp`'s held release is superseded by group `by`; writes the group."""
     grp["release"], grp["release_superseded"] = "superseded", {"by": by, "at": osx.now()}
@@ -78,8 +100,8 @@ def resume(tx, by, newest):
     if now is None:
         raise osx.OSFailure("releases are not paused")
     n, groups = now["id"], tx.data.groups
-    cands = [gid for gid, g in groups.items()
-             if g.get("release") == "held" or (g.get("release_held") or {}).get("pause") == n]
+    cands = [gid for gid, g in groups.items() if not phase_held(g)
+             and (g.get("release") == "held" or (g.get("release_held") or {}).get("pause") == n)]
     top = newest(cands) if cands else None
     keep = top if top is not None and groups[top].get("release") == "held" else None
     gone = [gid for gid in chain.sequence(tx.data) if gid in cands and gid != keep

@@ -26,6 +26,8 @@ class DispatchMixin:
         if proc is not None or job:
             self.children.pop("keeper", None)
             self._keeper_job(None)
+        if not self.rules.consolidate:
+            return False                        # D-114: explore collects lessons and leaves them waiting
         due = memory.due(snap, cfg=self.cfg)
         if not due or self.memory_short() is not None or self.restart_to is not None:
             return False

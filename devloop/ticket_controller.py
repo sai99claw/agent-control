@@ -39,6 +39,13 @@ Each tick, in this order:
                     tickets of groups outside the chain last), then in DAG order inside a group
   4. memory       - one memory_keeper at a time for a memory file whose lessons are due
 
+The project phase (D-114, core/phase.rules, read from the pool every tick, so `actl phase set`
+takes effect at the next tick) can switch parts off: in explore a PR gets no regression (it becomes
+verified at its branch head and lands, hard_block having already stopped its tickets before
+merge), no fixer starts (a conflict with main or a red regression started earlier stops the
+group with a decision page), no memory_keeper starts, and a landed group's release is held
+(release_held {phase}) with one landed page each, released only by `actl tickets release gN`.
+
 While available memory (core/host.memory_available) is below devloop.min_free_memory_gib (#145),
 no new issuer, regression, fixer or memory_keeper starts: a fix round that comes due waits with
 fix_retry, running jobs go on, landing and releases are not held. The live record
@@ -70,7 +77,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from core import chain, home_version, host, inflight, osx, pages, release_pause, ticketlock  # noqa: E402
+from core import chain, home_version, host, inflight, osx, pages, phase, release_pause, ticketlock  # noqa: E402
 # memory: only the moved code uses it; tests patch ticket_controller.memory.due
 from core import memory  # noqa: E402,F401
 from core.config import Config, pool_for  # noqa: E402
@@ -97,6 +104,7 @@ class Controller(GroupsMixin, RegressionMixin, LandingMixin, ReleaseMixin, Dispa
     the loop live here; steps 2-4 come from the mixins in devloop/controller/."""
 
     restart_to = None               # #227 default, also for Controllers built without __init__ in tests
+    rules = phase.ITERATE           # D-114: what this tick's phase runs; tick() reads it from the pool
 
     def __init__(self, cfg, pool, ac_sha=None):
         self.cfg, self.pool = cfg, pool
@@ -215,6 +223,7 @@ class Controller(GroupsMixin, RegressionMixin, LandingMixin, ReleaseMixin, Dispa
         self.check_home()
         self.keep_hold_record()
         snap = self.pool.snapshot()
+        self.follow_phase(snap)
         self.finish_jobs(snap)
         snap = self.pool.snapshot()
         self.advance_groups(snap)
@@ -229,6 +238,14 @@ class Controller(GroupsMixin, RegressionMixin, LandingMixin, ReleaseMixin, Dispa
                   or (not short and g.get("state") == "open" and self.open_has_work(snap, g))
                   or (not short and g.get("state") in ("pr", "fixing") and chain.waits_for(snap, g["id"]) is None)]
         return bool(started or keeping or running or active or self.children)
+
+    def follow_phase(self, snap):
+        """D-114: take the phase in force (core/phase.rules) for this tick; a change since the last
+        tick is one stderr line."""
+        new = phase.rules(self.cfg, snap)
+        if new.phase != self.rules.phase and getattr(self, "_phase_seen", False):
+            print("ticket_controller: project phase is now %s" % new.phase, file=sys.stderr)
+        self.rules, self._phase_seen = new, True
 
     # ------------------------------------------------------------ 1. jobs
 
@@ -257,6 +274,7 @@ class Controller(GroupsMixin, RegressionMixin, LandingMixin, ReleaseMixin, Dispa
                 if g.get("state") == "landed" and g.get("release") == "pending":
                     self.release_lost(g["id"])  # stopped between landing and the job's start
                 elif (g.get("state") == "landed" and g.get("release") == "held" and release_pause.paused(snap) is None
+                      and not release_pause.phase_held(g)   # D-114: held by explore, released by hand only
                       and self.restart_to is None):   # #227: the restarted controller resumes it
                     ids = [i for i in g.get("members") or []
                            if (snap.tickets.get(i) or {}).get("state") == "landed"

@@ -35,7 +35,8 @@ which trade-off the user prefers). Hand in a question; the main session asks the
 - Acceptance and test_plan never ask the worker or the verifier to run the full suite: the full suite is the regression's.
   The worker runs only the verifier's cases, its own unit tests and the base set.
   Every check you give the worker or the verifier must finish well within one agent call (see "Time limits" below).
-- `needs_verifier`: true unless the change is so small that the implementer's own tests are enough.
+- `needs_verifier`: true unless the change is so small that the implementer's own tests are enough
+  (the "Project phase" section below may say otherwise).
 - `verify` (optional): `"tests"` (the default when left out) or `"manual"`. Set `"manual"` only when the
   request asks for it or its result has no check a program can make (layout, visuals, feel,
   exploration): the ticket then has no verifier and no red check (`needs_verifier` must be false),

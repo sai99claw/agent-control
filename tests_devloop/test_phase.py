@@ -1,0 +1,222 @@
+"""Project phase (D-114): devloop.phase, `actl phase set` and what explore leaves out."""
+
+import json
+import os
+import sys
+import types
+import unittest
+from unittest import mock
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from loop_harness import LoopCase  # noqa: E402
+from core import osx, phase  # noqa: E402
+from core.config import Config  # noqa: E402
+
+
+class PhaseRules(unittest.TestCase):
+    def cfg(self, value):
+        return types.SimpleNamespace(values={"phase": value})
+
+    def test_rules_per_phase(self):
+        it, ex, st = (phase.rules(self.cfg(p)) for p in ("iterate", "explore", "stable"))
+        self.assertTrue(it.verifier and it.reviewer and it.regression and it.fixer and it.consolidate
+                        and it.release_auto)
+        self.assertFalse(ex.verifier or ex.reviewer or ex.regression or ex.fixer or ex.consolidate
+                         or ex.release_auto)
+        self.assertEqual(st._replace(phase="iterate"), it, "stable is iterate for now")
+        self.assertEqual(st.phase, "stable")
+
+    def test_pool_record_wins_over_the_config_default(self):
+        snap = types.SimpleNamespace(raw={"phase": {"phase": "explore"}})
+        self.assertEqual(phase.current(self.cfg("iterate"), snap), "explore")
+        self.assertEqual(phase.current(self.cfg("stable"), types.SimpleNamespace(raw={"phase": {}})), "stable")
+        self.assertEqual(phase.current(self.cfg("stable"), types.SimpleNamespace(raw={})), "stable")
+
+
+class PhaseLoop(LoopCase):
+    def setUp(self):
+        super().setUp()
+        for key in [k for k in self.env if k.startswith("DEVLOOP_")]:
+            del self.env[key]
+
+    def group_of(self, ident):
+        return self.snap().groups[self.snap().tickets[str(ident)]["group"]]
+
+    def released_words(self):
+        try:
+            with open(self.released) as fh:
+                return fh.read().split()
+        except FileNotFoundError:
+            return []
+
+    def phase_set(self, *args):
+        return self.run_py("phase_switch.py", "set", *args, timeout=60)
+
+    def ctl(self):
+        import ticket_controller
+        return ticket_controller.Controller(Config(self.proj), self.pool)
+
+    # ------------------------------------------------------------ config
+
+    def test_config_key_default_and_validation(self):
+        self.assertEqual(Config(self.proj).phase, "iterate")
+        self.config(phase="explore")
+        self.assertEqual(Config(self.proj).phase, "explore")
+        for bad in ("Explore", "", None, 1):
+            self.config(phase=bad)
+            with self.assertRaises(osx.OSFailure):
+                Config(self.proj)
+
+    # ------------------------------------------------------------ explore
+
+    def test_explore_lands_without_regression_verifier_or_reviewer_and_holds_the_release(self):
+        self.config(phase="explore")
+        self.add(1, needs_verifier=True, complexity="complex")
+        res = self.controller()
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(self.state(1), "landed")
+        g = self.group_of(1)
+        self.assertEqual(g["state"], "landed")
+        self.assertEqual(g["release"], "held")
+        self.assertEqual(g["release_held"]["phase"], "explore")
+        self.assertTrue(g.get("no_regression"))
+        events = [e.get("event") for e in g.get("history") or []]
+        self.assertFalse([e for e in events if "regression started" in e or e.startswith("fix round")], events)
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "wt", "runs", "regression")))
+        self.assertEqual(self.released_words(), [], "explore does not run the release")
+        plan_dir = os.path.dirname(self.plan_path)
+        self.assertTrue(os.path.exists(os.path.join(plan_dir, "count-worker-1")))
+        for role in ("verifier", "reviewer", "fixer"):
+            self.assertFalse(os.path.exists(os.path.join(plan_dir, "count-%s-1" % role)), role)
+        pages = [p for p in self.snap().inbox.values() if p["kind"] == "landed" and p["ref"] == g["id"]]
+        self.assertEqual(len(pages), 1, pages)
+        self.assertIn("without a regression (phase explore)", pages[0]["text"])
+        self.assertIn("`actl tickets release %s`" % g["id"], pages[0]["text"])
+
+    def test_explore_starts_no_memory_keeper(self):
+        c = self.ctl()
+        c.rules = phase.EXPLORE
+        spawned = []
+        with mock.patch("ticket_controller.memory.due", return_value=[("role", "worker")]), \
+                mock.patch("ticket_controller.osx.spawn", side_effect=lambda argv, **kw: spawned.append(argv)):
+            self.assertFalse(c.consolidate(self.snap()))
+        self.assertEqual(spawned, [])
+
+    def test_explore_conflict_with_main_stops_without_a_fixer(self):
+        c = self.ctl()
+        c.rules = phase.EXPLORE
+
+        def change(tx):
+            tx.put_group({"id": "g1", "branch": "int/g1", "state": "pr", "members": [], "fix_round": 0})
+        self.pool.update(change, "test: a group")
+        with mock.patch.object(c, "start_fixer") as fixer:
+            c.fix_main_moved(self.snap().groups["g1"])
+        fixer.assert_not_called()
+        self.assertEqual(self.snap().groups["g1"]["state"], "stuck")
+        self.assertIn("decision", self.inbox_kinds())
+
+    def test_held_explore_release_is_not_started_by_the_controller(self):
+        self.config(phase="explore")
+        self.add(1)
+        self.assertEqual(self.controller().returncode, 0)
+        gid = self.group_of(1)["id"]
+        c = self.ctl()
+        with mock.patch.object(c, "start_release") as start:
+            c.finish_jobs(self.snap())
+        start.assert_not_called()
+        self.assertEqual(self.snap().groups[gid]["release"], "held")
+
+    # ------------------------------------------------------------ iterate, switching
+
+    def test_iterate_still_runs_regression_and_release(self):
+        self.add(1)
+        res = self.controller()
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        g = self.group_of(1)
+        self.assertEqual(g["release"], "ok")
+        self.assertIn("regression started", [e.get("event") for e in g["history"]])
+        self.assertFalse(g.get("no_regression"))
+        self.assertTrue(os.path.exists(os.path.join(os.path.dirname(self.plan_path), "count-verifier-1")))
+
+    def test_switch_takes_effect_at_the_next_tick(self):
+        c = self.ctl()
+        c.follow_phase(self.snap())
+        self.assertEqual(c.rules.phase, "iterate")
+        cfg = Config(self.proj)
+        self.pool.update(lambda tx: phase.set_phase(tx, cfg, "explore", "try ideas"), "phase: explore")
+        c.follow_phase(self.snap())
+        self.assertEqual(c.rules, phase.EXPLORE)
+        self.pool.update(lambda tx: phase.set_phase(tx, cfg, "iterate", "harden"), "phase: iterate")
+        c.follow_phase(self.snap())
+        self.assertEqual(c.rules, phase.ITERATE)
+
+    def test_explore_then_iterate_releases_the_new_landing_and_leaves_the_old_one(self):
+        self.config(phase="explore")
+        self.add(1)
+        self.assertEqual(self.controller().returncode, 0)
+        g1 = self.group_of(1)["id"]
+        res = self.phase_set("iterate", "--reason", "ready to harden")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.add(2, deps=["1"])
+        res = self.controller()
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        g2 = self.group_of(2)
+        self.assertEqual(g2["release"], "ok")
+        self.assertFalse(g2.get("no_regression"))
+        self.assertEqual(self.snap().groups[g1]["release"], "superseded")
+        self.assertEqual(self.released_words()[0], g2["id"])
+
+    # ------------------------------------------------------------ actl phase
+
+    def test_phase_set_validation_page_and_record(self):
+        rec = os.path.join(self.pool_path, "phase.json")
+        for args in (["explore"], ["explore", "--reason", "  "], ["bogus", "--reason", "x"],
+                     ["iterate", "--reason", "already"]):
+            res = self.phase_set(*args)
+            self.assertEqual(res.returncode, 2, args)
+            self.assertTrue(res.stderr.startswith("phase_switch: "), res.stderr)
+            self.assertFalse(os.path.exists(rec), args)
+        res = self.phase_set("explore", "--reason", "find what users want", "--by", "tester")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        lines = res.stdout.splitlines()
+        self.assertEqual(lines[0], "phase changed from iterate to explore; the controller follows it at its next tick")
+        self.assertRegex(lines[-1], r"^record in docs/DECISIONS\.md: \d{4}-\d\d-\d\d phase iterate -> explore "
+                                    r"\(actl phase set\): find what users want$")
+        with open(rec) as fh:
+            data = json.load(fh)
+        self.assertEqual((data["phase"], data["by"], data["reason"]), ("explore", "tester", "find what users want"))
+        self.assertEqual([(h["from"], h["to"]) for h in data["history"]], [("iterate", "explore")])
+        pages = [p for p in self.snap().inbox.values() if p["kind"] == "phase"]
+        self.assertEqual([p["text"] for p in pages], ["phase changed from iterate to explore: find what users want"])
+        show = self.run_py("phase_switch.py", timeout=60)
+        self.assertEqual(show.returncode, 0, show.stderr)
+        self.assertTrue(show.stdout.startswith("phase: explore (需求探索期; set "), show.stdout)
+        self.assertFalse(os.path.exists(os.path.join(self.proj, "docs", "DECISIONS.md")))
+
+    def test_opener_prompt_names_the_phase(self):
+        import ticket_creator
+        cfg = Config(self.proj)
+        self.assertIn("iterate:", ticket_creator.phase_section(cfg, self.snap()))
+        self.pool.update(lambda tx: phase.set_phase(tx, cfg, "explore", "x"), "phase: explore")
+        text = ticket_creator.phase_section(cfg, self.snap())
+        self.assertTrue(text.startswith("## Project phase\n\nexplore:"), text)
+        self.assertIn("`needs_verifier` to false", text)
+
+    def test_board_status_and_doctor_show_the_phase(self):
+        import board_data
+        import board_render
+        import doctor
+        cfg = Config(self.proj)
+        self.assertEqual(board_data.status_summary(cfg, self.snap(), 0)["phase"], "iterate")
+        self.pool.update(lambda tx: phase.set_phase(tx, cfg, "explore", "x"), "phase: explore")
+        self.assertEqual(board_data.status_summary(cfg, self.snap(), 0)["phase"], "explore")
+        self.assertIn('id="phase"', board_render.render_phase(cfg, self.snap()))
+        self.assertIn("需求探索期", board_render.render_phase(cfg, self.snap()))
+        rows = doctor.phase_rows(self.proj)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0][0], "info")
+        self.assertTrue(rows[0][1].startswith("devloop.phase: explore"), rows)
+
+
+if __name__ == "__main__":
+    unittest.main()

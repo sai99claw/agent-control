@@ -15,7 +15,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from core import chain as chainmod  # noqa: E402
 from core import dag as dagmod  # noqa: E402
-from core import memory, osx, release_pause  # noqa: E402
+from core import memory, osx, phase, release_pause  # noqa: E402
 from core import pages as pagemod  # noqa: E402
 from board_data import (USAGE_WINDOWS, account_usage, cooldown_text, cooldowns, countdown, row_until,
     ACT_LABELS, BLOCKED_TEXT, BLOCKER_TEXT, CATEGORY_TEXT, FILTER_STATES, HOST_CHARTS,
@@ -63,6 +63,12 @@ def render_nav(shown, waiting=0):
     return '<nav class="tabs">%s</nav>' % "".join(links)
 
 
+def render_phase(cfg, snap):
+    """One small label under the four numbers: the project phase in force (D-114)."""
+    name = phase.current(cfg, snap)
+    return '<p id="phase" class="why" data-phase="%s">專案階段:%s(%s)</p>' % (e(name), e(phase.LABELS[name]), e(name))
+
+
 def render_release_pause(snap):
     """One line under the four numbers while releases are paused; empty otherwise."""
     mark = release_pause.paused(snap)
@@ -102,7 +108,8 @@ def render(cfg, snap, key=None, query=None, now=None):
     title = "devloop · " + cfg.name
     doc_title = ("(%d) " % waiting if waiting else "") + title
     return "\n".join([PAGE_HEAD % {"title": e(title), "doc_title": e(doc_title), "now": e(clock(now))},
-                      render_metrics(snap), render_release_pause(snap), render_nav(shown, waiting),
+                      render_metrics(snap), render_phase(cfg, snap), render_release_pause(snap),
+                      render_nav(shown, waiting),
                       '<div id="tab-%s" class="tab">' % e(shown), body, "</div>",
                       PAGE_SCRIPT + "</main></body></html>"])
 

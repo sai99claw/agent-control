@@ -209,7 +209,7 @@ def cmd_rerun_group(pool, gid, why, by=None, page=None):
     return 0
 
 
-PAGE_KINDS = ("created", "landed", "decision", "env", "cancelled", "idle")
+PAGE_KINDS = ("created", "landed", "decision", "env", "cancelled", "idle", "phase")
 
 
 def page_lines(name, row):

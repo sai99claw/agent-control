@@ -25,6 +25,8 @@ not counted)):
      in the ticket's cases["changed"]), else the round ends
   3. hard_block check on what the ticket changes
   4. reviewer, when the ticket asks for one
+     (the project phase, core/phase.rules read at each round start, can turn the verifier and
+     its red check (step 1, 5) and the reviewer off: explore runs neither, D-114)
   5. the verifier's cases run on the ticket branch
   6. the ticket branch takes in the latest target and moves the target forward (compare-and-swap;
      if another ticket moved it first, take it in again)
@@ -93,7 +95,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from core import agents, chain, cooldown, inflight, logtail, memory, osx, pages, sandbox, slots, testrun, ticketlock, worktrees  # noqa: E402
+from core import agents, chain, cooldown, inflight, logtail, memory, osx, pages, phase, sandbox, slots, testrun, ticketlock, worktrees  # noqa: E402
 from core.cases import case_definitions, case_mark, changed_definitions  # noqa: E402,F401
 from core.config import Config, pool_for  # noqa: E402
 from core.gitx import Git, GitError, TreeInUse  # noqa: E402
@@ -444,10 +446,31 @@ class Issuer:
         self._verifier_only = False
         return feedback, costs
 
+    # D-114: the phase's rules for the round under way (_round reads them from the pool at its start)
+    round_rules = None
+
+    def rules(self):
+        """The round's rules; outside a round the phase in force (iterate's rules without a pool)."""
+        if self.round_rules is not None:
+            return self.round_rules
+        pool = getattr(self, "pool", None)
+        return phase.rules(getattr(self, "cfg", None), pool.snapshot() if pool is not None else None)
+
+    def verifies(self, t):
+        """has_verifier(t), in a phase that runs verifiers (explore runs none, D-114)."""
+        return has_verifier(t) and self.rules().verifier
+
+    def reviews(self, t):
+        """The reviewer runs: a complex ticket (every ticket when the phase says reviewer_all), in a
+        phase that runs reviewers."""
+        rules = self.rules()
+        return rules.reviewer and (rules.reviewer_all or complexity(t) == "complex")
+
     def _round(self, t, r):
         costs = self.round_costs = []
-        need_cases = has_verifier(t) and not (t.get("cases") or {}).get("run")
-        had_cases = has_verifier(t) and bool((t.get("cases") or {}).get("run"))
+        self.round_rules = phase.rules(self.cfg, self.pool.snapshot())
+        need_cases = self.verifies(t) and not (t.get("cases") or {}).get("run")
+        had_cases = self.verifies(t) and bool((t.get("cases") or {}).get("run"))
         if need_cases:
             try:
                 worktrees.cases_clone(self.cfg, self.repo, self.cwt, self.cases_branch,
@@ -565,7 +588,7 @@ class Issuer:
 
         self.hard_block(g, t)
 
-        if complexity(t) == "complex":
+        if self.reviews(t):
             rh = self.start("reviewer", "reviewer.md", t, r, self.wt).finish(
                 self.watch, self.cfg.poll_seconds)
             costs.append(rh.cost)
@@ -907,7 +930,7 @@ class Issuer:
     def run_cases(self, t):
         ids = (t.get("cases") or {}).get("run") or []
         if not ids:
-            if has_verifier(t):
+            if has_verifier(t) and self.verifies(t):
                 return ("the ticket needs a verifier and has no acceptance cases; it is not "
                         "merged untested")
             return None
@@ -1071,7 +1094,7 @@ class Issuer:
                 "change one only when you are sure it is itself wrong (see below), and never name a "
                 "test of yours with %s, the verifier's mark."
                 % case_mark(self.id)
-                if has_verifier(t) else
+                if self.verifies(t) else
                 "This ticket has no verifier: write unit tests for your code and the acceptance cases "
                 "yourself, in the project's existing test modules."
                 + (" The user checks the result by eye before it lands (verify: manual): test what a "
