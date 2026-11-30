@@ -762,3 +762,14 @@ Source: `sai99claw/tabby_pool` default branch, commit 7a5c0cfb (read 2026-10-21 
 - GitHub:#38 已關;新開 #47(偶發測試);還開著 #3(使用者說先不要)。
 - 給 T 的更新說明：scratchpad `T-update-2026-11-30.md`(必做：補 `--model`;建議：拿掉 `"memory": "memory"`)。
 - 以下沒做：要不要恢復 devloop,等使用者說。
+
+## 2026-11-30 專案階段、README、導入指南(D-114)
+- main 已推。全套驗證 2489 個全綠(這次沒有偶發失敗)。
+- 落地:
+  - `devloop.phase`:explore / iterate / stable,實際生效的值存在票庫的 `phase.json`。用 `actl phase` 看、`actl phase set X --reason R` 切換，切換會發一頁 `phase`;指令最後印的那行要記進 DECISIONS。
+  - 各階段的開關集中在 `devloop/core/phase.py` 的 `rules()`。explore 只跑開題者與 worker,不跑 regression,發版也停著(可手動 `actl tickets release gN`)。
+  - stable 目前只多了「每張票都覆核」,其餘五項開成 TODO issue #48。
+- 文件:README 改寫成講這個專案的價值;新增 `docs/QUICKSTART-AGENT.md`(給 agent 照著導入專案)、`docs/ONBOARDING.md`(給負責人看)、`templates/onboarding-prompt.md`(可直接貼給專案主線的 prompt)。
+- CLAUDE.md 補上 `phase` 這種頁和 `actl phase` 指令。
+- GitHub 改用 `gh api`(REST),內建的 GitHub MCP 已停用。開著的 issue:#3、#47(偶發測試)、#48(stable TODO)。
+- devloop 還停著，要不要恢復等使用者說。
