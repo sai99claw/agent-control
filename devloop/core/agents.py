@@ -39,7 +39,8 @@ page "credit-<member>". When the rest of the text says quota (another member's q
 counts as out of quota and its reset is the earliest one among the members (reset_of, #32).
 Otherwise the command itself, exactly as configured (cooldown.credit_key), is no_credit (outcome
 "no credit") until its re-check devloop.no_credit_recheck_hours later; its first failure sends the
-one env page "credit-<member or name>". A parked chain whose commands are only no_credit or cooling
+one env page "credit-<member or name>". A login or credit page is not written again while an unread
+one of that name is in the inbox (Pool.report once, #49). A parked chain whose commands are only no_credit or cooling
 waits and is never handed off because of the no_credit ones.
 
 An adapter command (accounts.account_of) is named and parked by its account id instead (#188):
@@ -48,7 +49,9 @@ rows, the live record, fell_back_from, Hand.cooling and the pages "login-<id>" /
 A caller that passes `handoff_after` (seconds; the issuer passes devloop.handoff_wait_minutes) does
 not wait on a parked chain whose earliest quota reset is further away than that or that has no
 quota record (needs_login never resets; no_credit records do not count): finish() raises LongWait
-instead.
+instead. A caller that passes `quota_waits_only` (memory_keeper, #49) waits on a parked chain
+only while one of its records is a quota record: a chain parked only by no_credit or needs_login
+records is not waited (re-running nothing) and finish() raises LongWait with `until` None.
 
 Cost (D-045, D-084): every run records role, model, effort, seconds, tokens (input, output, cache
 read, cache write), dollars, session id, outcome and run dir. A run that was stopped (timeout)
@@ -261,7 +264,7 @@ def chain_order(cfg, role, effort, first=0):
 
 def start(cfg, role, prompt, cwd, run_dir, timeout, extra_env=None, effort=None, round_no=None,
           chain_role=None, on_quota=None, first=0, before_spawn=None, wait_check=None, handoff_after=None,
-          limit_name=None):
+          limit_name=None, quota_waits_only=False):
     """Start an agent without waiting. Returns a Pending. `chain_role` picks the commands when
     they differ from the role's (a simple ticket's worker uses "worker_simple"). `first` starts
     the chain at that index; a quota wait then restarts from that command too.
@@ -285,6 +288,9 @@ def start(cfg, role, prompt, cwd, run_dir, timeout, extra_env=None, effort=None,
     record, is not waited: finish() raises LongWait (on_quota is not called; stop() then returns
     None).
 
+    `quota_waits_only`: when true, a parked wait whose records are only no_credit or needs_login
+    (none is a quota record) is not waited: finish() raises LongWait with `until` None (#49).
+
     `limit_name`: what set `timeout`, named in a timed-out run's problem text (None =
     devloop.agent_timeout_seconds)."""
     osx.makedirs(run_dir)
@@ -303,7 +309,7 @@ def start(cfg, role, prompt, cwd, run_dir, timeout, extra_env=None, effort=None,
                 on_quota=on_quota, chain_role=chain_role, ticket=extra.get("DEVLOOP_TICKET"),
                 group=extra.get("DEVLOOP_GROUP"), first=first, before_spawn=before_spawn, effort=effort,
                 wait_check=wait_check, handoff_after=handoff_after, indexes=[i for i, _ in order],
-                delegate=delegate, limit_name=limit_name)
+                delegate=delegate, limit_name=limit_name, quota_waits_only=quota_waits_only)
     osx.atomic_write(os.path.join(run_dir, "prompt.md"), p.prompt_for(order[0][1] if order else None))
     p.launch()
     return p
@@ -334,7 +340,7 @@ class Pending:
     def __init__(self, role, chain, prompt, cwd, env, run_dir, result_path, timeout, round_no, cfg=None,
                  on_quota=None, chain_role=None, ticket=None, group=None, first=0, before_spawn=None,
                  effort=None, wait_check=None, handoff_after=None, indexes=None, delegate=None,
-                 limit_name=None):
+                 limit_name=None, quota_waits_only=False):
         self.role, self.chain, self.prompt, self.cwd, self.env = role, chain, prompt, cwd, env
         self.run_dir, self.result_path, self.timeout, self.round_no = run_dir, result_path, timeout, round_no
         self.cfg = cfg
@@ -342,6 +348,7 @@ class Pending:
         self.before_spawn = before_spawn
         self.wait_check = wait_check
         self.handoff_after = handoff_after
+        self.quota_waits_only = quota_waits_only
         self.until = None        # the epoch the current quota / parked wait ends (set by the waits)
         self.full_chain = list(chain)
         self.effort = effort     # applied to the chain read again after a wait (_current_chain)
@@ -688,7 +695,14 @@ class Pending:
     def _long_wait(self, row, recs, now):
         """Raise LongWait when handoff_after is set and the parked `recs` ([(argv, record)]) have no
         quota record or their earliest reset is more than handoff_after away. no_credit records do
-        not count (#33): a chain parked only by them, or by them and near resets, waits."""
+        not count (#33): a chain parked only by them, or by them and near resets, waits. With
+        quota_waits_only, recs with no quota record raise LongWait (until None) whatever handoff_after."""
+        parked = [{"command": cooldown.record_key(argv, rec), "state": rec.get("state"),
+                   "until": rec.get("until")} for argv, rec in recs]
+        if self.quota_waits_only and not any(rec.get("state") == "quota" for _, rec in recs):
+            self.sleeping = True     # the row goes with the LongWait: stop() returns None
+            self.until = None
+            raise LongWait(row, None, parked, self.chain_role or self.role)
         if self.handoff_after is None:
             return
         if all(rec.get("state") == "no_credit" for _, rec in recs):
@@ -699,9 +713,7 @@ class Pending:
             return
         self.sleeping = True     # the row goes with the LongWait: stop() returns None
         self.until = until
-        raise LongWait(row, until, [{"command": cooldown.record_key(argv, rec), "state": rec.get("state"),
-                                     "until": rec.get("until")} for argv, rec in recs],
-                       self.chain_role or self.role)
+        raise LongWait(row, until, parked, self.chain_role or self.role)
 
     def _park_login(self):
         """A login failure parks its program machine-wide; the run that makes the transition sends
@@ -715,7 +727,7 @@ class Pending:
         try:
             pool_for(self.cfg).report("env", "login-" + program, (
                 "%s needs a new login\n%s\ndevloop skips %s in every project on this machine until you "
-                "log in again and run `actl tickets login-ok %s`") % (program, text, program, program))
+                "log in again and run `actl tickets login-ok %s`") % (program, text, program, program), once=True)
         except Exception as exc:
             print("agents: cannot write the login page for %s (%s)" % (program, exc), file=sys.stderr)
 
@@ -752,7 +764,7 @@ class Pending:
                         "project on this machine) and tries it again after %s hours; add credit, then run "
                         "`actl tickets login-ok %s` to try it at once" % (name, line, hours, cooldown.quoted(name)))
             try:
-                pool_for(self.cfg).report("env", "credit-" + who, what)
+                pool_for(self.cfg).report("env", "credit-" + who, what, once=True)
             except Exception as exc:
                 print("agents: cannot write the no-credit page for %s (%s)" % (who, exc), file=sys.stderr)
 
