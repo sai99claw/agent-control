@@ -130,8 +130,27 @@ def cases_clone(cfg, repo, path, branch, start=None):
 
 def fetch_back(repo, path, branch):
     """Copy the clone's `branch` into `repo` (forced: the branch is the verifier's)."""
-    if is_clone(path):
-        repo.run("fetch", "-q", "--no-tags", path, "+refs/heads/%s:refs/heads/%s" % (branch, branch))
+    if not is_clone(path):
+        return
+    # Two issuers fetching back into the same repository at once can make one fetch fail with
+    # "did not send all necessary objects" (measured in the parallel-tickets test): serialize them
+    # with a flock in the repository's git dir, and retry once if git still says so.
+    import fcntl
+    lock = os.path.join(repo.common_root(), ".git", "devloop-fetch-back.lock")
+    if not os.path.isdir(os.path.dirname(lock)):
+        lock = os.path.join(repo.common_root(), "devloop-fetch-back.lock")
+    fd = os.open(lock, os.O_RDWR | os.O_CREAT, 0o644)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        args = ("fetch", "-q", "--no-tags", path, "+refs/heads/%s:refs/heads/%s" % (branch, branch))
+        try:
+            repo.run(*args)
+        except Exception as exc:                        # gitx raises its own failure type
+            if "did not send all necessary objects" not in str(exc):
+                raise
+            repo.run(*args)
+    finally:
+        os.close(fd)
 
 
 def refresh(repo, path, branch):

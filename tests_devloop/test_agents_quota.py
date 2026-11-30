@@ -3171,7 +3171,7 @@ class T150Acceptance(LoopCase):
         self.add(2)
         res = self.controller()
         self.assertEqual(res.returncode, 0, res.stderr[-2000:])
-        self.assertEqual([self.state(1), self.state(2)], ["landed", "landed"])
+        self.assertEqual([self.state(1), self.state(2)], ["landed", "landed"], [self.snap().ticket(str(i)).get("stuck") for i in (1, 2)])
         self.assertEqual(len(self.login_pages()), 1)
         first = self.runs()
         self.assertIn(first, (1, 2))
