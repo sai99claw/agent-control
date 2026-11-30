@@ -2555,7 +2555,7 @@ class T20Acceptance(LoopCase):
         self.plan(worker={"1": ["revise"]}, creator={"1": ["revised"]})
         t = self.run_loop()
         self.assertEqual(t["state"], "stuck", t["history"])
-        self.assertEqual(t["stuck"]["reason"], "rounds")
+        self.assertEqual(t["stuck"]["reason"], "rounds", t["stuck"])
         self.assertFalse(self.main_has("impl_1.txt"))
         self.assertTrue(t["feedback"], "no feedback entry")
         self.assertIn("threw out the verifier's cases", str(t["feedback"][-1]))

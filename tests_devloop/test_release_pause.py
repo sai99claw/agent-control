@@ -205,6 +205,8 @@ class T190Acceptance(LoopCase):
         self.assertEqual((g2.get("state"), g2.get("release")), ("landed", "held"), g2)
         with open(self.released) as fh:
             self.assertEqual(fh.read(), "g1 1\n")
+        # the group's state and its landed page are separate pool commits: wait for the page
+        self.wait_for(lambda: self.pages(ref="g2", kind="landed"), 30, "g2's landed page")
         pages = self.pages(ref="g2", kind="landed")
         self.assertEqual(len(pages), 1, self.snap().inbox)
         self.assertEqual(pages[0]["text"].split("\n")[0],
