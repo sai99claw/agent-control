@@ -42,8 +42,9 @@ DEFAULT_AGENTS = {
 def starter_agents(registry):
     """`actl init`'s starter devloop.agents (#219): per role of DEFAULT_AGENTS, one accounts entry per
     default command, naming the registry's usable accounts in (priority, id) order with that command's
-    claude model and effort; None when the registry has no usable account."""
-    ids = [a["id"] for a in accounts.select(registry, ["*"])]
+    claude model and effort; None when the registry has no usable account. An account of another
+    CLI is named only when its registry file gives its model: every command names its model (D-113)."""
+    ids = [a["id"] for a in accounts.select(registry, ["*"]) if a["cli"] == "claude" or a["model"]]
     if not ids:
         return None
     block = {}
@@ -354,11 +355,12 @@ class Config:
 
         if isinstance(value, dict) and "accounts" in value:
             self._check_accounts_entry(where, value)
-            return self._expand(name, role, [value])
+            return self._expand(name, role, [value], where, single=True)
         if not (isinstance(value, list) and value):
             raise osx.OSFailure("%s must be a command (a list of strings) or a chain (a list of commands "
                                 "and {\"rotate\": [command, ...]} tiers), not %s" % (where, json.dumps(value)))
         if command(value):
+            _check_model(where, value)
             return [[list(value)]]
         for i, entry in enumerate(value):
             if isinstance(entry, dict) and "accounts" in entry:
@@ -384,7 +386,13 @@ class Config:
                         raise osx.OSFailure("%s[%d].rotate[%d] and rotate[%d] share the cooldown key %s "
                                             "(one quota record skips both); give each member its own "
                                             "program name or --model" % (where, i, j, k, json.dumps(keys[k])))
-        return self._expand(name, role, value)
+        for i, entry in enumerate(value):     # D-113, after every shape check
+            if command(entry):
+                _check_model("%s[%d]" % (where, i), entry)
+            elif "rotate" in entry and "accounts" not in entry:
+                for j, m in enumerate(entry["rotate"]):
+                    _check_model("%s[%d].rotate[%d]" % (where, i, j), m)
+        return self._expand(name, role, value, where)
 
     def _check_accounts_entry(self, where, entry):
         """Refuse a malformed accounts entry (keys, accounts, model, effort, in that order)."""
@@ -407,11 +415,12 @@ class Config:
             raise osx.OSFailure("%s.effort must be null or one of low, medium, high, xhigh, max, not %s"
                                 % (where, json.dumps(effort)))
 
-    def _expand(self, name, role, value):
+    def _expand(self, name, role, value, where, single=False):
         """The checked chain `value` as entries, each accounts entry replaced in place by one entry
-        per priority level of the accounts it selects; refuses a chain left with no command."""
+        per priority level of the accounts it selects; refuses a chain left with no command, and an
+        account the entry gives no model (D-113)."""
         out, patterns, registry = [], [], None
-        for e in value:
+        for i, e in enumerate(value):
             if isinstance(e, dict) and "rotate" in e and "accounts" not in e:
                 out.append([list(m) for m in e["rotate"]])
                 continue
@@ -428,6 +437,13 @@ class Config:
                     m = model.get(a["id"]) or model.get(a["cli"]) or a["model"]
                 else:
                     m = model or a["model"]
+                if not m:
+                    at = where if single else "%s[%d]" % (where, i)
+                    raise osx.OSFailure(
+                        "%s: the accounts entry gives the account %s no model; every agent command must "
+                        "name its model (D-113): give the entry \"model\": \"<name>\" or {\"%s\": "
+                        "\"<name>\"}, or set \"model\" in that account's registry file"
+                        % (at, a["id"], a["cli"]))
                 levels.setdefault(a["priority"], []).append(accounts.account_command(
                     self.home, a, role in READ_ONLY_ROLES, m, effort,
                     self.values["agy_efforts"], self.values["agy_chrome_shim"]))
@@ -479,6 +495,15 @@ PARENT_SESSION = ("CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_REMOTE_SESSION_ID", "CL
                   "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_CODE_SYNC_SESSION_REFS",
                   "CLAUDE_CODE_POST_FOR_SESSION_INGRESS_V2", "CLAUDE_CODE_MESSAGING_SOCKET",
                   "CLAUDE_CODE_MESSAGING_TOKEN", "CLAUDE_PID")
+
+
+def _check_model(where, argv):
+    """Refuse a configured command that names no model: every agent command, a project wrapper
+    script too, must carry `--model <name>` (D-113)."""
+    if agents_mod.model_of(argv) is None:
+        raise osx.OSFailure(
+            "%s: the command %s names no model; every agent command must name its model (D-113): "
+            "add \"--model\", \"<name>\" to it (a wrapper script passes it on)" % (where, json.dumps(argv)))
 
 
 def _model_key(k):

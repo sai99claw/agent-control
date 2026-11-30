@@ -23,6 +23,7 @@ AGY_FAR = "agy:a1: Error: usage limit reached. Resets in 100h16m56s"
 AGY_NEAR = "agy:a2: Error: usage limit reached. Resets in 5h0m0s"
 CREDIT = "claude-api:opus: Credit balance is too low"
 MEMBER = "claude-api:opus"
+M = ["--model", "m"]   # D-113: every configured command names its model
 
 
 def stamp(at):
@@ -73,6 +74,8 @@ class Units(LoopCase):
 
 
 class Wrapper(LoopCase):
+    fill_models = False     # each command names "--model m" itself (D-113): M below
+
     def setUp(self):
         super().setUp()
         patch = mock.patch.dict(os.environ)
@@ -115,7 +118,7 @@ class Wrapper(LoopCase):
     def chain(self, role, *argvs, **devloop):
         with open(os.path.join(self.proj, "board", "config.json")) as fh:
             chains = json.load(fh)["devloop"]["agents"]
-        self.config(agents=dict(chains, **{role: [list(a) for a in argvs]}), **devloop)
+        self.config(agents=dict(chains, **{role: [list(a) + M for a in argvs]}), **devloop)
 
     def go(self, *argvs, name="run", **devloop):
         self.chain("worker", *argvs, **devloop)
@@ -135,8 +138,8 @@ class Wrapper(LoopCase):
         recs = self.records()
         at = os.path.getmtime(os.path.join(self.tmp, "run", "agent-1.log"))
         want = min(agents.quota_reset(CODEX, at), at + 5 * 3600) + 60
-        self.assertEqual(recs["rotate.sh"]["state"], "quota")
-        self.assertAlmostEqual(cooldown.epoch(recs["rotate.sh"]["until"]), want, delta=2)
+        self.assertEqual(recs["rotate.sh m"]["state"], "quota")
+        self.assertAlmostEqual(cooldown.epoch(recs["rotate.sh m"]["until"]), want, delta=2)
         member = recs[MEMBER]
         self.assertEqual((member["state"], member["until"], member["member"], member["text"]),
                          ("no_credit", None, MEMBER, CREDIT))
@@ -150,7 +153,7 @@ class Wrapper(LoopCase):
         self.go([w, "worker"], [self.done], name="run2")
         got = self.pages("credit-" + MEMBER)
         self.assertEqual(len(got), 1)
-        self.assertTrue(got[0]["text"].startswith("%s (a member of %s worker) has no credit\n%s\n" % (MEMBER, w, CREDIT)),
+        self.assertTrue(got[0]["text"].startswith("%s (a member of %s worker --model m) has no credit\n%s\n" % (MEMBER, w, CREDIT)),
                         got[0]["text"])
         self.assertEqual(self.runs(self.done), 2)
 
@@ -162,12 +165,12 @@ class Wrapper(LoopCase):
         hand = self.go([w, "worker"], [self.done], no_credit_recheck_hours=1)
         self.assertEqual(hand.kind, "done")
         self.assertEqual(hand.cost["fell_back_from"][0]["outcome"], "no credit")
-        rec = self.records()["%s worker" % w]
+        rec = self.records()["%s worker --model m" % w]
         self.assertEqual((rec["state"], rec["member"], rec["command"]), ("no_credit", MEMBER, w))
         self.assertAlmostEqual(cooldown.epoch(rec["until"]), began + 3600, delta=5)
-        self.assertEqual(cooldown.blocking([w, "worker", "--effort", "low"], time.time())["state"], "no_credit")
-        self.assertIsNone(cooldown.blocking([w, "verifier"], time.time()))
-        self.assertIsNone(cooldown.blocking([os.path.join(self.tmp, "rotate.sh"), "worker"], time.time()))
+        self.assertEqual(cooldown.blocking([w, "worker", "--effort", "low"] + M, time.time())["state"], "no_credit")
+        self.assertIsNone(cooldown.blocking([w, "verifier"] + M, time.time()))
+        self.assertIsNone(cooldown.blocking([os.path.join(self.tmp, "rotate.sh"), "worker"] + M, time.time()))
         # the next start skips it without running it, and sends no second page
         hand = self.go([w, "worker"], [self.done], name="run2", no_credit_recheck_hours=1)
         self.assertEqual(self.runs(w), 1)
@@ -176,31 +179,31 @@ class Wrapper(LoopCase):
         self.assertEqual(len(self.pages("credit-" + MEMBER)), 1)
         # after the re-check it is tried again; failing again moves until on, still one page
         recs = self.records()
-        recs["%s worker" % w]["until"] = stamp(time.time() - 1)
+        recs["%s worker --model m" % w]["until"] = stamp(time.time() - 1)
         osx.write_json(self.cool, {"version": 1, "commands": recs})
         self.go([w, "worker"], [self.done], name="run3", no_credit_recheck_hours=1)
         self.assertEqual(self.runs(w), 2)
-        self.assertGreater(cooldown.epoch(self.records()["%s worker" % w]["until"]), time.time() + 3000)
+        self.assertGreater(cooldown.epoch(self.records()["%s worker --model m" % w]["until"]), time.time() + 3000)
         self.assertEqual(len(self.pages("credit-" + MEMBER)), 1)
 
     def test_33_a_plain_cli_pages_by_its_name_and_a_hand_in_clears_it(self):
         bad = self.wrapper("acct1", ["Credit balance is too low"])
         self.go([bad], [self.done])
-        self.assertEqual(self.records()[bad]["member"], None)
+        self.assertEqual(self.records()[bad + " --model m"]["member"], None)
         self.assertEqual(len(self.pages("credit-acct1")), 1)
-        self.assertTrue(self.pages("credit-acct1")[0]["text"].startswith("%s has no credit\n" % bad))
+        self.assertTrue(self.pages("credit-acct1")[0]["text"].startswith("%s --model m has no credit\n" % bad))
         recs = self.records()
-        recs[bad]["until"] = stamp(time.time() - 1)
+        recs[bad + " --model m"]["until"] = stamp(time.time() - 1)
         osx.write_json(self.cool, {"version": 1, "commands": recs})
         good = self.exe("acct1", ["echo '{\"kind\": \"done\"}' > \"$DEVLOOP_RESULT\""])   # topped up
         self.assertEqual(good, bad)
         hand = self.go([good], name="run2")
         self.assertEqual(hand.kind, "done")
-        self.assertNotIn(bad, self.records())
+        self.assertNotIn(bad + " --model m", self.records())
 
     def test_33_a_chain_parked_by_no_credit_waits_and_is_not_handed_off(self):
         w = self.wrapper("rotate.sh", [CREDIT])
-        cooldown.record_credit([w], CREDIT, "p", "worker", until=time.time() + 3600, member=MEMBER)
+        cooldown.record_credit([w] + M, CREDIT, "p", "worker", until=time.time() + 3600, member=MEMBER)
         self.chain("worker", [w], poll_seconds=1)
         calls, out = [], {}
 
@@ -222,8 +225,8 @@ class Wrapper(LoopCase):
         self.assertTrue(calls, "no wait was handed to on_quota")
         phase, until, text = calls[0]
         self.assertEqual(phase, "wait")
-        self.assertEqual(stamp(until), self.records()[w]["until"])
-        self.assertIn("%s has no credit" % w, text)
+        self.assertEqual(stamp(until), self.records()[w + " --model m"]["until"])
+        self.assertIn("%s --model m has no credit" % w, text)
         # topping up and login-ok brings it back
         os.unlink(w)
         self.exe("rotate.sh", ["echo '{\"kind\": \"done\"}' > \"$DEVLOOP_RESULT\""])
@@ -267,6 +270,6 @@ class Wrapper(LoopCase):
         rows = [r for r in self.snap().inbox.values() if r.get("kind") == "decision" and r.get("ref") == "request"]
         self.assertEqual(len(rows), 2)
         for r in rows:
-            self.assertTrue(r["text"].startswith("the opener could not run: %s has no credit; nothing was opened:\n"
+            self.assertTrue(r["text"].startswith("the opener could not run: %s --model m has no credit; nothing was opened:\n"
                                                  "Credit balance is too low\n" % api), r["text"])
         self.assertEqual(len(self.pages("credit-acct1")), 1)

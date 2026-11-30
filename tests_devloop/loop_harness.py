@@ -27,10 +27,34 @@ from core import osx, pages  # noqa: E402
 from core import pool as pool_mod  # noqa: E402
 from core.pool import Pool, shown_state, TICKET_STATES  # noqa: E402
 
-AGENT = ["python3", os.path.join(HERE, "fake_agent.py")]
+BARE_AGENT = ["python3", os.path.join(HERE, "fake_agent.py")]
+AGENT = BARE_AGENT + ["--model", "fake"]   # D-113: every configured agent command names its model
 ROLES = ("creator", "worker", "worker_simple", "verifier", "reviewer", "fixer", "consolidator",
          "consolidator_peer")
 TESTS = "python3 %s" % os.path.join(HERE, "fake_tests.py")
+
+
+def with_model(argv):
+    """`argv` with `--model <its program's basename>` appended when it names no model: a fixture
+    command keeps the model name the tests knew it by before D-113 made the flag required."""
+    if not (isinstance(argv, list) and argv and all(isinstance(x, str) for x in argv)) or "--model" in argv:
+        return argv
+    return argv + ["--model", os.path.basename(argv[0])]
+
+
+def fill_models(agents):
+    """devloop.agents with with_model applied to every plain command and tier member (D-113);
+    accounts entries and malformed values are left as given."""
+    def entry(e):
+        if isinstance(e, dict) and list(e) == ["rotate"] and isinstance(e["rotate"], list):
+            return {"rotate": [with_model(m) for m in e["rotate"]]}
+        return with_model(e)
+
+    def role(v):
+        if isinstance(v, list) and v and all(isinstance(x, str) for x in v):
+            return with_model(v)
+        return [entry(e) for e in v] if isinstance(v, list) else v
+    return {k: role(v) for k, v in agents.items()} if isinstance(agents, dict) else agents
 
 
 def git(cwd, *args):
@@ -57,11 +81,14 @@ class GitIsolatedCase(unittest.TestCase):
 class LoopCase(GitIsolatedCase):
     release = None
     loop_extra = {}
+    fill_models = True      # config(agents=...) gives model-less fixture commands a --model (D-113)
 
     def config(self, **devloop):
         path = os.path.join(self.proj, "board", "config.json")
         with open(path) as fh:
             cfg = json.load(fh)
+        if self.fill_models and "agents" in devloop:
+            devloop["agents"] = fill_models(devloop["agents"])
         cfg["devloop"].update(devloop)
         with open(path, "w") as fh:
             json.dump(cfg, fh)
@@ -80,6 +107,8 @@ class LoopCase(GitIsolatedCase):
                 "release": self.release or "echo $DEVLOOP_GROUP $DEVLOOP_TICKETS >> %s" % self.released,
                 "agents": {r: AGENT for r in ROLES}}
         loop.update(self.loop_extra)
+        if self.fill_models and "agents" in self.loop_extra:
+            loop["agents"] = fill_models(loop["agents"])
         config = {"config_version": 2,
                   "tests": {"preflight": TESTS + " preflight", "run": TESTS + " run", "full": TESTS + " full"},
                   "hard_block": {"paths": ["docs/DECISIONS.md"], "dirs": [], "patterns": []},

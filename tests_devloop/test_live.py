@@ -710,7 +710,7 @@ class T64Acceptance(LoopCase):
     def test_item8_in_process_record_follows_extra_env_and_goes_with_stop(self):
         self.mod()
         from core import agents
-        argv = ["sh", "-c", "cat >/dev/null; sleep 30"]
+        argv = ["sh", "-c", "cat >/dev/null; sleep 30", "sh", "--model", "m"]
         self.set_agent("worker_simple", argv)
         os.environ["DEVLOOP_TICKET"] = "999"   # inherited: never read for the record
         os.environ["DEVLOOP_GROUP"] = "g999"

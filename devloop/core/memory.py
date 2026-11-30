@@ -368,6 +368,8 @@ def for_prompt(cfg, role, model):
     """What a starting agent reads: its role memory and its model memory (from the folder)."""
     parts = []
     for layer, name in (("role", role), ("model", model)):
+        if name is None:            # a command without --model has no model memory (D-113)
+            continue
         text = read(cfg, rel(layer, name))
         if text is None:
             text = _home_text(cfg, layer, name)

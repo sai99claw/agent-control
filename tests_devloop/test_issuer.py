@@ -17,7 +17,7 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from loop_harness import AGENT, HERE, HOME, LOOP, ROLES, TESTS, GitIsolatedCase, LoopCase, git, own_origin  # noqa: E402,F401
+from loop_harness import AGENT, BARE_AGENT, HERE, HOME, LOOP, ROLES, TESTS, GitIsolatedCase, LoopCase, git, own_origin  # noqa: E402,F401
 from core import dag as dagmod  # noqa: E402
 from core import osx, pages  # noqa: E402
 from core import pool as pool_mod  # noqa: E402
@@ -2344,7 +2344,7 @@ class T115Acceptance(LoopCase):
 
     def test_3_the_free_round_runs_the_next_command_of_a_two_command_chain(self):
         self.config(agents=dict({r: AGENT for r in ROLES},
-                                worker_simple=[AGENT + ["--model", "w1"], AGENT + ["--model", "w2"]]))
+                                worker_simple=[BARE_AGENT + ["--model", "w1"], BARE_AGENT + ["--model", "w2"]]))
         self.add(1)
         self.plan(worker={"1": ["blocked_failing", "ok"]})
         t = self.run_loop().ticket("1")
@@ -2352,7 +2352,7 @@ class T115Acceptance(LoopCase):
         self.assertEqual(self.worker_rows(t), [(1, "w1"), (2, "w2")])
 
     def test_3_a_chain_of_one_command_runs_the_same_command_again(self):
-        self.config(agents=dict({r: AGENT for r in ROLES}, worker_simple=[AGENT + ["--model", "w1"]]))
+        self.config(agents=dict({r: AGENT for r in ROLES}, worker_simple=[BARE_AGENT + ["--model", "w1"]]))
         self.add(1)
         self.plan(worker={"1": ["blocked_failing", "ok"]})
         t = self.run_loop().ticket("1")

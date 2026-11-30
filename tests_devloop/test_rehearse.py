@@ -33,7 +33,7 @@ sys.exit(1 if home.endswith("/agy/a1") and FAIL_AGY else 0)
         self.reg = self.env["AC_ACCOUNTS_DIR"]
         self.agy_dir = os.path.join(self.reg, "agy", "a1")
         os.makedirs(self.agy_dir)
-        self._account({"cli": "agy", "kind": "login"})
+        self._account({"cli": "agy", "kind": "login", "model": "m"})
         with open(os.path.join(self.agy_dir, "state.json"), "w") as fh:
             fh.write("{}\n")                      # looks logged in to the agy CLI
         scripts = os.path.join(self.tmp, "t216-scripts")
@@ -200,7 +200,7 @@ sys.exit(1 if home.endswith("/agy/a1") and FAIL_AGY else 0)
         self.assertFalse(os.path.exists(self.rehearse_tree))
 
     def test_account_refused(self):
-        self._account({"cli": "agy", "kind": "login", "enabled": False})
+        self._account({"cli": "agy", "kind": "login", "model": "m", "enabled": False})
         adapter = os.path.join(HOME, "devloop", "adapters", "agy")
         self._agents(verifier=[[adapter, "--account", "agy/a1"]])
         res, lines = self._doctor("--rehearse")

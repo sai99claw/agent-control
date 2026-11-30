@@ -67,7 +67,7 @@ class RehearseUnits(LoopCase):
         folder = os.path.join(self.reg, aid)
         os.makedirs(folder)
         with open(os.path.join(folder, "account.json"), "w") as fh:
-            json.dump(dict({"cli": aid.split("/")[0], "kind": "login"}, **extra), fh)
+            json.dump(dict({"cli": aid.split("/")[0], "kind": "login", "model": "m"}, **extra), fh)
         return folder
 
     def doctor(self):
@@ -85,7 +85,7 @@ class RehearseUnits(LoopCase):
     def test_plain_first_then_accounts_in_order_of_first_appearance(self):
         self.account("agy/a1")
         self.account("claude/c1")
-        c1 = [os.path.join(ADAPTERS, "claude"), "--account", "claude/c1", "-p"]
+        c1 = [os.path.join(ADAPTERS, "claude"), "--account", "claude/c1", "-p", "--model", "m"]
         self.config(agents=dict({r: AGENT for r in ROLES}, worker=[c1, {"accounts": ["agy/*"]}],
                                 creator={"accounts": ["agy/*"]}, reviewer={"accounts": ["nothing/*"]}))
         envs = rehearse.environments(Config(self.proj))

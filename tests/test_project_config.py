@@ -375,8 +375,11 @@ class T219Acceptance(ConfigSandbox):
     def _registry_r(self):
         reg = os.path.join(self.home, "registry-r")
         self._account(reg, "claude/a1", {"cli": "claude", "kind": "login", "priority": 10})
-        self._account(reg, "agy/g1", {"cli": "agy", "kind": "login", "priority": 10})
-        self._account(reg, "codex/c1", {"cli": "codex", "kind": "api_key", "priority": 20})
+        # D-113: a non-claude account enters the starter only with its registry model
+        self._account(reg, "agy/g1", {"cli": "agy", "kind": "login", "priority": 10, "model": "g-pro"})
+        self._account(reg, "codex/c1", {"cli": "codex", "kind": "api_key", "priority": 20,
+                                        "model": "gpt-x"})
+        self._account(reg, "codex/nomodel", {"cli": "codex", "kind": "api_key", "priority": 30})
         self._account(reg, "agy/off", {"cli": "agy", "kind": "login", "priority": 5,
                                        "enabled": False})
         self._account(reg, "claude/bad", "not json")
@@ -605,8 +608,9 @@ class DoctorAgentRowsUnit(unittest.TestCase):
         self.assertEqual(self.rows({}), [])
 
     def test_one_row_per_program_naming_roles_in_role_order(self):
-        rows = self.rows({"fixer": [["nope-cli"]], "worker": [["nope-cli", "-p"]],
-                          "verifier": [["nope-cli"], ["other-cli"]]})
+        m = ["--model", "m"]
+        rows = self.rows({"fixer": [["nope-cli"] + m], "worker": [["nope-cli", "-p"] + m],
+                          "verifier": [["nope-cli"] + m, ["other-cli"] + m]})
         self.assertEqual([(r[0], r[1]) for r in rows], [
             ("error", "agent command nope-cli is not on PATH (devloop.agents: worker, verifier, fixer)"),
             ("error", "agent command other-cli is not on PATH (devloop.agents: verifier)")])
@@ -629,6 +633,16 @@ class DoctorAgentRowsUnit(unittest.TestCase):
     def test_an_error_row_before_stops_the_check(self):
         rows = self.rows({"worker": [["nope-cli"]]}, before=[("error", "x", None)])
         self.assertEqual(rows, [self.doctor.NOT_CHECKED])
+
+    def test_a_command_without_model_is_one_error_row(self):
+        """D-113: every agent command names its model; doctor says which command and the fix."""
+        rows = self.rows({"worker": [["claude", "-p"]]})
+        self.assertEqual(len(rows), 1, rows)
+        self.assertEqual(rows[0][0], "error")
+        self.assertIn("devloop.agents.worker[0]", rows[0][1])
+        self.assertIn('["claude", "-p"] names no model', rows[0][1])
+        self.assertIn('add "--model", "<name>"', rows[0][1])
+        self.assertEqual(self.rows({"worker": [["claude", "-p", "--model", "opus"]]}), [])
 
 
 class T184CoexistenceAndRelease(ConfigSandbox):
@@ -718,9 +732,9 @@ class T214Acceptance(ConfigSandbox):
         with open(plain, "w", encoding="utf-8") as handle:
             handle.write("#!/bin/sh\nexit 0\n")
         os.chmod(plain, 0o644)
-        self._devloop(agents={"worker": [["agent-control-no-such-cli", "-p"]],
-                              "verifier": [["board/agents/missing.sh"]],
-                              "reviewer": [["board/agents/plain.sh"]]})
+        self._devloop(agents={"worker": [["agent-control-no-such-cli", "-p", "--model", "m"]],
+                              "verifier": [["board/agents/missing.sh", "--model", "m"]],
+                              "reviewer": [["board/agents/plain.sh", "--model", "m"]]})
         done, lines = self._doctor()
         for prefix in (
                 "error: agent command agent-control-no-such-cli is not on PATH (devloop.agents: worker)",
@@ -737,9 +751,9 @@ class T214Acceptance(ConfigSandbox):
         self.assertEqual([line for line in lines if "plain.sh" in line], [], done.stdout)
 
     def test_item2_one_row_per_program_naming_roles_in_order(self):
-        self._devloop(agents={"fixer": [["agent-control-no-such-cli"]],
-                              "creator": [["agent-control-no-such-cli", "-x"]],
-                              "verifier": [["agent-control-no-such-cli"]]})
+        self._devloop(agents={"fixer": [["agent-control-no-such-cli", "--model", "m"]],
+                              "creator": [["agent-control-no-such-cli", "-x", "--model", "m"]],
+                              "verifier": [["agent-control-no-such-cli", "--model", "m"]]})
         done, lines = self._doctor()
         hits = [line for line in lines if "agent-control-no-such-cli" in line]
         self.assertEqual([self._text(line) for line in hits],
@@ -753,7 +767,7 @@ class T214Acceptance(ConfigSandbox):
         os.makedirs(os.path.join(registry, "codex", "c1"))
         with open(os.path.join(registry, "codex", "c1", "account.json"), "w", encoding="utf-8") as handle:
             json.dump({"cli": "codex", "kind": "login"}, handle)
-        self._devloop(accounts_dir=registry, agents={"fixer": {"accounts": ["codex/*"]}})
+        self._devloop(accounts_dir=registry, agents={"fixer": {"accounts": ["codex/*"], "model": "gpt-x"}})
         folders = []
         for program in ("python3", "git", "sh"):
             found = shutil.which(program)
@@ -774,7 +788,7 @@ class T214Acceptance(ConfigSandbox):
         registry = os.path.join(self.home, "empty-registry")
         os.makedirs(registry)
         self._devloop(accounts_dir=registry,
-                      agents={"worker": [{"accounts": ["agy/*"]}, ["claude", "-p"]]})
+                      agents={"worker": [{"accounts": ["agy/*"]}, ["claude", "-p", "--model", "m"]]})
         done, lines = self._doctor(AC_ACCOUNTS_DIR=registry)
         hits = [i for i, line in enumerate(lines) if "devloop.agents.worker" in line]
         self.assertEqual(len(hits), 1, done.stdout + done.stderr)
@@ -1048,9 +1062,10 @@ class T219StarterUnits(ConfigSandbox):
 
     def test_ids_in_priority_then_id_order_across_clis(self):
         reg = self.registry({
-            "codex/b": json.dumps({"cli": "codex", "kind": "login", "priority": 1}),
+            "codex/b": json.dumps({"cli": "codex", "kind": "login", "priority": 1, "model": "gpt-x"}),
             "claude/z": json.dumps({"cli": "claude", "kind": "login", "priority": 1}),
-            "agy/a": json.dumps({"cli": "agy", "kind": "login", "priority": 30}),
+            "agy/a": json.dumps({"cli": "agy", "kind": "login", "priority": 30, "model": "g-pro"}),
+            "agy/nomodel": json.dumps({"cli": "agy", "kind": "login", "priority": 2}),   # D-113: left out
             "claude/m": json.dumps({"cli": "claude", "kind": "login"}),
             "agy/off": json.dumps({"cli": "agy", "kind": "login", "enabled": False}),
             "claude/bad": "not json",

@@ -11,7 +11,7 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from loop_harness import AGENT, HOME, LOOP, LoopCase, git  # noqa: E402
+from loop_harness import AGENT, BARE_AGENT, HOME, LOOP, LoopCase, git  # noqa: E402
 from core import osx  # noqa: E402
 
 
@@ -289,7 +289,7 @@ class T177Acceptance(LoopCase):
             "state": "quota", "until": time.strftime(fmt, time.gmtime(time.time() + 1200)),
             "since": time.strftime(fmt, time.gmtime()), "text": "usage limit reached",
             "project": "other", "role": "worker"}}})
-        self.chain(AGENT + ["--model", "w"])
+        self.chain(BARE_AGENT + ["--model", "w"])
         self.running_ticket()
         proc = self.start_issuer()
         self.wait_marked(proc)
@@ -308,7 +308,7 @@ class T177Acceptance(LoopCase):
         proc = self.start_issuer()
         self.assertEqual(self.wait_exit(proc, 30), 4, self.issuer_err())
         self.assertEqual(self.state(1), "ready")
-        self.chain(AGENT + ["--model", "next"])
+        self.chain(BARE_AGENT + ["--model", "next"])
         res = self.controller()
         self.assertEqual(res.returncode, 0, res.stderr[-2000:])
         t = self.snap().ticket("1")
