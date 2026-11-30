@@ -749,3 +749,16 @@ Source: `sai99claw/tabby_pool` default branch, commit 7a5c0cfb (read 2026-10-21 
 - 偶發測試(高負載):test_issuer T20 test_3、T138 test_3;test_release_pause T190 d;test_group_members T118 dispatch;
   test_controller_restart T227 stamp。都是單獨跑會綠。
 - 測試會從這個 checkout 起 controller(#227 會因 HEAD 移動重啟),跑全套時不要 commit。
+
+## 2026-11-30 角色卡、本地記憶、--model 必填(主線直接改)
+- main = e98e33a(已推)。devloop 仍停著。
+- 落地：角色卡第二版(每個角色 prompt 開頭;開題者合成一份 `prompts/creator.md`,`reviser.md` 另存、自動帶 creator 的卡);
+  worker 可改壞掉的測試要申報、fixer 動到任何測試就退回(D-110);consolidator 層定義照 D-112;
+  記憶改為專案本地 repo `.devloop/memory/`,A 的 `memory/` 只當範本並整理成通用(D-109);
+  `--model` 必填(D-113);#38 剩下的倒數。
+- 推論後決定:`devloop.memory` 指到 checkout 內的舊設定不拒絕，改成警告並改用本地 repo(不然 T 一更新就起不來)。
+- 實測：全套 2473 個，剩下的紅都是偶發，並且已確認舊 main 55d545f 也會失敗(T20 與 T11 在 55d545f 跑 15 次失敗 3 次)。
+  記在 issue #47。一度以為是本地記憶 repo 的建立競態，關掉 ensure 後照樣失敗，排除。
+- GitHub:#38 已關;新開 #47(偶發測試);還開著 #3(使用者說先不要)。
+- 給 T 的更新說明：scratchpad `T-update-2026-11-30.md`(必做：補 `--model`;建議：拿掉 `"memory": "memory"`)。
+- 以下沒做：要不要恢復 devloop,等使用者說。
