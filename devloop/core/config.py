@@ -7,6 +7,7 @@ it). `hard_block` is the project's existing top-level list.
 
 import json
 import os
+import sys
 
 from . import accounts, agents as agents_mod, cooldown, machine, osx
 from .gitx import Git
@@ -329,7 +330,7 @@ class Config:
     def memory_dir(self):
         """The folder holding memory/role, memory/model and project.md, as an absolute path."""
         path = self.values.get("memory")
-        if path is None:
+        if path is None or getattr(self, "_memory_legacy", False):
             return os.path.join(self.root, *LOCAL_MEMORY)
         return os.path.normpath(path if os.path.isabs(path) else os.path.join(self.root, path))
 
@@ -341,13 +342,15 @@ class Config:
         if (not inside or folder == os.path.realpath(os.path.join(self.root, *LOCAL_MEMORY))
                 or (folder != root and os.path.exists(os.path.join(folder, ".git")))):
             return
-        raise osx.OSFailure(
-            "board/config.json devloop.memory %r is a folder inside the project checkout %s that is not a "
-            "git repository of its own: live memory is no longer committed into the project's branch "
-            "(D-109). Remove devloop.memory to use the default %s/ (a local repository; on first use it "
-            "takes the memory files of <root>/memory/ and of the pool's memory/ once, leaving them in "
-            "place), or make %s a repository of its own (git init)"
-            % (value, self.root, "/".join(LOCAL_MEMORY), folder))
+        # A legacy setting (memory committed in the project's own checkout, e.g. "memory") is not
+        # refused, so a project keeps running after updating agent-control: its memory moves to the
+        # default local repository (which takes <root>/memory/'s files once) and one warning says so.
+        self._memory_legacy = True
+        sys.stderr.write(
+            "devloop: board/config.json devloop.memory %r is a folder inside the project checkout that is "
+            "not a git repository of its own; live memory now lives in the local repository %s/ (D-109), "
+            "which took that folder's files once and leaves them in place. Remove devloop.memory to "
+            "silence this.\n" % (value, "/".join(LOCAL_MEMORY)))
 
     @property
     def worktree_root(self):

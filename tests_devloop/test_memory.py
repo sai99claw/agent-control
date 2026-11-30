@@ -1210,20 +1210,22 @@ class LocalMemoryRepo(LoopCase):
         for p, text in before.items():   # nothing is written back into the seed
             self.assertEqual(self.read(os.path.join(HOME, "memory", p)), text)
 
-    def test_a_folder_in_the_checkout_that_is_not_a_repository_is_refused(self):
+    def test_a_folder_in_the_checkout_that_is_not_a_repository_falls_back_with_a_warning(self):
+        # Not refused, so a project keeps running after updating agent-control: the default local
+        # repository is used instead and one warning names the setting (D-109).
+        default = os.path.join(self.proj, ".devloop", "memory")
         for value in ("memory", "notes/mem", ".", self.proj):
             with self.subTest(value=value):
                 self.config(memory=value)
-                with self.assertRaises(osx.OSFailure) as ctx:
-                    self.cfg()
-                text = str(ctx.exception)
-                self.assertIn("devloop.memory", text)
-                self.assertIn("D-109", text)
-                self.assertIn(".devloop/memory", text)
-                self.assertIn("git init", text)
+                err = io.StringIO()
+                with mock.patch("sys.stderr", err):
+                    cfg = self.cfg()
+                self.assertEqual(cfg.memory_dir, default)
+                self.assertIn("devloop.memory", err.getvalue())
+                self.assertIn("D-109", err.getvalue())
         self.config(memory="memory")
         res = self.run_py("tickets.py", "list")
-        self.assertEqual(res.returncode, 2)
+        self.assertEqual(res.returncode, 0, res.stderr)
         self.assertIn("D-109", res.stderr)
         os.makedirs(os.path.join(self.proj, "notes", "mem", ".git"))
         self.config(memory="notes/mem")   # a repository of its own: accepted
