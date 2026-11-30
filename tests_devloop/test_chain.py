@@ -614,7 +614,7 @@ class DagOrderUnits(unittest.TestCase):
 
     def test_texts_name_the_dag_order(self):
         root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        with open(os.path.join(root, "devloop", "prompts", "creator", "02-rules.md")) as fh:
+        with open(os.path.join(root, "devloop", "prompts", "creator.md")) as fh:
             rules = " ".join(fh.read().split("# Rules for the DAG", 1)[1].split())
         self.assertNotIn("Never a group that comes before", rules)
         self.assertIn("cycle", rules)

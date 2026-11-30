@@ -1,9 +1,8 @@
 """Acceptance cases and test files as git sees them: what a branch changed in them between two
-revisions. Shared by ticket_issuer (a ticket branch must not touch the verifier's cases) and
-auto_fixer (a fix round must declare every case and test it changed, issue #36)."""
+revisions. Shared by ticket_issuer (a ticket branch changes the verifier's cases only where the
+worker declared it, D-110) and auto_fixer (a fix round changes no case and no test, issue #36)."""
 
 import ast
-import os
 import re
 
 from .gitx import GitError
@@ -123,11 +122,3 @@ def round_changes(git, old, new, also=None):
             tests.append(path)
     return cases, tests
 
-
-def names_test(entry_test, path):
-    """True when a hand-in's test id (`tests_changed[].test`) names the test file `path`: its
-    path, its dotted module path or its file name without the extension appears in the id."""
-    text = str(entry_test or "")
-    stem = os.path.splitext(path)[0]
-    tokens = re.split(r"[./:\s]+", text)
-    return path in text or stem.replace("/", ".") in text or os.path.basename(stem) in tokens

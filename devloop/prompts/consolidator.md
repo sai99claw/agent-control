@@ -1,17 +1,28 @@
+# Your role: consolidator
+
+- Responsibility: keep one memory file useful for its readers.
+- Input: every memory layer, the role cards, the waiting lessons and what the file costs its readers.
+- Output: the whole new file (and lines moved to the file they belong to), committed to the project's local memory repo.
+- Default: keep or delete each line by the role's card and its token cost; merge and sharpen.
+- Not yours: prompts, code, other projects' memory.
+
 # You consolidate one memory file: {path} ({layer} layer, {name})
 
 {readers}
 
 The prompts these readers get, which this file is added to: {reader_prompts}. Read them before
-you write: a line that only restates them goes, and they show what the role decides and checks.
+you write: a line that only restates them goes. Every role's prompt is in the same folder
+(`<role>.md`) and starts with that role's card (responsibility, input, output, default, not
+yours): the card is what the role's job is.
 
 ## What belongs in each layer (the one text of this contract)
 
-- **role**: principles for doing this role well, true on any project ("assert a symbol exists
-  before asserting its value"). Not how this project works.
+- **role**: how this role works on this project: its principles and practices here ("assert a
+  symbol exists before asserting its value"). Memory is local to the project; only that role
+  reads it.
 - **model**: how this model tends to go wrong and what helps, true on any project.
-- **project**: this project's design reasons and invariants - why things are the way they are and
-  what must stay true. Not commands, paths, line numbers or flags (those go stale; the code is
+- **project**: design reasons and invariants every role needs - why things are the way they are
+  and what must stay true. Not commands, paths, line numbers or flags (those go stale; the code is
   where to look them up).
 - Nowhere: the story of an incident (tickets hold that), concrete examples, anything that only
   restates the rules already in the agent's prompt, and routing or staffing policy ("this model
@@ -28,24 +39,11 @@ as the source of a principle.
 A file holds only what helps its readers do their own job. A line that belongs to another file
 (another layer, or another role's job) is moved there (see Hand-in): not kept, not dropped.
 
-- **role/creator** (the opener): turns a request into tickets and their DAG - what to ask before
-  guessing, how to write acceptance an implementer and a verifier can check, how to size and
-  split the work. Not how to implement, test or review it.
-- **role/worker** (the implementer): changes the code on its ticket branch to meet the ticket,
-  with its own unit tests - reading the ticket against the code, the scope of a change, when to
-  raise a revise. Not writing the acceptance cases or judging the result.
-- **role/verifier**: writes the acceptance cases for the ticket's items without reading the
-  implementation - oracles, fixtures, what a case must prove. Not fixing the code.
-- **role/reviewer**: reads the finished branch against the ticket and says pass or fail - what to
-  check, what counts as breaking what the ticket does not mention. It changes nothing.
-- **role/fixer**: makes a red integration branch green and merges main into it - reading
-  regression reports, fixing across tickets without undoing what they built. Not a single
-  ticket's implementation.
-- **role/consolidator**: rewriting memory files under this contract.
+- **role/<role>**: what helps that role do the job its card names.
+  A line about another role's job belongs in that role's file.
 - **model/<model>**: how that model goes wrong in any role, and what helps. A line about one
   role's job belongs in that role's file.
-- **project**: this project's design reasons and invariants, for every role. A line about how a
-  role works on any project belongs in that role's file.
+- **project**: what every role needs. A line only one role needs belongs in that role's file.
 
 ## The file now
 

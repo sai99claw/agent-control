@@ -575,88 +575,49 @@ class T168Acceptance(LoopCase):
                         "no run dir runs/fix/g1/r2")
 
 
-class FixerCasesChanged(LoopCase):
-    """auto_fixer keeps the fixer's cases_changed on the group, one entry per case with its round."""
-
-    def setUp(self):
-        super().setUp()
-        import auto_fixer
-        self.fixer = auto_fixer
-        self.pool.update(lambda tx: tx.put_group({"id": "g9", "members": [], "state": "pr"}),
-                         "test: group g9")
-
-    def test_later_rounds_append_with_their_own_round(self):
-        self.fixer._record_cases(self.pool, "g9", 1, [{"ticket": "1", "case": "c1", "acceptance": "a"}])
-        self.fixer._record_cases(self.pool, "g9", 2, [{"ticket": "2", "case": "c2", "acceptance": "b"},
-                                                      {"ticket": "1", "case": "c3", "acceptance": "a"}])
-        self.assertEqual(self.snap().groups["g9"]["cases_changed"], [
-            {"ticket": "1", "case": "c1", "acceptance": "a", "round": 1},
-            {"ticket": "2", "case": "c2", "acceptance": "b", "round": 2},
-            {"ticket": "1", "case": "c3", "acceptance": "a", "round": 2}])
-
-    def test_done_without_cases_changed_adds_nothing(self):
-        self.fixer._record_cases(self.pool, "g9", 1, [{"ticket": "1", "case": "c1", "acceptance": "a"}])
-        for cases in (None, [], "not a list"):
-            self.fixer._record_cases(self.pool, "g9", 2, cases)
-        self.assertEqual(self.snap().groups["g9"]["cases_changed"],
-                         [{"ticket": "1", "case": "c1", "acceptance": "a", "round": 1}])
-        self.fixer._record_cases(self.pool, "g9", 3, None)
-        self.pool.update(lambda tx: tx.put_group({"id": "g8", "members": [], "state": "pr"}), "g8")
-        self.fixer._record_cases(self.pool, "g8", 1, None)
-        self.assertNotIn("cases_changed", self.snap().groups["g8"])
+class FixerCaseMark(unittest.TestCase):
+    """auto_fixer names acceptance cases by the issuer's case mark."""
 
     def test_case_mark_is_the_issuers(self):
+        import auto_fixer
         import ticket_issuer
-        self.assertEqual(self.fixer.case_mark("7"), ticket_issuer.case_mark("7"))
-        self.assertEqual(self.fixer.case_mark("1"), "T1Acceptance")
+        self.assertEqual(auto_fixer.case_mark("7"), ticket_issuer.case_mark("7"))
+        self.assertEqual(auto_fixer.case_mark("1"), "T1Acceptance")
 
 
-class T35Acceptance(LoopCase):
-    """#35: the fixer changes a non-acceptance test only on a ticket's explicit basis and the group
-    keeps each such change in tests_changed."""
+class FixerChangesNoTests(LoopCase):
+    """D-110: the fixer only makes tests that passed before pass again, in code; its prompt allows
+    no test or case change and its done hand-in declares none."""
 
-    SENTENCE = ("You may change a test that is not an acceptance case only when a ticket of this group "
-                "explicitly changes the behaviour that test asserts")
+    SENTENCE = "Do not change any test or acceptance case"
 
     def setUp(self):
         super().setUp()
         self.env.pop("DEVLOOP_TICKET", None)
         self.env.pop("DEVLOOP_GROUP", None)
 
-    def run_tests_action(self):
+    def test_fixer_prompt(self):
         self.add(1)
-        self.plan(worker={"1": ["red"]}, fixer={"g1": ["tests"]})
+        self.plan(worker={"1": ["red"]}, fixer={"g1": ["fix"]})
         res = self.controller()
         self.assertEqual(res.returncode, 0, res.stderr)
-
-    def test_item1_done_with_tests_changed_is_recorded_and_lands(self):
-        self.run_tests_action()
-        self.assertEqual(self.state(1), "landed")
-        g = self.snap().groups["g1"]
-        self.assertIn("tests_changed", g, g)
-        self.assertEqual(g["tests_changed"],
-                         [{"test": "suite.red", "ticket": "1", "acceptance": "a", "round": 1}])
-
-    def test_item2_fixer_prompt(self):
-        self.run_tests_action()
         path = os.path.join(self.tmp, "wt", "runs", "fix", "g1", "r1", "prompt.md")
         self.assertTrue(os.path.exists(path), "no fixer prompt at %s" % path)
         with open(path, encoding="utf-8") as fh:
             prompt = fh.read()
-        # the template wraps its lines: the sentence is compared with whitespace runs as one space
+        self.assertTrue(prompt.startswith("# Your role: fixer\n"), prompt[:80])
         self.assertIn(self.SENTENCE, " ".join(prompt.split()))
-        self.assertIn('"kind": "done"', prompt)
-        self.assertIn('"kind": "decision"', prompt)
-        # the done example runs from its "kind" to the decision example that follows it
-        start = prompt.index('"kind": "done"')
-        example = prompt[start:prompt.index('"kind": "decision"', start)]
-        self.assertIn("tests_changed", example)
+        for word in ("T1Acceptance", '"kind": "done"', '"kind": "decision"'):
+            self.assertIn(word, prompt)
+        for word in ("cases_changed", "tests_changed", "looser"):
+            self.assertNotIn(word, prompt)
+        self.assertEqual(self.state(1), "landed")
 
 
 class FixerDiffAudit(LoopCase):
-    """#36: auto_fixer checks a done round against its real diff: an acceptance case or test file
-    changed but not declared stops the group with a decision page and the branch goes back to where
-    the round started; declared, allowed changes land."""
+    """#36 / D-110: auto_fixer checks a done round against its real diff: an acceptance case or test
+    file changed, declared or not, stops the group with a decision page and the branch goes back to
+    where the round started."""
 
     def setUp(self):
         super().setUp()
@@ -690,26 +651,23 @@ class FixerDiffAudit(LoopCase):
 
     def test_undeclared_case_change_is_refused(self):
         g = self.run_fixer("case_undeclared")
-        self.assert_refused(g, "cases/test_case_1.py T1Acceptance: changed but not in cases_changed")
+        self.assert_refused(g, "cases/test_case_1.py T1Acceptance: an acceptance case of #1 changed")
 
-    def test_declared_case_change_lands(self):
+    def test_declared_case_change_is_refused_too(self):
         g = self.run_fixer("case_declared")
-        self.assertEqual(self.state(1), "landed")
-        self.assertEqual(g["cases_changed"],
-                         [{"ticket": "1", "case": "T1Acceptance", "acceptance": "a", "round": 1}])
+        self.assert_refused(g, "cases/test_case_1.py T1Acceptance: an acceptance case of #1 changed")
 
     def test_undeclared_test_change_is_refused(self):
         g = self.run_fixer("test_undeclared")
-        self.assert_refused(g, "tests/test_suite.py: test file changed but not in tests_changed")
+        self.assert_refused(g, "tests/test_suite.py: test file changed")
 
-    def test_declared_test_change_lands(self):
+    def test_declared_test_change_is_refused_too(self):
         g = self.run_fixer("test_declared")
-        self.assertEqual(self.state(1), "landed")
-        self.assertEqual(g["tests_changed"][0]["test"], "tests.test_suite.test_red")
+        self.assert_refused(g, "tests/test_suite.py: test file changed")
 
 
 class FixerDiffAuditUnits(GitIsolatedCase):
-    """#36: auto_fixer.undeclared on a small repo; the issuer and the fixer share core.cases."""
+    """#36 / D-110: auto_fixer.test_changes on a small repo; the issuer and the fixer share core.cases."""
 
     def setUp(self):
         super().setUp()
@@ -736,35 +694,29 @@ class FixerDiffAuditUnits(GitIsolatedCase):
         git(self.tmp, "commit", "-q", "-m", "c")
         return git(self.tmp, "rev-parse", "HEAD")
 
-    def check(self, result, members=("1",)):
-        return self.fixer.undeclared(self.g, self.start, "main", list(members), result)
+    def check(self):
+        return self.fixer.test_changes(self.g, self.start, "main")
 
-    def test_a_changed_case_needs_cases_changed_with_its_ticket(self):
+    def test_a_changed_case_is_listed(self):
         self.write("t/test_a.py", "class T1Acceptance:\n    x = 2\n\n\ndef test_other():\n    pass\n")
         self.commit()
-        self.assertEqual(self.check({}), ["t/test_a.py T1Acceptance: changed but not in cases_changed"])
-        self.assertEqual(self.check({"cases_changed": [{"ticket": "1", "case": "T1Acceptance"}]}), [])
-        self.assertEqual(len(self.check({"cases_changed": [{"ticket": "2", "case": "T1Acceptance"}]})), 1)
+        self.assertEqual(self.check(), ["t/test_a.py T1Acceptance: an acceptance case of #1 changed"])
 
-    def test_a_case_of_a_ticket_outside_the_group_is_not_allowed_even_declared(self):
+    def test_a_case_of_any_ticket_is_listed(self):
         self.write("t/test_b.py", "class T2Acceptance:\n    x = 2\n")
         self.commit()
-        self.assertEqual(self.check({"cases_changed": [{"ticket": "2", "case": "T2Acceptance"}]}),
-                         ["t/test_b.py T2Acceptance: an acceptance case of #2, not a ticket of this group"])
+        self.assertEqual(self.check(), ["t/test_b.py T2Acceptance: an acceptance case of #2 changed"])
 
-    def test_a_test_changed_beside_the_cases_needs_tests_changed(self):
+    def test_a_test_changed_beside_the_cases_is_listed(self):
         self.write("t/test_a.py", "class T1Acceptance:\n    x = 1\n\n\ndef test_other():\n    assert 0\n")
         self.commit()
-        self.assertEqual(self.check({}), ["t/test_a.py: test file changed but not in tests_changed"])
-        self.assertEqual(self.check({"tests_changed": [{"test": "t.test_a.test_other", "ticket": "1"}]}), [])
-        self.assertEqual(self.check({"tests_changed": [{"test": "test_a.test_other", "ticket": "9"}]}),
-                         ["t/test_a.py: tests_changed names no ticket of this group for it"])
+        self.assertEqual(self.check(), ["t/test_a.py: test file changed"])
 
     def test_no_commit_and_source_only_changes_pass(self):
-        self.assertEqual(self.check({}), [])
+        self.assertEqual(self.check(), [])
         self.write("src/app.py", "x = 1\n")
         self.commit()
-        self.assertEqual(self.check({}), [])
+        self.assertEqual(self.check(), [])
 
     def test_issuer_and_fixer_share_the_helpers(self):
         import ticket_issuer
@@ -1349,37 +1301,10 @@ class RulingSection(unittest.TestCase):
         self.assertIn("second note", out)
         self.assertNotIn("first note", out)
         self.assertIn("This ruling is the only thing that allows you to go beyond the tickets' text", out)
+        self.assertIn("It never allows changing a test or an acceptance case", out)
+        self.assertNotIn("cases_changed", out)
         self.assertNotIn("--revise", out)
         self.assertNotIn("ticket_creator", out)
-
-
-class FixerTestsChangedUnit(LoopCase):
-    """auto_fixer._record_tests keeps tests_changed on the group by the rules of _record_cases."""
-
-    def setUp(self):
-        super().setUp()
-        import auto_fixer
-        self.fixer = auto_fixer
-        self.pool.update(lambda tx: tx.put_group({"id": "g9", "members": [], "state": "pr"}),
-                         "test: group g9")
-
-    def test_rounds_append_and_non_objects_drop(self):
-        e1 = {"test": "s.a", "ticket": "1", "acceptance": "a"}
-        self.fixer._record_tests(self.pool, "g9", 1, [e1, "junk", 3])
-        self.fixer._record_tests(self.pool, "g9", 2, [{"test": "s.b", "ticket": "2", "acceptance": "b"}])
-        self.assertEqual(self.snap().groups["g9"]["tests_changed"], [
-            dict(e1, round=1), {"test": "s.b", "ticket": "2", "acceptance": "b", "round": 2}])
-        self.assertNotIn("cases_changed", self.snap().groups["g9"])
-
-    def test_empty_or_non_list_adds_no_key(self):
-        for tests in (None, [], "not a list", ["x"]):
-            self.fixer._record_tests(self.pool, "g9", 1, tests)
-        self.assertNotIn("tests_changed", self.snap().groups["g9"])
-
-    def test_docstring_and_prompt_name_tests_changed(self):
-        self.assertIn("tests_changed", self.fixer.__doc__)
-        with open(os.path.join(os.path.dirname(self.fixer.__file__), "prompts", "fixer.md")) as f:
-            self.assertIn("tests_changed", f.read())
 
 
 class T23Acceptance(LoopCase):
@@ -1996,8 +1921,8 @@ class TimeoutGraceUnits(unittest.TestCase):
 
 
 class T28Acceptance(LoopCase):
-    """#28: auto_fixer fixes by the tickets as they are, lists the cases it aligned, and hands a
-    contradiction to the user as a decision page."""
+    """#28: auto_fixer fixes by the tickets as they are and hands a contradiction to the user as a
+    decision page."""
 
     DECISION_TEXT = "#1 and #2 contradict on impl output; open a new ticket that picks one"
 
@@ -2006,20 +1931,6 @@ class T28Acceptance(LoopCase):
         # the fake agent keys its plan on DEVLOOP_TICKET first: the suite's own must not leak in
         self.env.pop("DEVLOOP_TICKET", None)
         self.env.pop("DEVLOOP_GROUP", None)
-
-    def run_cases(self):
-        self.add(1)
-        self.plan(worker={"1": ["red"]}, fixer={"g1": ["cases"]})
-        res = self.controller()
-        self.assertEqual(res.returncode, 0, res.stderr)
-
-    def test_item2_done_with_cases_changed_is_recorded_and_lands(self):
-        self.run_cases()
-        self.assertEqual(self.state(1), "landed")
-        g = self.snap().groups["g1"]
-        self.assertIn("cases_changed", g, g)
-        self.assertEqual(g["cases_changed"],
-                         [{"ticket": "1", "case": "case_1", "acceptance": "a", "round": 1}])
 
     def test_item3_decision_stops_the_group_with_one_page(self):
         self.add(1)
@@ -2039,14 +1950,17 @@ class T28Acceptance(LoopCase):
         self.assertEqual(self.state(1), "merged")
 
     def test_item1_fixer_prompt(self):
-        self.run_cases()
+        self.add(1)
+        self.plan(worker={"1": ["red"]}, fixer={"g1": ["fix"]})
+        res = self.controller()
+        self.assertEqual(res.returncode, 0, res.stderr)
         path = os.path.join(self.tmp, "wt", "runs", "fix", "g1", "r1", "prompt.md")
         self.assertTrue(os.path.exists(path), "no fixer prompt at %s" % path)
         with open(path, encoding="utf-8") as fh:
             prompt = fh.read()
         for w in ("--revise", "ticket_creator"):
             self.assertNotIn(w, prompt)
-        for w in ("T1Acceptance", "cases_changed", '"kind": "decision"', "looser"):
+        for w in ("T1Acceptance", '"kind": "decision"', "frozen"):
             self.assertIn(w, prompt)
 
 

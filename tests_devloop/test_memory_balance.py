@@ -120,7 +120,7 @@ class KeeperBalance(LoopCase):
         with open(os.path.join(self.keep(), "prompt.md")) as fh:
             prompt = fh.read()
         self.assertIn("## Scope of each memory file", prompt)
-        self.assertIn("**role/verifier**", prompt)
+        self.assertIn("**role/<role>**: what helps that role do the job its card names", prompt)
         self.assertIn(os.path.join(LOOP, "prompts", "worker.md"), prompt)
         self.assertIn("runs read it, averaging", prompt)
         self.assertNotIn("No lesson waits", prompt)

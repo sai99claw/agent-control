@@ -62,7 +62,7 @@ class DocumentationNotTested(unittest.TestCase):
             return f.read()
 
     def test_creator_rules_say_documentation_is_not_tested(self):
-        text = self.read("creator", "02-rules.md")
+        text = self.read("creator.md")
         section = " ".join(text.split("# Rules for a ticket", 1)[1].split("\n# ", 1)[0].split())
         self.assertIn("- Documentation (README and other .md files) is not tested:", section)
         self.assertIn("no acceptance item or test_plan entry asserts documentation text", section)

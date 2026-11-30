@@ -727,8 +727,11 @@ class T158Acceptance(LoopCase):
             worker = fh.read()
         self.assertNotIn("{revise_cmd}", worker)
         self.assertNotIn("ticket_creator.py", worker)
-        self.assertIn("## If you think the ticket (or the verifier's cases) is wrong", worker)
-        self.assertIn('"kind": "revise"', worker.split("## If you think the ticket (or the verifier's cases) is wrong")[1])
+        self.assertIn("## If you think the ticket is wrong", worker)
+        self.assertIn('"kind": "revise"', worker.split("## If you think the ticket is wrong")[1])
+        # D-110: a test the worker is sure is wrong it fixes and declares
+        self.assertIn("## If you are sure a test is itself wrong", worker)
+        self.assertIn("cases_changed", worker.split("## Hand-in")[-1])
         self.assertIn('"revise"', worker.split("## Hand-in")[-1])
         with open(os.path.join(LOOP, "prompts", "verifier.md")) as fh:
             verifier = fh.read()
@@ -3316,6 +3319,18 @@ class T166Acceptance(LoopCase):
 
     def test_a7_a_round_two_second_same_named_class_is_sent_back(self):
         self._round_two_change("dup_cases")
+
+    def test_d110_a_round_two_case_change_the_worker_declared_lands(self):
+        self.config(max_rounds=2)
+        self.add(1)
+        self.plan(verifier={"1": ["py_cases"]}, worker={"1": ["wrong", "edit_cases_declared"]})
+        self.controller()
+        t = self.snap().ticket("1")
+        self.assertEqual((t["state"], t["round"]), ("landed", 2), t.get("feedback"))
+        self.assertEqual([c["case"] for c in t["cases"]["changed"]], ["T1Acceptance"])
+        self.assertEqual(t["cases"]["changed"][0]["round"], 2)
+        self.assertIn("worker changed 1 acceptance case(s)", [h["event"] for h in t["history"]])
+        self.assertIn("self.assertTrue(1)", git(self.proj, "show", "main:cases/test_case_1.py"))
 
 
 class RebaseConflictUnits(LoopCase):

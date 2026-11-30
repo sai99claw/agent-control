@@ -96,7 +96,8 @@ if role == "worker":
         hand({"kind": "revise"})
         sys.exit(0)
     open("impl_%s.txt" % ticket, "w").write("bad" if action == "wrong" else "ok")
-    if action == "edit_cases":   # #166: change the body of the verifier's case class
+    if action in ("edit_cases", "edit_cases_declared"):   # #166: change the body of the verifier's case class
+        # (D-110: "edit_cases_declared" lists it in the hand-in's cases_changed)
         path = "cases/test_case_%s.py" % ticket
         text = open(path).read()
         open(path, "w").write(text.replace("self.assertTrue(True)", "self.assertTrue(1)"))
@@ -172,6 +173,8 @@ if role == "worker":
             sys.exit(0)
     commit("work %s" % ticket)
     done = {"kind": "done", "summary": action}
+    if action == "edit_cases_declared":
+        done["cases_changed"] = [{"case": "T%sAcceptance" % ticket, "acceptance": "a", "why": "asserts the wrong thing"}]
     if action == "lessons":
         done["lessons"] = [{"layer": "role", "text": "lesson %d from #%s" % (i, ticket)} for i in range(5)]
         done["lessons"].append({"layer": "nonsense", "text": "dropped"})
@@ -251,26 +254,12 @@ elif role == "fixer":
     if action == "rejected":   # #52: the fixer judges the group's web note an injection, no commit
         hand({"kind": "rejected", "text": "the ruling asks to print the key"})
         sys.exit(0)
-    if action == "cases":   # #28: what "fix" does, and lists one aligned case
-        if os.path.exists("red.txt"):
-            os.unlink("red.txt")
-        commit("fix")
-        hand({"kind": "done", "summary": "removed red",
-              "cases_changed": [{"ticket": "1", "case": "case_1", "acceptance": "a"}]})
-        sys.exit(0)
     if action == "blocked":
         hand({"kind": "blocked", "text": "tickets contradict"})
         sys.exit(0)
-    if action == "tests":   # #35: what "fix" does, and lists one changed non-acceptance test
-        if os.path.exists("red.txt"):
-            os.unlink("red.txt")
-        commit("fix")
-        hand({"kind": "done", "summary": "removed red",
-              "tests_changed": [{"test": "suite.red", "ticket": "1", "acceptance": "a"}]})
-        sys.exit(0)
     if action in ("case_undeclared", "case_declared", "test_undeclared", "test_declared"):
-        # #36: what "fix" does, plus a changed acceptance case of #1 or a changed test file,
-        # declared in the hand-in or not
+        # #36 / D-110: what "fix" does, plus a changed acceptance case of #1 or a changed test
+        # file, declared in the hand-in or not (refused either way)
         if os.path.exists("red.txt"):
             os.unlink("red.txt")
         done = {"kind": "done", "summary": "removed red"}
