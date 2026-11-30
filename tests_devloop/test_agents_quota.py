@@ -1685,6 +1685,31 @@ class T174Acceptance(LoopCase):
         expect = os.path.getmtime(os.path.join(run, "agent-1.log")) + 8040 + 60
         self.assertLessEqual(abs(until - expect), 5, (rec["until"], expect))
 
+    def test_issue46_codex_cost_events_with_a_plain_quota_line_fall_through(self):
+        """#46: the wrapper prints codex cost events, then its quota as a plain line, and exits 3."""
+        from core import agents
+        from core.config import Config
+        said = os.path.join(self.tmp, "agy-said.txt")
+        with open(said, "w") as fh:
+            fh.write('{"type": "thread.started", "thread_id": "t"}\n'
+                     '{"type": "turn.completed", "usage": {"input_tokens": 1}}\n'
+                     "agy.sh: usage limit reached for agy:acct1. Resets in 88h\n")
+        agy = self.script("bin46", ["cat >/dev/null", "cat %s" % said, "exit 3"])
+        b = ["sh", "-c", "cat >/dev/null; echo '{\"kind\": \"done\"}' > \"$DEVLOOP_RESULT\""]
+        chain = [[agy], b]
+        self.config(agents=dict(self.agents_cfg(), worker=chain, worker_simple=chain))
+        run = os.path.join(self.tmp, "run46")
+        hand = agents.start(Config(self.proj), "worker", "go", self.proj, run, 30).finish()
+        self.assertEqual(hand.kind, "done", "the next command's hand-in was not returned")
+        tried = (hand.cost or {}).get("fell_back_from") or [None]
+        self.assertEqual(tried[0], {"command": agy, "model": "agy.sh", "outcome": "out of quota"})
+        with open(self.cool) as fh:
+            rec = (json.load(fh).get("commands") or {}).get("agy.sh agy.sh")
+        self.assertEqual(rec.get("state"), "quota")
+        until = calendar.timegm(time.strptime(rec["until"], self.FMT))
+        expect = os.path.getmtime(os.path.join(run, "agent-1.log")) + 88 * 3600 + 60
+        self.assertLessEqual(abs(until - expect), 5, (rec["until"], expect))
+
 
 class CliErrorUnits(unittest.TestCase):
     """agents.cli_error per log format and _says_quota on top of it (implementer's tests of #148)."""
@@ -1779,6 +1804,49 @@ class CliErrorUnits(unittest.TestCase):
         self.assertEqual(agents.quota_reset(text, at), 1800000000 + 2 * 86400 + 3 * 3600)
         codex_err = self.log({"type": "turn.started"}, {"type": "error", "message": self.CODEX_QUOTA})
         self.assertTrue(agents._says_quota(codex_err))
+
+    WRAPPER_QUOTA = "agy.sh: usage limit reached for agy:acct1. Resets in 88h"
+    COST = ({"type": "thread.started", "thread_id": "t"},
+            {"type": "turn.completed", "usage": {"input_tokens": 1, "cached_input_tokens": 0}})
+
+    def test_codex_cost_events_with_a_plain_quota_line_is_quota(self):
+        """#46: a wrapper restating its cost as codex events but its quota as a plain line."""
+        from core import agents
+        path = self.log("agy.sh: trying agy:acct1", *self.COST, self.WRAPPER_QUOTA)
+        text, at = agents.cli_error(path)
+        self.assertIn(self.WRAPPER_QUOTA, text)
+        self.assertNotIn("thread.started", text)
+        self.assertTrue(agents._says_quota(path))
+        self.assertEqual(agents.reset_of(text, at), 1800000000 + 88 * 3600)
+
+    def test_a_codex_error_event_still_decides(self):
+        from core import agents
+        path = self.log(*self.COST, {"type": "error", "message": self.CODEX_QUOTA}, self.WRAPPER_QUOTA)
+        text, at = agents.cli_error(path)
+        self.assertEqual(text, self.CODEX_QUOTA)
+        self.assertEqual(agents.quota_reset(text, at), 1800000000 + 2 * 86400 + 3 * 3600)
+        login = self.log(*self.COST, {"type": "error", "message": "Not logged in"}, self.WRAPPER_QUOTA)
+        self.assertEqual(agents.cli_error(login)[0], "Not logged in")
+        self.assertTrue(agents._says_login(login, 1))
+
+    def test_codex_events_with_an_ordinary_failure_stay_ordinary(self):
+        from core import agents
+        path = self.log("agy.sh: trying agy:acct1", *self.COST,
+                        {"type": "turn.failed", "error": {"message": "sandbox denied"}},
+                        "agy.sh: exit 3")
+        self.assertEqual(agents.cli_error(path), ("sandbox denied", 1800000000))
+        self.assertFalse(agents._says_quota(path))
+        self.assertFalse(agents._says_login(path, 3))
+        self.assertFalse(agents._says_credit(path, 3))
+        quiet = self.log(*self.COST, "agy.sh: exit 3")
+        self.assertEqual(agents.cli_error(quiet), ("", 1800000000))
+
+    def test_plain_lines_in_codex_logs_follow_login_then_credit(self):
+        from core import agents
+        path = self.log(*self.COST, "agy.sh: Not logged in, please run /login",
+                        "agy.sh: credit balance is too low")
+        self.assertTrue(agents._says_login(path, 3))
+        self.assertTrue(agents._says_credit(path, 3))
 
     def test_bare_429_is_not_quota(self):
         from core import agents

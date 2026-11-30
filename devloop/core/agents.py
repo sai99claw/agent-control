@@ -910,8 +910,11 @@ def cli_error(log):
     codex `exec --json` log (a JSON-object line of type thread.started, turn.started,
     turn.completed or turn.failed) gives, in log order joined by newlines, the message of every
     error event, the error.message of every turn.failed event and the item.message of every
-    item.completed event whose item is an error; agent messages never count. Any other log gives
-    its tail, as _log_tail; a missing log ("", now)."""
+    item.completed event whose item is an error; agent messages never count. When none of those
+    says login, credit or quota (_says_trouble), the non-JSON lines of the log's tail (the window
+    _log_tail reads) are given instead if they do: a wrapper that restates its cost as codex events
+    may print its quota as a plain line (#46). Any other log gives its tail, as _log_tail; a missing
+    log ("", now)."""
     tail, at = _log_tail(log)
     try:
         with open(log, errors="replace") as fh:
@@ -945,7 +948,24 @@ def cli_error(log):
         elif (e.get("type") == "item.completed" and isinstance(e.get("item"), dict)
               and e["item"].get("type") == "error"):
             said.append(e["item"].get("message"))
-    return "\n".join(m for m in said if isinstance(m, str)), at
+    said = "\n".join(m for m in said if isinstance(m, str))
+    if not _says_trouble(said, at):
+        plain = _plain_lines(tail, len(tail) >= 8000)
+        if _says_trouble(plain, at):
+            return plain, at
+    return said, at
+
+
+def _plain_lines(tail, cut):
+    """The lines of `tail` that are not JSON objects; with `cut`, the first (partial) line left out."""
+    lines = tail.splitlines()[1 if cut else 0:]
+    return "\n".join(l for l in lines if l.strip() and not l.lstrip().startswith("{"))
+
+
+def _says_trouble(text, at):
+    """`text` holds a LOGIN_SIGNS or CREDIT_SIGNS phrase, or says quota (_says_quota_text)."""
+    low = text.lower()
+    return any(sign in low for sign in LOGIN_SIGNS + CREDIT_SIGNS) or _says_quota_text(text, at)
 
 
 def _says_quota(log):

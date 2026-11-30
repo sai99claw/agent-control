@@ -1077,8 +1077,10 @@ Platform notes:
   not installed or its run ends saying the account is out of quota (a quota phrase or a readable
   reset in what the CLI itself said, without a hand-in: for a claude `--output-format json` log
   its result object's `result` when `is_error` is true, never when it is false; for a codex
-  `exec --json` log its error and turn.failed events (and error items); for any other log its
-  tail; `agents.cli_error`). When the last command of the chain says quota, the issuer
+  `exec --json` log its error and turn.failed events (and error items), and when none of those
+  says login, credit or quota, the non-JSON lines of its tail (a wrapper that restates its cost as
+  codex events but prints "agy.sh: usage limit reached ... Resets in 88h" as a plain line, #46);
+  for any other log its tail; `agents.cli_error`). When the last command of the chain says quota, the issuer
   waits for the reset read from the CLI's message ("resets 3pm", "resets 3:30pm", "resets at
   15:00", "will reset at 5pm" as local time; "resets in 2h 30m" / "in 45m" / "in 1 hour" / "in 1d2h3m", also joined without spaces: "RESOURCE_EXHAUSTED: ... Resets in 2h14m."
   (a trailing seconds part is ignored; the sign `resource exhausted` counts as out of quota);
@@ -1272,7 +1274,9 @@ change in the wrapper.
   own error through (print it, exit non-zero, write no hand-in) instead of judging quota in the
   wrapper; devloop reads the texts the agents bullet lists ("RESOURCE_EXHAUSTED", "Resets in
   2h14m", ...); a wrapper that rewrites its output as codex-style JSON events puts the CLI's error
-  into an `error` event (agents.cli_error reads only the error events of such a log).
+  into an `error` event (agents.cli_error reads the error events of such a log first; only when
+  none says login, credit or quota does it read the log's non-JSON lines, so a plain quota line
+  next to codex cost events still counts, #46).
 - Test adapters (junit): a project that turns its runner's junit XML into result.json in its own
   script (e.g. a scripts/ac-tests.py with a junit reporter) drops that script, sets
   `tests.adapter` to "junit" and `tests.junit` (`files`, `command`, and `report` if its runner
