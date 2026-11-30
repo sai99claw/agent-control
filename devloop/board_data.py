@@ -354,10 +354,13 @@ def live_model(rec, command=True):
     return " · ".join(str(p) for p in parts if p not in (None, ""))
 
 
-def live_agent_state_text(agent):
+def live_agent_state_text(agent, now=None):
+    """An agent's state as the 進行中 tab and the DAG say it; a quota wait names its reset and, while
+    that is still ahead of `now` (None = the clock), the time left (#38)."""
     if agent.get("state") == "quota":
         until = pool_seconds(agent.get("until"))
-        return "額度用完,到 %s" % (live_clock(until) if until is not None else "?")
+        left = countdown(until, time.time() if now is None else now) if until is not None else None
+        return "額度用完,到 %s" % (left or (live_clock(until) if until is not None else "?"))
     return LIVE_AGENT_STATE.get(agent.get("state"), str(agent.get("state")))
 
 
@@ -409,8 +412,9 @@ def live_what(snap, kind, rec):
     return str(kind)
 
 
-def live_rows(cfg, snap):
-    """One dict per row of the tab (read only: records, their status and their logs)."""
+def live_rows(cfg, snap, now=None):
+    """One dict per row of the tab (read only: records, their status and their logs); `now` (None =
+    the clock) dates a quota wait's time left."""
     from core import inflight
     recs = [(name, rec, inflight.status(rec)) for name, rec in inflight.records(cfg)]
     recs = [(n, r, s) for n, r, s in recs if s != "handed_in" and r.get("kind") != "hold"]
@@ -448,7 +452,7 @@ def live_rows(cfg, snap):
         if kind == "agent":
             if name in owned:
                 continue
-            row.update(state=rec.get("state"), text=live_agent_state_text(rec), agent=rec)
+            row.update(state=rec.get("state"), text=live_agent_state_text(rec, now), agent=rec)
         elif kind == "opener":
             agent = newest(children(rec))
             if agent is None:
@@ -457,7 +461,7 @@ def live_rows(cfg, snap):
                     row["attrs"]["data-model"] = rec.get("model")
             else:
                 row.update(state="slot" if agent.get("state") == "slot" else "running",
-                           text=live_agent_state_text(agent), agent=agent)
+                           text=live_agent_state_text(agent, now), agent=agent)
         elif kind == "issuer":
             if children(rec):
                 continue
@@ -471,7 +475,7 @@ def live_rows(cfg, snap):
             if agent is None:
                 row.update(state="running", text=LIVE_NO_AGENT)
             else:
-                text = live_agent_state_text(agent)
+                text = live_agent_state_text(agent, now)
                 row.update(state=agent.get("state"), agent=agent,
                            text=text if agent.get("state") == "quota" else "agent " + text)
         elif kind == "release" and rec.get("stage") in ("slot", "machine"):

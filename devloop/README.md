@@ -1507,8 +1507,9 @@ its runs and tokens (input + output + cache read, 未知 when no row recorded th
 額度用完(<model>),到 <reset>, 沒有額度,到 <re-check> 再試, or 要重新登入(actl tickets login-ok <name>).
 A reset still ahead is shown as its local time and the time left, `14:20(尚餘 1h 23m)` (`MM-DD HH:MM`
 when it is on another day); the same countdown follows 等到 in a group's state (票, the group
-detail, the DAG lane) and a ticket's quota note, and a 進行中 row in 額度用完,到 … gets it in its
-detail cell (`span.left`, `data-left`, also on the DAG line). A reset that has passed shows its stamp as before.
+detail, the DAG lane) and a ticket's quota note, and a 進行中 row in 額度用完,到 … shows it in its
+state text (額度用完,到 14:20(尚餘 1h 23m), the same on the DAG line, #38) and its detail cell
+(`span.left`, `data-left`, also on the DAG line). A reset that has passed shows its stamp as before.
 
 The code is three modules: `board_data.py` (reads the pool, runs/, the cooldown file and the accounts
 registry into plain values), `board_render.py` (HTML and SVG from those values) and `board.py` (web

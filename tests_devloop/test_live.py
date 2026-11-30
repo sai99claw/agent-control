@@ -1736,8 +1736,10 @@ class T66Acceptance(LoopCase):
         rq = self.one(rows, q["stamp"]["pid"])
         self.assertEqual(rq["attrs"].get("data-state"), "quota")
         self.assertIn("#1 Alpha title", self.cell(rq, "what"))
-        self.assertEqual(self.cell(rq, "state"), "額度用完,到 " + self.clock(until))
-        self.assertEqual(self.cell(rq, "state"), "額度用完,到 " + board.live_clock(until))
+        # #38: a reset still ahead names the time left
+        self.assertEqual(self.cell(rq, "state"), "額度用完,到 " + board.countdown(until, n))
+        self.assertEqual(self.cell(rq, "state"), "額度用完,到 %s(尚餘 50m)"
+                         % time.strftime("%H:%M", time.localtime(until)))
         self.assertEqual(self.pre_lines(rq), [], "no log: empty <pre>")
 
     # ------------------------------------------------------------ item 9: issuer rows
@@ -1812,7 +1814,7 @@ class T66Acceptance(LoopCase):
             self.assertEqual(self.by_pid(rows, ag["stamp"]["pid"]), [], "the fixer's agent has no row of its own")
         # ruling g15 / #67 item 1: the slot row names its queue place
         texts = {"running": "agent 執行中", "slot": "等機器名額:第 1 個(共 1 個在等)",
-                 "quota": "額度用完,到 " + self.clock(until)}
+                 "quota": "額度用完,到 " + board.countdown(until, n)}
         for fx, (g, state) in zip(fixers, (("g1", "running"), ("g2", "slot"), ("g3", "quota"), ("g4", None))):
             row = self.one(rows, fx["stamp"]["pid"])
             a = row["attrs"]
@@ -1828,7 +1830,7 @@ class T66Acceptance(LoopCase):
             else:
                 self.assertEqual(self.cell(row, "state"), "沒有 agent 在跑")
                 self.assertEqual(a.get("data-state"), "running")
-        self.assertEqual(texts["quota"], "額度用完,到 " + board.live_clock(until))
+        self.assertEqual(texts["quota"], "額度用完,到 %s(尚餘 30m)" % time.strftime("%H:%M", time.localtime(until)))
 
     # ------------------------------------------------------------ item 12: release rows
 
