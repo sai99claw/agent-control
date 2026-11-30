@@ -16,7 +16,6 @@ Principles learned while doing this role. Rules for the job are in the prompt; t
 
 ## Implementation
 - When a command's optional argument has a stated default, resolve it once and pass the resolved value to every helper; a helper with its own fallback for None silently records something else (#51).
-- A stop-signal handler ignores further signals itself, before it raises; otherwise a second signal interrupts the cleanup that runs while the first is still unwinding (#124).
 
 ## Tests and assertions
 - Never loosen an existing assertion or rewrite an expected value to whatever the program prints now. A wrong oracle or fixture is the verifier's defect to fix, not yours.
@@ -26,8 +25,6 @@ Principles learned while doing this role. Rules for the job are in the prompt; t
 - Acceptance cases match literal markup and whitespace-stripped text: before changing an element a case might match, grep the merged cases for its literal; keep non-digit text between adjacent numbers; give a table its own caption rather than relying on the nearest preceding label (#41, #43, #45).
 - When an acceptance item lists literals a document must contain, check each one against the text as you wrapped it: a hard line break inside a literal, or an inflected form of one of its words, fails a substring check (#191).
 - Before giving a shared fixture a default to turn a case green, check whether it switches off the layer under test and whether other cases rely on "unset means fallback" (#27, #70).
-- A guard that runs a whole script needs a brake a mutation cannot disable, and when it measures a document it measures that section, not the whole output (#29).
-- Anything a test launches - a subprocess calling this tree's scripts, or a child agent built directly in a unit test - gets an environment you build, not a copy of yours: pin the root to this tree, drop your own agent-role variables and give the child its own result path. An inherited tree or ticket variable makes it measure the wrong thing and existing tests go red on a clean base; an inherited result path makes the child write into your real hand-in (#27, #71, #157).
 - A case that asserts on transient state reads it before the step that clears it; read after that step, the value is always empty and the case says nothing (#157).
 - A scratch test that star-imports a test module pulls every case into the runner; import only the base class and name the case to run (#31).
 - Proving two things run concurrently needs a two-way rendezvous (each sets its own marker and waits for the other's); a one-way marker only rules out one serial order (#51).

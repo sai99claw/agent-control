@@ -355,7 +355,7 @@ PATH: put first the folder of every agent command the project uses (`dirname "$(
 `issuer_timeout_seconds` 10800, `agent_timeout_seconds` 3600, `main_branch` "main",
 `remote` "origin" (null = do not push), `worktrees` (default `../<project>-devloop`),
 `agents.<role>` (the command that starts an agent; prompt on stdin),
-`memory` (D-088: the folder of the memory files; default `<pool>/memory`, a relative path is against the project root; see Memory).
+`memory` (D-088 / D-109: the folder of the memory files; default `<root>/.devloop/memory`, a local git repository of its own; a relative path is against the project root, and a folder inside the project root must have its own `.git`; see Memory).
 The default `pool` is named after the project folder, so two projects whose folders share a name would share it; the first devloop command records the project root in `<pool>/.git/devloop-root` and a command from another root refuses the pool, naming both roots; give one project its own `pool` (`devloop.pool`). The default pool lies inside agent-control's checkout and is gitignored there, so `git clean -x` in agent-control deletes a pool that has no remote, with its tickets and memory; give the pool a remote or a folder outside agent-control (`actl doctor` warns).
 `accounts_dir` (#184: the accounts registry; null = `~/.agent-control/accounts`; an absolute path or one starting with `~/`, outside every repository; see Accounts and keys).
 `sandbox` (#44: null/`"off"` (default), `"auto"`, `"bwrap"` or `"sandbox-exec"`: agents write only their working directory, run dir, temp dir and account folder) and `sandbox_writable` (more writable paths, absolute or `~/...`; default `[]`); see Write sandbox.
@@ -386,7 +386,7 @@ log, and the page comes all the same. A command that starts a server must detach
 redirected, or it counts as running until the time limit.
 
 `devloop.no_reverify_paths` (D-090; default `["memory/", "docs/DECISIONS.md", "docs/HANDOFF.md"]`,
-a project's list replaces it, `[]` turns it off; the `devloop.memory` folder inside the project always counts, #39): when main moved after a group was verified and
+a project's list replaces it, `[]` turns it off; the `devloop.memory` folder inside the project always counts, #39; since D-109 that is a gitignored repository of its own, so it never shows in main's diff): when main moved after a group was verified and
 every file main changed since (`git diff --name-only --no-renames <merge-base> <main>`) is one of
 these paths or under one of these folders, the controller merges main into the integration branch
 itself (a `--no-ff` merge commit in a throwaway worktree) and lands that merge without a second
@@ -1357,16 +1357,30 @@ change in the wrapper.
   part and sets `devloop.sandbox` (`"auto"`) instead; the paths its wrapper bound besides the
   worktree, run dir, temp dir and account folder go into `devloop.sandbox_writable` (see
   '## Write sandbox').
+- Memory (D-109): a project that set `devloop.memory` to a folder in its own checkout (such as
+  `"memory"`) removes the key; config and `actl doctor` refuse that folder unless it is a git
+  repository of its own. On first use the default `.devloop/memory/` repository takes that
+  checkout's `memory/` files and the pool's once; the old files stay for the project's own git
+  to handle.
 
 ## Memory
 
 Layered as before (D-013): `memory/role/<role>.md`, `memory/model/<model>.md`, `memory/project.md`.
-Where they live is the project setting `devloop.memory` (D-088): null (default) is `memory/` in the
-pool; a folder (relative = against the project root) puts the files there, so a project can keep its
-memory in its own repository. In a git checkout `memory_keeper.py` writes a consolidated file as one
-commit on the checked-out branch, fast-forwarded and pushed to the remote when there is one; a failed
-push is a decision page. The working state stays in the pool: `memory/inbox/` (waiting lessons),
-`memory/state.json` (last consolidation, runs and tokens) and `memory/discussions/`.
+Every project keeps its own (D-109). Where they live is the project setting `devloop.memory`: null
+(default) is `<root>/.devloop/memory/`, a git repository of its own with no remote. `tickets.py init`
+or the first use (an agent starting, a consolidation) creates it with `git init`, and `tickets.py init`
+adds it to the project's `.gitignore` when git does not ignore it yet. `memory_keeper.py` writes a
+consolidated file as one commit there; the project's own branch never gets a memory commit. A
+folder (relative = against the project root) overrides it; one inside the project root must be a
+git repository of its own (it has its own `.git`), or config and `actl doctor` refuse it naming the
+fix. A folder in another git checkout gets one commit on the branch checked out there,
+fast-forwarded and pushed to `devloop.remote` when that repository has it (a failed push is a
+decision page); a folder outside any checkout is written in place. Migration, once: when the local
+repository is created, it takes the memory files of `<root>/memory/` (the folder projects named
+under D-088; not agent-control's own) and of the pool's `memory/` (the old default), the first place
+holding a file winning, and prints one line naming them; the old files are left in place for the
+project's own git to handle. The working state stays in the pool: `memory/inbox/` (waiting
+lessons), `memory/state.json` (last consolidation, runs and tokens) and `memory/discussions/`.
 Agents start with their role and model memory in the prompt (project memory by path); the model memory is that of the command actually started, so a chain fall-through to another model sends that model's file (#37), and each attempt's prompt is kept as `prompt-<n>.md` beside `agent-<n>.log`. They never
 edit memory; a hand-in may carry `"lessons": [{"layer", "text"}]`, which the scripts put in
 `memory/inbox/`. The controller starts `memory_keeper.py` for one file at a time once 5 lessons wait
@@ -1374,13 +1388,16 @@ edit memory; a hand-in may carry `"lessons": [{"layer", "text"}]`, which the scr
 There is no size cap (D-108): the contract tells the consolidator to keep a line only when its value to those readers is worth what it costs them, to keep a rare line whose mistake is expensive, to order by importance and to merge and sharpen. It is also given the prompt files of the file's readers (`prompts/<role>.md`, `prompts/creator/*.md`), so it sees what the prompt already says.
 What belongs in which layer, and the scope of each memory file (what each role decides and checks, and the model and project files), is written once, in `prompts/consolidator.md`. A line outside the file's scope is moved, not kept or dropped: the hand-in's `"moved": [{"layer", "name", "text"}]` entries (checked like lessons: a known layer, a role of the known roles, a non-empty text, not the file itself, at most 50) are queued in `memory/inbox/` as lessons for that file, their source naming the consolidation.
 `devloop.memory_reweigh_days` (default 14; null = off): a file not consolidated for that many days (a file never consolidated: since its modification time) is due even with no lesson waiting, and the keeper re-weighs it as it stands. The keeper may start while a group's regression runs; only one keeper at a time, a memory shortage (`min_free_memory_gib`) or a pending #227 restart hold it back.
-A consolidation commit is no code change: when main moved only in the memory folder (it lies in the project repository), landing merges main in without a second regression, whatever `no_reverify_paths` says; and when agent-control's HEAD moved only in `memory/` (or the memory folder inside it), the controller takes the new sha as its own instead of beginning the #227 restart.
-`tickets.py init` seeds the
-folder with the files it lacks, never overwriting: a role or model file starts as agent-control's memory/
-file of that name when it has one, else with a heading only; `project.md` starts with its heading. So a
-new project starts from agent-control's memory/ and grows its own. A project's own older memory is
-imported with `tickets.py lessons --layer L --name N --file F` (every bullet line of F becomes a
-waiting lesson).
+A consolidation commit is no code change: when main moved only in the memory folder (a path inside the project root), landing merges main in without a second regression, whatever `no_reverify_paths` says; and when agent-control's HEAD moved only in `memory/` (or the memory folder inside it), the controller takes the new sha as its own instead of beginning the #227 restart. Since D-109 the local repository is gitignored and main never carries a memory commit, so these two rules no longer fire for it (they stay, harmless); a seed edit in agent-control's `memory/` still counts for the #227 rule.
+`tickets.py init` (and the first use) seeds the
+folder with the files it lacks, never overwriting: a role or model file starts as agent-control's
+`memory/` file of that name when it has one, else with a heading only; `project.md` starts with its
+heading. agent-control's `memory/` is the seed only, maintained by agent-control's developers: it
+holds principles any project's roles can use, and devloop never writes to it (agent-control's own
+live memory is its `.devloop/memory/` like any project's). An agent whose role or model file the
+folder lacks (a model added to a chain after init) reads the seed file until one is written. A
+project's own older notes are imported with `tickets.py lessons --layer L --name N --file F`
+(every bullet line of F becomes a waiting lesson).
 
 ## Live records
 

@@ -9,7 +9,8 @@
     memory/inbox/<name>.json   lessons waiting to be consolidated; memory/state.json
     memory/discussions/<name>.md   records of two-model consolidations
 The memory files themselves (role/model/project) are not pool data: they live in the folder
-devloop.memory names (by default this pool's memory/) and core/memory.py reads and writes them.
+devloop.memory names (D-109: by default <root>/.devloop/memory, a local repository of its own) and
+core/memory.py reads and writes them.
 
 Rules (D-079): read = sync first; write = change, commit, push; a write counts only once the push
 succeeded. A rejected push throws the local commit away, re-reads, and applies the change again,

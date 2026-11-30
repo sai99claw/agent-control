@@ -140,7 +140,7 @@ class KeeperBalance(LoopCase):
         for r in rows:
             self.assertIn("consolidation of memory/role/worker.md", r["source"])
         self.assertEqual(self.snap().memory_state["runs"][-1]["moved"], 2)
-        self.assertNotIn("a verifier line", self.pool_memory("memory/role/worker.md"))
+        self.assertNotIn("a verifier line", self.memory_texts("memory/role/worker.md"))
 
     def test_reweigh_is_due_with_zero_lessons_and_the_keeper_runs(self):
         from core.config import Config
@@ -161,7 +161,7 @@ class KeeperBalance(LoopCase):
             prompt = fh.read()
         self.assertIn("No lesson waits for this file", prompt)
         self.assertIn("```json\n[]\n```", prompt)
-        self.assertIn("merged 0 lessons", self.pool_memory(key))
+        self.assertIn("merged 0 lessons", self.memory_texts(key))
         self.assertLess(osx.age(self.snap().memory_state["last"][key]), 600)
         self.assertEqual(memory.due(self.snap(), cfg=Config(self.proj)), [])
 
@@ -199,12 +199,18 @@ class ControllerMemory(LoopCase):
         self.assertEqual(self.snap().memory_state["job"]["path"], "memory/role/worker.md")
 
     def test_memory_folder_counts_as_no_reverify_whatever_the_list(self):
+        os.makedirs(os.path.join(self.proj, "notes", "mem", ".git"))   # D-109: a repository of its own
         self.config(memory="notes/mem", no_reverify_paths=[])
         self.assertEqual(self.ctl().no_reverify_entries(), ["notes/mem/"])
         self.config(memory=None, no_reverify_paths=["docs/x.md"])
-        self.assertEqual(self.ctl().no_reverify_entries(), ["docs/x.md"])   # the pool's folder is elsewhere
+        self.assertEqual(self.ctl().no_reverify_entries(), ["docs/x.md", ".devloop/memory/"])
+        self.config(memory=os.path.join(self.tmp, "elsewhere"), no_reverify_paths=["docs/x.md"])
+        self.assertEqual(self.ctl().no_reverify_entries(), ["docs/x.md"])   # outside the project
 
     def test_memory_only_main_move_lands_without_a_second_regression(self):
+        # D-109: config takes a folder in the root only with its own .git; an empty one is no repository
+        # to git, so main can still be moved there and the #39 rule be seen at work
+        os.makedirs(os.path.join(self.proj, "mem", ".git"))
         self.config(memory="mem", no_reverify_paths=[])
         log = os.path.join(self.tmp, "intervals.txt")
         self.env["FAKE_INTERVALS"] = log

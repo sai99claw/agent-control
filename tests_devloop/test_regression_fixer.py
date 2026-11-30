@@ -1490,7 +1490,7 @@ class T23Acceptance(LoopCase):
         keys = self.queue_lessons()
         self.assertEqual(len(keys), 5, keys)
         self.plan(consolidator_peer={"*": ["sleep"]})
-        before_md = self.pool_memory(self.WORKER_MD)
+        before_md = self.memory_texts(self.WORKER_MD)
         runs0 = list((self.snap().memory_state or {}).get("runs") or [])
         rc, out, _ = self.keeper(os.path.join(self.tmp, "wt", "runs", "memory", "role-worker-*", "peer",
                                               "agent-1.log"), signal.SIGTERM)
@@ -1500,9 +1500,9 @@ class T23Acceptance(LoopCase):
         cost = runs[-1].get("cost") or []
         self.assertEqual([(c.get("role"), c.get("outcome")) for c in cost],
                          [("consolidator", "memory"), ("consolidator_peer", "interrupted")], cost)
-        self.assertEqual([k for k in self.pool_memory() if k.startswith("memory/discussions/")], [])
+        self.assertEqual([k for k in self.memory_texts() if k.startswith("memory/discussions/")], [])
         self.assertEqual(glob.glob(os.path.join(self.pool_path, "memory", "discussions", "*")), [])
-        self.assertEqual(self.pool_memory(self.WORKER_MD), before_md)
+        self.assertEqual(self.memory_texts(self.WORKER_MD), before_md)
 
 
 class T124Acceptance(LoopCase):

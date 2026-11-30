@@ -31,7 +31,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from core import agents, chain, memory  # noqa: E402
+from core import chain, memory  # noqa: E402
 from core import dag as dagmod  # noqa: E402
 from core import accounts, cooldown, osx, pages, release  # noqa: E402
 from core.gitx import Git  # noqa: E402
@@ -526,8 +526,10 @@ def main(argv=None):
         pool = pool_for(cfg)
         if args.cmd == "init":
             pool.init()
-            models = sorted({agents.model_of(c) for r in cfg.agents for c in cfg.agent_chain(r)})
-            memory.seed(cfg, pool, models)
+            memory.seed(cfg, pool, memory.chain_models(cfg))
+            ignored = memory.ignore(cfg)
+            if ignored:
+                print("added %s to %s" % (ignored, os.path.join(cfg.root, ".gitignore")))
             print("pool ready at %s" % pool.path)
             return 0
         if args.cmd == "ready" and args.note is not None and _is_ticket_id(args.id):

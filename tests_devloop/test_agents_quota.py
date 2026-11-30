@@ -2019,7 +2019,7 @@ class T32Acceptance(LoopCase):
         self.assertTrue(run["ok"], run)
         self.assertEqual([c.get("outcome") for c in run.get("cost") or []], ["quota", "memory"], run)
         self.assertEqual(len(snap.lessons), 0, "lessons are left waiting")
-        self.assertIn("merged", self.pool_memory("memory/role/worker.md") or "")
+        self.assertIn("merged", self.memory_texts("memory/role/worker.md") or "")
         self.assertNotIn("waiting", snap.memory_state)
 
     def popen(self, script, *args):

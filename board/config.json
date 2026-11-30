@@ -207,7 +207,6 @@
     }
   },
   "devloop": {
-    "memory": "memory",
     "pool_branch": "pool/agent-control",
     "release": "sh scripts/release.sh",
     "required_fields": {

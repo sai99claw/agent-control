@@ -7,9 +7,12 @@ Layers (what belongs where is in prompts/consolidator.md, the one text of the co
 
 The names above (rel()) are the keys of memory files everywhere (memory/state.json, the board,
 the keeper job). The files themselves live in the folder devloop.memory names (Config.memory_dir,
-default the pool's own memory/): key "memory/role/worker.md" is <memory_dir>/role/worker.md.
-write_files() is the only place that writes them. Lessons (memory/inbox/), memory/state.json and
-memory/discussions/ are records and always stay in the pool.
+D-109: default <project root>/.devloop/memory, a git repository of its own with no remote, made by
+ensure() on first use and gitignored by `tickets.py init`): key "memory/role/worker.md" is
+<memory_dir>/role/worker.md. write_files() is the only place that writes them; in the local
+repository every write is one commit there, never one on the project's branch. agent-control's own
+memory/ is only the seed: seed_text() copies from it, nothing writes back to it. Lessons
+(memory/inbox/), memory/state.json and memory/discussions/ are records and always stay in the pool.
 
 Agents never edit memory. A hand-in may carry lessons:
     "lessons": [{"layer": "role" | "model" | "project", "text": "one principle"}]
@@ -24,7 +27,9 @@ hours. A consolidator (LLM) rewrites the file; nobody deletes memory alone. Ther
 import calendar
 import hashlib
 import os
+import shutil
 import sys
+import tempfile
 import time
 
 from . import gitx, osx, pages
@@ -70,11 +75,14 @@ def file_path(cfg, key):
 
 
 def project_path(cfg):
+    ensure(cfg, quiet=True)   # an agent is given this path: the local repository exists first
     return file_path(cfg, rel("project", "project"))
 
 
 def read(cfg, key):
-    """The text of one memory file, or None when there is none."""
+    """The text of one memory file, or None when there is none (the local repository is made
+    first, so a reader sees migrated files)."""
+    ensure(cfg, quiet=True)
     try:
         with open(file_path(cfg, key), errors="replace") as fh:
             return fh.read()
@@ -84,10 +92,9 @@ def read(cfg, key):
         raise osx.OSFailure(osx.explain(exc, "cannot read %s" % file_path(cfg, key)))
 
 
-def files(cfg):
-    """Keys of the memory files in the folder: role/*.md, model/*.md and project.md."""
+def _listed(base):
+    """Keys of the memory files in folder `base`: role/*.md, model/*.md and project.md."""
     out = []
-    base = cfg.memory_dir
     if os.path.isfile(os.path.join(base, "project.md")):
         out.append(rel("project", "project"))
     for layer in ("role", "model"):
@@ -100,16 +107,147 @@ def files(cfg):
     return out
 
 
+def files(cfg):
+    """Keys of the memory files in the folder: role/*.md, model/*.md and project.md."""
+    return _listed(ensure(cfg, quiet=True))
+
+
+def _under(path, top):
+    path, top = os.path.realpath(path), os.path.realpath(top)
+    return path == top or path.startswith(top.rstrip(os.sep) + os.sep)
+
+
+def local_repo(cfg):
+    """True when the memory folder lies in the project root (D-109): it is then a git repository of
+    its own, the default <root>/.devloop/memory that ensure() creates, or a folder config accepted
+    because it has its own .git."""
+    root = getattr(cfg, "root", None)
+    return bool(root) and _under(cfg.memory_dir, root)
+
+
+def old_places(cfg):
+    """Where a project's memory lived before D-109, in the order a migration takes files from:
+    <root>/memory/ (the folder in the checkout D-088 projects named; never agent-control's own seed)
+    and the pool's memory/ (the old default)."""
+    places = [os.path.join(cfg.root, "memory"), os.path.join(cfg.pool_path, "memory")]
+    skip = {os.path.realpath(os.path.join(cfg.home, "memory")), os.path.realpath(cfg.memory_dir)}
+    return [p for p in places if os.path.realpath(p) not in skip]
+
+
+def chain_models(cfg):
+    """The models of every role's command chain (their model files are seeded)."""
+    from . import agents
+    return sorted({agents.model_of(c) for r in cfg.agents for c in cfg.agent_chain(r)})
+
+
+BRANCH = "main"
+IDENTITY = ("-c", "user.name=devloop", "-c", "user.email=devloop@localhost")
+
+
+def ensure(cfg, quiet=False):
+    """D-109: make the project's local memory repository when the memory folder lies in the project
+    root and has no .git yet. Once: memory files of old_places() are copied in (the first place
+    holding a key wins; the old files are left where they are), the files still missing are seeded
+    (seed_text, never overwriting), and all of it is the repository's first commit; one line on
+    stderr says so. A no-op for any other folder or an existing repository. Returns the folder.
+    Raises OSFailure; with `quiet` it prints the failure on stderr instead (readers go on)."""
+    folder = cfg.memory_dir
+    if not local_repo(cfg) or os.path.exists(os.path.join(folder, ".git")):
+        return folder
+    try:
+        return _create(cfg, folder)
+    except osx.OSFailure as exc:
+        if not quiet:
+            raise
+        print("memory: cannot create the local memory repository %s: %s" % (folder, exc), file=sys.stderr)
+        return folder
+
+
+def _create(cfg, folder):
+    """ensure()'s work: built in a temporary sibling folder and renamed into place, so a reader
+    never sees half a repository and two racing callers make one (an existing folder without .git
+    is filled in place)."""
+    parent = osx.makedirs(os.path.dirname(folder))
+    in_place = os.path.isdir(folder)
+    try:
+        build = folder if in_place else tempfile.mkdtemp(prefix=".memory-new-", dir=parent)
+    except OSError as exc:
+        raise osx.OSFailure(osx.explain(exc, "cannot create a folder in %s" % parent))
+    try:
+        have = set(_listed(build))
+        texts, taken = {}, []
+        for src in old_places(cfg):
+            got = [k for k in _listed(src) if k not in have and k not in texts]
+            for key in got:
+                with open(os.path.join(src, *key[len("memory/"):].split("/")), errors="replace") as fh:
+                    texts[key] = fh.read()
+            if got:
+                taken.append("%d from %s" % (len(got), src))
+        try:
+            models = chain_models(cfg)
+        except osx.OSFailure:
+            models = []
+        wanted = [("role", r) for r in ROLES] + [("model", m) for m in models] + [("project", "project")]
+        seeded = {rel(l, n): seed_text(cfg, l, n) for l, n in wanted
+                  if rel(l, n) not in have and rel(l, n) not in texts}
+        for key, text in list(texts.items()) + list(seeded.items()):
+            osx.atomic_write(os.path.join(build, *key[len("memory/"):].split("/")), text)
+        git = gitx.Git(build)
+        git.run("init", "-q", "-b", BRANCH)
+        git.run("add", "-A")
+        what = "copied %s (left in place)" % ", ".join(taken) if taken else "nothing to migrate"
+        git.run(*IDENTITY, "commit", "-q", "--allow-empty", "-m",
+                "memory: local memory repository (%s; %d seeded)" % (what, len(seeded)))
+        if not in_place:
+            try:
+                os.rename(build, folder)
+            except OSError as exc:
+                if not os.path.exists(os.path.join(folder, ".git")):   # not a racing ensure() that won
+                    raise osx.OSFailure(osx.explain(exc, "cannot move %s to %s" % (build, folder)))
+                return folder
+            build = None
+    except OSError as exc:
+        raise osx.OSFailure(osx.explain(exc, "cannot fill %s" % folder))
+    finally:
+        if not in_place and build:
+            shutil.rmtree(build, True)
+    print("memory: created the local memory repository %s (D-109): %s, %d seeded from %s" % (
+        folder, what, len(seeded), os.path.join(cfg.home, "memory")), file=sys.stderr)
+    return folder
+
+
+def ignore(cfg):
+    """`tickets.py init`: add the local memory folder to the project's .gitignore when git does not
+    ignore it yet. Returns the line added, or None."""
+    if not local_repo(cfg) or not gitx.Git(cfg.root).toplevel_or_none():
+        return None
+    where = os.path.relpath(os.path.realpath(cfg.memory_dir), os.path.realpath(cfg.root)).replace(os.sep, "/")
+    if gitx.Git(cfg.root).run("check-ignore", "-q", where + "/", check=False).ok:
+        return None
+    path, line = os.path.join(cfg.root, ".gitignore"), "/%s/" % where
+    try:
+        with open(path) as fh:
+            old = fh.read()
+    except FileNotFoundError:
+        old = ""
+    except OSError as exc:
+        raise osx.OSFailure(osx.explain(exc, "cannot read %s" % path))
+    sep = "\n" if old and not old.endswith("\n") else ""
+    osx.atomic_write(path, old + sep + "# devloop: this project's local memory repository (D-109)\n" + line + "\n")
+    return line
+
+
 def in_pool(cfg, pool):
-    """True when the memory folder is the pool's own memory/ (devloop.memory unset)."""
+    """True when the memory folder is the pool's own memory/ (devloop.memory naming it; pre-D-109 default)."""
     return os.path.realpath(cfg.memory_dir) == os.path.realpath(os.path.join(pool.path, "memory"))
 
 
 def write_files(cfg, pool, texts, message):
-    """Write memory files ({key: text}). The only writer of memory files: in the pool's own
-    memory/ it is one pool.update; in a folder inside a git checkout it is one fast-forward commit
-    on that checkout's branch (commit_into); elsewhere atomic writes under the folder.
-    Raises OSFailure."""
+    """Write memory files ({key: text}). The only writer of memory files: in the project's local
+    memory repository (ensure() makes it) and in any other folder inside a git checkout it is one
+    fast-forward commit on the branch checked out there (commit_into), never one on the project's
+    own branch (config refuses such a folder); in the pool's own memory/ (devloop.memory naming
+    it) one pool.update; elsewhere atomic writes under the folder. Raises OSFailure."""
     if not texts:
         return
     for key in texts:
@@ -120,8 +258,8 @@ def write_files(cfg, pool, texts, message):
                 tx.write_text(key, text)
         pool.update(change, message)
         return
-    folder = osx.makedirs(cfg.memory_dir)
-    if gitx.Git(folder).toplevel_or_none():
+    folder = ensure(cfg) if local_repo(cfg) else osx.makedirs(cfg.memory_dir)
+    if local_repo(cfg) or gitx.Git(folder).toplevel_or_none():
         commit_into(cfg, pool, folder, texts, message)
         return
     for key, text in texts.items():
@@ -205,7 +343,8 @@ def commit_into(cfg, pool, folder, texts, message):
 
 
 def _home_text(cfg, layer, name):
-    """agent-control's own memory file for (layer, name), or None (never for project)."""
+    """The seed: agent-control's memory/ file for (layer, name), or None (never for project).
+    agent-control's developers maintain it; devloop only reads it (D-109)."""
     if layer == "project":
         return None
     try:
@@ -223,7 +362,9 @@ def seed_text(cfg, layer, name):
 
 
 def seed(cfg, pool, models=()):
-    """Create the memory files that are missing in the folder (never overwrites)."""
+    """Create the memory files that are missing in the folder (never overwrites); the local
+    repository is made first (ensure)."""
+    ensure(cfg)
     have = set(files(cfg))
     wanted = [("role", r) for r in ROLES] + [("model", m) for m in models] + [("project", "project")]
     missing = [(layer, name) for layer, name in wanted if rel(layer, name) not in have]
@@ -365,7 +506,8 @@ def readers_section(cfg, layer, name, snap=None, now=None):
 
 
 def for_prompt(cfg, role, model):
-    """What a starting agent reads: its role memory and its model memory (from the folder)."""
+    """What a starting agent reads: its role memory and its model memory (from the folder; a file
+    the folder lacks, say the model of a chain changed after init, reads as its seed)."""
     parts = []
     for layer, name in (("role", role), ("model", model)):
         text = read(cfg, rel(layer, name))

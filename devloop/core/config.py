@@ -13,6 +13,7 @@ from .gitx import Git
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # .../loop
 AC_HOME = os.path.dirname(HERE)                                      # the agent-control clone
+LOCAL_MEMORY = (".devloop", "memory")                                # D-109: default memory folder, under the root
 READ_ONLY_ROLES = ("creator", "reviewer", "consolidator", "consolidator_peer")   # claude without Edit
 
 
@@ -107,8 +108,9 @@ KEYS = [
     ("slot_wait_seconds", "int?", 3600),        # #35: longest wait for a machine slot by an agent, the issuer's test runs
                                                 # and the rehearsal (then it reports the holders); null = no limit
     ("accounts_dir", "string?", None),          # #184: the accounts registry; null = ~/.agent-control/accounts (pwd home)
-    ("memory", "string?", None),                # D-088: folder of the role/model/project memory files; null = <pool>/memory,
-                                                # relative = against the project root
+    ("memory", "string?", None),                # D-088 / D-109: folder of the role/model/project memory files; null =
+                                                # <root>/.devloop/memory (a local git repository of its own), relative =
+                                                # against the project root; a folder in the root must have its own .git
     ("memory_reweigh_days", "number?", 14),     # #39 / D-108: a memory file not consolidated for this many days is
                                                 # re-weighed even with no lesson waiting; null = off
     ("no_reverify_paths", "list", ["memory/", "docs/DECISIONS.md", "docs/HANDOFF.md"]),
@@ -169,6 +171,8 @@ class Config:
         if mem is not None and not (isinstance(mem, str) and mem):
             raise osx.OSFailure("board/config.json devloop.memory must be null or a folder path (a "
                                 "non-empty string), not %r" % (mem,))
+        if mem is not None:
+            self._check_memory_folder(mem)
         days = self.values.get("memory_reweigh_days")
         if days is not None and (isinstance(days, bool) or not isinstance(days, (int, float)) or not days > 0):
             raise osx.OSFailure("board/config.json devloop.memory_reweigh_days must be null or a number of "
@@ -326,8 +330,24 @@ class Config:
         """The folder holding memory/role, memory/model and project.md, as an absolute path."""
         path = self.values.get("memory")
         if path is None:
-            return os.path.join(self.pool_path, "memory")
+            return os.path.join(self.root, *LOCAL_MEMORY)
         return os.path.normpath(path if os.path.isabs(path) else os.path.join(self.root, path))
+
+    def _check_memory_folder(self, value):
+        """D-109: live memory is never committed into the project's own branch, so a devloop.memory
+        folder inside the project root must be a git repository of its own (or the default)."""
+        folder, root = os.path.realpath(self.memory_dir), os.path.realpath(self.root)
+        inside = folder == root or folder.startswith(root.rstrip(os.sep) + os.sep)
+        if (not inside or folder == os.path.realpath(os.path.join(self.root, *LOCAL_MEMORY))
+                or (folder != root and os.path.exists(os.path.join(folder, ".git")))):
+            return
+        raise osx.OSFailure(
+            "board/config.json devloop.memory %r is a folder inside the project checkout %s that is not a "
+            "git repository of its own: live memory is no longer committed into the project's branch "
+            "(D-109). Remove devloop.memory to use the default %s/ (a local repository; on first use it "
+            "takes the memory files of <root>/memory/ and of the pool's memory/ once, leaving them in "
+            "place), or make %s a repository of its own (git init)"
+            % (value, self.root, "/".join(LOCAL_MEMORY), folder))
 
     @property
     def worktree_root(self):

@@ -33,10 +33,10 @@ class UnlimitedTokens(LoopCase):
         res = self.controller()
         self.assertEqual(res.returncode, 0, res.stderr)
         snap = self.snap()
-        mem = self.pool_memory()
-        talks = [k for k in mem if k.startswith("memory/discussions/")]
+        talks = glob.glob(os.path.join(self.pool_path, "memory", "discussions", "*.md"))
         self.assertEqual(len(talks), 1)
-        self.assertIn("merge lines 2 and 3", mem[talks[0]])
+        with open(talks[0]) as fh:
+            self.assertIn("merge lines 2 and 3", fh.read())
         state = snap.memory_state["runs"][-1]
         self.assertEqual([c["role"] for c in state["cost"]], ["consolidator", "consolidator_peer", "consolidator"])
 
@@ -92,7 +92,7 @@ class Memory(LoopCase):
     def test_init_seeds_every_role_and_starts_model_memory_from_agent_control(self):
         res = self.run_py("tickets.py", "init")
         self.assertEqual(res.returncode, 0, res.stderr)
-        mem = self.pool_memory()
+        mem = self.memory_texts()
         for role in ("creator", "worker", "verifier", "reviewer", "fixer", "consolidator"):
             self.assertIn("memory/role/%s.md" % role, mem)
         self.assertIn("memory/project.md", mem)
@@ -107,7 +107,7 @@ class Memory(LoopCase):
         snap = self.snap()
         self.assertEqual(snap.ticket("1")["state"], "landed")
         self.assertEqual(snap.lessons, {}, "the five lessons were consumed")
-        self.assertIn("merged 5 lessons", self.pool_memory("memory/role/worker.md"))
+        self.assertIn("merged 5 lessons", self.memory_texts("memory/role/worker.md"))
         self.assertIn("memory/role/worker.md", snap.memory_state["last"])
         self.assertIsNone(snap.memory_state.get("job"))
         with open(os.path.join(self.tmp, "wt", "runs", "1", "r1-worker", "prompt.md")) as fh:
@@ -369,12 +369,14 @@ class MemoryFolderHelpers(LoopCase):
     def test_write_files_in_the_pool_is_one_commit(self):
         from core import memory
         self.run_py("tickets.py", "init")
+        self.config(memory=os.path.join(self.pool_path, "memory"))   # the pre-D-109 default, named
         cfg = self.cfg()
         self.assertTrue(memory.in_pool(cfg, self.pool))
         commits = int(git(self.pool_path, "rev-list", "--count", "HEAD"))
         memory.write_files(cfg, self.pool, {"memory/role/x.md": "a\n", "memory/model/y.md": "b\n"}, "test")
         self.assertEqual(int(git(self.pool_path, "rev-list", "--count", "HEAD")), commits + 1)
-        self.assertEqual(self.pool_memory("memory/model/y.md"), "b\n")
+        with open(os.path.join(self.pool_path, "memory", "model", "y.md")) as fh:
+            self.assertEqual(fh.read(), "b\n")
 
     def test_seed_never_overwrites_a_file_in_the_folder(self):
         from core import memory
@@ -389,7 +391,8 @@ class MemoryFolderHelpers(LoopCase):
         self.assertIsNotNone(memory.read(self.cfg(), "memory/role/fixer.md"))
 
     def test_config_memory_dir_forms(self):
-        self.assertEqual(self.cfg().memory_dir, os.path.join(self.pool_path, "memory"))
+        self.assertEqual(self.cfg().memory_dir, os.path.join(self.proj, ".devloop", "memory"))
+        os.makedirs(os.path.join(self.proj, "m", ".git"))   # a folder in the root with its own .git
         self.config(memory="a/../m")
         self.assertEqual(self.cfg().memory_dir, os.path.join(self.proj, "m"))
         for bad in (5, True, [], ""):
@@ -399,13 +402,19 @@ class MemoryFolderHelpers(LoopCase):
 
 
 class MemoryGitWriter(LoopCase):
-    """core.memory.commit_into: memory written into a git checkout is one fast-forward commit (#16)."""
+    """core.memory.commit_into: memory written into a git checkout is one fast-forward commit (#16).
+    The checkout is a repository of its own outside the project (D-109: never the project's)."""
 
     def setUp(self):
         super().setUp()
-        self.config(memory="memory")
-        git(self.proj, "add", "-A")
-        git(self.proj, "commit", "-q", "-m", "config")
+        self.repo = os.path.join(self.tmp, "memrepo")
+        os.makedirs(self.repo)
+        with open(os.path.join(self.repo, "README.md"), "w") as fh:
+            fh.write("memory\n")
+        git(self.repo, "init", "-q", "-b", "main")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "init")
+        self.config(memory=os.path.join(self.repo, "memory"))
 
     def cfg(self):
         from core.config import Config
@@ -413,26 +422,26 @@ class MemoryGitWriter(LoopCase):
 
     def text(self, rel):
         try:
-            with open(os.path.join(self.proj, rel)) as fh:
+            with open(os.path.join(self.repo, rel)) as fh:
                 return fh.read()
         except FileNotFoundError:
             return None
 
     def test_commit_holds_only_the_files_and_leaves_other_edits(self):
         from core import memory
-        with open(os.path.join(self.proj, "README.md"), "a") as fh:
+        with open(os.path.join(self.repo, "README.md"), "a") as fh:
             fh.write("local\n")
-        before = git(self.proj, "rev-parse", "main")
+        before = git(self.repo, "rev-parse", "main")
         new = memory.write_files(self.cfg(), self.pool, {"memory/role/a.md": "A\n"}, "memory: test")
         self.assertIsNone(new)   # write_files returns nothing; the commit is on main
-        self.assertEqual(git(self.proj, "rev-parse", "main^"), before)
-        self.assertEqual(git(self.proj, "show", "--name-only", "--format=", "main"), "memory/role/a.md")
-        self.assertEqual(git(self.proj, "log", "-1", "--format=%an <%ae>", "main"), "devloop <devloop@localhost>")
+        self.assertEqual(git(self.repo, "rev-parse", "main^"), before)
+        self.assertEqual(git(self.repo, "show", "--name-only", "--format=", "main"), "memory/role/a.md")
+        self.assertEqual(git(self.repo, "log", "-1", "--format=%an <%ae>", "main"), "devloop <devloop@localhost>")
         self.assertEqual(self.text("memory/role/a.md"), "A\n")
-        self.assertEqual(git(self.proj, "status", "--porcelain"), "M README.md")
+        self.assertEqual(git(self.repo, "status", "--porcelain"), "M README.md")
         # the same text again changes nothing: no commit
         memory.write_files(self.cfg(), self.pool, {"memory/role/a.md": "A\n"}, "memory: test")
-        self.assertEqual(git(self.proj, "rev-parse", "main^"), before)
+        self.assertEqual(git(self.repo, "rev-parse", "main^"), before)
 
     def test_lost_move_is_read_again_and_written_on_the_new_tip(self):
         from core import memory
@@ -441,17 +450,17 @@ class MemoryGitWriter(LoopCase):
         def racing(repo, branch, new, old):
             calls.append(old)
             if len(calls) == 1:   # someone commits on main between reading it and moving it
-                with open(os.path.join(self.proj, "other.txt"), "w") as fh:
+                with open(os.path.join(self.repo, "other.txt"), "w") as fh:
                     fh.write("x\n")
-                git(self.proj, "add", "other.txt")
-                git(self.proj, "commit", "-q", "-m", "other")
+                git(self.repo, "add", "other.txt")
+                git(self.repo, "commit", "-q", "-m", "other")
             return real(repo, branch, new, old)
         memory._move = racing
         self.addCleanup(setattr, memory, "_move", real)
         memory.write_files(self.cfg(), self.pool, {"memory/role/a.md": "A\n"}, "memory: test")
         self.assertEqual(len(calls), 2)
-        self.assertEqual(git(self.proj, "log", "-1", "--format=%s", "main^"), "other")
-        self.assertEqual(git(self.proj, "show", "--name-only", "--format=", "main"), "memory/role/a.md")
+        self.assertEqual(git(self.repo, "log", "-1", "--format=%s", "main^"), "other")
+        self.assertEqual(git(self.repo, "show", "--name-only", "--format=", "main"), "memory/role/a.md")
         self.assertEqual(self.text("memory/role/a.md"), "A\n")
         self.assertEqual(self.text("other.txt"), "x\n")
 
@@ -460,49 +469,49 @@ class MemoryGitWriter(LoopCase):
         real, calls = memory._move, []
         memory._move = lambda *a: (calls.append(1), ("lost", "moved"))[1]
         self.addCleanup(setattr, memory, "_move", real)
-        before = git(self.proj, "rev-parse", "main")
+        before = git(self.repo, "rev-parse", "main")
         with self.assertRaises(gitx.GitError):
             memory.write_files(self.cfg(), self.pool, {"memory/role/a.md": "A\n"}, "memory: test")
         self.assertEqual(len(calls), 8)
-        self.assertEqual(git(self.proj, "rev-parse", "main"), before)
+        self.assertEqual(git(self.repo, "rev-parse", "main"), before)
         self.assertIsNone(self.text("memory/role/a.md"))
 
     def test_detached_head_fails_and_writes_nothing(self):
         from core import memory, osx as core_osx
-        git(self.proj, "checkout", "-q", "--detach")
-        before = git(self.proj, "rev-parse", "main")
+        git(self.repo, "checkout", "-q", "--detach")
+        before = git(self.repo, "rev-parse", "main")
         with self.assertRaises(core_osx.OSFailure):
             memory.write_files(self.cfg(), self.pool, {"memory/role/a.md": "A\n"}, "memory: test")
-        self.assertEqual(git(self.proj, "rev-parse", "main"), before)
-        self.assertEqual(git(self.proj, "rev-parse", "HEAD"), before)
+        self.assertEqual(git(self.repo, "rev-parse", "main"), before)
+        self.assertEqual(git(self.repo, "rev-parse", "HEAD"), before)
         self.assertIsNone(self.text("memory/role/a.md"))
 
     def test_local_edit_of_the_memory_file_refuses_and_keeps_it(self):
         from core import memory, gitx
         memory.write_files(self.cfg(), self.pool, {"memory/role/a.md": "A\n"}, "memory: test")
-        with open(os.path.join(self.proj, "memory", "role", "a.md"), "w") as fh:
+        with open(os.path.join(self.repo, "memory", "role", "a.md"), "w") as fh:
             fh.write("MINE\n")
-        before = git(self.proj, "rev-parse", "main")
+        before = git(self.repo, "rev-parse", "main")
         with self.assertRaises(gitx.GitError):
             memory.write_files(self.cfg(), self.pool, {"memory/role/a.md": "B\n"}, "memory: test")
-        self.assertEqual(git(self.proj, "rev-parse", "main"), before)
+        self.assertEqual(git(self.repo, "rev-parse", "main"), before)
         self.assertEqual(self.text("memory/role/a.md"), "MINE\n")
 
     def test_diverged_remote_fails(self):
         from core import memory, gitx
         bare = os.path.join(self.tmp, "bare.git")
-        git(self.tmp, "clone", "-q", "--bare", self.proj, bare)
-        git(self.proj, "remote", "add", "origin", bare)
+        git(self.tmp, "clone", "-q", "--bare", self.repo, bare)
+        git(self.repo, "remote", "add", "origin", bare)
         other = os.path.join(self.tmp, "other")
         git(self.tmp, "clone", "-q", bare, other)
         git(other, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "theirs")
         git(other, "push", "-q", "origin", "main")
-        git(self.proj, "commit", "-q", "--allow-empty", "-m", "ours")
+        git(self.repo, "commit", "-q", "--allow-empty", "-m", "ours")
         self.config(remote="origin")
-        before = git(self.proj, "rev-parse", "main")
+        before = git(self.repo, "rev-parse", "main")
         with self.assertRaises(gitx.GitError):
             memory.write_files(self.cfg(), self.pool, {"memory/role/a.md": "A\n"}, "memory: test")
-        self.assertEqual(git(self.proj, "rev-parse", "main"), before)
+        self.assertEqual(git(self.repo, "rev-parse", "main"), before)
 
 
 class T7Acceptance(LoopCase):
@@ -540,14 +549,14 @@ class T7Acceptance(LoopCase):
 
     def test_item2_one_pool_commit_and_the_memory_file_is_untouched(self):
         self.run_py("tickets.py", "init")
-        before = self.pool_memory("memory/role/worker.md")
+        before = self.memory_texts("memory/role/worker.md")
         commits = self.pool_commits()
         path = self.write("old.md", "- one\n- two\n")
         res = self.lessons("--layer", "role", "--name", "worker", "--file", path)
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertEqual(len(self.rows("role", "worker")), 2)
         self.assertEqual(self.pool_commits(), commits + 1, "one pool commit")
-        self.assertEqual(self.pool_memory("memory/role/worker.md"), before)
+        self.assertEqual(self.memory_texts("memory/role/worker.md"), before)
 
     def test_item3_two_files_for_the_same_memory_both_stay_queued(self):
         self.run_py("tickets.py", "init")
@@ -570,7 +579,7 @@ class T7Acceptance(LoopCase):
         res = self.controller()
         self.assertEqual(res.returncode, 0, res.stderr)
         snap = self.snap()
-        self.assertIn("merged 5 lessons", self.pool_memory("memory/role/worker.md"))
+        self.assertIn("merged 5 lessons", self.memory_texts("memory/role/worker.md"))
         self.assertEqual(snap.lessons, {}, "the imported lessons were consumed")
 
     def test_item5_project_layer_without_name_uses_name_project(self):
@@ -640,10 +649,11 @@ class T15Acceptance(LoopCase):
 
     def test_item1_memory_dir_resolves_absent_null_relative_and_absolute(self):
         cfg = self.cfg()
-        self.assertEqual(getattr(cfg, "memory_dir", None), os.path.join(cfg.pool_path, "memory"))
+        self.assertEqual(getattr(cfg, "memory_dir", None), os.path.join(self.proj, ".devloop", "memory"))
         self.config(memory=None)
         cfg = self.cfg()
-        self.assertEqual(getattr(cfg, "memory_dir", None), os.path.join(cfg.pool_path, "memory"))
+        self.assertEqual(getattr(cfg, "memory_dir", None), os.path.join(self.proj, ".devloop", "memory"))
+        os.makedirs(os.path.join(self.proj, "m", "x", ".git"))   # D-109: in the root only as its own repo
         self.config(memory="m/x")
         self.assertEqual(getattr(self.cfg(), "memory_dir", None),
                          os.path.normpath(os.path.join(self.proj, "m/x")))
@@ -892,7 +902,8 @@ class T17Acceptance(LoopCase):
 
 
 class T16Acceptance(LoopCase):
-    """Ticket #16: memory written into a git repository is one fast-forward commit on its branch."""
+    """Ticket #16: memory written into a git repository is one fast-forward commit on its branch.
+    D-109: the repository is one of its own (outside the project), never the project's."""
 
     MERGED = "# Role memory: worker\n\n- merged 5 lessons\n"
     OLD = "# Role memory: worker\n\n- before t16\n"
@@ -902,6 +913,16 @@ class T16Acceptance(LoopCase):
         super().setUp()
         self.env.pop("DEVLOOP_TICKET", None)
         self.env.pop("DEVLOOP_GROUP", None)
+        self.repo = os.path.join(self.tmp, "memrepo")
+        os.makedirs(self.repo)
+        with open(os.path.join(self.repo, "README.md"), "w") as fh:
+            fh.write("memory\n")
+        git(self.repo, "init", "-q", "-b", "main")
+        git(self.repo, "config", "user.name", "t")
+        git(self.repo, "config", "user.email", "t@t")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "init")
+        self.MEM = os.path.join(self.repo, "memory")
 
     # ------------------------------------------------------------ helpers
 
@@ -941,19 +962,19 @@ class T16Acceptance(LoopCase):
         return [r for r in self.snap().lessons.values() if str(r.get("text", "")).endswith("from #9")]
 
     def commit_memory_file(self, text=None):
-        self.write(os.path.join(self.proj, self.REL), text or self.OLD)
-        git(self.proj, "add", self.REL)
-        git(self.proj, "commit", "-q", "-m", "seed worker memory")
+        self.write(os.path.join(self.repo, self.REL), text or self.OLD)
+        git(self.repo, "add", self.REL)
+        git(self.repo, "commit", "-q", "-m", "seed worker memory")
 
     def keeper(self):
         return self.run_py("memory_keeper.py", "--layer", "role", "--name", "worker")
 
     def with_origin(self):
         bare = os.path.join(self.tmp, "origin.git")
-        git(self.tmp, "clone", "-q", "--bare", self.proj, bare)
-        git(self.proj, "remote", "add", "origin", bare)
-        git(self.proj, "fetch", "-q", "origin")
-        self.config(memory="memory", remote="origin")
+        git(self.tmp, "clone", "-q", "--bare", self.repo, bare)
+        git(self.repo, "remote", "add", "origin", bare)
+        git(self.repo, "fetch", "-q", "origin")
+        self.config(memory=self.MEM, remote="origin")
         return bare
 
     def assert_one_memory_commit(self, cwd, branch, parent):
@@ -967,23 +988,22 @@ class T16Acceptance(LoopCase):
 
     def test_item1_one_commit_on_main_and_the_rest_of_the_checkout_untouched(self):
         self.commit_memory_file()
-        self.config(memory="memory")
-        with open(os.path.join(self.proj, "README.md"), "a") as fh:
+        self.config(memory=self.MEM)
+        with open(os.path.join(self.repo, "README.md"), "a") as fh:
             fh.write("local edit\n")
         self.queue()
-        before = self.rev(self.proj, "main")
-        status_before = self.raw(self.proj, "status", "--porcelain")
+        before = self.rev(self.repo, "main")
+        status_before = self.raw(self.repo, "status", "--porcelain")
         self.assertIn("README.md", status_before)
-        self.assertIn("board/config.json", status_before)
         res = self.keeper()
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-        self.assert_one_memory_commit(self.proj, "main", before)
-        self.assertEqual(self.raw(self.proj, "show", "--name-only", "--format=", "main").strip(), self.REL)
-        self.assertTrue((self.raw(self.proj, "log", "-1", "--format=%B", "main") or "").startswith(
+        self.assert_one_memory_commit(self.repo, "main", before)
+        self.assertEqual(self.raw(self.repo, "show", "--name-only", "--format=", "main").strip(), self.REL)
+        self.assertTrue((self.raw(self.repo, "log", "-1", "--format=%B", "main") or "").startswith(
             "memory: consolidate"))
-        self.assertEqual(self.raw(self.proj, "show", "main:" + self.REL), self.MERGED)
-        self.assertEqual(self.read(os.path.join(self.proj, self.REL)), self.MERGED)
-        self.assertEqual(self.raw(self.proj, "status", "--porcelain"), status_before)
+        self.assertEqual(self.raw(self.repo, "show", "main:" + self.REL), self.MERGED)
+        self.assertEqual(self.read(os.path.join(self.repo, self.REL)), self.MERGED)
+        self.assertEqual(self.raw(self.repo, "status", "--porcelain"), status_before)
 
     # ------------------------------------------------------------ item 2
 
@@ -1006,11 +1026,11 @@ class T16Acceptance(LoopCase):
         self.commit_memory_file()
         bare = self.with_origin()
         self.queue()
-        before = self.rev(self.proj, "main")
+        before = self.rev(self.repo, "main")
         self.assertEqual(self.rev(bare, "main"), before)
         res = self.keeper()
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-        tip = self.assert_one_memory_commit(self.proj, "main", before)
+        tip = self.assert_one_memory_commit(self.repo, "main", before)
         self.assertEqual(self.rev(bare, "main"), tip)
         self.assertEqual(self.raw(bare, "show", "main:" + self.REL), self.MERGED)
 
@@ -1028,17 +1048,17 @@ class T16Acceptance(LoopCase):
         git(other, "commit", "-q", "-m", "add Z")
         git(other, "push", "-q", "origin", "main")
         z = self.rev(other, "main")
-        with open(os.path.join(self.proj, "README.md"), "a") as fh:
+        with open(os.path.join(self.repo, "README.md"), "a") as fh:
             fh.write("local edit\n")
-        readme = self.read(os.path.join(self.proj, "README.md"))
+        readme = self.read(os.path.join(self.repo, "README.md"))
         self.queue()
-        self.assertNotEqual(self.rev(self.proj, "main"), z)
+        self.assertNotEqual(self.rev(self.repo, "main"), z)
         res = self.keeper()
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-        self.assertEqual(self.rev(self.proj, "main"), self.rev(bare, "main"))
-        self.assert_one_memory_commit(self.proj, "main", z)
-        self.assertEqual(self.read(os.path.join(self.proj, "Z.txt")), "z\n")
-        self.assertEqual(self.read(os.path.join(self.proj, "README.md")), readme)
+        self.assertEqual(self.rev(self.repo, "main"), self.rev(bare, "main"))
+        self.assert_one_memory_commit(self.repo, "main", z)
+        self.assertEqual(self.read(os.path.join(self.repo, "Z.txt")), "z\n")
+        self.assertEqual(self.read(os.path.join(self.repo, "README.md")), readme)
 
     # ------------------------------------------------------------ item 5
 
@@ -1049,13 +1069,13 @@ class T16Acceptance(LoopCase):
         self.write(hook, "#!/bin/sh\nexit 1\n")
         os.chmod(hook, 0o755)
         self.queue()
-        before = self.rev(self.proj, "main")
+        before = self.rev(self.repo, "main")
         origin_before = self.rev(bare, "main")
         pages_before = set(self.snap().inbox)
         res = self.keeper()
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-        self.assert_one_memory_commit(self.proj, "main", before)
-        self.assertEqual(self.raw(self.proj, "show", "main:" + self.REL), self.MERGED)
+        self.assert_one_memory_commit(self.repo, "main", before)
+        self.assertEqual(self.raw(self.repo, "show", "main:" + self.REL), self.MERGED)
         self.assertEqual(self.rev(bare, "main"), origin_before)
         inbox = self.snap().inbox
         new = [inbox[k] for k in set(inbox) - pages_before]
@@ -1068,14 +1088,14 @@ class T16Acceptance(LoopCase):
 
     def test_item6_a_refused_checkout_writes_nothing_and_keeps_the_lessons(self):
         self.commit_memory_file()
-        self.config(memory="memory")
-        path = os.path.join(self.proj, self.REL)
+        self.config(memory=self.MEM)
+        path = os.path.join(self.repo, self.REL)
         self.write(path, "MINE\n")
         self.queue()
-        before = self.rev(self.proj, "main")
+        before = self.rev(self.repo, "main")
         res = self.keeper()
         self.assertEqual(res.returncode, 1, res.stdout + res.stderr)
-        self.assertEqual(self.rev(self.proj, "main"), before)
+        self.assertEqual(self.rev(self.repo, "main"), before)
         self.assertEqual(self.read(path), "MINE\n")
         self.assertEqual(len(self.left()), 5)
         with open(os.path.join(self.pool_path, "memory", "state.json")) as fh:
@@ -1086,23 +1106,183 @@ class T16Acceptance(LoopCase):
     # ------------------------------------------------------------ item 7
 
     def test_item7_init_seeds_the_folder_in_one_commit(self):
-        self.config(memory="memory")
-        git(self.proj, "commit", "-q", "-am", "config: memory folder")
-        self.assertEqual(self.raw(self.proj, "status", "--porcelain"), "")
-        self.assertFalse(os.path.exists(os.path.join(self.proj, "memory")))
-        before = self.rev(self.proj, "main")
+        self.config(memory=self.MEM)
+        self.assertEqual(self.raw(self.repo, "status", "--porcelain"), "")
+        self.assertFalse(os.path.exists(os.path.join(self.repo, "memory")))
+        before = self.rev(self.repo, "main")
         res = self.run_py("tickets.py", "init")
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-        self.assert_one_memory_commit(self.proj, "main", before)
-        changed = (self.raw(self.proj, "show", "--name-only", "--format=", "main") or "").split()
+        self.assert_one_memory_commit(self.repo, "main", before)
+        changed = (self.raw(self.repo, "show", "--name-only", "--format=", "main") or "").split()
         self.assertTrue(changed)
         self.assertTrue(all(p.startswith("memory/") for p in changed), changed)
         self.assertIn("memory/project.md", changed)
-        self.assertEqual(self.raw(self.proj, "status", "--porcelain"), "")
+        self.assertEqual(self.raw(self.repo, "status", "--porcelain"), "")
+
+
+class LocalMemoryRepo(LoopCase):
+    """D-109: a project's live memory is a local git repository of its own (<root>/.devloop/memory);
+    agent-control's memory/ is only its seed, and the project's branch never gets a memory commit."""
+
+    def setUp(self):
+        super().setUp()
+        self.env.pop("DEVLOOP_TICKET", None)
+        self.env.pop("DEVLOOP_GROUP", None)
+        self.local = os.path.join(self.proj, ".devloop", "memory")
+
+    def cfg(self):
+        from core.config import Config
+        return Config(self.proj)
+
+    @staticmethod
+    def read(path):
+        try:
+            with open(path) as fh:
+                return fh.read()
+        except FileNotFoundError:
+            return None
+
+    def put(self, path, text):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as fh:
+            fh.write(text)
+
+    def commits(self, cwd, ref="HEAD"):
+        return int(git(cwd, "rev-list", "--count", ref))
+
+    def test_init_creates_the_repository_seeds_it_and_ignores_it(self):
+        main = git(self.proj, "rev-parse", "main")
+        res = self.run_py("tickets.py", "init")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertTrue(os.path.isdir(os.path.join(self.local, ".git")))
+        self.assertEqual(git(self.local, "rev-parse", "--show-toplevel"), os.path.realpath(self.local))
+        self.assertEqual(git(self.local, "remote"), "")
+        self.assertEqual(self.commits(self.local), 1)
+        self.assertEqual(git(self.local, "status", "--porcelain"), "")
+        for role in ("creator", "worker", "verifier", "reviewer", "fixer", "consolidator"):
+            self.assertTrue(os.path.isfile(os.path.join(self.local, "role", role + ".md")), role)
+        self.assertTrue(os.path.isfile(os.path.join(self.local, "model", "python3.md")))
+        self.assertTrue(os.path.isfile(os.path.join(self.local, "project.md")))
+        self.assertIn("/.devloop/memory/", self.read(os.path.join(self.proj, ".gitignore")).splitlines())
+        self.assertEqual(git(self.proj, "status", "--porcelain"), "?? .gitignore")
+        self.assertEqual(git(self.proj, "rev-parse", "main"), main)
+        res = self.run_py("tickets.py", "init")   # again: nothing new, the ignore line not repeated
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(self.commits(self.local), 1)
+        self.assertEqual(self.read(os.path.join(self.proj, ".gitignore")).count("/.devloop/memory/"), 1)
+
+    def test_consolidation_is_one_commit_in_the_local_repo_and_main_is_untouched(self):
+        self.run_py("tickets.py", "init")
+        main = git(self.proj, "rev-parse", "main")
+        status = git(self.proj, "status", "--porcelain")
+        before = self.commits(self.local)
+
+        def change(tx):
+            for i in range(5):
+                tx.write("memory/inbox/d109-%d.json" % i, {"layer": "role", "name": "worker",
+                                                           "text": "lesson %d from #9" % i, "source": "test",
+                                                           "at": osx.now()})
+        self.pool.update(change, "test: five lessons")
+        res = self.run_py("memory_keeper.py", "--layer", "role", "--name", "worker")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(self.commits(self.local), before + 1)
+        self.assertEqual(git(self.local, "show", "--name-only", "--format=", "HEAD"), "role/worker.md")
+        self.assertTrue(git(self.local, "log", "-1", "--format=%s").startswith("memory: consolidate"))
+        self.assertIn("merged 5 lessons", self.memory_texts("memory/role/worker.md"))
+        self.assertEqual(git(self.proj, "rev-parse", "main"), main)
+        self.assertEqual(git(self.proj, "status", "--porcelain"), status)
+        self.assertEqual(git(self.proj, "log", "--format=%s", "main"), "init")
+
+    def test_seed_copies_missing_files_and_never_overwrites(self):
+        from core import memory
+        self.run_py("tickets.py", "init")
+        self.put(os.path.join(self.local, "role", "worker.md"), "mine\n")
+        os.remove(os.path.join(self.local, "role", "verifier.md"))
+        git(self.local, "add", "-A")
+        git(self.local, "commit", "-q", "-m", "local edits")
+        seed = self.read(os.path.join(HOME, "memory", "role", "verifier.md"))
+        self.assertIsNotNone(seed, "agent-control's seed has a verifier file")
+        before = {p: self.read(os.path.join(HOME, "memory", p)) for p in ("role/worker.md", "project.md")}
+        self.assertEqual(memory.seed(self.cfg(), self.pool, ["python3"]), 1)
+        self.assertEqual(self.read(os.path.join(self.local, "role", "worker.md")), "mine\n")
+        self.assertEqual(self.read(os.path.join(self.local, "role", "verifier.md")), seed)
+        self.assertEqual(git(self.local, "status", "--porcelain"), "")
+        for p, text in before.items():   # nothing is written back into the seed
+            self.assertEqual(self.read(os.path.join(HOME, "memory", p)), text)
+
+    def test_a_folder_in_the_checkout_that_is_not_a_repository_is_refused(self):
+        for value in ("memory", "notes/mem", ".", self.proj):
+            with self.subTest(value=value):
+                self.config(memory=value)
+                with self.assertRaises(osx.OSFailure) as ctx:
+                    self.cfg()
+                text = str(ctx.exception)
+                self.assertIn("devloop.memory", text)
+                self.assertIn("D-109", text)
+                self.assertIn(".devloop/memory", text)
+                self.assertIn("git init", text)
+        self.config(memory="memory")
+        res = self.run_py("tickets.py", "list")
+        self.assertEqual(res.returncode, 2)
+        self.assertIn("D-109", res.stderr)
+        os.makedirs(os.path.join(self.proj, "notes", "mem", ".git"))
+        self.config(memory="notes/mem")   # a repository of its own: accepted
+        self.assertEqual(self.cfg().memory_dir, os.path.join(self.proj, "notes", "mem"))
+        self.config(memory=os.path.join(".devloop", "memory"))   # the default, named
+        self.cfg()
+        self.config(memory=os.path.join(self.tmp, "elsewhere"))   # outside the project: as before
+        self.cfg()
+
+    def test_migration_copies_the_old_files_once_and_leaves_them(self):
+        from core import memory
+        old_checkout = os.path.join(self.proj, "memory")
+        old_pool = os.path.join(self.pool_path, "memory")
+        self.put(os.path.join(old_checkout, "role", "worker.md"), "CHECKOUT-WORKER\n")
+        self.put(os.path.join(old_checkout, "project.md"), "CHECKOUT-PROJECT\n")
+        self.put(os.path.join(old_pool, "role", "worker.md"), "POOL-WORKER\n")
+        self.put(os.path.join(old_pool, "model", "opus.md"), "POOL-OPUS\n")
+        err = io.StringIO()
+        with mock.patch("sys.stderr", err):
+            self.assertEqual(memory.ensure(self.cfg()), self.local)
+        lines = [l for l in err.getvalue().splitlines() if l]
+        self.assertEqual(len(lines), 1, lines)
+        self.assertIn("2 from %s" % old_checkout, lines[0])
+        self.assertIn("1 from %s" % old_pool, lines[0])
+        self.assertEqual(self.read(os.path.join(self.local, "role", "worker.md")), "CHECKOUT-WORKER\n")
+        self.assertEqual(self.read(os.path.join(self.local, "project.md")), "CHECKOUT-PROJECT\n")
+        self.assertEqual(self.read(os.path.join(self.local, "model", "opus.md")), "POOL-OPUS\n")
+        self.assertTrue(os.path.isfile(os.path.join(self.local, "role", "fixer.md")), "the rest is seeded")
+        self.assertEqual(self.commits(self.local), 1)
+        # the old files stay where they were
+        self.assertEqual(self.read(os.path.join(old_checkout, "role", "worker.md")), "CHECKOUT-WORKER\n")
+        self.assertEqual(self.read(os.path.join(old_pool, "role", "worker.md")), "POOL-WORKER\n")
+        # once: a later change in the old place is not copied again, and nothing is printed
+        self.put(os.path.join(old_checkout, "role", "worker.md"), "LATER\n")
+        self.put(os.path.join(old_checkout, "role", "reviewer.md"), "LATER\n")
+        err = io.StringIO()
+        with mock.patch("sys.stderr", err):
+            memory.ensure(self.cfg())
+            memory.seed(self.cfg(), self.pool, ["python3"])
+        self.assertEqual(err.getvalue(), "")
+        self.assertEqual(self.read(os.path.join(self.local, "role", "worker.md")), "CHECKOUT-WORKER\n")
+        self.assertNotEqual(self.read(os.path.join(self.local, "role", "reviewer.md")), "LATER\n")
+        self.assertEqual(self.commits(self.local), 1)
+
+    def test_agents_read_the_migrated_memory_on_first_use(self):
+        self.put(os.path.join(self.pool_path, "memory", "role", "worker.md"),
+                 "# Role memory: worker\n\n- D109-POOL-WORKER-MARK\n")
+        self.add(1, needs_verifier=False)
+        res = self.controller()
+        self.assertEqual(res.returncode, 0, res.stderr)
+        prompt = self.read(os.path.join(self.tmp, "wt", "runs", "1", "r1-worker", "prompt.md")) or ""
+        self.assertIn("D109-POOL-WORKER-MARK", prompt)
+        self.assertIn(os.path.join(self.local, "project.md"), prompt)
+        self.assertTrue(os.path.isdir(os.path.join(self.local, ".git")))
 
 
 class T18Acceptance(unittest.TestCase):
-    """#18: agent-control's memory/ is its consolidated memory, named by its config."""
+    """#18 / D-109: agent-control's memory/ is the seed of every project's memory; its own live
+    memory is the default local repository (no devloop.memory in its config, .devloop/ ignored)."""
 
     TRACKED = ("memory/role/consolidator.md", "memory/role/creator.md", "memory/role/fixer.md",
                "memory/role/reviewer.md", "memory/role/verifier.md", "memory/role/worker.md",
@@ -1114,11 +1294,18 @@ class T18Acceptance(unittest.TestCase):
         self.assertEqual(res.returncode, 0, res.stderr)
         return res.stdout.splitlines()
 
-    def test_config_names_memory(self):
+    def test_config_uses_the_local_default(self):
         with open(os.path.join(HOME, "board", "config.json")) as fh:
             devloop = json.load(fh)["devloop"]
-        self.assertIn("memory", devloop)
-        self.assertEqual(devloop["memory"], "memory")
+        self.assertNotIn("memory", devloop)
+        res = subprocess.run(["git", "-C", HOME, "check-ignore", "-q", ".devloop/memory/"])
+        self.assertEqual(res.returncode, 0, ".devloop/ is ignored in agent-control's checkout")
+
+    def test_seed_project_file_is_a_template(self):
+        with open(os.path.join(HOME, "memory", "project.md")) as fh:
+            lines = [l for l in fh.read().splitlines() if l.strip()]
+        self.assertTrue(lines[0].startswith("# "), lines)
+        self.assertLessEqual(len(lines), 3, lines)
 
     def test_consolidated_files_are_tracked(self):
         files = self.tracked()

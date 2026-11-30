@@ -26,3 +26,5 @@ memory/**/*.consumed
 # dev loop v2 ticket pools: each is its own git repo (a submodule once it has a remote)
 pools/*
 !pools/README.md
+# devloop: this project's local memory repository (D-109), its own git repo with no remote
+/.devloop/

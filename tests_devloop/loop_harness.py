@@ -143,11 +143,11 @@ class LoopCase(GitIsolatedCase):
     def snap(self):
         return self.pool.snapshot()
 
-    def pool_memory(self, rel=None):
-        """Memory texts in the pool's memory/ folder on disk: {rel: text}, or one text (None if
-        missing). rel is the key form, "memory/role/worker.md"."""
+    def memory_texts(self, rel=None):
+        """Memory texts in the project's default memory folder (<proj>/.devloop/memory, D-109) on
+        disk: {rel: text}, or one text (None if missing). rel is the key form, "memory/role/worker.md"."""
         out = {}
-        base = os.path.join(self.pool_path, "memory")
+        base = os.path.join(self.proj, ".devloop", "memory")
         for folder, _, names in os.walk(base):
             for n in names:
                 if n.endswith(".md"):
