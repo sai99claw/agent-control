@@ -450,3 +450,15 @@ agy/API key 轉接器與 D-102 第 3 點「多 CLI 轉接器與多帳號這一�
 1. 設定檢查要求每個 agent 指令都有 `--model`(帳號條目要有 `model`);沒有就拒絕，不再用 adapter 名稱當模型名。
 2. 實測：教訓的 `layer` 為 role/model/project,`role` 一律是交件者自己的角色檔，`model` 是它實際跑的模型(`memory.target_of`)。
    這正是使用者要的，不改。
+
+## D-114(2026-11-30)專案階段 devloop.phase:explore / iterate / stable;README 講價值、連到給 agent 的導入指南
+使用者原話:「我希望要有一個設定是在描述這個專案是在需求探索期 快速迭代期 穩定運行期 。需求探索的期間只有主線+開題者+工作者+dag , 目的是為了記住使用者說的話 然後相信工作者會好好的把工作完成，快速疊代期間 多加上驗證者 fixer regression 記憶整理者 就是現在他平常運作的樣子， 穩定期 我還不知道該怎麼樣 但感覺要有一些讓人家更心安更可控的軟體機制，最後這個部分給你想」;
+對主線的提案回「以上餐點都同意」;另:「Readme 的目的是為了讓別人 人類跟 agent ,了解這個專案的價值，quick start guide for agent 在readme 有連結」。
+1. explore:主線、開題者、worker、DAG;worker 做完直接合進 main;不跑驗證者、fixer、regression、整理者(教訓照收、先不整理);hard_block 照擋;發版預設暫停(手動 `actl tickets release gN`)。
+2. iterate:現在的完整流程。
+3. stable:iterate 再加：每張票覆核、每組落地前要使用者點頭(regression 綠後發頁,`tickets ready gN` 才合)、
+   發版 staging→健康檢查→prod 並自動退回、沙盒預設 auto、偶發測試自動開修正票並擋落地、每日花費上限。
+4. 不分階段都不放寬:hard_block、main 只由 controller 前進、網頁文字是資料。
+5. 切換:`actl phase set explore|iterate|stable --reason "…"`,記進 DECISIONS,controller 下一個 tick 生效;切換前已合入的票不補案例。
+6. 已有的 `devloop.unlimited_tokens`(兩模型討論式記憶整理)照舊。
+7. README 改寫成給人與 agent 看的「這個專案的價值」,並連到給 agent 的 quick start / 導入指南(半路導入的專案也適用)。
