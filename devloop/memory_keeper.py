@@ -12,7 +12,16 @@ consolidation is retried after 24 hours, not in a loop.
 The file is written in the memory folder (devloop.memory, through memory.write_files); the
 record of the run (memory/state.json, memory/discussions/) and the lessons stay in the pool.
 
-Exit: 0 consolidated · 1 the consolidator's hand-in was unusable or the file could not be written (lessons kept) · 2 refused · 4 interrupted by SIGTERM/SIGINT (the running agent is stopped; the attempt is
+One keeper per project (#49): the keeper holds the flock <worktrees>/memory-keeper.lock from its
+start until it exits and refuses to run (exit 2) while another keeper holds it. The controller
+records the keeper it started in memory/state.json 'job'; at every wait step (a quota wait's poll)
+a keeper that this record no longer names (cleared, or replaced by another controller's keeper)
+stops its agent and exits 5, writing nothing. A consolidator chain parked only by no_credit or
+needs_login records is not waited for (agents.start quota_waits_only): the attempt is recorded as
+failed with the records it met ('parked'), the lessons stay and the controller starts a keeper
+again after the usual 24 hours.
+
+Exit: 0 consolidated · 1 the consolidator's hand-in was unusable or the file could not be written (lessons kept) · 2 refused (also: another keeper holds the lock) · 3 the chain is parked by no_credit / needs_login records (lessons kept) · 5 no longer the recorded keeper · 4 interrupted by SIGTERM/SIGINT (the running agent is stopped; the attempt is
 recorded in memory/state.json 'runs' with interrupted true, the lessons stay queued and the 24-hour wait does not start).
 """
 
@@ -25,15 +34,45 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from core import agents, osx  # noqa: E402
-from core import memory  # noqa: E402
+from core import agents, osx, ticketlock  # noqa: E402
+from core import cooldown, memory  # noqa: E402
 from core.config import Config, pool_for  # noqa: E402
 
 
-def _run(cfg, cur, role, prompt, cwd, run_dir, on_quota=None):
+class NotRecorded(Exception):
+    """memory/state.json 'job' no longer names this keeper (#49)."""
+
+
+GRACE_SECONDS = 120   # the controller writes the job record right after the keeper starts
+
+
+def recorded_check(pool, began=None):
+    """A wait_check that raises NotRecorded once memory/state.json 'job' does not name this process
+    (no job at all counts only after GRACE_SECONDS from `began`); an unreadable file passes."""
+    began = time.time() if began is None else began
+
+    def check():
+        try:
+            state = osx.read_json(os.path.join(pool.path, "memory", "state.json"), {})
+        except osx.OSFailure:
+            return
+        job = state.get("job") if isinstance(state, dict) else None
+        if not job and time.time() - began < GRACE_SECONDS:
+            return
+        pid = ((job or {}).get("stamp") or {}).get("pid") if isinstance(job, dict) else None
+        if pid != os.getpid():
+            raise NotRecorded("memory/state.json job names %s, not this keeper (pid %d)" % (
+                "pid %s" % pid if pid else "no keeper", os.getpid()))
+    return check
+
+
+def _run(cfg, cur, role, prompt, cwd, run_dir, on_quota=None, check=None):
     """agents.run, but the Pending stays in `cur` while the agent runs so a signal can stop it.
-    `on_quota` (quota_hook) makes a run whose last command hit the usage limit wait for the reset."""
-    p = agents.start(cfg, role, prompt, cwd, run_dir, cfg.agent_timeout_seconds, on_quota=on_quota)
+    `on_quota` (quota_hook) makes a run whose last command hit the usage limit wait for the reset;
+    a chain parked only by no_credit / needs_login records raises agents.LongWait instead (#49).
+    `check` is the Pending's wait_check (recorded_check)."""
+    p = agents.start(cfg, role, prompt, cwd, run_dir, cfg.agent_timeout_seconds, on_quota=on_quota,
+                     wait_check=check, quota_waits_only=True)
     cur[:] = [p]
     return p.finish()
 
@@ -69,23 +108,51 @@ def _drop_waiting(pool, message):
     pool.update(change, message)
 
 
-def keep(cfg, pool, layer, name, cur=None):
-    """Returns the exit code. `cur` (a list) holds the running agent's Pending."""
+def _stop_all(cur, costs):
+    for p in list(cur):
+        row = p.stop()
+        if row is None and p.hand is not None:
+            row = p.hand.cost
+        if row is not None and not any(row is c for c in costs):
+            costs.append(row)
+
+
+def keep(cfg, pool, layer, name, cur=None, check=None):
+    """Returns the exit code. `cur` (a list) holds the running agent's Pending; `check` (main
+    passes recorded_check) is called at every wait step."""
     cur = [] if cur is None else cur
     costs = []
     path = memory.rel(layer, name)
     rows = memory.pending(pool.snapshot(), layer, name)
     try:
-        return _keep(cfg, pool, layer, name, cur, costs)
+        return _keep(cfg, pool, layer, name, cur, costs, check)
+    except NotRecorded as exc:
+        _stop_all(cur, costs)
+        print("memory_keeper: %s: exiting, the lessons stay" % exc, file=sys.stderr)
+        return 5
+    except agents.LongWait as exc:
+        if exc.row is not None and not any(exc.row is c for c in costs):
+            costs.append(exc.row)
+        _stop_all(cur, costs)
+        parked = exc.parked
+
+        def parked_change(tx):
+            state = dict(tx.data.memory_state or {})
+            state.pop("waiting", None)
+            state.setdefault("last", {})[path] = osx.now()
+            state.setdefault("runs", []).append({"path": path, "at": osx.now(), "ok": False, "parked": parked,
+                                                 "lessons": len(rows), "cost": costs})
+            del state["runs"][:-50]
+            tx.write("memory/state.json", state)
+        pool.update(parked_change, "memory: consolidating %s - every consolidator command is parked" % path)
+        print("memory_keeper: every %s command is parked (%s): not waiting; the lessons stay" % (
+            exc.role, "; ".join(cooldown.part(p["command"], p["state"], p["until"]) for p in parked)),
+            file=sys.stderr)
+        return 3
     except agents.Interrupted:
         signal.signal(signal.SIGTERM, signal.SIG_IGN)
         signal.signal(signal.SIGINT, signal.SIG_IGN)
-        for p in list(cur):
-            row = p.stop()
-            if row is None and p.hand is not None:
-                row = p.hand.cost
-            if row is not None and not any(row is c for c in costs):
-                costs.append(row)
+        _stop_all(cur, costs)
 
         def change(tx):
             state = dict(tx.data.memory_state or {})
@@ -101,7 +168,7 @@ def keep(cfg, pool, layer, name, cur=None):
         return 4
 
 
-def _keep(cfg, pool, layer, name, cur, costs):
+def _keep(cfg, pool, layer, name, cur, costs, check=None):
     snap = pool.snapshot()
     path = memory.rel(layer, name)
     rows = memory.pending(snap, layer, name)
@@ -125,14 +192,15 @@ def _keep(cfg, pool, layer, name, cur, costs):
         "reweigh": reweigh,
     }
     hook = quota_hook(pool, path, costs)
-    hand = _run(cfg, cur, "consolidator", agents.render("consolidator.md", values), pool.path, run_dir, hook)
+    hand = _run(cfg, cur, "consolidator", agents.render("consolidator.md", values), pool.path, run_dir, hook,
+                check)
     costs.append(hand.cost)
     cur.clear()
     text = (hand.result or {}).get("text") if hand.kind == "memory" else None
     moved_from = hand
     discussion = None
     if cfg.unlimited_tokens and isinstance(text, str) and text.strip():
-        text, discussion, _, moved_from = discuss(cfg, pool, values, text, run_dir, costs, cur, hand)
+        text, discussion, _, moved_from = discuss(cfg, pool, values, text, run_dir, costs, cur, hand, check)
     ok = isinstance(text, str) and text.strip()
     stamp = osx.now()
     moved = memory.moved_rows((moved_from.result or {}).get("moved"), layer, name,
@@ -171,7 +239,7 @@ def _keep(cfg, pool, layer, name, cur, costs):
     return 0
 
 
-def discuss(cfg, pool, values, draft, run_dir, costs=None, cur=None, first=None):
+def discuss(cfg, pool, values, draft, run_dir, costs=None, cur=None, first=None, check=None):
     """Unlimited-token mode (D-084 Q1): a second model reviews the draft; if it asks for
     changes, the consolidator writes the file once more with those notes. The exchange is kept
     in the pool under memory/discussions/. Returns (final text, discussion text, costs, the hand-in
@@ -183,7 +251,7 @@ def discuss(cfg, pool, values, draft, run_dir, costs=None, cur=None, first=None)
     peer_values = dict(values, draft=draft, result_path=os.path.join(peer_dir, "result.json"))
     hook = quota_hook(pool, values["path"], costs)
     review = _run(cfg, cur, "consolidator_peer", agents.render("consolidator_peer.md", peer_values),
-                  pool.path, peer_dir, hook)
+                  pool.path, peer_dir, hook, check)
     costs.append(review.cost)
     cur.clear()
     verdict = (review.result or {}).get("verdict") if review.kind == "review" else None
@@ -196,7 +264,7 @@ def discuss(cfg, pool, values, draft, run_dir, costs=None, cur=None, first=None)
                                 "Its notes:\n\n%s\n\nWrite the file again, taking the notes into account "
                                 "where they are right." % (draft, notes))
         hand = _run(cfg, cur, "consolidator", agents.render("consolidator.md", again), pool.path, again_dir,
-                    hook)
+                    hook, check)
         costs.append(hand.cost)
         cur.clear()
         text = (hand.result or {}).get("text") if hand.kind == "memory" else None
@@ -219,7 +287,13 @@ def main(argv=None):
     signal.signal(signal.SIGINT, on_signal)
     try:
         cfg = Config()
-        return keep(cfg, pool_for(cfg), args.layer, args.name)
+        lock = ticketlock.take_keeper(cfg)   # held until exit; the kernel frees it (#49)
+        if lock is None:
+            print("memory_keeper: another memory_keeper holds %s; nothing done" % ticketlock.keeper_path(cfg),
+                  file=sys.stderr)
+            return 2
+        pool = pool_for(cfg)
+        return keep(cfg, pool, args.layer, args.name, check=recorded_check(pool))
     except osx.OSFailure as exc:
         print("memory_keeper: %s" % exc, file=sys.stderr)
         return 2

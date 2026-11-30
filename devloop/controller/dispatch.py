@@ -16,16 +16,22 @@ class DispatchMixin:
     """Controller steps 3 (dispatch) and 4 (memory); mixed into ticket_controller.Controller."""
 
     def consolidate(self, snap):
-        """At most one memory_keeper at a time, for the memory file that waited longest."""
+        """At most one memory_keeper per project, for the memory file that waited longest (#49):
+        a keeper recorded in memory/state.json 'job' whose stamp is alive, or that holds the keeper
+        lock, is adopted; while any keeper holds the lock (one a cleared or replaced record no
+        longer names exits at its next wait step) none is started beside it."""
         job = (snap.memory_state or {}).get("job")
         proc = self.children.get("keeper")
         if proc is not None and proc.poll() is None:
             return True
-        if proc is None and job and not osx.stamp_dead(job.get("stamp"), grace_seconds=6 * 3600):
+        if proc is None and job and (not osx.stamp_dead(job.get("stamp"), grace_seconds=6 * 3600)
+                                     or ticketlock.keeper_held(self.cfg)):
             return True                         # adopted keeper, still alive
         if proc is not None or job:
             self.children.pop("keeper", None)
             self._keeper_job(None)
+        if ticketlock.keeper_held(self.cfg):
+            return True                         # an unrecorded keeper still runs: it exits on its own
         if not self.rules.consolidate:
             return False                        # D-114: explore collects lessons and leaves them waiting
         due = memory.due(snap, cfg=self.cfg)

@@ -228,11 +228,13 @@ class Pool:
 
     # ------------------------------------------------------------ helpers
 
-    def report(self, kind, ref, text, **extra):
+    def report(self, kind, ref, text, once=False, **extra):
         """Leave a page for the main session (kinds: created, landed, decision, env, cancelled,
         idle - a run without --forever ended with work left). A decision or env page may pass
         question, options and recommendation (core/pages.py, built with pages.ask); a set that
-        fails pages.problems() is dropped and the text gets '(options dropped: <problem>)'."""
+        fails pages.problems() is dropped and the text gets '(options dropped: <problem>)'.
+        With `once`, nothing is written (and nothing pushed) while an unread page of the same kind
+        and ref is in the inbox; its name is returned instead (#49)."""
         extra = dict(extra)
         if any(k in extra for k in pages.KEYS):
             bad = pages.problems(ref, extra)
@@ -246,8 +248,15 @@ class Pool:
         # the file name has '_' for every '/' of the ref (an account id, #188); the row keeps the ref
         base = "%s-%s-%s" % (osx.now().replace(":", "").replace("-", ""), kind, str(ref).replace("/", "_"))
         names = [base]
+        wrote = [True]
 
         def change(tx):
+            if once:
+                for name, row in sorted(tx.data.inbox.items()):
+                    if row.get("kind") == kind and str(row.get("ref")) == str(ref) and not row.get("acked"):
+                        names[0], wrote[0] = name, False
+                        return
+            wrote[0] = True
             # two pages of one kind and ref in the same second must not overwrite each other
             name, n = base, 1
             while name in tx.data.inbox:
@@ -258,7 +267,7 @@ class Pool:
             row.update(extra)
             tx.write("inbox/%s.json" % name, row)
         self.update(change, "inbox: %s %s" % (kind, ref))
-        if self.notify and kind in ("decision", "env", "idle"):
+        if wrote[0] and self.notify and kind in ("decision", "env", "idle"):
             self._notify(kind, ref, text, names[0])
         return names[0]
 
