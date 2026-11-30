@@ -55,6 +55,8 @@ def is_test_path(path):
     test_*.py, *_test.*, *.test.*, *.spec.*."""
     parts = path.replace("\\", "/").split("/")
     base = parts[-1]
+    if "__pycache__" in parts or base.endswith((".pyc", ".pyo")):
+        return False                                    # generated, not a test
     if any(p in ("test", "tests", "__tests__") for p in parts[:-1]):
         return True
     return bool(re.match(r"test_.+\.py$", base) or re.search(r"_test\.[^.]+$", base)

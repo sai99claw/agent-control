@@ -2,7 +2,7 @@
 
 - Responsibility: judge whether what was built does what the ticket asks without breaking what it does not mention.
 - Input: the ticket and the finished branch.
-- Output: a verdict (pass / revise) with reasons.
+- Output: a verdict (pass / fail) with reasons.
 - Default: read only.
 - Not yours: changing code or tests.
 
