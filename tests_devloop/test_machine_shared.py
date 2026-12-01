@@ -16,6 +16,7 @@ from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from loop_harness import LOOP, LoopCase, git  # noqa: E402
 from core.pool import Pool  # noqa: E402
+from core import machine  # noqa: E402
 
 
 class T224Acceptance(LoopCase):
@@ -320,6 +321,32 @@ class T224Acceptance(LoopCase):
         overlaps = [(a, b) for i, a in enumerate(agents) for b in agents[i + 1:]
                     if a[1] < b[2] and b[1] < a[2]]
         self.assertEqual(overlaps, [], "agent intervals overlap across the two projects")
+
+
+class MachineSlotFolderUnits(LoopCase):
+    def cfg(self):
+        from core.config import Config
+        return Config(self.proj)
+
+    def test_harness_points_at_the_temp_machine_folder(self):
+        self.assertEqual(os.environ[machine.ENV], os.path.join(self.tmp, "machine"))
+        self.assertEqual(self.env[machine.ENV], os.path.join(self.tmp, "machine"))
+
+    def test_slots_in_use_counts_the_machine_folder(self):
+        from core import host, slots
+        self.config(machine_slots=2)
+        cfg = self.cfg()
+        self.assertEqual(slots.slot_dir(cfg), os.path.join(self.tmp, "machine", "slots"))
+        os.makedirs(slots.slot_dir(cfg))
+        fd = os.open(os.path.join(slots.slot_dir(cfg), "slot-1"), os.O_RDWR | os.O_CREAT)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            self.assertEqual(host.slots_in_use(cfg), 1)
+        finally:
+            os.close(fd)
+        self.assertEqual(host.slots_in_use(cfg), 0)
+        self.assertFalse(os.path.exists(os.path.join(cfg.worktree_root, "slots")))
+
 
 if __name__ == "__main__":
     unittest.main()

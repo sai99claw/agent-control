@@ -139,5 +139,52 @@ class T223Acceptance(GitIsolatedCase):
         self.assertEqual(res.stderr.splitlines(), ["tickets: " + self._refusal(pool2, self.r2, self.r1)])
 
 
+class PoolOwnerRecord(GitIsolatedCase):
+    def setUp(self):
+        super().setUp()
+        self.tmp = os.path.realpath(tempfile.mkdtemp(prefix="pool-owner-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.pool = os.path.join(self.tmp, "pool")
+        self.record = os.path.join(self.pool, ".git", "devloop-root")
+        self.one = os.path.join(self.tmp, "one", "app")
+        self.two = os.path.join(self.tmp, "two", "app")
+        for root in (self.one, self.two):
+            os.makedirs(root)
+
+    def read_record(self):
+        with open(self.record) as fh:
+            return fh.read()
+
+    def test_record_is_not_pool_data(self):
+        p = Pool(self.pool, remote=None, root=self.one).init()
+        self.assertEqual(p.snapshot().tickets, {})
+        self.assertEqual(subprocess.run(["git", "status", "--porcelain"], cwd=self.pool, capture_output=True,
+                                        text=True, check=True).stdout, "")
+
+    def test_pool_without_git_folder_writes_nothing(self):
+        os.makedirs(self.pool)
+        Pool(self.pool, remote=None, root=self.one)
+        self.assertFalse(os.path.exists(os.path.join(self.pool, ".git")))
+
+    def test_empty_record_is_adopted_again(self):
+        Pool(self.pool, remote=None).init()
+        open(self.record, "w").close()
+        Pool(self.pool, remote=None, root=self.one)
+        self.assertEqual(self.read_record(), self.one + "\n")
+
+    def test_unreadable_record_is_adopted_again(self):
+        Pool(self.pool, remote=None).init()
+        with open(self.record, "wb") as fh:
+            fh.write(b"\xff\xfe\n")
+        Pool(self.pool, remote=None, root=self.one)
+        self.assertEqual(self.read_record(), self.one + "\n")
+
+    def test_pool_without_root_ignores_a_foreign_record(self):
+        Pool(self.pool, remote=None, root=self.one).init()
+        p = Pool(self.pool, remote=None)
+        self.assertEqual(p.snapshot().tickets, {})
+        self.assertEqual(self.read_record(), self.one + "\n")
+
+
 if __name__ == "__main__":
     unittest.main()

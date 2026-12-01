@@ -9,6 +9,8 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from loop_harness import HOME, LOOP, LoopCase, git  # noqa: E402
+from core.gitx import Git  # noqa: E402
+import release_switch  # noqa: E402
 
 STAMP = r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$"
 
@@ -295,6 +297,23 @@ class T191Acceptance(LoopCase):
             "releases resumed (pause 1 ended)", self.release_line("g1", c2), "superseded: g2"])
         self.assert_superseded("g2", "g1")
         self.assertEqual(self.group("g1").get("release"), "held")
+
+
+class Newest(LoopCase):
+    def setUp(self):
+        super().setUp()
+        self.c1 = git(self.proj, "rev-parse", "main").strip()
+        git(self.proj, "commit", "-q", "--allow-empty", "-m", "later")
+        self.c2 = git(self.proj, "rev-parse", "main").strip()
+        self.git = Git(self.proj)
+
+    def test_an_unresolvable_sha_is_older_than_every_other(self):
+        bad = "0" * 40
+        for order in (["g1", "g2"], ["g2", "g1"]):
+            self.assertEqual(release_switch.newest_of(order, {"g1": bad, "g2": self.c1}, self.git), "g2")
+            self.assertEqual(release_switch.newest_of(order, {"g1": None, "g2": self.c1}, self.git), "g2")
+        self.assertEqual(release_switch.newest_of(["g3", "g1", "g2"], {"g1": self.c1, "g2": self.c2, "g3": bad},
+                                                  self.git), "g2")
 
 
 if __name__ == "__main__":

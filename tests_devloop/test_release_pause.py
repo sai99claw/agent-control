@@ -11,8 +11,9 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from loop_harness import HOME, LOOP, LoopCase, git  # noqa: E402
-from core import osx  # noqa: E402,F401
+from core import osx, release_pause  # noqa: E402,F401
 from core import pool as pool_mod  # noqa: E402
+from core.pool import Snapshot  # noqa: E402
 
 STAMP = r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$"
 
@@ -355,6 +356,64 @@ class T190Acceptance(LoopCase):
         with open(path) as fh:
             doc = ast.get_docstring(ast.parse(fh.read())) or ""
         self.assertIn("pause", doc)
+
+
+class PausedRecord(unittest.TestCase):
+    def test_paused_of_odd_records(self):
+        for rel in (None, {}, {"paused": None}, {"paused": "yes"}, []):
+            self.assertIsNone(release_pause.paused(Snapshot({"release": rel})), rel)
+        self.assertIsNone(release_pause.paused(object()))
+        self.assertEqual(release_pause.paused(Snapshot({"release": {"paused": {"id": 2}}})), {"id": 2})
+
+
+class Switch(LoopCase):
+    def setUp(self):
+        super().setUp()
+        for key in [k for k in self.env if k.startswith("DEVLOOP_")]:
+            del self.env[key]
+
+    def rel(self):
+        with open(os.path.join(self.pool_path, "release.json")) as fh:
+            return json.load(fh)
+
+    def test_blank_by_is_null_and_the_ids_count_on_after_a_cleared_pause(self):
+        res = self.run_py("release_switch.py", "pause", "--by", "  ", "--reason", "x", timeout=60)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual((self.rel()["paused"]["by"], self.rel()["paused"]["reason"]), (None, "x"))
+        rec = dict(self.rel(), paused=None)       # what a later resume leaves (not this ticket's command)
+        self.pool.update(lambda tx: tx.write("release.json", rec), "test: resumed")
+        res = self.run_py("release_switch.py", "pause", timeout=60)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual((self.rel()["paused"]["id"], self.rel()["pauses"]), (2, 2))
+        self.assertEqual([r["id"] for r in self.rel()["history"]], [1, 2])
+
+
+class Hold(LoopCase):
+    """land() and after_release() while paused: held, one page per pause."""
+
+    def setUp(self):
+        super().setUp()
+        for key in [k for k in self.env if k.startswith("DEVLOOP_")]:
+            del self.env[key]
+        self.sha = git(self.proj, "rev-parse", "main").strip()
+
+    def test_rc1_not_paused_still_runs_once_more(self):
+        import ticket_controller
+        from unittest import mock
+        from core.config import Config
+        self.add(1, state="landed", group="g1", landed_sha=self.sha)
+        self.pool.update(lambda tx: tx.put_group({
+            "id": "g1", "state": "landed", "landed_sha": self.sha, "branch": "int/g1", "members": ["1"],
+            "release": "pending", "release_log": "x.log", "job": None, "fix_round": 0}), "test")
+        out = os.path.join(self.tmp, "out.json")
+        with open(out, "w") as fh:
+            json.dump({"ok": False, "text": "rc 1\nx"}, fh)
+        c = ticket_controller.Controller(Config(self.proj), self.pool)
+        with mock.patch.object(c, "release_fix", return_value={"fix_tickets": [], "fix_open": ["9"], "line": "l"}), \
+                mock.patch.object(c, "start_release") as start:
+            c.after_release("g1", {"kind": "release", "out": out}, 1)
+        start.assert_called_once_with("g1", self.sha, ["1"], rerun={"fix_tickets": [], "fix_open": ["9"], "line": "l"})
+        self.assertNotIn("release_held", self.snap().groups["g1"])
 
 
 if __name__ == "__main__":
