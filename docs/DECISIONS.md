@@ -486,4 +486,5 @@ agy/API key 轉接器與 D-102 第 3 點「多 CLI 轉接器與多帳號這一�
 1. 預設對所有角色開啟(原本的 `devloop.delegate_reading` 只對清單上的角色開;設成 [] 可以關掉)。
 2. 低一階：依這次實際跑的模型，照 `devloop.model_tiers`(預設 fable → opus → sonnet → haiku,最低階維持不變)往下一階;
    若明確設了 `devloop.delegate_model`,以它為準。
-3. 只有 claude 指令能開子代理(codex、agy 沒有這個工具),所以這行 prompt 只加給 claude。
+3. ~~只有 claude 指令能開子代理~~(主線說錯了)。使用者更正原話:「codex 和 agy 都可以開 子代理 但名稱不一樣,  你用通用名詞寫就好」:
+   這行 prompt 用通用名詞寫，所有 CLI 都加。只有 claude 另外自動加上子代理工具和模型環境變數;codex、agy 的對應參數主線沒查證，不加，只靠 prompt 指示。
