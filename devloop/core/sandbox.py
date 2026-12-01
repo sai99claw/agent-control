@@ -18,14 +18,15 @@ read the whole file system but write only to:
 Agents never write the pool clone: the scripts around them do (the consolidator runs with the
 pool as its working directory, so it is writable for that role only). The network is kept.
 
-When the configured tool is not on PATH, or "auto" has no backend for the platform,
-Unavailable is raised before anything starts: devloop never falls back to running unsandboxed.
+When the configured tool is not on PATH, bwrap cannot make the namespaces it needs here (probed
+once per process), or "auto" has no backend for the platform, Unavailable is raised before anything starts: devloop never falls back to running unsandboxed.
 Paths that do not exist are left out (bwrap cannot bind them; nothing can be written there anyway
 without creating a parent, which stays read-only).
 """
 
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 
@@ -88,7 +89,33 @@ def resolve(cfg, path=None, platform=None):
         raise Unavailable("devloop.sandbox is %r but %s is not on PATH, so no agent starts (devloop "
                           "does not run agents unsandboxed when a sandbox is configured): %s, or set "
                           "devloop.sandbox to null" % (mode, backend, how[backend]))
+    if backend == "bwrap":
+        why = bwrap_probe(tool)
+        if why is not None:
+            raise Unavailable("devloop.sandbox is %r but %s cannot make a sandbox here, so no agent starts "
+                              "(devloop does not run agents unsandboxed when a sandbox is configured): %s; "
+                              "allow unprivileged user namespaces, or set devloop.sandbox to null"
+                              % (mode, tool, why))
     return backend, tool
+
+
+PROBE_TIMEOUT = 30
+_probed = {}
+
+
+def bwrap_probe(tool):
+    """None when `tool` can make a user namespace (it runs `true` under `--ro-bind / /`), else why
+    not. Asked once per tool path per process."""
+    if tool not in _probed:
+        try:
+            r = subprocess.run([tool, "--ro-bind", "/", "/", "--", "true"], stdin=subprocess.DEVNULL,
+                               capture_output=True, text=True, timeout=PROBE_TIMEOUT)
+            why = None if r.returncode == 0 else (
+                (r.stderr or r.stdout).strip().splitlines() or ["rc %s" % r.returncode])[-1]
+        except (OSError, subprocess.SubprocessError) as exc:
+            why = str(exc) or type(exc).__name__
+        _probed[tool] = why
+    return _probed[tool]
 
 
 def _expand(p, home):
@@ -154,8 +181,10 @@ def writable_paths(argv, cwd, run_dir, env, registry, extra=(), home=None, tmp=N
 
 def bwrap_argv(tool, argv, paths):
     """`argv` under bubblewrap: the whole file system read-only, `paths` bound read-write over it,
-    a fresh /dev and /proc (own pid namespace, which --proc needs), the network shared."""
-    out = [tool, "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--unshare-pid"]
+    a fresh /dev and /proc (own pid namespace, which --proc needs), the network shared; the
+    sandbox dies with devloop's process."""
+    out = [tool, "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "--unshare-pid",
+           "--die-with-parent"]
     for p in paths:
         out += ["--bind", p, p]
     return out + ["--"] + list(argv)

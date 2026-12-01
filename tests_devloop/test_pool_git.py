@@ -304,6 +304,24 @@ class GitRules(GitIsolatedCase):
         self.assertIn("overwritten", why)
         self.assertEqual(git(tmp, "status", "--porcelain"), "?? cache.pyc")
 
+    def test_a_repository_hook_never_runs_inside_devloops_git(self):
+        tmp = tempfile.mkdtemp(prefix="loop-git-")
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        git(tmp, "init", "-q", "-b", "main")
+        git(tmp, "config", "user.name", "t")
+        git(tmp, "config", "user.email", "t@t")
+        hook = os.path.join(tmp, ".git", "hooks", "pre-commit")
+        with open(hook, "w") as fh:
+            fh.write("#!/bin/sh\ntouch \"%s\"\nexit 1\n" % os.path.join(tmp, "hook-ran"))
+        os.chmod(hook, 0o755)
+        open(os.path.join(tmp, "a.txt"), "w").write("a")
+        from core.gitx import Git
+        g = Git(tmp)
+        g.run("add", "-A")
+        g.run("commit", "-q", "-m", "a")
+        self.assertFalse(os.path.exists(os.path.join(tmp, "hook-ran")))
+        self.assertEqual(g.out("log", "--format=%s"), "a")
+
 
 class ReplayUnits(GitIsolatedCase):
     """Git.own_commits and Git.replay (D-098): a ticket branch replayed on its target's head."""
