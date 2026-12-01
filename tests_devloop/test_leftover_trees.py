@@ -347,12 +347,59 @@ class CasesCloneUnits(LoopCase):
         self.assertEqual(git(self.path, "remote"), "")
         self.assertTrue(os.path.exists(os.path.join(self.path, ".setup-done")), "worktree_setup did not run")
 
+    def test_fetch_back_locks_in_the_git_dir_of_a_separate_git_dir_repo(self):
+        """The lock goes in the repository's own git dir (rev-parse --git-common-dir), not a
+        guessed <root>/.git: with --separate-git-dir that is a file and the lock would land in the tree."""
+        main = os.path.join(self.tmp, "sep")
+        gitdir = os.path.join(self.tmp, "sep.gitdir")
+        git(self.tmp, "init", "-q", "--separate-git-dir", gitdir, main)
+        with open(os.path.join(main, "a.txt"), "w") as fh:
+            fh.write("a\n")
+        git(main, "add", "-A")
+        git(main, "commit", "-q", "-m", "a")
+        git(main, "branch", "t/9-cases")
+        clone = os.path.join(self.tmp, "sep-clone")
+        git(self.tmp, "clone", "-q", "--branch", "t/9-cases", main, clone)
+        with open(os.path.join(clone, "case.txt"), "w") as fh:
+            fh.write("c\n")
+        git(clone, "add", "-A")
+        git(clone, "commit", "-q", "-m", "case")
+        repo = Git(main)
+        worktrees.fetch_back(repo, clone, "t/9-cases")
+        self.assertEqual(repo.sha("t/9-cases"), git(clone, "rev-parse", "HEAD"))
+        self.assertTrue(os.path.isfile(os.path.join(gitdir, "devloop-fetch-back.lock")))
+        self.assertFalse(os.path.exists(os.path.join(main, "devloop-fetch-back.lock")))
+
+    def test_fetch_back_retries_only_the_lost_objects_git_failure(self):
+        worktrees.cases_clone(self.cfg, self.repo, self.path, "t/9-cases", start=self.base)
+        real, fetches = self.repo.run, []
+
+        def run(*args, **kw):
+            if args[0] != "fetch":
+                return real(*args, **kw)
+            fetches.append(args)
+            if len(fetches) == 1:
+                raise failure
+            return real(*args, **kw)
+        for failure, raised in ((GitError("git fetch failed: did not send all necessary objects"), None),
+                                (ValueError("did not send all necessary objects"), ValueError)):
+            del fetches[:]
+            with mock.patch.object(self.repo, "run", side_effect=run):
+                if raised:
+                    with self.assertRaises(raised):
+                        worktrees.fetch_back(self.repo, self.path, "t/9-cases")
+                else:
+                    worktrees.fetch_back(self.repo, self.path, "t/9-cases")
+            self.assertEqual(len(fetches), 1 if raised else 2, failure)
+
     def test_fetch_back_refresh_and_remove(self):
         worktrees.cases_clone(self.cfg, self.repo, self.path, "t/9-cases", start=self.base)
         sha = self.commit_case("case_a.txt")
         worktrees.fetch_back(self.repo, self.path, "t/9-cases")
         self.assertEqual(self.repo.sha("t/9-cases"), sha)
         self.assertFalse(os.path.exists(os.path.join(self.proj, ".git", "shallow")))
+        self.assertTrue(os.path.isfile(os.path.join(self.repo.common_dir(), "devloop-fetch-back.lock")))
+        self.assertFalse(os.path.exists(os.path.join(self.proj, "devloop-fetch-back.lock")))
         # devloop moves the branch (a rebase): the clone follows, untracked files stay
         side = os.path.join(self.tmp, "side")
         git(self.proj, "worktree", "add", "-q", side, "t/9-cases")

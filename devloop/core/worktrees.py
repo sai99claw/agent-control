@@ -20,7 +20,7 @@ import os
 import shutil
 
 from . import osx
-from .gitx import Git, TreeInUse, holders
+from .gitx import Git, GitError, TreeInUse, holders
 
 SETUP_TIMEOUT = 600   # seconds; tests lower it
 
@@ -136,16 +136,14 @@ def fetch_back(repo, path, branch):
     # "did not send all necessary objects" (measured in the parallel-tickets test): serialize them
     # with a flock in the repository's git dir, and retry once if git still says so.
     import fcntl
-    lock = os.path.join(repo.common_root(), ".git", "devloop-fetch-back.lock")
-    if not os.path.isdir(os.path.dirname(lock)):
-        lock = os.path.join(repo.common_root(), "devloop-fetch-back.lock")
+    lock = os.path.join(repo.common_dir(), "devloop-fetch-back.lock")
     fd = os.open(lock, os.O_RDWR | os.O_CREAT, 0o644)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
         args = ("fetch", "-q", "--no-tags", path, "+refs/heads/%s:refs/heads/%s" % (branch, branch))
         try:
             repo.run(*args)
-        except Exception as exc:                        # gitx raises its own failure type
+        except GitError as exc:
             if "did not send all necessary objects" not in str(exc):
                 raise
             repo.run(*args)

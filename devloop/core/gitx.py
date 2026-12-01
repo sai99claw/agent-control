@@ -157,10 +157,13 @@ class Git:
         res = self.run("symbolic-ref", "--short", "-q", "HEAD", check=False)
         return res.out.strip() if res.ok and res.out.strip() else None
 
+    def common_dir(self):
+        """The main repository's git dir (absolute), also when `cwd` is a linked worktree."""
+        return self.out("rev-parse", "--path-format=absolute", "--git-common-dir").rstrip(os.sep)
+
     def common_root(self):
         """The main repository's root, also when `cwd` is a linked worktree."""
-        common = self.out("rev-parse", "--path-format=absolute", "--git-common-dir")
-        return os.path.dirname(common.rstrip(os.sep))
+        return os.path.dirname(self.common_dir())
 
     def checked_out_at(self, branch):
         """Path of the worktree that has `branch` checked out, or None."""
