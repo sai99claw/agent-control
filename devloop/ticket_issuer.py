@@ -243,16 +243,16 @@ APPROVAL_ENDS = ("hard_block approved", "round start", "revised", "set ready by 
 
 
 def approval_pending(t):
-    """True when `t` carries an approval whose first round has not started yet. The approval's
-    'pending' flag says so (set by `tickets approve`, cleared by a round start, a revision, a user
-    decision and `tickets ready`); an approval written before the flag existed is read from the
-    history: among the events that start or end it ('hard_block approved', 'round start',
+    """True when `t` carries an approval whose first round has not started yet. The ticket's
+    'approval_pending' flag says so (set by `tickets approve`, cleared by a round start, a revision,
+    a user decision and `tickets ready`); an approval written before the flag existed is read from
+    the history: among the events that start or end it ('hard_block approved', 'round start',
     'revised', 'set ready by main', 'user decision...'), the newest is 'hard_block approved'."""
     ok = t.get("approval")
     if not isinstance(ok, dict):
         return False
-    if "pending" in ok:
-        return bool(ok["pending"])
+    if "approval_pending" in t:
+        return bool(t["approval_pending"])
     last = None
     for h in t.get("history") or []:
         what = h.get("event") or ""
@@ -262,9 +262,9 @@ def approval_pending(t):
 
 
 def end_approval(t):
-    """An event that ends a pending approval happened to `t`: its 'pending' flag goes false."""
-    if isinstance(t.get("approval"), dict):
-        t["approval"]["pending"] = False
+    """An event that ends a pending approval happened to `t`: its 'approval_pending' flag goes false."""
+    if "approval_pending" in t:
+        t["approval_pending"] = False
 
 
 def cases_thrown_out(t):

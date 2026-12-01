@@ -95,8 +95,8 @@ def _set(pool, ident, state, why, by=None, page=None):
         if state == "ready":
             t["round"], t["stuck"], t["run"] = 0, None, None
             t.pop("parked", None)    # the user readied it: the controller does not hold it back
-            if isinstance(t.get("approval"), dict):
-                t["approval"]["pending"] = False   # 'set ready by main' ends a pending approval
+            if "approval_pending" in t:
+                t["approval_pending"] = False   # 'set ready by main' ends a pending approval
             leave_group(tx, t)
         event(t, "set %s by main" % state, why=why, **({"by": by} if by else {}))
         tx.put_ticket(t)
@@ -451,7 +451,7 @@ def cmd_approve(pool, args):
         t["approval"] = {"by": by, "at": at, "reason": reason, "page": page, "fingerprint": hb.get("fingerprint"),
                          "paths": hb.get("paths"), "lines": hb.get("lines")}
         event(t, "hard_block approved", by=by, reason=reason, page=page, fingerprint=hb.get("fingerprint"))
-        t["approval"]["pending"] = True   # consumed by the first round start (ticket_issuer.approval_pending)
+        t["approval_pending"] = True   # consumed by the first round start (ticket_issuer.approval_pending)
         t["state"] = "ready"
         t["round"], t["stuck"], t["run"] = 0, None, None
         t.pop("parked", None)

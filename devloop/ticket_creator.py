@@ -620,8 +620,8 @@ def user_reset(pool, ident, state, note, changes=None, cases_wrong=False, by=Non
             row["round"], row["stuck"], row["run"] = 0, None, None
             row.pop("parked", None)    # the user's decision: the controller does not hold it back
             leave_group(tx, row)
-        if isinstance(row.get("approval"), dict):
-            row["approval"]["pending"] = False   # a user decision ends a pending approval
+        if "approval_pending" in row:
+            row["approval_pending"] = False   # a user decision ends a pending approval
         event(row, "user decision: %s" % state, note=note[:500], fields=sorted(changes or {}),
               **({"by": by} if by else {}))
         tx.put_ticket(row)
@@ -671,8 +671,8 @@ def apply_revised(cfg, pool, ident, source, res, run_name, applied_by=None):
         row.update(changes)
         if res.get("cases_wrong"):
             row["cases"] = None
-        if isinstance(row.get("approval"), dict):
-            row["approval"]["pending"] = False   # a revision ends a pending approval
+        if "approval_pending" in row:
+            row["approval_pending"] = False   # a revision ends a pending approval
         extra = {"applied_by": applied_by} if applied_by else {}
         event(row, "revised", source=source, fields=sorted(changes),
               cases_wrong=bool(res.get("cases_wrong")), run=run_name, **extra)

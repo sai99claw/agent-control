@@ -4220,7 +4220,7 @@ class RoundLogBeyondHistory(LoopCase):
 
 
 class ApprovalPendingFlag(LoopCase):
-    """Review item 21: `tickets approve` marks the approval pending on the approval itself, so a
+    """Review item 21: `tickets approve` marks the approval pending on the ticket (approval_pending), so a
     history cut to 50 events still knows it; tickets ready / a round start end it."""
 
     HB = {"paths": ["docs/DECISIONS.md"], "lines": [], "fingerprint": "cd" * 32}
@@ -4237,7 +4237,7 @@ class ApprovalPendingFlag(LoopCase):
         import ticket_issuer
         from core.pool import event
         t = self.approve()
-        self.assertIs(t["approval"]["pending"], True)
+        self.assertIs(t["approval_pending"], True)
         for i in range(60):
             event(t, "filler %d" % i)
         self.assertNotIn("hard_block approved", [h["event"] for h in t["history"]])
@@ -4252,7 +4252,7 @@ class ApprovalPendingFlag(LoopCase):
         res = self.run_py("tickets.py", "ready", "1", "--why", "again")
         self.assertEqual(res.returncode, 0, res.stderr)
         t = self.snap().ticket("1")
-        self.assertIs(t["approval"]["pending"], False)
+        self.assertIs(t["approval_pending"], False)
         self.assertFalse(ticket_issuer.approval_pending(t))
 
 
