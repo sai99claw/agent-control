@@ -290,7 +290,7 @@ class T190Acceptance(LoopCase):
         g = self.group("g1")
         self.assertEqual(g.get("release"), "held", g)
         self.assertIsNone(g.get("job"), g)
-        self.assertNotIn("release_rerun", g)
+        self.assertEqual(g.get("release_rerun"), {"fix_tickets": [], "fix_open": ["9"], "line": "fix ticket already open: #9"})
         self.assertEqual((g.get("release_held") or {}).get("pause"), 1, g)
         evs = self.held_events(g)
         self.assertEqual(len(evs), 1, g.get("history"))
@@ -302,6 +302,12 @@ class T190Acceptance(LoopCase):
             "fix ticket already open: #9",
             "paused %s (pause 1); by: -; reason: -" % at,
             self.third_line("g1")])
+        # the pause ends: the resumed release is still the one run more, with its rc-1 context
+        self.pool.update(lambda tx: tx.write("release.json", dict(self.rel(), paused=None)), "test: resumed")
+        c = self.ctl()
+        with mock.patch.object(c, "start_release") as start:
+            c.finish_jobs(self.snap())
+        start.assert_called_once_with("g1", sha, ["1"], rerun=g["release_rerun"], release="pending")
 
     # ------------------------------------------------------------ (h) item 5
 

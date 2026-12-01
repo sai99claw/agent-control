@@ -284,7 +284,8 @@ class Controller(GroupsMixin, RegressionMixin, LandingMixin, ReleaseMixin, Dispa
                     ids = [i for i in g.get("members") or []
                            if (snap.tickets.get(i) or {}).get("state") == "landed"
                            and (snap.tickets.get(i) or {}).get("group") == g["id"]]
-                    self.start_release(g["id"], g["landed_sha"], ids, release="pending")   # resumed (#191)
+                    self.start_release(g["id"], g["landed_sha"], ids, rerun=g.get("release_rerun"),
+                                       release="pending")   # resumed (#191); a held rc-1 rerun stays one
                 continue
             key = "%s:%s" % (job["kind"], g["id"])
             proc = self.children.get(key)

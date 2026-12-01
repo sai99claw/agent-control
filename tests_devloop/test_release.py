@@ -523,8 +523,11 @@ class ReleaseJobUnit(LoopCase):
         self.assertEqual([o["action"] for o in pages[0]["options"]], ["ack", "release"])
 
     def test_no_result_is_lost(self):
+        held = {"pause": 1, "at": "2026-11-28T10:00:00Z"}
+        self.pool.update(lambda tx: tx.put_group(dict(tx.data.groups["g1"], release_held=held)), "test: was held")
         self.ctl().after_release("g1", {"kind": "release", "out": os.path.join(self.tmp, "none.json")}, None)
         self.assert_lost()
+        self.assertNotIn("release_held", self.g1(), "a finished release is no longer held")
 
     def test_a_dead_tickets_release_claim_is_lost_at_finish_jobs(self):
         p = subprocess.Popen(["true"])

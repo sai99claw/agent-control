@@ -232,6 +232,9 @@ class T191Acceptance(LoopCase):
         with mock.patch.object(c, "flaky_fix", return_value="#77") as ff:
             c.after_release("g1", {"kind": "release", "out": out}, 0)
         ff.assert_not_called()
+        g1 = self.group("g1")
+        self.assertEqual(g1.get("release"), "ok", g1)
+        self.assertNotIn("release_held", g1, "a finished release is no longer held")
         pages = self.pages(ref="g1", kind="landed")
         self.assertEqual(len(pages), 1, self.snap().inbox)
         self.assertEqual(pages[0]["text"].split("\n")[-1], "flaky (passed when run again): test_x.Case.test_y (boom)")

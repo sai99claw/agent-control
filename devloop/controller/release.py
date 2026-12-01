@@ -144,7 +144,7 @@ class ReleaseMixin:
     def release_lost(self, gid):
         """A landed group whose release job ended without a result, or that has release pending and
         no job: release failed and one decision page; the release is not run again (D-080)."""
-        g = self.set_group(gid, None, "release job ended without a result", drop=("release_rerun",),
+        g = self.set_group(gid, None, "release job ended without a result", drop=("release_rerun", "release_held"),
                            job=None, release="failed")
         main, sha12 = self.cfg.main_branch, (g.get("landed_sha") or "")[:12]
         self.pool.report("decision", gid, "group %s is in %s (%s) but its release job ended without a result - "
@@ -180,7 +180,7 @@ class ReleaseMixin:
                     return None, False
                 first = release_pause.hold(tx, grp, mark)
                 grp["job"] = None
-                grp.pop("release_rerun", None)
+                grp["release_rerun"] = rerun    # the resumed run is still the one run more
                 event(grp, "release held", pause=mark["id"], line=rerun["line"])
                 tx.put_group(grp)
                 return mark, first
@@ -200,6 +200,7 @@ class ReleaseMixin:
             grp = tx.data.groups[gid]
             grp["release"], grp["job"] = "ok" if released else "failed", None
             grp.pop("release_rerun", None)
+            grp.pop("release_held", None)
             event(grp, "release " + ("ok" if released else "failed"))
             if rerun is not None:
                 event(grp, "release rc 1, run once more", fix_tickets=rerun["fix_tickets"],
