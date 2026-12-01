@@ -1,5 +1,7 @@
-"""Ticket #221 acceptance: an explicitly named project (`actl -C <dir>`, or the session's
-CLAUDE_PROJECT_DIR in scripts/session-hook.sh) wins over an AC_ROOT inherited from another project."""
+"""Ticket #221 acceptance: an explicitly named project (`actl -C <dir>`) or the main session's
+CLAUDE_PROJECT_DIR wins over an AC_ROOT inherited from another project; a devloop agent
+(DEVLOOP_ROLE set) keeps the AC_ROOT devloop gave it. actl and scripts/session-hook.sh share the
+one rule (scripts/wtbase.sh ac_project_root)."""
 import json
 import os
 import subprocess
@@ -110,10 +112,31 @@ class T221Acceptance(unittest.TestCase):
                                               AC_ROOT=self.p1), stdin="")
         self.assertEqual((r.returncode, r.stdout), (0, ""), "a missing named project prints nothing")
 
-    def test_actl_AC_ROOT_beats_CLAUDE_PROJECT_DIR(self):
+    def test_actl_main_session_CLAUDE_PROJECT_DIR_beats_inherited_AC_ROOT(self):
+        """The same order as the hook (test_item4_hook_prefers_CLAUDE_PROJECT_DIR)."""
+        p2 = os.path.realpath(self.p2)
+        r = self._run(["sh", ACTL, "version"], self._env(AC_ROOT=os.path.realpath(self.p1), CLAUDE_PROJECT_DIR=p2))
+        self.assertIn("AC_ROOT=" + p2, r.stdout.splitlines())
+        r = self._run(["sh", ACTL, "check"], self._env(AC_ROOT=self.p1, CLAUDE_PROJECT_DIR=self.p2))
+        self.assertEqual((r.returncode, r.stdout), (0, "ok %s\n" % p2), r.stderr[-400:])
+
+    def test_actl_agent_with_DEVLOOP_ROLE_uses_AC_ROOT(self):
         p1 = os.path.realpath(self.p1)
-        r = self._run(["sh", ACTL, "version"], self._env(AC_ROOT=p1, CLAUDE_PROJECT_DIR=os.path.realpath(self.p2)))
+        env = self._env(AC_ROOT=self.p1, CLAUDE_PROJECT_DIR=os.path.realpath(self.p2), DEVLOOP_ROLE="worker")
+        r = self._run(["sh", ACTL, "version"], env)
         self.assertIn("AC_ROOT=" + p1, r.stdout.splitlines())
+        r = self._run(["sh", ACTL, "-C", self.p2, "version"], env)
+        self.assertIn("AC_ROOT=" + os.path.realpath(self.p2), r.stdout.splitlines(), "-C still wins")
+
+    def test_actl_normalises_AC_ROOT_and_names_a_missing_one(self):
+        link = os.path.join(self.tmp, "link-to-p1")
+        os.symlink(self.p1, link)
+        r = self._run(["sh", ACTL, "version"], self._env(AC_ROOT=link))
+        self.assertIn("AC_ROOT=" + os.path.realpath(self.p1), r.stdout.splitlines())
+        missing = os.path.join(self.tmp, "missing")
+        r = self._run(["sh", ACTL, "check"], self._env(AC_ROOT=missing))
+        self.assertEqual((r.returncode, r.stdout), (2, ""))
+        self.assertIn("actl: AC_ROOT=%s: no such directory" % missing, r.stderr.splitlines())
 
     def test_hook_without_CLAUDE_PROJECT_DIR_reads_AC_ROOT(self):
         r = self._run(["sh", HOOK], self._env(AC_ROOT=os.path.realpath(self.p1)), stdin="")

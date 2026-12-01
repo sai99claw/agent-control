@@ -143,6 +143,8 @@ class LoopCase(GitIsolatedCase):
         # agent's run_tests.py), the inherited DEVLOOP_SLOT must not switch the test loop's slots off
         self.env.pop("DEVLOOP_SLOT", None)
         self.env.pop("DEVLOOP_MACHINE", None)    # nor one inherited from an exclusive regression (#143)
+        # bin/actl takes a main session's CLAUDE_PROJECT_DIR before AC_ROOT: the test's project is AC_ROOT
+        self.env.pop("CLAUDE_PROJECT_DIR", None)
 
     # ------------------------------------------------------------ helpers
 

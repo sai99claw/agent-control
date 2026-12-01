@@ -32,16 +32,22 @@ ac_dir_or_fail() {   # $1 = 前綴,$2 = 目錄,$3 = 訊息裡的名稱
     return 3
 }
 
-# 指名專案的根(`bin/actl` 與 `scripts/session-hook.sh` 共用這一份,不各寫一份):
-# 明指的目錄($2,actl 的 -C;hook 的 CLAUDE_PROJECT_DIR,#221:別的專案繼承來的 AC_ROOT 不蓋過它)
-# > `AC_ROOT` > `CLAUDE_PROJECT_DIR` > cwd 所在 git 樹的**主 repo 根**(票 worktree 也指回主 repo,
-# 實體路徑)> 不印、rc 1。明指的目錄或 CLAUDE_PROJECT_DIR 不存在:一行 stderr、rc 3。
+# 指名專案的根(`bin/actl` 與 `scripts/session-hook.sh` 共用這一份、同一條規則,不各寫一份):
+#   1 明指的目錄($2,actl 的 -C;hook 不給)
+#   2 有 `DEVLOOP_ROLE`(devloop 起的 agent):`AC_ROOT`(devloop 替它設好的那個專案)
+#   3 否則 `CLAUDE_PROJECT_DIR` 先於 `AC_ROOT`(#221:主線的 session 不被別的專案繼承來的 AC_ROOT 蓋過)
+#   4 `AC_ROOT`
+#   5 cwd 所在 git 樹的**主 repo 根**(票 worktree 也指回主 repo)
+#   都沒有:不印、rc 1。印出的一律是實體路徑(pwd -P);指到的目錄不存在:一行 stderr、rc 3。
 ac_project_root() {   # $1 = 訊息前綴,$2 = 明指的目錄(可空),$3 = 訊息裡它的名稱
     if [ -n "${2:-}" ]; then ac_dir_or_fail "$1" "$2" "$3"; return; fi
-    if [ -n "${AC_ROOT:-}" ]; then echo "$AC_ROOT"; return 0; fi
+    if [ -n "${DEVLOOP_ROLE:-}" ] && [ -n "${AC_ROOT:-}" ]; then
+        ac_dir_or_fail "$1" "$AC_ROOT" "AC_ROOT=$AC_ROOT"; return
+    fi
     if [ -n "${CLAUDE_PROJECT_DIR:-}" ]; then
         ac_dir_or_fail "$1" "$CLAUDE_PROJECT_DIR" "CLAUDE_PROJECT_DIR=$CLAUDE_PROJECT_DIR"; return
     fi
+    if [ -n "${AC_ROOT:-}" ]; then ac_dir_or_fail "$1" "$AC_ROOT" "AC_ROOT=$AC_ROOT"; return; fi
     ac_main_root_of .
 }
 
