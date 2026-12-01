@@ -1258,8 +1258,15 @@ Platform notes:
   declare gets the round back. The worker never changes the ticket: a wrong ticket is a `revise`.
 - The worker runs the verifier's cases, its own unit tests and the base set (`devloop.base_tests`,
   default `tests.unittest.base`) before handing in; the full suite is the regression's.
-- devloop calls only `tests.preflight`, the optional `tests.quick`, `tests.run` and `tests.full` (it
-  does not use `select` or `regression`). `full` is the regression and must run every layer the
+- Before merging, the issuer runs, in one test slot, the verifier's cases and then the worker's unit
+  tests (D-118): the test files (`is_test_path`) the ticket branch added or changed since it left
+  the target, except a file carrying the case mark or one exactly as the cases branch has it, mapped
+  to ids by `tests.select --mode branch` and run with `tests.run`. A red unit run sends the round
+  back to the worker naming the failing ids; env / unmeasured are handled as for the cases. Files
+  select cannot map (`unmapped`, or select itself fails) are not run and leave one `unit tests not
+  run before merging` event (paths, why). The worker keeps its unit tests in files apart from the verifier's.
+- devloop calls only `tests.preflight`, the optional `tests.quick`, `tests.run`, `tests.full` and,
+  for the worker's unit tests before merging, `tests.select` (it does not use `regression`). `full` is the regression and must run every layer the
   project has (unit tests, a separate verification layer, every browser engine). `tests.quick`, when
   declared, is a fast subset the regression runs between preflight and full: a red (or env /
   unmeasured) quick ends the regression with a summary starting `quick: ` and full does not run;

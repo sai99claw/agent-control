@@ -109,7 +109,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from core import agents, chain, cooldown, inflight, logtail, memory, osx, pages, phase, sandbox, slots, testrun, ticketlock, worktrees  # noqa: E402
-from core.cases import case_definitions, case_mark, changed_definitions, is_test_path, test_roots  # noqa: E402,F401
+from core.cases import blob, case_definitions, case_mark, changed_definitions, is_test_path, test_roots  # noqa: E402,F401
 from core.config import SIMPLE_CHAINS, Config, pool_for  # noqa: E402
 from core.gitx import Git, GitError, TreeInUse  # noqa: E402
 from core.pool import event  # noqa: E402
@@ -1042,19 +1042,29 @@ class Issuer:
         return None
 
     def run_cases(self, t):
+        """The tests that must pass before the merge, in one test slot: the verifier's acceptance
+        cases (cases.run), then the worker's own unit tests (unit_ids, D-118). Returns the round's
+        feedback when one is not green (Stuck env when the environment is not usable), else None."""
         ids = (t.get("cases") or {}).get("run") or []
-        if not ids:
-            if has_verifier(t) and self.verifies(t):
-                return ("the ticket needs a verifier and has no acceptance cases; it is not "
-                        "merged untested")
+        if not ids and has_verifier(t) and self.verifies(t):
+            return ("the ticket needs a verifier and has no acceptance cases; it is not "
+                    "merged untested")
+        units = self.unit_ids(ids)
+        if not ids and not units:
             return None
         self.check_time()
         slot = self.test_slot()
         try:
-            out = testrun.run(self.cfg, self.wt, "run", ids, timeout=self.left(), limit=ISSUER_LEFT,
-                              keep_dir=os.path.join(self.cfg.runs_dir(self.id), "cases"))
+            failed = self.case_run(ids) if ids else None
+            if not failed and units:
+                failed = self.unit_run(units)
         finally:
             slot.release()
+        return failed
+
+    def case_run(self, ids):
+        out = testrun.run(self.cfg, self.wt, "run", ids, timeout=self.left(), limit=ISSUER_LEFT,
+                          keep_dir=os.path.join(self.cfg.runs_dir(self.id), "cases"))
         if out.status == testrun.GREEN:
             mark = case_mark(self.id)
             mine = [r for r in out.rows if mark in str(r.get("id"))]
@@ -1067,6 +1077,55 @@ class Issuer:
         if out.status == testrun.ENV:
             raise Stuck("env", out.summary())
         return "verifier cases: " + out.summary()
+
+    def unit_paths(self):
+        """The worker's unit test files (D-118): the test paths (is_test_path with the project's
+        rules) the ticket branch added or changed since it left the target and still has, without
+        the verifier's: a file that carries the case mark, or one exactly as the cases branch has it."""
+        g = Git(self.wt)
+        mark = case_mark(self.id)
+        roots = test_roots(self.cfg)
+        theirs = self.cases_branch if self.repo.sha(self.cases_branch) else None
+        out = []
+        for path in g.changed_files(self.target):
+            full = os.path.join(self.wt, path)
+            if not is_test_path(path, roots) or not os.path.isfile(full):
+                continue
+            if theirs and blob(g, theirs, path) == blob(g, "HEAD", path):
+                continue
+            try:
+                with open(full, encoding="utf-8", errors="replace") as fh:
+                    if mark in fh.read():
+                        continue
+            except OSError:
+                continue
+            out.append(path)
+        return out
+
+    def unit_ids(self, case_ids=()):
+        """The ids of the worker's unit tests as the project's `select` maps unit_paths; [] when
+        there are none or select cannot map them (one history event says which files were not run)."""
+        paths = self.unit_paths()
+        if not paths:
+            return []
+        self.check_time()
+        ids, unmapped, why = testrun.select(self.cfg, self.wt, paths, timeout=self.left())
+        ids = [i for i in ids if i not in case_ids]
+        skipped = paths if why else unmapped
+        if skipped:
+            why = why or "the test interface's select maps them to no id"
+            self.save(lambda x: event(x, "unit tests not run before merging", paths=skipped[:10], why=why),
+                      "unit tests not run")
+        return ids
+
+    def unit_run(self, ids):
+        out = testrun.run(self.cfg, self.wt, "run", ids, timeout=self.left(), limit=ISSUER_LEFT,
+                          keep_dir=os.path.join(self.cfg.runs_dir(self.id), "unit"))
+        if out.status == testrun.GREEN:
+            return None
+        if out.status == testrun.ENV:
+            raise Stuck("env", out.summary())
+        return "unit tests (%s): %s" % (" ".join(ids[:10]), out.summary())
 
     def red_check(self, ids):
         """The verifier's cases must fail on the code before the ticket - by their assertions,

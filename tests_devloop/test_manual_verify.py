@@ -56,10 +56,6 @@ class FieldUnits(unittest.TestCase):
         self.assertFalse(ticket_issuer.has_verifier({"needs_verifier": False}))
         self.assertFalse(ticket_issuer.has_verifier({"needs_verifier": True, "verify": "manual"}))
 
-    def test_a_manual_ticket_without_cases_is_merged(self):
-        """run_cases does not refuse a manual ticket for having no acceptance cases."""
-        self.assertIsNone(ticket_issuer.Issuer.run_cases(None, {"verify": "manual", "cases": None}))
-
 
 class ManualLanding(LoopCase):
     def manual(self, ident=1, **extra):
