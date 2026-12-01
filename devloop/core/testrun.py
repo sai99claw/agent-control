@@ -75,6 +75,36 @@ def run(cfg, code_root, command, ids=(), timeout=None, keep_dir=None, limit=None
     return Outcome(UNMEASURED, detail=detail, log_dir=out)
 
 
+def select(cfg, code_root, paths, timeout=None):
+    """The ids the project's `select --mode branch` gives for the changed files `paths` on
+    `code_root`: (ids, unmapped paths, why). `why` is None when select answered (rc 0, or rc 3
+    nothing to select: no ids), else the reason it could not map the files (no ids)."""
+    out = tempfile.mkdtemp(prefix="devloop-select-")
+    try:
+        iface = os.path.join(cfg.home, "scripts", "testiface.py")
+        env = cfg.env(AC_CODE_ROOT=code_root, AC_TEST_OUT=out,
+                      AC_TEST_TIMEOUT=int(timeout) if timeout else None)
+        res = osx.run(["python3", iface, "select", "--mode", "branch"], cwd=code_root, env=env,
+                      stdin_text="".join(p + "\n" for p in paths),
+                      timeout=(timeout + 120) if timeout else None, what="tests select")
+    finally:
+        shutil.rmtree(out, ignore_errors=True)
+    if res.timed_out:
+        return [], [], "select timed out"
+    if res.rc == 3:
+        return [], [], None
+    if res.rc != 0:
+        return [], [], _tail(res) or "select rc %s" % res.rc
+    ids, unmapped = [], []
+    for line in res.out.splitlines():
+        line = line.strip()
+        if line.startswith("unmapped "):
+            unmapped.append(line[len("unmapped "):])
+        elif line and line not in ids:
+            ids.append(line)
+    return ids, unmapped, None
+
+
 def _tail(res):
     lines = (res.err or res.out or "").strip().splitlines()
     return lines[-1] if lines else ""

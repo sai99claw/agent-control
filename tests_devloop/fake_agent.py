@@ -10,6 +10,7 @@ then sleep 60 s without handing in, so the worker hits its timeout. Creator acti
 the same hand-in as "revised", then sleep 20 s before exiting (#11)."""
 
 import atexit
+import glob
 import json
 import os
 import subprocess
@@ -124,6 +125,10 @@ if role == "worker":
         for rel, text in json.loads(os.environ.get("FAKE_WORKER_FILES") or "{}").items():
             os.makedirs(os.path.dirname(rel) or ".", exist_ok=True)
             open(rel, "w").write(text)
+    if action == "fix_unit":   # D-118: make every red unit test file the worker wrote green
+        for path in glob.glob("tests/test_unit_*.py"):
+            text = open(path).read()
+            open(path, "w").write(text.replace("FAIL", "PASS"))
     if action == "touch_decisions":
         os.makedirs("docs", exist_ok=True)
         open("docs/DECISIONS.md", "a").write("x\n")

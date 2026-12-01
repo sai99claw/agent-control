@@ -106,6 +106,9 @@ if cmd == "run" and not any(i.startswith("case_") for i in ids):   # #109: a reg
             return {"id": i, "status": "pass" if os.path.exists(f) and open(f).read() == "ok" else "fail"}
         if i.startswith("flaky.") or i.startswith("quickflaky."):
             return flaky_row(i)
+        unit = os.path.join("tests", i.replace(".", "/") + ".py")
+        if os.path.isfile(unit):   # D-118: a worker's unit test module, red while its file says FAIL
+            return {"id": i, "status": "fail" if "FAIL" in open(unit).read() else "pass"}
         return {"id": i, "status": "error", "message": "unknown id"}
 
     rows = [rerun_row(i) for i in ids]

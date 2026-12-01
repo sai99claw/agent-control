@@ -1039,13 +1039,6 @@ class CasesThrownOut(LoopCase):
         self.assertFalse(ticket_issuer.cases_thrown_out({"history": kept}))
         self.assertFalse(ticket_issuer.cases_thrown_out({}))
 
-    def test_a_ticket_without_a_verifier_and_no_cases_runs_nothing(self):
-        import ticket_issuer
-        issuer = ticket_issuer.Issuer.__new__(ticket_issuer.Issuer)
-        from core.config import Config
-        issuer.cfg, issuer.id, issuer.deadline = Config(self.proj), "1", time.time() + 60
-        self.assertIsNone(issuer.run_cases({"needs_verifier": False, "cases": None}))
-
 
 class T157Acceptance(LoopCase):
     """Ticket #157: a revision that changes a running round's work stops that round's agents, the
@@ -4383,3 +4376,97 @@ class ThrownOutCasesAreDropped(LoopCase):
         old = git(self.proj, "rev-parse", "refs/devloop/dropped/t1-cases-thrown-1")
         self.assertTrue(old)
         self.assertIn(("verifier", 3), [(c["role"], c["round"]) for c in t.get("cost") or []])
+
+
+class WorkerUnitTests(LoopCase):
+    """D-118: before merging, the issuer also runs the unit tests the ticket branch added or
+    changed (selected through the test interface), apart from the verifier's acceptance cases."""
+
+    def setUp(self):
+        super().setUp()
+        for k in [k for k in self.env if k.startswith("DEVLOOP_")]:
+            del self.env[k]
+        self.run_ids = os.path.join(self.tmp, "run-ids.txt")
+        self.env["FAKE_RUN_IDS"] = self.run_ids
+
+    def run_one(self, files=None, extra=None, **plan):
+        self.add(1, **(extra or {}))
+        if files:
+            self.env["FAKE_WORKER_FILES"] = json.dumps(files)
+        self.plan(**plan)
+        res = self.controller()
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        return self.snap().ticket("1")
+
+    def unit_runs(self):
+        if not os.path.exists(self.run_ids):
+            return []
+        with open(self.run_ids) as fh:
+            return [line.split() for line in fh.read().splitlines()]
+
+    def test_a_red_unit_test_sends_the_worker_back_naming_it_and_its_fix_lands(self):
+        t = self.run_one({"tests/test_unit_1.py": "FAIL\n"}, worker={"1": ["write_files", "fix_unit"]})
+        self.assertEqual((t["state"], t["round"]), ("landed", 2), t["history"])
+        fed = [h for h in t["history"] if h["event"] == "feedback"]
+        self.assertEqual([h.get("round") for h in fed], [1])
+        with open(os.path.join(self.tmp, "wt", "runs", "1", "r2-worker", "prompt.md")) as fh:
+            prompt = fh.read()
+        self.assertIn("unit tests (test_unit_1)", prompt)
+        self.assertIn("- test_unit_1", prompt)
+        self.assertEqual(self.unit_runs()[:2], [["test_unit_1"], ["test_unit_1"]])
+        self.assertIn("PASS", git(self.proj, "show", "main:tests/test_unit_1.py"))
+
+    def test_a_red_unit_test_is_never_merged(self):
+        self.config(max_rounds=1)
+        t = self.run_one({"tests/test_unit_1.py": "FAIL\n"}, worker={"1": ["write_files"]})
+        self.assertEqual((t["state"], t["stuck"]["reason"]), ("stuck", "rounds"))
+        self.assertFalse(self.main_has("impl_1.txt"))
+        self.assertFalse(self.main_has("tests"))
+
+    def test_a_green_unit_test_merges(self):
+        t = self.run_one({"tests/test_unit_1.py": "PASS\n"}, worker={"1": ["write_files"]})
+        self.assertEqual((t["state"], t["round"]), ("landed", 1), t["history"])
+        self.assertIn(["test_unit_1"], self.unit_runs())
+        self.assertTrue(self.main_has("impl_1.txt"))
+
+    def test_no_unit_test_change_merges_as_before(self):
+        t = self.run_one()
+        self.assertEqual((t["state"], t["round"]), ("landed", 1), t["history"])
+        self.assertEqual(self.unit_runs(), [])
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "wt", "runs", "1", "unit")))
+        self.assertFalse([h for h in t["history"] if "unit tests" in h["event"]])
+
+    def test_a_ticket_without_a_verifier_and_no_tests_runs_nothing(self):
+        t = self.run_one(extra={"needs_verifier": False})
+        self.assertEqual((t["state"], t["round"]), ("landed", 1), t["history"])
+        self.assertEqual(self.unit_runs(), [])
+        runs = os.path.join(self.tmp, "wt", "runs", "1")
+        self.assertFalse(os.path.exists(os.path.join(runs, "cases")))
+        self.assertFalse(os.path.exists(os.path.join(runs, "unit")))
+
+    def test_the_verifiers_case_files_are_not_run_as_unit_tests(self):
+        # select would map the cases folder's test_*.py files to ids: neither the verifier's case
+        # file (as the cases branch has it) nor a file the worker wrote carrying the mark is one
+        path = os.path.join(self.proj, "board", "config.json")
+        with open(path) as fh:
+            cfg = json.load(fh)
+        cfg["tests"]["unittest"] = {"roots": ["cases", "tests"]}
+        with open(path, "w") as fh:
+            json.dump(cfg, fh)
+        git(self.proj, "commit", "-qam", "unittest roots")
+        more = "import unittest\n\n\nclass T1AcceptanceMore(unittest.TestCase):\n    pass\n"
+        t = self.run_one({"cases/test_more_1.py": more},
+                         verifier={"1": ["py_cases"]}, worker={"1": ["write_files"]})
+        self.assertEqual((t["state"], t["round"]), ("landed", 1), t.get("feedback"))
+        self.assertTrue(self.main_has("cases/test_case_1.py"))
+        self.assertTrue(self.main_has("cases/test_more_1.py"))
+        self.assertEqual(self.unit_runs(), [])
+
+    def test_files_select_cannot_map_are_noted_and_not_run(self):
+        t = self.run_one({"cases/extra_check.txt": "x\n"}, worker={"1": ["write_files"]})
+        self.assertEqual((t["state"], t["round"]), ("landed", 1), t["history"])
+        notes = [h for h in t["history"] if h["event"] == "unit tests not run before merging"]
+        self.assertTrue(notes, t["history"])
+        self.assertEqual(notes[0]["paths"], ["cases/extra_check.txt"])
+        self.assertIn("select maps them to no id", notes[0]["why"])
+        self.assertEqual(self.unit_runs(), [])
