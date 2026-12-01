@@ -480,3 +480,10 @@ agy/API key 轉接器與 D-102 第 3 點「多 CLI 轉接器與多帳號這一�
    某個角色在 `devloop.agents.<role>` 特別寫了 chain,才改用自己那套。
 3. 角色只保留小設定：思考檔位(effort),以及簡單票改用的模型(worker_simple/verifier_simple 的模型)。
    整理者不再內建用 fable;要用的話在 `devloop.agents.consolidator` 特別指定。
+
+## D-117(2026-12-01)每個角色都可以開多個子代理，大量簡單工作交給低一階的模型
+使用者原話:「所有的腳色的prompt 都要加上 允許開多sub agent, 大量的簡單工作(搜尋 之類的) 請用低一階的模型」
+1. 預設對所有角色開啟(原本的 `devloop.delegate_reading` 只對清單上的角色開;設成 [] 可以關掉)。
+2. 低一階：依這次實際跑的模型，照 `devloop.model_tiers`(預設 fable → opus → sonnet → haiku,最低階維持不變)往下一階;
+   若明確設了 `devloop.delegate_model`,以它為準。
+3. 只有 claude 指令能開子代理(codex、agy 沒有這個工具),所以這行 prompt 只加給 claude。
