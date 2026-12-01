@@ -62,10 +62,12 @@ def comment_line(path):
 
 
 def test_roots(cfg):
-    """The folders of tests.unittest.roots in the project's board/config.json (globs left out)."""
+    """The folders of tests.unittest.roots and tests.roots in the project's board/config.json
+    (globs left out): each is folded into one line of the map."""
     raw = (getattr(cfg, "raw", None) or {}).get("tests") or {}
-    roots = (raw.get("unittest") or {}).get("roots") or []
-    roots = roots if isinstance(roots, list) else [roots]
+    roots = []
+    for value in ((raw.get("unittest") or {}).get("roots"), raw.get("roots")):
+        roots += value if isinstance(value, list) else [value] if value else []
     out = []
     for r in roots:
         r = str(r or "").replace("\\", "/").strip("/")
