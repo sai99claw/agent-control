@@ -462,3 +462,12 @@ agy/API key 轉接器與 D-102 第 3 點「多 CLI 轉接器與多帳號這一�
 5. 切換:`actl phase set explore|iterate|stable --reason "…"`,記進 DECISIONS,controller 下一個 tick 生效;切換前已合入的票不補案例。
 6. 已有的 `devloop.unlimited_tokens`(兩模型討論式記憶整理)照舊。
 7. README 改寫成給人與 agent 看的「這個專案的價值」,並連到給 agent 的 quick start / 導入指南(半路導入的專案也適用)。
+
+## D-115(2026-12-01)外部 review 24 項照主線建議處理;防測試膨脹的規矩只寫進驗證者
+使用者原話:「都照建議處理，24 的內容看起來ok但 是不是只要加到驗證者那邊就好了」
+1. 實測核對:24 項中大多成立，有幾項比 review 說的窄;沒有一項不成立。正確性(1、2、3、4、5、12、14、15、17、18、19、21)、
+   省成本(7、8、9、10、11、13)、清理(16、20、22、23)全部直接改(D-107 的方式)。
+2. 第 6 項:CODE-MAP.md 移出 git,改成每個 agent 啟動前就地產生到 run_dir/code-map.md,所有角色都讀得到。
+3. 第 24 項：不再新建 `*_units.py`、不用 `.__new__`+mock 內部呼叫的測試、每張票淨增測試軟上限 400 行，
+   這些規矩只寫進驗證者的 prompt(不放進 CLAUDE.md);現有 `*_units.py` 併回同名整合測試檔。
+4. A 範本 `memory/role/worker.md`、`fixer.md` 裡跟 D-110 矛盾的舊規則由主線直接刪(D-109:範本由 A 開發者維護)。
