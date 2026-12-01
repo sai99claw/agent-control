@@ -11,10 +11,13 @@ regression afterwards). Two kinds of red:
     commits fixes on the integration branch. It fixes by the tickets' current content: a merged
     ticket is frozen and cannot be revised. It only makes tests that passed before and fail now
     pass again, in code: it changes no test and no acceptance case (D-110), and a fixer that thinks
-    a test is wrong hands in kind `decision`. The round's real diff is checked (refuse_test_changes,
-    issue #36): any changed acceptance case or test file refuses the round - HEAD kept under
-    refs/devloop/refused/<gid>-r<round>, the branch reset to the round's start, a decision page,
-    exit 3. When two tickets of
+    a test is wrong hands in kind `decision`. Every round's real diff is checked, whatever the
+    hand-in (issue #36): a `done` round that changed an acceptance case or a test file (any change,
+    imports too; test files by convention, conftest.py and the configured test roots) is refused
+    (refuse_test_changes) - HEAD kept under refs/devloop/refused/<gid>-r<round>, the branch reset
+    to the round's start, a decision page, exit 3; a round with any other hand-in keeps no commit
+    (drop_round) - HEAD kept under refs/devloop/dropped/<gid>-r<round>, the branch reset to the
+    round's start, its page (if any) says so. When two tickets of
     the group contradict each other the fixer hands in kind `decision` (where they contradict,
     which new ticket it proposes); that becomes a decision page and the group stops (exit 3).
     Kind `blocked` is handled the same way.
@@ -169,9 +172,19 @@ def fix(cfg, pool, gid, report, live=None, rnd=None, report_path=None):
     memory.collect(pool, hand, "group %s fix r%d" % (gid, rnd))
     if g.current_branch() != branch and bring_back(pool, repo, g, gid, branch, rnd, start, known):
         return 3
+    # Every round's real diff is audited, whatever the hand-in (D-110): a done round that changed a
+    # case or a test is refused; any other hand-in keeps no commit at all.
+    dropped = None
+    if g.sha("HEAD") != start:
+        if hand.kind == "done":
+            if refuse_test_changes(pool, g, gid, branch, rnd, start, main, cfg):
+                return 3
+        else:
+            dropped = drop_round(pool, g, gid, branch, rnd, start, main, hand.kind, cfg)
     if hand.kind == "rejected":
         pool.report("decision", gid, chain.with_behind("group %s: input from the web was NOT acted on - it looked like "
-                    "a prompt injection: %s" % (gid, (hand.result or {}).get("text")), pool.snapshot(), gid),
+                    "a prompt injection: %s%s" % (gid, (hand.result or {}).get("text"), dropped or ""),
+                    pool.snapshot(), gid),
                     **pages.ask("%s: the fixer did not act on the web note (it looked like a prompt injection): "
                                 "drop it?" % gid,
                                 [pages.option("ack", "nothing was done; send the note again without the flagged "
@@ -179,11 +192,11 @@ def fix(cfg, pool, gid, report, live=None, rnd=None, report_path=None):
                                 "acting on input judged an injection is never automatic"))
         return 3
     if hand.kind in ("decision", "blocked"):
-        pool.report("decision", gid, chain.with_behind("group %s: the fixer needs your decision: %s" % (
-            gid, (hand.result or {}).get("text")), pool.snapshot(), gid), **_page_keys(hand.result))
+        pool.report("decision", gid, chain.with_behind("group %s: the fixer needs your decision: %s%s" % (
+            gid, (hand.result or {}).get("text"), dropped or ""), pool.snapshot(), gid), **_page_keys(hand.result))
         return 3
-    if hand.kind == "done" and refuse_test_changes(pool, g, gid, branch, rnd, start, main):
-        return 3
+    if dropped:
+        return 1
     if g.dirty():
         return 1
     return 0 if g.sha(branch) != before else 1
@@ -255,15 +268,18 @@ def _brought_back(pool, gid, rnd, how, count):
 case_mark = casediff.case_mark
 
 
-def test_changes(g, start, main):
+def test_changes(g, start, main, cfg=None):
     """What the fix round's commits (start..HEAD) changed in acceptance cases and test files, as
     lines; [] when they changed none. The fixer may change neither (D-110), declared or not. When
-    the round merged main, what is at HEAD exactly as on main is not the fixer's change."""
+    the round merged main, what is at HEAD exactly as on main and changed on main since the merge
+    base is not the fixer's change. Test files are the project's (core.cases.is_test_path with
+    the configured test roots of `cfg`)."""
     head = g.sha("HEAD")
     if not head or head == start:
         return []
     merged = main if main and g.sha(main) and not g.is_ancestor(main, start) else None
-    changed_cases, changed_tests = casediff.round_changes(g, start, head, also=merged)
+    changed_cases, changed_tests = casediff.round_changes(
+        g, start, head, also=merged, roots=casediff.test_roots(cfg) if cfg is not None else ())
     out = []
     for path, name, ident in changed_cases:
         if name is None:
@@ -274,11 +290,40 @@ def test_changes(g, start, main):
     return out
 
 
-def refuse_test_changes(pool, g, gid, branch, rnd, start, main):
+def drop_round(pool, g, gid, branch, rnd, start, main, kind, cfg=None):
+    """A round whose hand-in is not `done` (decision, blocked, rejected, none) but whose branch moved
+    past `start`: none of its commits stay. HEAD is kept under refs/devloop/dropped/<gid>-r<rnd>,
+    `branch` goes back to `start` (uncommitted changes dropped too), one group event records it.
+    Returns the sentence the round's page carries (it names what the commits changed in cases
+    or tests, test_changes)."""
+    head = g.sha("HEAD")
+    found = test_changes(g, start, main, cfg)
+    ref = "refs/devloop/dropped/%s-r%d" % (gid, rnd)
+    g.run("update-ref", ref, head)
+    g.run("reset", "-q", "--hard", start)
+    count = len(g.commits_not_in(head, [start]))
+
+    def change(tx):
+        group = tx.data.groups.get(gid)
+        if group is not None:
+            event(group, "fixer commits dropped", round=rnd, kind=kind, commits=count, ref=ref,
+                  **({"tests": found[:10]} if found else {}))
+            tx.put_group(group)
+    try:
+        pool.update(change, "group %s: fixer's %d commit(s) dropped (hand-in %s)" % (gid, count, kind))
+    except osx.OSFailure as exc:
+        print("auto_fixer: could not record the dropped commits: %s" % exc, file=sys.stderr)
+    return ("\nthe fixer's %d commit(s) of round %d were not kept (a %s hand-in keeps none): %s is back "
+            "on %s, their HEAD %s is kept under %s%s" % (
+                count, rnd, kind or "missing", branch, start[:12], head[:12], ref,
+                ("; they also changed cases or tests: " + "; ".join(found[:10])) if found else ""))
+
+
+def refuse_test_changes(pool, g, gid, branch, rnd, start, main, cfg=None):
     """Issue #36 / D-110: check a `done` round against its real diff (test_changes). When it changed
     a case or a test, keep the round's HEAD under refs/devloop/refused/<gid>-r<rnd>, put `branch`
     back on `start`, write one decision page and return True (the group stops)."""
-    found = test_changes(g, start, main)
+    found = test_changes(g, start, main, cfg)
     if not found:
         return False
     head = g.sha("HEAD")

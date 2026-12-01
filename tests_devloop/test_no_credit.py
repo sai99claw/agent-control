@@ -249,6 +249,23 @@ class Wrapper(LoopCase):
         self.assertEqual(cooldown.credit_names(), [])
         self.assertTrue(all(p.get("acked") for p in self.pages("credit-" + MEMBER)))
 
+    def test_login_ok_acks_the_env_pages_of_tickets_parked_on_that_command(self):
+        # review item 21: the issuer's 'handed off ... parked' env page goes with login-ok
+        osx.write_json(self.cool, {"version": 1, "commands": {"agy.sh": {"state": "needs_login",
+                                                                          "since": stamp(time.time())}}})
+        park = {"role": "worker", "since": stamp(time.time()), "until": None,
+                "text": "every worker command is parked: agy.sh needs a login (actl tickets login-ok agy.sh)"}
+        self.add(1, parked=dict(park, commands=["agy.sh"]))
+        self.add(2, parked=dict(park, commands=["other.sh"], text="other.sh needs a login"))
+        self.add(3, parked=park)                       # an older mark without commands: by its text
+        for ident in ("1", "2", "3"):
+            self.pool.report("env", ident, "#%s was handed off: parked" % ident)
+        res = self.run_py("tickets.py", "login-ok", "agy.sh")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        acked = {i: all(p.get("acked") for p in self.pages(i)) for i in ("1", "2", "3")}
+        self.assertEqual(acked, {"1": True, "2": False, "3": True})
+        self.assertEqual({p.get("acked_by") for i in ("1", "3") for p in self.pages(i)}, {"tickets login-ok"})
+
     def test_33_an_old_needs_human_record_parks_nothing(self):
         w = self.exe("api", ["echo '{\"kind\": \"done\"}' > \"$DEVLOOP_RESULT\""])
         osx.write_json(self.cool, {"version": 1, "commands": {w: {"state": "needs_human", "since": stamp(time.time())}}})

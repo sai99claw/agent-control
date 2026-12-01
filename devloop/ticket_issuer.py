@@ -17,14 +17,21 @@ not counted)):
   1. worker (+ verifier while the ticket has no cases yet) work in their own worktrees; while
      the issuer waits for them (and for the reviewer in step 4) it reads the ticket every
      devloop.poll_seconds, and a revision that changes the round's work stops the round's agents
-     and ends the round, free; the same check runs after the hand-ins and right before step 6
+     and ends the round, free; the same check runs after the hand-ins and right before step 6.
+     A verifier whose branch changes a path that is not a test (core.cases.is_test_path with
+     the project's test roots) is refused: the round ends with that feedback, no red check.
+     A revision that throws the cases out (cases_wrong) also drops t/<N>-cases (kept under
+     refs/devloop/dropped/t<N>-cases-thrown-<n>) and its clone, once the verifier stopped
   2. the verifier's branch is merged into the ticket branch; from round 2 on (cases recorded
-     when the round started, no revision since) the ticket branch must define the verifier's
+     when the round started, not thrown out since) the ticket branch must define the verifier's
      acceptance cases exactly as the cases branch does (case_definitions), except the cases the
      worker declared in its hand-in's cases_changed (D-110: sure the case itself is wrong; kept
-     in the ticket's cases["changed"]), else the round ends
+     in the ticket's cases["changed"]; an entry names a case by its exact name, alone or as a
+     part of Class.method / a dotted or path::Class id), else the round ends
   3. hard_block check on what the ticket changes
-  4. reviewer, when the ticket asks for one
+  4. reviewer, when the ticket asks for one; it only reads: a reviewer that left the worktree
+     on another commit or dirty has that discarded (HEAD kept under
+     refs/devloop/dropped/t<N>-review-r<R>) and the round ends with that feedback
      (the project phase, core/phase.rules read at each round start, can turn the verifier and
      its red check (step 1, 5) and the reviewer off: explore runs neither, D-114)
   5. the verifier's cases run on the ticket branch
@@ -79,8 +86,14 @@ cleanup that cannot be done leaves the ticket stuck (env) with one env page; the
 When every command of an agent's chain is parked and the earliest reset is more than
 devloop.handoff_wait_minutes away or never comes (agents.LongWait), the issuer hands the ticket off
 the same way by itself (event 'handed off' with auto true) and marks it 'parked' {role, since,
-until, text}, so the controller holds it until a command of that chain is free; a park that needs
-a login also writes one env page (a no_credit park never hands a ticket off).
+until, text, commands}, so the controller holds it until a command of that chain is free; a park
+that needs a login also writes one env page (a no_credit park never hands a ticket off), which
+`tickets login-ok` of one of those commands acks. `tickets ready N`, `tickets approve` and a user
+decision drop the mark.
+
+The round counters (free rounds, the unmeasured and same-red streaks) read the ticket's round_log,
+one entry per fed-back round of the current run, written with each 'feedback' event; a ticket
+written before round_log existed is read from its history (kept to 50 events).
 """
 
 import argparse
@@ -96,7 +109,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from core import agents, chain, cooldown, inflight, logtail, memory, osx, pages, phase, sandbox, slots, testrun, ticketlock, worktrees  # noqa: E402
-from core.cases import case_definitions, case_mark, changed_definitions  # noqa: E402,F401
+from core.cases import case_definitions, case_mark, changed_definitions, is_test_path, test_roots  # noqa: E402,F401
 from core.config import Config, pool_for  # noqa: E402
 from core.gitx import Git, GitError, TreeInUse  # noqa: E402
 from core.pool import event  # noqa: E402
@@ -207,6 +220,19 @@ def brief_revised(t):
     return changed
 
 
+def untracked(g):
+    """The untracked, not ignored files of Git `g`'s worktree."""
+    return [p for p in g.out("ls-files", "--others", "--exclude-standard").splitlines() if p]
+
+
+def case_named(name, case):
+    """True when a declared case id names the definition `name` exactly: the id is the name itself
+    or has it as one part, as Class.method, a dotted module id or a path::Class form writes it."""
+    if not name or not case:
+        return False
+    return name in [p for p in re.split(r"::|[./\\\s:()\[\]]+", str(case).strip()) if p]
+
+
 def has_verifier(t):
     """True when the ticket gets a verifier and a red check: needs_verifier (default true) and not
     verify "manual" (#45: the user looks at the change on a decision page before its group lands)."""
@@ -217,17 +243,28 @@ APPROVAL_ENDS = ("hard_block approved", "round start", "revised", "set ready by 
 
 
 def approval_pending(t):
-    """True when `t` carries an approval and, among the events that start or end it ('hard_block
-    approved', 'round start', 'revised', 'set ready by main', 'user decision...'), the newest is
-    'hard_block approved': the first round after the approval has not started yet."""
-    if not isinstance(t.get("approval"), dict):
+    """True when `t` carries an approval whose first round has not started yet. The approval's
+    'pending' flag says so (set by `tickets approve`, cleared by a round start, a revision, a user
+    decision and `tickets ready`); an approval written before the flag existed is read from the
+    history: among the events that start or end it ('hard_block approved', 'round start',
+    'revised', 'set ready by main', 'user decision...'), the newest is 'hard_block approved'."""
+    ok = t.get("approval")
+    if not isinstance(ok, dict):
         return False
+    if "pending" in ok:
+        return bool(ok["pending"])
     last = None
     for h in t.get("history") or []:
         what = h.get("event") or ""
         if what in APPROVAL_ENDS or what.startswith("user decision"):
             last = what
     return last == "hard_block approved"
+
+
+def end_approval(t):
+    """An event that ends a pending approval happened to `t`: its 'pending' flag goes false."""
+    if isinstance(t.get("approval"), dict):
+        t["approval"]["pending"] = False
 
 
 def cases_thrown_out(t):
@@ -252,33 +289,54 @@ def revised_since_round_start(t):
     return revised
 
 
-def free_rounds(t):
-    """{"merge": M, "revision": V, "agent_env": A, "unmeasured": U, "red_check": R}: the free 'feedback'
-    events of the ticket's current run (after the last 'round start' with round 1) whose round is <= t['round']."""
+ROUND_LOG_MAX = 200   # entries of a ticket's round_log kept (a run has at most 2 x max_rounds)
+
+
+def history_round_log(t):
+    """The round_log entries ({"round", "free", "red_check"}) of the 'feedback' events in the
+    ticket's history after the last 'round start' with round 1: how a ticket written before
+    round_log existed is read (the history keeps only its last 50 events)."""
     hist = t.get("history") or []
     starts = [i for i, h in enumerate(hist) if h.get("event") == "round start" and h.get("round") == 1]
     hist = hist[starts[-1]:] if starts else hist
+    return [{"round": int(h.get("round") or 0), "free": h.get("free"), "red_check": h.get("red_check")}
+            for h in hist if h.get("event") == "feedback"]
+
+
+def round_log(t):
+    """One entry per fed-back round of the ticket's current run (after its round 1 started), oldest
+    first: {"round": R, "free": kind or None, "red_check": record or None}. The ticket's own
+    'round_log' (written with each 'feedback' event, not capped like the history); a ticket
+    without one falls back to history_round_log."""
+    log = t.get("round_log")
+    return log if isinstance(log, list) else history_round_log(t)
+
+
+def _newest_per_round(t, key):
+    top = int(t.get("round") or 0)
+    newest = {}
+    for e in round_log(t):
+        n = int(e.get("round") or 0)
+        if n <= top:
+            newest[n] = e.get(key)
+    return newest
+
+
+def free_rounds(t):
+    """{"merge": M, "revision": V, "agent_env": A, "unmeasured": U, "red_check": R}: the free fed-back
+    rounds of the ticket's current run (round_log) whose round is <= t['round']."""
     r = int(t.get("round") or 0)
     out = {"merge": 0, "revision": 0, "agent_env": 0, "unmeasured": 0, "red_check": 0}
-    for h in hist:
-        if (h.get("event") == "feedback" and h.get("free") in out
-                and int(h.get("round") or 0) <= r):
-            out[h["free"]] += 1
+    for e in round_log(t):
+        if e.get("free") in out and int(e.get("round") or 0) <= r:
+            out[e["free"]] += 1
     return out
 
 
 def unmeasured_streak(t, r):
     """How many rounds r-1, r-2, ... in a row (stopping at the first that fails) have a newest
-    'feedback' event, in the window free_rounds reads, that carries free 'unmeasured'."""
-    hist = t.get("history") or []
-    starts = [i for i, h in enumerate(hist) if h.get("event") == "round start" and h.get("round") == 1]
-    hist = hist[starts[-1]:] if starts else hist
-    top = int(t.get("round") or 0)
-    newest = {}
-    for h in hist:
-        n = int(h.get("round") or 0)
-        if h.get("event") == "feedback" and n <= top:
-            newest[n] = h.get("free")
+    round_log entry that carries free 'unmeasured'."""
+    newest = _newest_per_round(t, "free")
     k = 0
     while newest.get(r - 1 - k) == "unmeasured":
         k += 1
@@ -287,17 +345,9 @@ def unmeasured_streak(t, r):
 
 def same_red_streak(t, r, red):
     """How many rounds r-1, r-2, ... in a row (stopping at the first that fails) have a newest
-    'feedback' event, in the window free_rounds reads, whose "red_check" record has the kind of
-    `red` ({"kind", "ids"}), at least one id in common with it, and no "opener" key."""
-    hist = t.get("history") or []
-    starts = [i for i, h in enumerate(hist) if h.get("event") == "round start" and h.get("round") == 1]
-    hist = hist[starts[-1]:] if starts else hist
-    top = int(t.get("round") or 0)
-    newest = {}
-    for h in hist:
-        n = int(h.get("round") or 0)
-        if h.get("event") == "feedback" and n <= top:
-            newest[n] = h.get("red_check")
+    round_log entry whose "red_check" record has the kind of `red` ({"kind", "ids"}), at least one
+    id in common with it, and no "opener" key."""
+    newest = _newest_per_round(t, "red_check")
     ids = set(red["ids"])
     k = 0
     while True:
@@ -401,8 +451,13 @@ class Issuer:
             # worker that ran it) is written into the pool before the round reads the ticket.
             self.owned(self.ticket())
             ticket_creator.apply_unapplied(self.cfg, self.pool, self.id, self.started)
+            if cases_thrown_out(self.ticket()) and self.repo.sha("refs/heads/" + self.cases_branch):
+                ticket_creator.drop_cases(self.cfg, self.id)   # thrown out between rounds
             def start_round(x):
                 x["round"] = int(x.get("round") or 0) + 1
+                # round_log: a new run starts empty; an older ticket's log is seeded from its history
+                x["round_log"] = [] if x["round"] == 1 else list(round_log(x))
+                end_approval(x)
                 event(x, "round start", round=x["round"])
             t = self.save(start_round, "round start")
             self.check_handoff()
@@ -433,8 +488,11 @@ class Issuer:
         t.setdefault("cost", []).extend(costs)
         free = getattr(self, "_free", None)
         red = getattr(self, "_red", None)
+        log = list(round_log(t))
         event(t, "feedback", round=r, **({"free": free} if free else {}),
               **({"red_check": red} if red else {}))
+        log.append({"round": r, "free": free or None, "red_check": red or None})
+        t["round_log"] = log[-ROUND_LOG_MAX:]
 
     # ------------------------------------------------------------ one round
 
@@ -549,6 +607,14 @@ class Issuer:
             elif self.repo.out("rev-list", "--count",
                                "%s..%s" % (self.target, self.cases_branch)) == "0":
                 problems.append("verifier committed nothing on %s" % self.cases_branch)
+            elif self.verifier_non_tests():
+                bad = self.verifier_non_tests()
+                problems.append("verifier: %s changes files that are not tests: %s; the verifier writes "
+                                "only test files (acceptance cases and what they need under the test "
+                                "folders): put these back as they are on %s"
+                                % (self.cases_branch, ", ".join(bad[:10]), self.target))
+                self.save(lambda x: event(x, "verifier changes refused", paths=bad[:20]),
+                          "verifier changed non-test files")
             else:
                 ids = [str(x) for x in vh.result["run"]]
                 wrong = self.red_check(ids)
@@ -580,7 +646,7 @@ class Issuer:
             if not ok:
                 return ("merging the verifier's branch %s into %s failed (%s); merge it "
                         "yourself and resolve" % (cases["branch"], self.branch, why)), costs
-        if r >= 2 and had_cases and cases.get("branch") and not revised_since_round_start(self.ticket()):
+        if r >= 2 and had_cases and cases.get("branch") and not cases_thrown_out(self.ticket()):
             declared = (whand.result or {}).get("cases_changed") if whand and whand.kind == "done" else None
             changed = self.cases_changed(g, cases["branch"], declared, r)
             if changed:
@@ -589,13 +655,17 @@ class Issuer:
         self.hard_block(g, t)
 
         if self.reviews(t):
+            reviewed, loose = g.sha("HEAD"), untracked(g)
             rh = self.start("reviewer", "reviewer.md", t, r, self.wt).finish(
                 self.watch, self.cfg.poll_seconds)
             costs.append(rh.cost)
             self.pending = []
+            touched = self.reviewer_changes(g, reviewed, r, loose)
             if rh.stopped:
                 return self.revised_mid_round([], costs), costs
             memory.collect(self.pool, rh, "#%s r%d reviewer" % (self.id, r))
+            if touched:
+                return touched, costs
             if rh.problem():
                 return rh.problem(), costs
             if rh.result.get("verdict") != "pass":
@@ -719,6 +789,7 @@ class Issuer:
         self._free = "revision"
         if cases_thrown_out(self.ticket()):
             self.save(lambda x: x.__setitem__("cases", None), "cases thrown out")
+            ticket_creator.drop_cases(self.cfg, self.id)   # the verifier stopped: its branch and clone go
             return THROWN_OUT
         return REVISED_MID_ROUND
 
@@ -893,6 +964,45 @@ class Issuer:
             time.sleep(1)
         return "%s kept moving while merging; try again" % self.target
 
+    def verifier_non_tests(self):
+        """The paths the verifier's branch changed since it left the target that are not test
+        paths (core.cases.is_test_path with the project's test roots), sorted."""
+        out = self.repo.out("diff", "--name-only", "%s...%s" % (self.target, self.cases_branch))
+        roots = test_roots(self.cfg)
+        return sorted(p for p in out.splitlines() if p and not is_test_path(p, roots))
+
+    def reviewer_changes(self, g, reviewed, r, loose=()):
+        """The reviewer only reads: when its run left the ticket worktree on another commit, with
+        uncommitted changes or with new untracked files (not in `loose`, those there before it),
+        they are discarded (HEAD kept under refs/devloop/dropped/t<N>-review-r<r> when it moved),
+        the branch goes back to `reviewed`, one event records it and the round's feedback text is
+        returned; None when it changed nothing."""
+        head = g.sha("HEAD")
+        here = g.current_branch()
+        moved = head != reviewed or here != self.branch
+        new_files = sorted(set(untracked(g)) - set(loose))
+        if not moved and not g.dirty() and not new_files:
+            return None
+        abort_in_progress(g)
+        for path in new_files:
+            try:
+                os.remove(os.path.join(self.wt, path))
+            except OSError:
+                pass
+        kept = None
+        if moved and head:
+            kept = "refs/devloop/dropped/t%s-review-r%d" % (self.id, r)
+            self.repo.run("update-ref", kept, head, check=False)
+        if here != self.branch:
+            g.run("checkout", "-q", "--force", self.branch, check=False)
+        g.run("reset", "-q", "--hard", reviewed)
+        self.save(lambda x: event(x, "reviewer changes discarded", round=r,
+                                  **({"kept": kept} if kept else {})), "reviewer changes discarded")
+        return ("review refused: the reviewer changed the worktree (%s), which it may not do; its "
+                "changes were discarded and %s is back at %s%s" % (
+                    "new commits" if moved else "uncommitted changes", self.branch, reviewed[:12],
+                    (", its HEAD kept under %s" % kept) if kept else ""))
+
     def cases_changed(self, g, cases_branch, declared=None, r=None):
         """What the ticket branch changed in the verifier's acceptance cases without declaring it,
         or None (D-110). A case the worker is sure is wrong may be changed when its hand-in lists it
@@ -909,7 +1019,7 @@ class Issuer:
                  if isinstance(c, dict) and str(c.get("case") or "").strip()]
 
         def named(name, entries):
-            return name is not None and any(name in str(c.get("case")) for c in entries)
+            return name is not None and any(case_named(name, c.get("case")) for c in entries)
         undeclared = [(p, n) for p, n in keys if not named(n, kept + fresh)]
         if undeclared:
             return ("this branch changes the verifier's acceptance cases (%s) without declaring them: %s; "
@@ -917,7 +1027,7 @@ class Issuer:
                     "keep the fix and list the case in cases_changed (or hand in revise if the ticket is wrong)"
                     % (mark, ", ".join("%s %s" % (p, n or "(does not parse)") for p, n in undeclared[:10]),
                        cases_branch))
-        used = [c for c in fresh if any(n in str(c.get("case")) for _, n in keys)]
+        used = [c for c in fresh if any(n is not None and case_named(n, c.get("case")) for _, n in keys)]
         if used:
             def keep(x):
                 if x.get("cases"):
@@ -1387,7 +1497,8 @@ class Issuer:
             exc.role, "; ".join(cooldown.part(p["command"], p["state"], p["until"]) for p in exc.parked))
         until = time.strftime(cooldown.FMT, time.gmtime(exc.until)) if exc.until is not None else None
         self.hand_off({"reason": reason}, rows + ([exc.row] if exc.row is not None else []),
-                      parked={"role": exc.role, "since": osx.now(), "until": until, "text": reason})
+                      parked={"role": exc.role, "since": osx.now(), "until": until, "text": reason,
+                              "commands": [p["command"] for p in exc.parked]})
         if any(p["state"] == "needs_login" for p in exc.parked):
             self.pool.report("env", self.id, "#%s was handed off: %s\nit starts again by itself when one "
                              "of them is free" % (self.id, reason))

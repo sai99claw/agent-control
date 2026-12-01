@@ -94,6 +94,9 @@ def _set(pool, ident, state, why, by=None, page=None):
         t["state"] = state
         if state == "ready":
             t["round"], t["stuck"], t["run"] = 0, None, None
+            t.pop("parked", None)    # the user readied it: the controller does not hold it back
+            if isinstance(t.get("approval"), dict):
+                t["approval"]["pending"] = False   # 'set ready by main' ends a pending approval
             leave_group(tx, t)
         event(t, "set %s by main" % state, why=why, **({"by": by} if by else {}))
         tx.put_ticket(t)
@@ -130,6 +133,8 @@ def cmd_ready_group(pool, cfg, gid, why, note=None, by=None, page=None, via=None
             raise osx.OSFailure("group %s: its integration branch %s no longer exists" % (gid, g["branch"]))
         g["state"], g["fix_round"], g["job"] = "pr", 0, None
         g.pop("fix_end_sha", None)   # the user's re-verify is not the regression after a fix round
+        for key in ("fix_retry", "fix_report", "paused"):   # no fixer with the old report: verify first
+            g.pop(key, None)
         detail = {"why": why}
         if note is not None:
             entry = {"text": note, "by": by or "user", "at": osx.now()}
@@ -376,11 +381,40 @@ def cmd_login_ok(pool, args):
             print("tickets: %s is not waiting for a login (waiting for a login: %s)" % (name, waiting),
                   file=sys.stderr)
         return 2
+    keys = ({name} if login else set()) | set(credit)
     pool.update(lambda tx: close_pages(tx, "login-" + name, by) + close_pages(tx, "human-" + name, by)
-                + sum((close_pages(tx, "credit-" + p, by) for p in credit), []),
+                + sum((close_pages(tx, "credit-" + p, by) for p in credit), [])
+                + _close_parked_env_pages(tx, keys, name, by),
                 "%s: login marked ok" % name)
     print("%s: login marked ok" % name)
     return 0
+
+
+def _waits_on(mark, keys, name):
+    """True when a ticket's 'parked' mark names one of the cleared cooldown record `keys` (or a
+    command whose basename is `name`); a mark written before it carried 'commands' is matched by
+    the login-ok line its text names."""
+    if not isinstance(mark, dict):
+        return False
+    commands = mark.get("commands")
+    if isinstance(commands, list):
+        return any(str(c) in keys or os.path.basename(str(c)) == name for c in commands)
+    text = str(mark.get("text") or "")
+    return any("login-ok %s" % k in text for k in keys | {name})
+
+
+def _close_parked_env_pages(tx, keys, name, by):
+    """Inside login-ok's write: ack the unread env pages of the tickets whose 'parked' mark waits on
+    a command login-ok just cleared (the issuer's 'handed off ... parked' page). Returns their names."""
+    done = []
+    for ident, t in sorted(tx.data.tickets.items()):
+        if not _waits_on(t.get("parked"), keys, name):
+            continue
+        env = [n for n, row in tx.data.inbox.items()
+               if row.get("kind") == "env" and str(row.get("ref")) == str(ident)]
+        if env:
+            done += close_pages(tx, ident, by, names=env)
+    return done
 
 
 def cmd_approve(pool, args):
@@ -417,8 +451,10 @@ def cmd_approve(pool, args):
         t["approval"] = {"by": by, "at": at, "reason": reason, "page": page, "fingerprint": hb.get("fingerprint"),
                          "paths": hb.get("paths"), "lines": hb.get("lines")}
         event(t, "hard_block approved", by=by, reason=reason, page=page, fingerprint=hb.get("fingerprint"))
+        t["approval"]["pending"] = True   # consumed by the first round start (ticket_issuer.approval_pending)
         t["state"] = "ready"
         t["round"], t["stuck"], t["run"] = 0, None, None
+        t.pop("parked", None)
         leave_group(tx, t)
         tx.put_ticket(t)
         ack_in(tx, page, by)
