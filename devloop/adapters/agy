@@ -4,9 +4,12 @@
 PATH (not this adapter) on that account: the account's folder as HOME, an api_key account's key
 in its key_env (else GEMINI_API_KEY), the prompt as the -p argument, the terminal sandbox off.
 With both --effort and --max-effort the lower of the two is folded into the model id
-(M-<effort>). agy's output is printed behind 'agy| ' and its usage and errors are restated as
-codex events (thread.started, turn.completed, error). When the account cannot run it prints one
-'<id> is not logged in: ...' line and exits 1 without starting agy."""
+(M-<effort>). agy's output is printed as it comes, its stdout lines behind 'agy-out| ' and its
+stderr lines behind 'agy-err| ', and its usage and errors are restated as codex events
+(thread.started, turn.completed, error). When the account cannot run it prints one
+'<id> is not logged in: ...' line and exits 1 without starting agy. agy takes the prompt only as
+an argument, so a prompt over PROMPT_LIMIT bytes is refused (exit 2) before agy starts: Linux caps
+one argument at 128 KiB."""
 
 import json
 import os
@@ -14,6 +17,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import threading
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from core import accounts, agents  # noqa: E402
@@ -21,6 +25,9 @@ from core import accounts, agents  # noqa: E402
 CLI = "agy"
 OWN = ("--model", "--effort", "--max-effort", "--chrome-shim")
 SHIM = ".agent-control-chrome-shim"
+PROMPT_LIMIT = 120 * 1024     # bytes; Linux refuses one argument over 128 KiB (MAX_ARG_STRLEN)
+OUT, ERR = "agy-out| ", "agy-err| "
+KEEP = 2000                   # characters of each of stderr and stdout kept in the error event
 
 
 class Usage(Exception):
@@ -112,8 +119,33 @@ def events(rc, stdout, stderr):
             "output_tokens": _count(u.get("output_tokens"))}})
     ok = rc == 0 and any(o.get("status") == "SUCCESS" for o in objs)
     if not ok:
-        out.append({"type": "error", "message": (stderr + "\n" + stdout).strip()[-4000:]})
+        said = [t.strip()[-KEEP:] for t in (stderr, stdout)]
+        out.append({"type": "error", "message": "\n".join(t for t in said if t)})
     return [json.dumps(e) for e in out], 0 if ok else (rc or 1)
+
+
+def stream(proc):
+    """Print proc's stdout and stderr lines as they come, each behind its prefix (one lock, so lines
+    never mix); return (stdout, stderr) as read."""
+    lock = threading.Lock()
+    got = {OUT: [], ERR: []}
+
+    def pump(pipe, prefix):
+        for line in iter(pipe.readline, ""):
+            got[prefix].append(line)
+            with lock:
+                sys.stdout.write(prefix + line.rstrip("\n") + "\n")
+                sys.stdout.flush()
+        pipe.close()
+
+    threads = [threading.Thread(target=pump, args=(proc.stdout, OUT), daemon=True),
+               threading.Thread(target=pump, args=(proc.stderr, ERR), daemon=True)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    proc.wait()
+    return "".join(got[OUT]), "".join(got[ERR])
 
 
 def main(argv):
@@ -128,6 +160,12 @@ def main(argv):
         sys.stderr.write("agy adapter: %s\n" % exc)
         return 2
     prompt = sys.stdin.read()
+    size = len(prompt.encode("utf-8", "replace"))
+    if size > PROMPT_LIMIT:
+        sys.stderr.write("agy adapter: the prompt is %d bytes, over the %d agy can take (agy reads the "
+                         "prompt only as its -p argument, and Linux caps one argument at 128 KiB)\n"
+                         % (size, PROMPT_LIMIT))
+        return 2
     account_id = argv[2]
     account = accounts.load(accounts.registry_dir(), CLI, account_id.split("/", 1)[1])
     problem = accounts.account_problem(account)
@@ -154,14 +192,14 @@ def main(argv):
             return 1
     cmd = [program] + agy_args(own, other, prompt, os.environ.get("DEVLOOP_RUN_DIR"))
     try:
-        proc = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True,
-                              errors="replace", env=env)
+        proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True, errors="replace", env=env)
     except OSError as exc:
         sys.stderr.write("agy adapter: cannot start %s: %s\n" % (program, exc))
         return 1
-    lines = ["agy| " + line for line in proc.stdout.splitlines() + proc.stderr.splitlines()]
-    restated, code = events(proc.returncode, proc.stdout, proc.stderr)
-    sys.stdout.write("".join(line + "\n" for line in lines + restated))
+    stdout, stderr = stream(proc)
+    restated, code = events(proc.returncode, stdout, stderr)
+    sys.stdout.write("".join(line + "\n" for line in restated))
     sys.stdout.flush()
     return code
 

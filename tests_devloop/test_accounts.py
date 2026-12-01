@@ -1542,15 +1542,19 @@ with open(os.path.join(%r, "chrome-got.json"), "w") as fh:
             fh.write(err)
         return self.base_env(FAKE_AGY="custom", FAKE_AGY_OUT=o, FAKE_AGY_ERR=e, FAKE_AGY_RC=str(rc))
 
-    def expect_out(self, res, agy_lines, thread, usage, error, rc):
-        """Item 3: agy's lines prefixed 'agy| ', then thread.started, turn.completed (usage not None)
-        and error (error not None); the exit code rc."""
+    def expect_out(self, res, out_lines, err_lines, thread, usage, error, rc):
+        """Item 3: agy's stdout lines prefixed 'agy-out| ' and its stderr lines 'agy-err| ' (each
+        stream in order; the two may interleave), then thread.started, turn.completed (usage not
+        None) and error (error not None); the exit code rc."""
         self.assertEqual(res.returncode, rc, res.stdout + res.stderr)
         lines = res.stdout.split("\n")
         self.assertEqual(lines[-1], "", "stdout does not end with a newline: %r" % res.stdout)
         lines = lines[:-1]
-        n = len(agy_lines)
-        self.assertEqual(lines[:n], ["agy| " + s for s in agy_lines], res.stdout)
+        n = len(out_lines) + len(err_lines)
+        self.assertEqual([l for l in lines[:n] if l.startswith("agy-out| ")],
+                         ["agy-out| " + s for s in out_lines], res.stdout)
+        self.assertEqual([l for l in lines[:n] if l.startswith("agy-err| ")],
+                         ["agy-err| " + s for s in err_lines], res.stdout)
         events = []
         for line in lines[n:]:
             try:
@@ -1780,7 +1784,7 @@ with open(os.path.join(%r, "chrome-got.json"), "w") as fh:
 
     def test_3_success_output(self):
         res = self.adapter("--account", "agy/a1", "--model", "m")
-        self.expect_out(res, [json.dumps(self.OK)], "c-1", (100, 900, 50), None, 0)
+        self.expect_out(res, [json.dumps(self.OK)], [], "c-1", (100, 900, 50), None, 0)
 
     def test_3_output_cases(self):
         self.need_adapter()
@@ -1793,31 +1797,40 @@ with open(os.path.join(%r, "chrome-got.json"), "w") as fh:
         long_err = "E" * 3000 + "Z" * 2000
         cases = [
             # several objects: the last with a usage gives usage and conversation_id; SUCCESS in any object;
-            # a non-integer count is 0; stdout lines then stderr lines
+            # a non-integer count is 0; stdout and stderr lines each behind their own prefix
             ("plain\n[1]\n" + json.dumps(first) + "\n" + json.dumps(last) + "\n", "warn\n", 0,
-             ["plain", "[1]", json.dumps(first), json.dumps(last), "warn"], "c-b", (10, 0, 7), None, 0),
+             ["plain", "[1]", json.dumps(first), json.dumps(last)], ["warn"], "c-b", (10, 0, 7), None, 0),
             # the whole stdout as one object
-            (pretty + "\n", "", 0, pretty.split("\n"), "c-p", (5, 6, 7), None, 0),
+            (pretty + "\n", "", 0, pretty.split("\n"), [], "c-p", (5, 6, 7), None, 0),
             # no usage: no turn.completed, thread_id null
-            ('{"status": "SUCCESS"}\n', "", 0, ['{"status": "SUCCESS"}'], None, None, None, 0),
+            ('{"status": "SUCCESS"}\n', "", 0, ['{"status": "SUCCESS"}'], [], None, None, None, 0),
             # missing counts are 0
             (json.dumps({"status": "SUCCESS", "usage": {"output_tokens": 4}}) + "\n", "", 0,
-             [json.dumps({"status": "SUCCESS", "usage": {"output_tokens": 4}})], None, (0, 0, 4), None, 0),
+             [json.dumps({"status": "SUCCESS", "usage": {"output_tokens": 4}})], [], None, (0, 0, 4), None, 0),
             # a non-zero exit with SUCCESS: failed, agy's exit code
-            (ok_line + "\n", "boom\n", 3, [ok_line, "boom"], "c-1", (100, 900, 50),
-             ("boom\n" + "\n" + ok_line + "\n").strip(), 3),
+            (ok_line + "\n", "boom\n", 3, [ok_line], ["boom"], "c-1", (100, 900, 50),
+             "boom\n" + ok_line, 3),
             # exit 0 without SUCCESS: failed, exit 1
             (json.dumps({"status": "DONE", "usage": {"input_tokens": 1}}) + "\n", "", 0,
-             [json.dumps({"status": "DONE", "usage": {"input_tokens": 1}})], None, (1, 0, 0),
+             [json.dumps({"status": "DONE", "usage": {"input_tokens": 1}})], [], None, (1, 0, 0),
              json.dumps({"status": "DONE", "usage": {"input_tokens": 1}}), 1),
-            # the error message is the last 4000 characters
-            ("", long_err + "\n", 1, [long_err], None, None, long_err[-4000:], 1),
+            # the error message keeps the last 2000 characters of stderr
+            ("", long_err + "\n", 1, [], [long_err], None, None, long_err[-2000:], 1),
         ]
-        for out, err, rc, agy_lines, thread, usage, error, want_rc in cases:
+        for out, err, rc, out_lines, err_lines, thread, usage, error, want_rc in cases:
             self.clear()
             res = self.adapter("--account", "agy/a1", env=self.custom(out, err, rc))
             with self.subTest(out=out[:60], err=err[:20], rc=rc):
-                self.expect_out(res, agy_lines, thread, usage, error, want_rc)
+                self.expect_out(res, out_lines, err_lines, thread, usage, error, want_rc)
+
+    def test_3_a_prompt_over_the_argument_cap_is_refused_before_agy_starts(self):
+        res = self.adapter("--account", "agy/a1", inp="x" * (120 * 1024 + 1))
+        self.assertEqual(res.returncode, 2, res.stdout + res.stderr)
+        self.assertIn("over the 122880 agy can take", res.stderr)
+        self.assertFalse(os.path.exists(self.got_path), "agy started")
+        res = self.adapter("--account", "agy/a1", "--model", "m", inp="x" * (120 * 1024))
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(self.got()["argv"][-1], "x" * (120 * 1024))
 
     # ---------------------------------------------------------------- item 4
 
@@ -1889,7 +1902,7 @@ with open(os.path.join(%r, "chrome-got.json"), "w") as fh:
     def test_5_status_error(self):
         self.need_adapter()
         res, log = self.log_of("error", "agy-error.log")
-        self.expect_out(res, ['{"status": "ERROR"}'], None, None, '{"status": "ERROR"}', 1)
+        self.expect_out(res, ['{"status": "ERROR"}'], [], None, None, '{"status": "ERROR"}', 1)
 
     # ---------------------------------------------------------------- item 6
 
@@ -2008,14 +2021,16 @@ class AgyAdapterUnits(unittest.TestCase):
         mod = self.load()
         lines, code = mod.events(3, '{"status": "SUCCESS"}', "boom\n")
         self.assertEqual(code, 3)
-        self.assertEqual(json.loads(lines[-1]), {"type": "error", "message": 'boom\n\n{"status": "SUCCESS"}'})
+        self.assertEqual(json.loads(lines[-1]), {"type": "error", "message": 'boom\n{"status": "SUCCESS"}'})
         _, code = mod.events(0, '{"status": "ERROR"}', "")
         self.assertEqual(code, 1)
 
-    def test_error_message_is_the_last_4000_characters(self):
+    def test_error_message_keeps_the_end_of_stderr_and_of_stdout(self):
         mod = self.load()
         lines, _ = mod.events(2, "", "x" * 5000 + "END\n")
-        self.assertEqual(json.loads(lines[-1])["message"], ("x" * 5000 + "END")[-4000:])
+        self.assertEqual(json.loads(lines[-1])["message"], ("x" * 5000 + "END")[-2000:])
+        lines, _ = mod.events(2, "o" * 9000 + "OUT\n", "quota exceeded\n")
+        self.assertEqual(json.loads(lines[-1])["message"], "quota exceeded\n" + ("o" * 9000 + "OUT")[-2000:])
 
     def test_key_env(self):
         from core import accounts
@@ -2047,7 +2062,7 @@ class AgyAdapterUnits(unittest.TestCase):
                               "/opt/c d/chrome", "--extra"], input="hi", capture_output=True, text=True, env=env,
                              timeout=30)
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-        self.assertEqual(res.stdout.splitlines()[0], 'agy| {"status": "SUCCESS"}')
+        self.assertEqual(res.stdout.splitlines()[0], 'agy-out| {"status": "SUCCESS"}')
         with open(got) as fh:
             rec = json.load(fh)
         shim = os.path.join(acct, ".agent-control-chrome-shim")

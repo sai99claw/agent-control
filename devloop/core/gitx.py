@@ -82,6 +82,9 @@ def delete_leftover(path):
     shutil.rmtree(path, ignore_errors=True)
 
 
+NO_HOOKS = ("-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false")
+
+
 class Git:
     def __init__(self, cwd, timeout=600):
         self.cwd = cwd
@@ -90,7 +93,8 @@ class Git:
     def run(self, *args, check=True, timeout=None, stdin_text=None, env=None):
         full = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_EDITOR="true", LC_ALL="C")
         full.update(env or {})
-        res = run(["git"] + list(args), cwd=self.cwd, env=full, stdin_text=stdin_text,
+        # A repository's hooks and fsmonitor never run inside devloop's own git calls.
+        res = run(["git"] + list(NO_HOOKS) + list(args), cwd=self.cwd, env=full, stdin_text=stdin_text,
                   timeout=timeout or self.timeout, what="git " + args[0])
         if check and not res.ok:
             lines = (res.err or res.out).strip().splitlines()

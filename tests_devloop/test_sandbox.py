@@ -42,7 +42,7 @@ class WrapTest(unittest.TestCase):
     def test_bwrap_argv(self):
         out = sandbox.bwrap_argv("/usr/bin/bwrap", ["codex", "exec", "-"], ["/w", "/run dir"])
         self.assertEqual(out, ["/usr/bin/bwrap", "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc",
-                               "--unshare-pid", "--bind", "/w", "/w", "--bind", "/run dir", "/run dir",
+                               "--unshare-pid", "--die-with-parent", "--bind", "/w", "/w", "--bind", "/run dir", "/run dir",
                                "--", "codex", "exec", "-"])
         self.assertNotIn("--unshare-net", out)
         self.assertNotIn("--unshare-all", out)
@@ -78,6 +78,21 @@ class WrapTest(unittest.TestCase):
             with self.assertRaises(sandbox.Unavailable):
                 sandbox.wrap_for(Cfg(sandbox=mode), ["claude"], empty, empty, {"PATH": empty})
         self.assertTrue(issubclass(sandbox.Unavailable, osx.OSFailure))
+
+    def test_bwrap_that_cannot_make_a_namespace_refuses_with_its_error(self):
+        bindir = tmpdir(self)
+        tool = os.path.join(bindir, "bwrap")
+        count = os.path.join(bindir, "probes")
+        with open(tool, "w") as fh:
+            fh.write("#!/bin/sh\necho x >> %s\necho 'bwrap: No permissions to creating new namespace' >&2\n"
+                     "exit 1\n" % count)
+        os.chmod(tool, 0o755)
+        for _ in range(2):
+            with self.assertRaises(sandbox.Unavailable) as ctx:
+                sandbox.resolve(Cfg(sandbox="bwrap"), path=bindir, platform="linux")
+            self.assertIn("No permissions to creating new namespace", str(ctx.exception))
+        with open(count) as fh:
+            self.assertEqual(len(fh.read().split()), 1, "probed once per process")
 
     def test_wrap_for_with_tool_on_path(self):
         d = tmpdir(self)
@@ -165,6 +180,14 @@ class ConfigAndDoctorTest(LoopCase):
         sev, text, fix = doctor.sandbox_rows(self.proj, empty, "linux")[0]
         self.assertEqual(sev, "info")
         self.assertIn("auto -> bwrap (%s)" % tool, text)
+        broken = os.path.join(self.tmp, "broken-bin")
+        os.makedirs(broken)
+        with open(os.path.join(broken, "bwrap"), "w") as fh:
+            fh.write("#!/bin/sh\necho 'bwrap: setting up uid map: Permission denied' >&2\nexit 1\n")
+        os.chmod(os.path.join(broken, "bwrap"), 0o755)
+        sev, text, fix = doctor.sandbox_rows(self.proj, broken, "linux")[0]
+        self.assertEqual(sev, "error")
+        self.assertIn("setting up uid map: Permission denied", text)
 
 
 class SpawnTest(LoopCase):

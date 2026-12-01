@@ -14,7 +14,7 @@
 # 現在只有兩條:`AC_ROOT`(`actl` 替每個子行程設好),否則 cwd 所在 git 樹的主 repo 根
 # (`--git-common-dir` 的上一層,所以票的 worktree 也指回主 repo);都沒有就一行 stderr、rc 2。
 # `event.repo_root()` 是同一條規則的 Python 那一份。`-C` 與 `CLAUDE_PROJECT_DIR` 是 `actl`
-# 的事(session-hook.sh 另認後者)。
+# 與 session-hook.sh 的事,兩者共用 `ac_project_root`。
 AC_NOT_IN_PROJECT="not inside a project; use actl -C <dir> or set AC_ROOT"
 
 # 一個目錄所在 git 樹的主 repo 根(實體路徑);不在 git 裡 rc 1、不印。
@@ -23,6 +23,26 @@ ac_main_root_of() {   # $1 = 目錄
     [ -n "$_amr" ] || return 1
     case "$_amr" in /*) ;; *) _amr=$1/$_amr ;; esac
     (cd "$(dirname "$_amr")" 2>/dev/null && pwd -P)
+}
+
+# 一個目錄的實體路徑(pwd -P);不存在就一行 stderr「<前綴>: <名稱>: no such directory」、rc 3。
+ac_dir_or_fail() {   # $1 = 前綴,$2 = 目錄,$3 = 訊息裡的名稱
+    (cd "$2" 2>/dev/null && pwd -P) && return 0
+    echo "$1: $3: no such directory" >&2
+    return 3
+}
+
+# 指名專案的根(`bin/actl` 與 `scripts/session-hook.sh` 共用這一份,不各寫一份):
+# 明指的目錄($2,actl 的 -C;hook 的 CLAUDE_PROJECT_DIR,#221:別的專案繼承來的 AC_ROOT 不蓋過它)
+# > `AC_ROOT` > `CLAUDE_PROJECT_DIR` > cwd 所在 git 樹的**主 repo 根**(票 worktree 也指回主 repo,
+# 實體路徑)> 不印、rc 1。明指的目錄或 CLAUDE_PROJECT_DIR 不存在:一行 stderr、rc 3。
+ac_project_root() {   # $1 = 訊息前綴,$2 = 明指的目錄(可空),$3 = 訊息裡它的名稱
+    if [ -n "${2:-}" ]; then ac_dir_or_fail "$1" "$2" "$3"; return; fi
+    if [ -n "${AC_ROOT:-}" ]; then echo "$AC_ROOT"; return 0; fi
+    if [ -n "${CLAUDE_PROJECT_DIR:-}" ]; then
+        ac_dir_or_fail "$1" "$CLAUDE_PROJECT_DIR" "CLAUDE_PROJECT_DIR=$CLAUDE_PROJECT_DIR"; return
+    fi
+    ac_main_root_of .
 }
 
 # 專案根(票根):`AC_ROOT` > cwd 的主 repo 根 > stderr 一行、rc 2。$1 = 訊息前綴(腳本名)。

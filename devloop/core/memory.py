@@ -127,12 +127,19 @@ def local_repo(cfg):
 
 
 def old_places(cfg):
-    """Where a project's memory lived before D-109, in the order a migration takes files from:
-    <root>/memory/ (the folder in the checkout D-088 projects named; never agent-control's own seed)
-    and the pool's memory/ (the old default)."""
-    places = [os.path.join(cfg.root, "memory"), os.path.join(cfg.pool_path, "memory")]
+    """Where a project's memory lived before D-109, in the order a migration takes files from: a
+    legacy devloop.memory folder in the checkout (config's legacy_memory_dir), <root>/memory/ (the
+    folder in the checkout D-088 projects named; never agent-control's own seed) and the pool's
+    memory/ (the old default)."""
+    places = [getattr(cfg, "legacy_memory_dir", None), os.path.join(cfg.root, "memory"),
+              os.path.join(cfg.pool_path, "memory")]
     skip = {os.path.realpath(os.path.join(cfg.home, "memory")), os.path.realpath(cfg.memory_dir)}
-    return [p for p in places if os.path.realpath(p) not in skip]
+    out = []
+    for p in places:
+        if p and os.path.realpath(p) not in skip:
+            skip.add(os.path.realpath(p))
+            out.append(p)
+    return out
 
 
 def chain_models(cfg):

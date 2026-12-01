@@ -705,12 +705,12 @@ fixer, reviewer, verifier, worker, worker_simple) whose agent runs hand bulk rea
 a run delegates when its role or its chain role is listed, so `worker` covers simple tickets'
 `worker_simple` runs too. `devloop.delegate_model` (default `"haiku"`, a claude model alias: a
 project whose delegating roles run another CLI names that CLI's cheap model there) is the
-subagent's model. A delegating run's prompt ends with a blank line and the line `Bulk reading: hand
+subagent's model. A delegating run's prompt to a claude command ends with a blank line and the line `Bulk reading: hand
 broad reading, searching and file sweeps to a subagent on the cheaper model <model> and keep only
 its conclusion; do the judging and the edits yourself.` Each claude command of such a run also gets
 `Agent` in its `--allowedTools` (inserted after the flag, or `--allowedTools Agent` appended when
-the command has none) and `CLAUDE_CODE_SUBAGENT_MODEL=<model>` in its environment; other CLIs get
-only the line. A command's own `--tools` or `--disallowedTools` are left as written. Anything else
+the command has none) and `CLAUDE_CODE_SUBAGENT_MODEL=<model>` in its environment; other CLIs, which cannot act on it, get
+neither (their prompt goes as written). A command's own `--tools` or `--disallowedTools` are left as written. Anything else
 (not a list of those names, an empty or non-string model) makes the config fail with a text
 containing the key.
 
@@ -1010,7 +1010,8 @@ which lies outside every repository so that no key or login file is ever committ
   the claude adapter's, with the add hint `actl accounts add codex <name> --kind login|api_key`.
 - agy: `devloop/adapters/agy --account agy/<name> [--model M] [--effort E] [--max-effort T]
   [--chrome-shim PATH] <agy arguments>` reads the prompt from stdin and runs the agy CLI:
-  the prompt goes to agy as its -p argument, with `--output-format json`, `--dangerously-skip-permissions` and
+  the prompt goes to agy as its -p argument (agy takes it no other way; a prompt over 120 KiB is
+  refused with exit 2 before agy starts, since Linux caps one argument at 128 KiB), with `--output-format json`, `--dangerously-skip-permissions` and
   `--settings '{"enableTerminalSandbox": false}'` (the sandbox blocks loopback HTTP), plus
   `--add-dir $DEVLOOP_RUN_DIR`. HOME is the account's folder (one agy login per HOME; git still
   reads the real ~/.gitconfig), an api_key account's key goes into its `key_env` (else
@@ -1019,9 +1020,11 @@ which lies outside every repository so that no key or login file is ever committ
   --max-effort T` runs model `M-<lower of E and T>`; without `--max-effort` the model is passed as
   written). `--chrome-shim P` writes `<account folder>/.agent-control-chrome-shim`, which runs P
   with `--use-mock-keychain`, and sets `CHROME_BIN` to it (the swapped HOME has no login keychain,
-  so headless Chrome would hang). agy's output is printed behind `agy| `, and agy's usage and
+  so headless Chrome would hang). agy's output is printed as it comes, its stdout lines behind
+  `agy-out| ` and its stderr lines behind `agy-err| `, and agy's usage and
   errors are restated as codex events: `thread.started`, `turn.completed` with cache reads
-  counted in the input tokens, and an `error` event with agy's own text when the run did not
+  counted in the input tokens, and an `error` event with agy's own text (the last 2000
+  characters of its stderr, then of its stdout) when the run did not
   succeed (exit 0 and `"status": "SUCCESS"`). Refusals are as the claude adapter's, with the add
   hint `actl accounts add agy <name> --kind login|api_key`.
 
@@ -1078,8 +1081,10 @@ Platform notes:
   reset in what the CLI itself said, without a hand-in: for a claude `--output-format json` log
   its result object's `result` when `is_error` is true, never when it is false; for a codex
   `exec --json` log its error and turn.failed events (and error items), and when none of those
-  says login, credit or quota, the non-JSON lines of its tail (a wrapper that restates its cost as
-  codex events but prints "agy.sh: usage limit reached ... Resets in 88h" as a plain line, #46);
+  says login, credit or quota and the run exited non-zero, the non-JSON lines of its tail that are
+  not the model's own output (never `agy-out| ` lines; a first line the 8000-character window
+  cuts is left out) (a wrapper that restates its cost as codex events but prints "agy.sh: usage
+  limit reached ... Resets in 88h" as a plain line, #46);
   for any other log its tail; `agents.cli_error`). When the last command of the chain says quota, the issuer
   waits for the reset read from the CLI's message ("resets 3pm", "resets 3:30pm", "resets at
   15:00", "will reset at 5pm" as local time; "resets in 2h 30m" / "in 45m" / "in 1 hour" / "in 1d2h3m", also joined without spaces: "RESOURCE_EXHAUSTED: ... Resets in 2h14m."

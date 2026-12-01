@@ -65,19 +65,9 @@ CMD=$1
 shift
 
 # Project root per the order above; prints nothing and returns non-zero when none applies.
+# The order lives in scripts/wtbase.sh (ac_project_root), shared with scripts/session-hook.sh.
 resolve_root() {
-    if [ -n "$C_DIR" ]; then
-        (cd "$C_DIR" 2>/dev/null && pwd -P) && return 0
-        echo "actl: -C $C_DIR: no such directory" >&2
-        return 3
-    fi
-    if [ -n "${AC_ROOT:-}" ]; then echo "$AC_ROOT"; return 0; fi
-    if [ -n "${CLAUDE_PROJECT_DIR:-}" ]; then
-        (cd "$CLAUDE_PROJECT_DIR" 2>/dev/null && pwd -P) && return 0
-        echo "actl: CLAUDE_PROJECT_DIR=$CLAUDE_PROJECT_DIR: no such directory" >&2
-        return 3
-    fi
-    ac_main_root_of .
+    ac_project_root actl "$C_DIR" "-C $C_DIR"
 }
 
 case "$CMD" in
