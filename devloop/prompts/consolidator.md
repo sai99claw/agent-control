@@ -27,9 +27,10 @@ yours): the card is what the role's job is.
 - Nowhere: the story of an incident (tickets hold that), concrete examples, anything that only
   restates the rules already in the agent's prompt, and routing or staffing policy ("this model
   does not open tickets") - that is configuration.
-- **Stale**: a lesson about a tool, script, step or rule the current loop does not have (the loop
-  is described in {loop_readme}) - drop it, even if it was true once. Lessons imported from
-  before devloop are often like that.
+- **Stale**: a lesson about a tool, script, step or rule the current loop does not have - drop it,
+  even if it was true once. Lessons imported from before devloop are often like that. Grep the
+  loop README ({loop_readme}) for a specific rule only when you suspect a lesson is stale; never
+  read it whole.
 
 Write principles, ways of thinking and rules of conduct, not cases. A ticket number may be cited
 as the source of a principle.
@@ -44,6 +45,10 @@ A file holds only what helps its readers do their own job. A line that belongs t
 - **model/<model>**: how that model goes wrong in any role, and what helps. A line about one
   role's job belongs in that role's file.
 - **project**: what every role needs. A line only one role needs belongs in that role's file.
+
+## What earlier consolidators learned
+
+{memory}
 
 ## The file now
 

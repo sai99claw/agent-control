@@ -70,7 +70,7 @@ class LessonsHelpers(unittest.TestCase):
 class ReadersHelpers(unittest.TestCase):
     class Cfg:
         chains = {"creator": ["c"], "worker": ["a", "b"], "worker_simple": ["s", "a"],
-                  "verifier": ["v"], "reviewer": ["r"], "fixer": ["f"]}
+                  "verifier": ["v"], "reviewer": ["r"], "fixer": ["f"], "consolidator": ["k"]}
 
         memory_dir = "/nonexistent-memory-folder"
 
@@ -81,10 +81,11 @@ class ReadersHelpers(unittest.TestCase):
         from core import memory
         cfg = self.Cfg()
         self.assertEqual(memory.readers(cfg, "role", "worker"), ["a", "b", "s"])
-        self.assertEqual(memory.readers(cfg, "role", "consolidator"), [])
+        self.assertEqual(memory.readers(cfg, "role", "consolidator"), ["k"])
+        self.assertEqual(memory.readers(cfg, "role", "nosuchrole"), [])
         self.assertEqual(memory.readers(cfg, "model", "m"), ["m"])
         self.assertEqual(memory.readers(cfg, "project", "project"), ["c", "a", "b", "s", "v", "r", "f"])
-        text = memory.readers_section(cfg, "role", "consolidator")
+        text = memory.readers_section(cfg, "role", "nosuchrole")
         self.assertIn("- no agent's prompt includes this file", text)
 
 
@@ -178,9 +179,10 @@ class T156Acceptance(LoopCase):
         "- Nowhere: the story of an incident (tickets hold that), concrete examples, anything that only\n"
         "  restates the rules already in the agent's prompt, and routing or staffing policy (\"this model\n"
         "  does not open tickets\") - that is configuration.\n"
-        "- **Stale**: a lesson about a tool, script, step or rule the current loop does not have (the loop\n"
-        "  is described in {loop_readme}) - drop it, even if it was true once. Lessons imported from\n"
-        "  before devloop are often like that.\n\n"
+        "- **Stale**: a lesson about a tool, script, step or rule the current loop does not have - drop it,\n"
+        "  even if it was true once. Lessons imported from before devloop are often like that. Grep the\n"
+        "  loop README ({loop_readme}) for a specific rule only when you suspect a lesson is stale; never\n"
+        "  read it whole.\n\n"
         "Write principles, ways of thinking and rules of conduct, not cases. A ticket number may be cited\n"
         "as the source of a principle.\n")
     WORKER = ["- m-w1", "- m-w2", "- m-ws"]
@@ -253,7 +255,7 @@ class T156Acceptance(LoopCase):
             ("role", "verifier"): ["m-v"],
             ("role", "reviewer"): ["m-r"],
             ("role", "fixer"): ["m-f"],
-            ("role", "consolidator"): [],
+            ("role", "consolidator"): ["m-c"],
             ("role", "worker_simple"): [],
             ("role", "nosuchrole"): [],
             ("model", "m-v"): ["m-v"],
@@ -286,7 +288,7 @@ class T156Acceptance(LoopCase):
         cases = [("role", "worker", self.WORKER), ("role", "creator", ["- m-creator"]),
                  ("model", "m-v", ["- m-v"]),
                  ("project", "project", ["- m-creator", "- m-w1", "- m-w2", "- m-ws", "- m-v", "- m-r", "- m-f"]),
-                 ("role", "consolidator", [self.NOBODY])]
+                 ("role", "consolidator", ["- m-c"])]
         for layer, name, want in cases:
             with self.subTest(layer=layer, name=name):
                 prompt = self.text(os.path.join(self.keep(layer, name), "prompt.md"))

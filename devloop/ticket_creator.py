@@ -454,12 +454,13 @@ def live_dag(snap):
     return {k: snap.dag[k] for k in snap.dag if k in keep}
 
 
-def _open_tickets(cfg, pool, request, via, by, origin=None):
-    snap = pool.snapshot()
+def open_sections(cfg, snap, request, via):
+    """The opener's prompt built from `snap`: the pool parts are read again for each attempt."""
+    grouped = {str(m) for gid in chainmod.order(snap) for m in snap.groups[gid].get("members") or []}
     summary = [{"id": k, "title": v.get("title"), "state": v.get("state")}
                for k, v in sorted(snap.tickets.items(), key=lambda kv: dagmod._order_key(kv[0]))
-               if v.get("state") not in ("landed", "cancelled")]
-    base = "\n\n".join([
+               if v.get("state") not in ("landed", "cancelled") and k not in grouped]
+    return "\n\n".join([
         chain(),
         "## What earlier openers learned\n\n%s\n\nProject memory (design reasons and invariants): %s" % (
             agents.MEMORY_MARK,
@@ -469,14 +470,19 @@ def _open_tickets(cfg, pool, request, via, by, origin=None):
         required_section(cfg),
         hard_block_section(cfg),
         limits_section(cfg),
-        "## Tickets still open\n\n```json\n%s\n```" % json.dumps(summary, indent=2, ensure_ascii=False),
+        "## Tickets still open\n\nThose in no group; a grouped ticket is listed under Groups.\n\n```json\n%s\n```"
+        % json.dumps(summary, indent=2, ensure_ascii=False),
         "## Current DAG\n\n```json\n%s\n```" % json.dumps(live_dag(snap), indent=2, ensure_ascii=False),
         groups_section(snap),
         "## The request\n\n%s" % guarded(request, via),
     ])
+
+
+def _open_tickets(cfg, pool, request, via, by, origin=None):
     errors, rows = [], []
     for attempt in (1, 2):
         run_dir = cfg.runs_dir("creator", "%s-a%d" % (osx.now().replace(":", ""), attempt))
+        base = open_sections(cfg, pool.snapshot(), request, via)
         prompt = base + ("\n\n## Your previous hand-in was rejected\n\n- " + "\n- ".join(errors)
                          if errors else "")
         prompt += "\n\nWrite your hand-in as JSON to: %s\n" % os.path.join(run_dir, "result.json")
@@ -568,11 +574,11 @@ def _open_tickets(cfg, pool, request, via, by, origin=None):
         ids, errors = write_new(pool, hand.result, request, editable(cfg), by=by, cost=rows, origin=origin)
         if errors:
             continue
-        titles = {i: pool.snapshot().tickets[i].get("title") for i in ids}
+        now = pool.snapshot().tickets
         pool.report("created", ",".join(ids), "opened " + "; ".join(
-            "#%s %s" % (i, titles[i]) for i in ids) + "".join(
+            "#%s %s" % (i, now[i].get("title")) for i in ids) + "".join(
                 "\n#%s stops before merge for your approval (hard_block): %s" % (i, appr)
-                for i in ids if (appr := pool.snapshot().tickets[i].get("hard_block_approval"))))
+                for i in ids if (appr := now[i].get("hard_block_approval"))))
         print("opened: " + " ".join("#" + i for i in ids))
         return 0
     pool.report("decision", "request", "the opener could not produce valid tickets:\n- %s" % (
@@ -761,6 +767,8 @@ def _revise(cfg, pool, ident, source, reason, via, by, cur, outcome):
         "ticket_json": json.dumps({k: t.get(k) for k in editable(cfg) + ("cases",)}, indent=2, ensure_ascii=False),
         "dag_json": json.dumps(snap.dag.get(ident) or {}, indent=2, ensure_ascii=False),
         "dag_part": dag_part(snap, ident) if source == "user" else "",
+        "memory": agents.MEMORY_MARK,
+        "project_memory": memory.project_path(cfg),
         "result_path": os.path.join(run_dir, "result.json"),
     })
     osx.write_json(os.path.join(run_dir, "revise.json"), {"ticket": ident, "source": source})

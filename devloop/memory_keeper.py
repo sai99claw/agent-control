@@ -190,6 +190,7 @@ def _keep(cfg, pool, layer, name, cur, costs, check=None):
         "readers": memory.readers_section(cfg, layer, name, snap),
         "reader_prompts": ", ".join(memory.prompt_paths(cfg, layer, name)) or "(none)",
         "reweigh": reweigh,
+        "memory": agents.MEMORY_MARK,
     }
     hook = quota_hook(pool, path, costs)
     hand = _run(cfg, cur, "consolidator", agents.render("consolidator.md", values), pool.path, run_dir, hook,

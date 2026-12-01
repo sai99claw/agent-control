@@ -146,6 +146,7 @@ class KeeperBalance(LoopCase):
         from core.config import Config
         key = "memory/role/worker.md"
         self.last(key, 20 * 86400)
+        self.add(1, cost=[{"role": "worker", "model": "fake", "at": stamp(86400)}])   # a reader ran lately
         self.config(memory_reweigh_days=14)
         self.assertIn(("role", "worker"), memory.due(self.snap(), cfg=Config(self.proj)))
         self.assertEqual(memory.due(self.snap()), [], "without cfg only lessons count")
@@ -164,6 +165,40 @@ class KeeperBalance(LoopCase):
         self.assertIn("merged 0 lessons", self.memory_texts(key))
         self.assertLess(osx.age(self.snap().memory_state["last"][key]), 600)
         self.assertEqual(memory.due(self.snap(), cfg=Config(self.proj)), [])
+
+    def test_reweigh_skips_a_file_nobody_read_lately(self):
+        from core.config import Config
+        self.config(memory_reweigh_days=14)
+        for key in ("memory/role/worker.md", "memory/role/consolidator.md", "memory/role/nosuchrole.md",
+                    "memory/model/fake.md", "memory/project.md"):
+            self.last(key, 20 * 86400)
+        path = os.path.join(self.proj, ".devloop", "memory", "role", "nosuchrole.md")
+        with open(path, "w") as fh:
+            fh.write("# Role memory: nosuchrole\n")
+        cfg = Config(self.proj)
+        self.assertEqual(memory.due(self.snap(), cfg=cfg), [], "no reader ran in the last 14 days")
+        self.assertFalse(memory.reweigh_due(cfg, self.snap(), "memory/role/nosuchrole.md"))
+        self.add(1, cost=[{"role": "worker", "model": "fake", "at": stamp(20 * 86400)}])
+        self.assertEqual(memory.due(self.snap(), cfg=cfg), [], "a run older than the window does not count")
+        self.add(2, cost=[{"role": "consolidator", "model": "fake", "at": stamp(86400)}])
+        due = memory.due(self.snap(), cfg=cfg)
+        self.assertIn(("role", "consolidator"), due, "the consolidator reads its own role file")
+        self.assertNotIn(("role", "worker"), due)
+        self.assertNotIn(("role", "nosuchrole"), due, "a file no agent reads is never re-weighed")
+        self.assertIn(("model", "fake"), due, "the consolidator's model read its model file")
+        self.assertNotIn(("project", "project"), due, "the consolidator does not read the project file")
+
+    def test_consolidator_prompt_carries_its_own_role_memory(self):
+        path = os.path.join(self.proj, ".devloop", "memory", "role", "consolidator.md")
+        with open(path, "w") as fh:
+            fh.write("# Role memory: consolidator\n\n- a consolidator principle from #8\n")
+        self.lesson()
+        with open(os.path.join(self.keep(), "prompt.md")) as fh:
+            prompt = fh.read()
+        self.assertIn("## What earlier consolidators learned", prompt)
+        self.assertIn("- a consolidator principle from #8", prompt)
+        self.assertNotIn("<<devloop:memory>>", prompt)
+        self.assertIn("never\n  read it whole", prompt)
 
     def test_config_refuses_a_bad_reweigh_value(self):
         from core.config import Config

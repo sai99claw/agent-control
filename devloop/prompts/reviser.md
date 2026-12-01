@@ -14,7 +14,13 @@ DAG entry:
 {dag_json}
 ```
 
-{dag_part}Decide one of three:
+{dag_part}## What earlier openers learned
+
+{memory}
+
+Project memory (design reasons and invariants; read it when the ticket touches them): {project_memory}
+
+Decide one of three:
 
 - the ticket is wrong or unclear -> fix it (only the fields that need it). If the verifier's cases
   test the wrong thing, set "cases_wrong": true and they are written again.

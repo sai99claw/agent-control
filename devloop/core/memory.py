@@ -401,7 +401,15 @@ def import_lessons(tx, texts, layer, name, path):
 
 
 READERS = {"creator": ("creator",), "worker": ("worker", "worker_simple"), "verifier": ("verifier",),
-           "reviewer": ("reviewer",), "fixer": ("fixer",)}
+           "reviewer": ("reviewer",), "fixer": ("fixer",), "consolidator": ("consolidator",)}
+NOT_PROJECT = ("consolidator",)    # gets its role and model memory, not the project file's path
+
+
+def reading_roles(layer, name):
+    """The READERS keys whose agents read the file of this layer and name."""
+    if layer == "role":
+        return [name] if name in READERS else []
+    return [r for r in READERS if not (layer == "project" and r in NOT_PROJECT)]
 
 
 def readers(cfg, layer, name):
@@ -409,7 +417,7 @@ def readers(cfg, layer, name):
     from . import agents
     if layer == "model":
         return [name]
-    roles = [r for rs in READERS.values() for r in rs] if layer == "project" else READERS.get(name, ())
+    roles = [r for key in reading_roles(layer, name) for r in READERS[key]]
     found = []
     for role in roles:
         for argv in cfg.agent_chain(role):
@@ -427,7 +435,7 @@ PROMPTS = {"creator": ("creator.md", "reviser.md"),
 def prompt_paths(cfg, layer, name):
     """The prompt files of the agents that read this file: for a role file that role's prompts,
     for a model or project file every reading role's."""
-    roles = [name] if layer == "role" else list(READERS)
+    roles = [name] if layer == "role" else reading_roles(layer, name)
     return [os.path.join(cfg.home, "devloop", "prompts", f) for r in roles for f in PROMPTS.get(r, ())]
 
 
@@ -462,7 +470,7 @@ def use(snap, layer, name, now=None, days=USE_DAYS):
     if snap is None:
         return None, None
     now = now or time.time()
-    roles = set(READERS) if layer != "role" else ({name} if name in READERS else set())
+    roles = set(reading_roles(layer, name))
     plain, split = [], {}
     for row in cost_rows(snap):
         if row.get("role") not in roles or (layer == "model" and row.get("model") != name):
@@ -570,10 +578,14 @@ def unweighed_for(cfg, snap, key):
 
 
 def reweigh_due(cfg, snap, key):
-    """True when devloop.memory_reweigh_days is set (cfg not None) and memory file `key` was not
-    consolidated for that many days."""
+    """True when devloop.memory_reweigh_days is set (cfg not None), memory file `key` was not
+    consolidated for that many days, and something reads it: an agent reads the file and its
+    readers ran in the last USE_DAYS days (re-weighing a file nobody reads only costs a run)."""
     days = cfg.values.get("memory_reweigh_days") if cfg is not None else None
     if days is None:
+        return False
+    layer, name = _layer_name(key)
+    if layer is None or not readers(cfg, layer, name) or use(snap, layer, name)[0] == 0:
         return False
     since = unweighed_for(cfg, snap, key)
     return since is not None and since >= days * DAY

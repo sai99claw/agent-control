@@ -1,6 +1,7 @@
 """the opener (ticket_creator): cost rows, limits in its prompt, required fields"""
 
 import calendar
+import contextlib
 import glob
 import html
 import io
@@ -842,6 +843,82 @@ class LiveDagInPrompt(LoopCase):
                                "token_estimate": 1000, "needs_verifier": False, "complexity": "simple"}],
                   "dag": {"new-1": {"depends_on": ["1"], "group": "new-g1"}}}
         self.assertEqual(ticket_creator.check_new(result, self.pool.snapshot()), [])
+
+
+class OpenerPromptSections(LoopCase):
+    """Review items 7 and 11: the reviser gets memory; the opener's prompt lists a grouped ticket once
+    and is rebuilt from the pool for its second attempt."""
+
+    opener_prompt = T12Acceptance.opener_prompt
+
+    def setUp(self):
+        super().setUp()
+        for key in [k for k in self.env if k.startswith("DEVLOOP_")]:
+            self.env.pop(key)
+        self.run_py("tickets.py", "init")
+
+    def group(self, gid, members):
+        def change(tx):
+            tx.put_group({"id": gid, "branch": "int/" + gid, "state": "open", "members": list(members),
+                          "fix_round": 0, "job": None, "created": "2026-11-24T00:00:00Z"})
+        self.pool.update(change, "test: group %s" % gid)
+
+    @staticmethod
+    def open_list(text):
+        part = text.split("## Tickets still open", 1)[1].split("## Current DAG", 1)[0]
+        return [row["id"] for row in json.loads(part.split("```json", 1)[1].split("```", 1)[0])]
+
+    def test_reviser_prompt_carries_the_openers_memory_and_the_project_path(self):
+        from core import memory
+        from core.config import Config
+        path = os.path.join(self.proj, ".devloop", "memory", "role", "creator.md")
+        with open(path, "w") as fh:
+            fh.write("# Role memory: creator\n\n- an opener principle for review item 7\n")
+        self.add(1, state="running")
+        self.plan(creator={"1": ["unchanged"]})
+        res = self.run_py("ticket_creator.py", "--revise", "1", "--from", "worker", "--reason", "x")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        found = sorted(glob.glob(os.path.join(self.tmp, "wt", "runs", "1", "revise-*", "prompt.md")))
+        self.assertTrue(found, "no reviser prompt saved")
+        with open(found[-1]) as fh:
+            prompt = fh.read()
+        self.assertIn("- an opener principle for review item 7", prompt)
+        self.assertIn(memory.project_path(Config(self.proj)), prompt)
+        for raw in ("<<devloop:memory>>", "{memory}", "{project_memory}"):
+            self.assertNotIn(raw, prompt)
+
+    def test_open_list_leaves_out_grouped_tickets(self):
+        self.add(1, group="g1")
+        self.add(2)
+        self.add(3, state="landed")
+        self.group("g1", ["1"])
+        text = self.opener_prompt()
+        self.assertEqual(self.open_list(text), ["2"])
+        self.assertIn("#1 [ready] ticket 1", text.split("## Groups", 1)[1])
+
+    def test_second_attempt_reads_the_pool_again(self):
+        import ticket_creator
+        from core import agents
+        from core.config import Config
+        self.add(1)
+        self.plan(creator={"*": ["bad", "tickets"]})
+        real, calls = agents.start, []
+
+        def spy(*args, **kw):
+            calls.append(args)
+            pend = real(*args, **kw)
+            if len(calls) == 1:          # the pool changes while the first attempt runs
+                self.add(9, title="arrived meanwhile")
+            return pend
+        with mock.patch.dict(os.environ, self.env), mock.patch.object(ticket_creator.agents, "start", spy), \
+                contextlib.redirect_stdout(io.StringIO()):
+            rc = ticket_creator._open_tickets(Config(self.proj), self.pool, "x", "main", None)
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(calls), 2)
+        first, second = calls[0][2], calls[1][2]
+        self.assertEqual(self.open_list(first), ["1"])
+        self.assertEqual(self.open_list(second), ["1", "9"])
+        self.assertIn("## Your previous hand-in was rejected", second)
 
 
 class T127Acceptance(LoopCase):
