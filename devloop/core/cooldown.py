@@ -5,7 +5,10 @@ goes here; every agent start on the machine (any role, any project) skips that c
 
 The file is $AC_COOLDOWN_FILE, else ~/.agent-control/cooldown.json, where ~ is the user's home from the user
 database, never $HOME (as for the accounts registry):
-{"version": 1, "commands": {<key>: {"state": "quota", "until", "since", "text", "project", "role"}}}.
+{"version": 1, "commands": {<key>: {"state": "quota", "until", "since", "text", "project", "role"}}};
+a quota record of a wrapper whose message named its members ("<member>: ..." lines, agents.member_of)
+also lists them in "members", so an availability probe (core/availability.py) that reports one of
+them usable finds the wrapper's record.
 A command's key is the program's basename plus its --model value ("claude opus"): one program and
 model share one record across roles, efforts and projects.
 
@@ -202,10 +205,11 @@ def _rewrite(name, change):
         return None
 
 
-def record_quota(argv, until, text, project, role):
-    """Set the record of argv's key (quota until epoch `until`), dropping expired records; a
-    needs_login record of that key stays as it is, and argv's own no_credit record is dropped (the
-    command ran and said quota, not credit)."""
+def record_quota(argv, until, text, project, role, members=None):
+    """Set the record of argv's key (quota until epoch `until`; `members`, when given and not
+    empty, the wrapper members its message named), dropping expired records; a needs_login record
+    of that key stays as it is, and argv's own no_credit record is dropped (the command ran and
+    said quota, not credit)."""
     def change(commands, now):
         old = commands.get(key(argv))
         if old is not None and old.get("state") == "needs_login":
@@ -216,8 +220,22 @@ def record_quota(argv, until, text, project, role):
         commands[key(argv)] = {"state": "quota", "until": time.strftime(FMT, time.gmtime(until)),
                                "since": time.strftime(FMT, time.gmtime(now)), "text": text[:200],
                                "project": project, "role": role}
+        if members:
+            commands[key(argv)]["members"] = sorted(members)
         return True
     _rewrite(key(argv), change)
+
+
+def drop(match, what="records"):
+    """Remove, under the lock, every kept record for which match(key, record) is true. Returns
+    [(key, record)] of the removed ones ([] when none was, or the file cannot be written)."""
+    gone = []
+
+    def change(commands, now):
+        for k in [k for k, v in commands.items() if match(k, v)]:
+            gone.append((k, commands.pop(k)))
+        return bool(gone)
+    return gone if _rewrite(what, change) else []
 
 
 def record_login(argv, text, project, role):

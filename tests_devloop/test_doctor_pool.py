@@ -210,5 +210,49 @@ class TestFileRows(GitIsolatedCase):
         self.assertEqual(doctor.test_file_rows(self.proj), [])
 
 
+class AvailabilityRows(GitIsolatedCase):
+    """#53: doctor runs devloop.availability once and shows its row count or why it failed."""
+
+    def setUp(self):
+        super().setUp()
+        self.tmp = os.path.realpath(tempfile.mkdtemp(prefix="availability-rows-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.proj = os.path.join(self.tmp, "one")
+        os.makedirs(os.path.join(self.proj, "board"))
+
+    def configure(self, **loop):
+        with open(os.path.join(self.proj, "board", "config.json"), "w") as fh:
+            json.dump({"config_version": 2, "devloop": dict(loop, pool=os.path.join(self.tmp, "pool"))}, fh)
+
+    def probe(self, body):
+        path = os.path.join(self.tmp, "probe.sh")
+        with open(path, "w") as fh:
+            fh.write("#!/bin/sh\n%s\n" % body)
+        os.chmod(path, 0o755)
+        return path
+
+    def test_no_row_without_the_setting(self):
+        self.configure()
+        self.assertEqual(doctor.availability_rows(self.proj), [])
+
+    def test_a_working_probe_gives_its_row_count(self):
+        probe = self.probe('pwd > "$0.cwd"; echo \'{"rows": [{"account": "claude/a1", "usable": true}, '
+                           '{"member": "agy:a:b", "usable": false}, {"usable": true}]}\'')
+        self.configure(availability=probe)
+        self.assertEqual(doctor.availability_rows(self.proj),
+                         [("info", "devloop.availability (%s): 2 row(s), 1 usable" % probe, None)])
+        with open(probe + ".cwd") as fh:
+            self.assertEqual(os.path.realpath(fh.read().strip()), os.path.realpath(self.proj))
+
+    def test_a_failing_probe_is_a_warning_naming_why(self):
+        probe = self.probe("echo 'no key' >&2; exit 2")
+        self.configure(availability=probe)
+        [(severity, text, fix)] = doctor.availability_rows(self.proj)
+        self.assertEqual(severity, "warning")
+        self.assertEqual(text, "devloop.availability (%s) failed: it exited 2: no key; dispatch goes on with "
+                         "the stored cooldown records" % probe)
+        self.assertIn('{"rows": [...]}', fix)
+
+
 if __name__ == "__main__":
     unittest.main()

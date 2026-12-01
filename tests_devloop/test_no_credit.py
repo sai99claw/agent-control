@@ -5,6 +5,8 @@ line parked the wrapper path machine-wide as needs_human and the other members' 
 ignored. #33: no_credit parks only the command (or member) that said it, is re-checked after
 devloop.no_credit_recheck_hours, sends one page and never hands a ticket off."""
 
+import contextlib
+import io
 import json
 import os
 import sys
@@ -35,6 +37,7 @@ class Units(LoopCase):
         self.assertEqual(agents.member_of(CREDIT), MEMBER)
         self.assertEqual(agents.member_of("[agy:a1] usage limit"), "agy:a1")
         self.assertEqual(agents.member_of("codex:c1 | try again"), "codex:c1")
+        self.assertEqual(agents.member_of("agy:jp:hydrogen: usage limit reached"), "agy:jp:hydrogen")   # #53
         for line in ("Error: Credit balance is too low", "Credit balance is too low", "12:30 pm resets",
                      "https://x.example/y: down", ""):
             self.assertIsNone(agents.member_of(line), line)
@@ -290,3 +293,146 @@ class Wrapper(LoopCase):
             self.assertTrue(r["text"].startswith("the opener could not run: %s --model m has no credit; nothing was opened:\n"
                                                  "Credit balance is too low\n" % api), r["text"])
         self.assertEqual(len(self.pages("credit-acct1")), 1)
+
+    # ---------------------------------------------------------------- #53 availability probe
+
+    def probe(self, rows, name="probe.sh", code=0, extra=""):
+        """A fake devloop.availability command: counts its runs, prints {"rows": rows} (or `rows`
+        itself when it is a string), exits `code`."""
+        out = os.path.join(self.tmp, name + ".out")
+        with open(out, "w") as fh:
+            fh.write(rows if isinstance(rows, str) else json.dumps({"rows": rows}))
+        return self.exe(name, [extra, "cat %s" % out, "exit %d" % code])
+
+    def park(self, key, state="quota", **fields):
+        rec = {"state": state, "until": stamp(time.time() + 4 * 86400), "since": stamp(time.time() - 3 * 86400),
+               "text": "usage limit reached", "project": "other", "role": "worker"}
+        rec.update(fields)
+        recs = self.records()
+        recs[key] = rec
+        osx.write_json(self.cool, {"version": 1, "commands": recs})
+
+    def test_53_a_usable_command_row_drops_its_stale_record_and_it_runs(self):
+        w = self.exe("rotate.sh", ["echo '{\"kind\": \"done\"}' > \"$DEVLOOP_RESULT\""])
+        self.park("rotate.sh m")
+        hand = self.go([w, "large"])                          # no probe: the stale record parks it
+        self.assertIsNotNone(hand.cooling)
+        self.assertEqual(self.runs(w), 0)
+        probe = self.probe([{"command": "rotate.sh m", "usable": True, "resets_at": None},
+                            {"command": "other.sh m", "usable": False, "resets_at": "2026-12-04T08:36:00Z"}])
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            hand = self.go([w, "large"], name="run2", availability=probe)
+        self.assertEqual(hand.kind, "done")
+        self.assertEqual(self.runs(w), 1)
+        self.assertNotIn("rotate.sh m", self.records())
+        self.assertIn("availability: command rotate.sh m is usable: dropped the quota record of rotate.sh m (until ",
+                      err.getvalue())
+
+    def test_53_a_usable_member_frees_the_wrapper_whose_quota_named_it(self):
+        near = "agy:jp:hydrogen: Error: usage limit reached. Resets in 5h0m0s"
+        far = "agy:office:helium: Error: usage limit reached. Resets in 100h"
+        w = self.wrapper("tiers.sh", [near, far])   # the last line is the far one
+        hand = self.go([w, "large"])
+        self.assertIsNone(hand.result)
+        rec = self.records()["tiers.sh m"]
+        # without a probe: the earliest member reset, not the last line's (three-word member names)
+        at = os.path.getmtime(os.path.join(self.tmp, "run", "agent-1.log"))
+        self.assertAlmostEqual(cooldown.epoch(rec["until"]), at + 5 * 3600 + 60, delta=2)
+        self.assertEqual(rec["members"], ["agy:jp:hydrogen", "agy:office:helium"])
+        self.assertIsNotNone(self.go([w, "large"], name="run2").cooling)
+        self.assertEqual(self.runs(w), 1)
+        self.exe("tiers.sh", ["echo '{\"kind\": \"done\"}' > \"$DEVLOOP_RESULT\""])   # the member is back
+        probe = self.probe([{"member": "agy:office:helium", "usable": True}])
+        with contextlib.redirect_stderr(io.StringIO()):
+            hand = self.go([w, "large"], name="run3", availability=probe)
+        self.assertEqual(hand.kind, "done")
+        self.assertNotIn("tiers.sh m", self.records())
+
+    def test_53_account_rows_drop_only_that_accounts_quota_unless_state_ok(self):
+        from core import availability
+        self.park("claude/a1 opus")
+        self.park("claude/a1", state="no_credit")
+        self.park("claude/a2 opus")
+        self.park("claude/a1 sonnet", since=stamp(time.time() + 3600))   # written after the probe ran
+        self.config(availability=self.probe([{"account": "claude/a1", "usable": True}]))
+        with contextlib.redirect_stderr(io.StringIO()):
+            gone = availability.refresh(Config(self.proj))
+        self.assertEqual([k for k, _ in gone], ["claude/a1 opus"])
+        self.assertEqual(sorted(self.records()), ["claude/a1", "claude/a1 sonnet", "claude/a2 opus"])
+        self.config(availability=self.probe([{"account": "claude/a1", "usable": True, "state": "ok"}], name="p2"))
+        with contextlib.redirect_stderr(io.StringIO()):
+            gone = availability.refresh(Config(self.proj))
+        self.assertEqual([k for k, _ in gone], ["claude/a1"])
+
+    def test_53_no_credit_and_login_records_stay_without_state_ok(self):
+        w = self.exe("acct1", ["echo '{\"kind\": \"done\"}' > \"$DEVLOOP_RESULT\""])
+        key = "%s --model m" % w
+        self.park(key, state="no_credit", member=None, command=w)
+        probe = self.probe([{"command": key, "usable": True}])
+        self.assertIsNotNone(self.go([w], availability=probe).cooling)
+        self.assertEqual(self.records()[key]["state"], "no_credit")
+        self.park("acct1", state="needs_login", until=None)
+        probe = self.probe([{"command": key, "usable": True, "state": "ok"},
+                            {"member": "acct1", "usable": True}], name="p2")
+        with contextlib.redirect_stderr(io.StringIO()):
+            hand = self.go([w], name="run2", availability=probe)
+        self.assertEqual(self.records()["acct1"]["state"], "needs_login")   # the member row had no state ok
+        self.assertNotIn(key, self.records())
+        self.assertIsNotNone(hand.cooling)                                    # still parked by its login
+        self.assertEqual(self.runs(w), 0)
+
+    def test_53_one_probe_serves_a_burst_of_dispatches(self):
+        w = self.exe("rotate.sh", ["echo '{\"kind\": \"done\"}' > \"$DEVLOOP_RESULT\""])
+        probe = self.probe([{"command": "rotate.sh m", "usable": True}])
+        with contextlib.redirect_stderr(io.StringIO()):
+            for n in (1, 2):
+                self.park("rotate.sh m", since=stamp(time.time() - 3 * 86400))
+                self.assertEqual(self.go([w, "large"], name="run%d" % n, availability=probe).kind, "done")
+            self.assertEqual(self.runs(probe), 1)
+            self.assertEqual(self.runs(w), 2)
+            self.go([w, "large"], name="run3", availability=probe, availability_ttl_seconds=0)
+        self.assertEqual(self.runs(probe), 2)
+
+    def test_53_a_failing_slow_or_malformed_probe_changes_nothing_and_says_so(self):
+        from core import availability
+        w = self.exe("rotate.sh", ["echo '{\"kind\": \"done\"}' > \"$DEVLOOP_RESULT\""])
+        self.park("rotate.sh m")
+        cases = [(self.probe([], name="fails", code=3, extra="echo boom >&2"), "it exited 3: boom"),
+                 (self.probe("not json", name="garbage"), "its output is not JSON"),
+                 (self.probe('{"usable": true}', name="shape"), 'not an object with a "rows" list'),
+                 (self.probe([{"command": "rotate.sh m", "usable": True}], name="slow", extra="sleep 5"),
+                  "did not finish within 1 s")]
+        with mock.patch.object(availability, "PROBE_TIMEOUT", 1):
+            for n, (probe, why) in enumerate(cases):
+                with self.subTest(why=why):
+                    err = io.StringIO()
+                    with contextlib.redirect_stderr(err):
+                        hand = self.go([w, "large"], name="run%d" % n, availability=probe)
+                    self.assertIsNotNone(hand.cooling)
+                    self.assertEqual(err.getvalue().count("availability: devloop.availability failed, going on "
+                                                          "with the stored cooldown records ("), 1, err.getvalue())
+                    self.assertIn(why, err.getvalue())
+        self.assertEqual(self.runs(w), 0)
+        self.assertEqual(self.records()["rotate.sh m"]["state"], "quota")
+
+    def test_53_config_keys(self):
+        cfg = Config(self.proj)
+        self.assertEqual((cfg.availability, cfg.availability_ttl_seconds), (None, 300))
+        for key, bad in (("availability", ""), ("availability", 3), ("availability_ttl_seconds", -1),
+                         ("availability_ttl_seconds", True), ("availability_ttl_seconds", None)):
+            self.config(**{key: bad})
+            with self.subTest(key=key, bad=bad), self.assertRaises(osx.OSFailure):
+                Config(self.proj)
+            self.config(availability=None, availability_ttl_seconds=300)
+
+    def test_53_the_controller_frees_a_held_ticket_when_the_probe_says_usable(self):
+        from controller.dispatch import DispatchMixin
+        w = self.exe("rotate.sh", ["echo '{\"kind\": \"done\"}' > \"$DEVLOOP_RESULT\""])
+        self.chain("worker", [w, "large"])
+        self.park("rotate.sh m")
+        ticket = {"state": "ready", "parked": {"role": "worker"}}
+        self.assertEqual(len(DispatchMixin.held(ticket, Config(self.proj), time.time())), 1)
+        self.config(availability=self.probe([{"command": "rotate.sh m", "usable": True}]))
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertIsNone(DispatchMixin.held(ticket, Config(self.proj), time.time()))

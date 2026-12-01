@@ -7,7 +7,8 @@
 Prints the rows of `scripts/project_config.py doctor`, then one row per devloop.agents command
 that cannot start on this machine (checked against this shell's PATH), the devloop.sandbox
 setting with whether its program is on PATH (an error when it is on and missing, #44), the project
-phase in force (D-114), a warning when the pool
+phase in force (D-114), the devloop.availability probe run once (#53: its row count, or a warning
+with why it failed), a warning when the pool
 lies inside agent-control's checkout with no remote (#226), and a warning when the project's test
 files are not test files under its tests config (#50), in the same form; rc 1
 when any row is an error. Rows are (severity, text, fix or None). With --rehearse the rehearsal
@@ -25,7 +26,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.join(os.path.dirname(HERE), "scripts")]
 
 import project_config  # noqa: E402
-from core import accounts, agents, cases, config, home_version, osx, phase, rehearse, sandbox  # noqa: E402
+from core import accounts, agents, availability, cases, config, home_version, osx, phase, rehearse, sandbox  # noqa: E402
 from core.gitx import Git  # noqa: E402
 from core.pool import Pool  # noqa: E402
 
@@ -129,6 +130,27 @@ def sandbox_rows(root, path=None, platform=None):
     except osx.OSFailure:
         return []
     return [sandbox.describe(cfg, path, platform)]
+
+
+def availability_rows(root):
+    """One row when devloop.availability is set (#53): the probe run once, uncached (an info row
+    with how many rows it gave and how many say usable, or a warning naming why it failed: dispatch
+    then goes on with the stored cooldown records); none when unset or the config cannot be read."""
+    try:
+        cfg = config.Config(root)
+    except osx.OSFailure:
+        return []
+    command = cfg.values.get("availability")
+    if not command:
+        return []
+    rows, error = availability.run(cfg)
+    if error is not None:
+        return [("warning", "devloop.availability (%s) failed: %s; dispatch goes on with the stored "
+                 "cooldown records" % (command, error),
+                 "make it print {\"rows\": [...]} on stdout within %d s (devloop/README.md, Availability "
+                 "probe), or set devloop.availability to null" % availability.PROBE_TIMEOUT)]
+    return [("info", "devloop.availability (%s): %d row(s), %d usable" % (
+        command, len(rows), sum(1 for r in rows if r.get("usable") is True)), None)]
 
 
 def phase_rows(root):
@@ -238,6 +260,7 @@ def main(argv):
     rows = [("warning", text, fix) for text, fix in warnings] + rows
     code = project_config.print_rows(rows + agent_rows(root, rows, os.environ.get("PATH", ""))
                                      + sandbox_rows(root, os.environ.get("PATH", "")) + phase_rows(root)
+                                     + availability_rows(root)
                                      + pool_rows(root) + test_file_rows(root))
     if not argv:
         return code

@@ -4,7 +4,7 @@ written before groups existed), and one memory_keeper at a time."""
 import os
 import time
 
-from core import chain, cooldown, memory, osx, ticketlock
+from core import availability, chain, cooldown, memory, osx, ticketlock
 from core import dag as dagmod
 from core.config import Config
 from core.pool import close_pages, event, leave_group, new_group
@@ -184,7 +184,8 @@ class DispatchMixin:
     @staticmethod
     def held(t, cfg_now, now):
         """A ready ticket whose 'parked' mark names a role every command of which `cfg_now` gives
-        is blocked in the cooldown file at `now`: [(argv, record)] in chain order. None when it is
+        is blocked in the cooldown file at `now` (after devloop.availability dropped what its usable
+        rows clear, core/availability.py): [(argv, record)] in chain order. None when it is
         not held (no mark, no config, or a role with no usable chain)."""
         mark = t.get("parked")
         role = mark.get("role") if isinstance(mark, dict) else None
@@ -194,6 +195,7 @@ class DispatchMixin:
             argvs = cfg_now.agent_chain(role)
         except osx.OSFailure:
             return None
+        availability.refresh(cfg_now)   # #53: a usable probe row frees a held ticket's chain (cached)
         recs = [(argv, cooldown.blocking(argv, now)) for argv in argvs]
         return None if any(rec is None for _, rec in recs) else recs
 

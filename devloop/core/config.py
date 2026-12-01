@@ -76,6 +76,10 @@ KEYS = [
     ("agent_timeout_seconds", "number", 3600),
     ("quota_retry_seconds", "int", 1800),       # wait after an agent hit its usage limit when its message names no reset
     ("no_credit_recheck_hours", "number", 6),   # #33: a command whose credit is too low is tried again this many hours on
+    ("availability", "string?", None),          # #53 / D-119: shell command (cwd = the project root) printing which
+                                                # accounts, members or commands are usable as JSON (core/availability.py);
+                                                # run before a role's chain is picked; null = trust the cooldown records
+    ("availability_ttl_seconds", "number", 300), # #53: how long one probe result serves every dispatch on the machine
     ("handoff_wait_minutes", "number?", 30),    # an issuer hands its ticket off instead of a parked wait longer than this;
                                                 # null = issuers wait as before
     ("max_unmeasured_red_checks", "int", 2),    # a ticket whose red check ended unmeasured in this many rounds in a row
@@ -224,6 +228,14 @@ class Config:
         if not (isinstance(recheck, (int, float)) and not isinstance(recheck, bool) and recheck > 0):
             raise osx.OSFailure("board/config.json devloop.no_credit_recheck_hours must be a number of "
                                 "hours > 0, not %r" % (recheck,))
+        probe = self.values.get("availability")
+        if probe is not None and not (isinstance(probe, str) and probe.strip()):
+            raise osx.OSFailure("board/config.json devloop.availability must be null or a shell "
+                                "command (a non-empty string), not %r" % (probe,))
+        ttl = self.values.get("availability_ttl_seconds")
+        if not (isinstance(ttl, (int, float)) and not isinstance(ttl, bool) and ttl >= 0):
+            raise osx.OSFailure("board/config.json devloop.availability_ttl_seconds must be a number of "
+                                "seconds >= 0, not %r" % (ttl,))
         wait = self.values.get("handoff_wait_minutes")
         if wait is not None and not (isinstance(wait, (int, float)) and not isinstance(wait, bool) and wait > 0):
             raise osx.OSFailure("board/config.json devloop.handoff_wait_minutes must be null or a "

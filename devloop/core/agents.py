@@ -23,7 +23,10 @@ no step.
 A quota message with a readable reset cools the command machine-wide (core/cooldown.py): every
 chain start skips a cooling command (fell_back_from outcome "cooling"). When every command left
 is cooling, a caller with `on_quota` waits for the earliest reset (hook "wait" with row None when
-nothing ran) and one without gets a Hand with `cooling` set at once.
+nothing ran) and one without gets a Hand with `cooling` set at once. With devloop.availability set
+(#53, core/availability.py), every chain start and every poll of a parked wait first asks the
+project's probe (cached machine-wide) and drops the records its usable rows clear, so a command
+whose quota came back before its stored reset is tried again.
 
 A run that ends with no hand-in, not timed out and a non-zero exit code, whose CLI error text holds
 a LOGIN_SIGNS phrase, is a login failure (checked before quota): its program is parked machine-wide
@@ -77,7 +80,7 @@ import subprocess
 import sys
 import time
 
-from . import accounts, codemap, cooldown, inflight, osx, rotation, sandbox, slots
+from . import accounts, availability, codemap, cooldown, inflight, osx, rotation, sandbox, slots
 
 PROMPTS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "prompts")
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
@@ -432,8 +435,10 @@ class Pending:
         devloop.slot_wait_seconds (null = no limit) and does not count against this run's timeout
         (added to self.waited); when no slot came free in time nothing starts and self.slot_why
         names the holders (finish() hands it in as the run's problem). The slot is freed the moment
-        the command's process exits."""
+        the command's process exits. First, with devloop.availability set, the probe (cached) drops
+        the cooldown records its usable rows clear (#53), before any slot is held."""
         self._release()
+        availability.refresh(self.cfg)
         self.slot_why = None
         if self.cfg is not None and self.role not in NO_SLOT_ROLES:
             if slots.needed(self.cfg):
@@ -719,6 +724,7 @@ class Pending:
         began = time.time()
         poll = getattr(self.cfg, "poll_seconds", None) or 10
         while True:
+            availability.refresh(self.cfg)   # #53: a probe may say a parked command is usable again
             now = time.time()
             if now >= until or self._all_parked(argvs, now) is None:
                 break
@@ -808,12 +814,16 @@ class Pending:
 
     def _cool(self):
         """An out-of-quota run cools its command machine-wide: until a minute after the reset its
-        message names, or for devloop.quota_retry_seconds when it names none (quota_wait)."""
-        text, at = without_credit(cli_error(self.log))
+        message names (a wrapper's: the earliest among its members' lines, reset_of), or for
+        devloop.quota_retry_seconds when it names none (quota_wait). The record lists the members
+        the message named (#53)."""
+        said = cli_error(self.log)
+        text, at = without_credit(said)
         now = time.time()
         retry = getattr(self.cfg, "quota_retry_seconds", None) or 1800
+        members = set(filter(None, (member_of(line) for line in said[0].splitlines())))
         cooldown.record_quota(self.argv, math.ceil(now + quota_wait(text, at, now, retry)), _excerpt(text),
-                              getattr(self.cfg, "name", None), self.chain_role or self.role)
+                              getattr(self.cfg, "name", None), self.chain_role or self.role, members=members)
 
     def _wait_for_quota(self, parked=None):
         """The last command said quota or login (or every one after it is parked): hand the row to
@@ -1083,9 +1093,10 @@ def credit_line(text, limit=200):
 
 # A wrapper that tries several members (accounts, CLIs) prints each member's own line behind the
 # member's name: "<member>: text", "<member> | text" or "[<member>] text", where <member> is
-# "<word>:<word>" (e.g. "claude-api:opus", "agy:acct1"; a word is letters, digits, ".", "_", "-",
-# "/" or "@", the first starting with a letter, the second not with "/").
-_MEMBER = re.compile(r"^\s*\[?([A-Za-z][\w.\-/@]*:[\w.\-@][\w.\-/@]*)\]?\s*(?::|\|)?\s+\S")
+# "<word>:<word>" or more words joined by ":" (e.g. "claude-api:opus", "agy:acct1",
+# "agy:acct1:model"; a word is letters, digits, ".", "_", "-", "/" or "@", the first starting with a
+# letter, the others not with "/").
+_MEMBER = re.compile(r"^\s*\[?([A-Za-z][\w.\-/@]*(?::[\w.\-@][\w.\-/@]*)+)\]?\s*(?::|\|)?\s+\S")
 
 
 def member_of(line):

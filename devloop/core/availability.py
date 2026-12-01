@@ -1,0 +1,205 @@
+"""The availability probe (#53, D-119): ask the project which accounts are usable right now before
+a role's chain is picked, instead of trusting a stored quota `until`.
+
+devloop.availability (null = off, the default) is a shell command the project provides. devloop runs
+it with `sh -c` in the project root (cfg.env(): AC_ROOT, AC_COOLDOWN_FILE, AC_MACHINE_DIR, ...),
+at most PROBE_TIMEOUT seconds, and reads one JSON object from its stdout:
+
+    {"rows": [{"account": "<adapter account id>", "usable": true, "resets_at": "<iso>" | null},
+              {"member": "<wrapper member name>", "usable": true},
+              {"command": "<cooldown record key>", "usable": false, "resets_at": "..."},
+              ...]}
+
+Each row names one thing by exactly one of "account" (an adapter account id such as "claude/a1",
+accounts.account_of), "member" (a wrapper member as its "<member>: ..." lines name it,
+agents.member_of) or "command" (a cooldown record key as `actl tickets` lists it); "usable" is true
+or false; "resets_at" and every other field are informational. devloop knows no service: where the
+numbers come from (and any secret needed to read them) stays in the project's command.
+
+A row with "usable": true drops the matching records (cooldown.drop), so the next start tries them:
+- account: that account's records (its key "<id>" or "<id> <model>");
+- member: the records under the member's name, records whose "member" is it, and wrapper quota
+  records whose "members" (or, for older records, whose text's member lines) name it;
+- command: the record under that key.
+Only quota records are dropped by "usable": true alone. A no_credit or needs_login record needs a
+human (a probe that sees quota proves neither credit nor a login), so it is dropped only when the row
+also says "state": "ok". A record written after the probe ran (its "since" later than the probe's
+time) is newer evidence and stays. Rows with "usable": false change nothing.
+
+The result is cached machine-wide in <machine folder>/availability.json under the project root and
+the command string, for devloop.availability_ttl_seconds (default 300): a burst of dispatches runs
+the probe once (a lock file, availability.json.lock, is held while the cache is read and the probe
+runs, so concurrent starts wait for one run rather than each running it). A failing, slow or
+malformed probe is cached too (so it costs one PROBE_TIMEOUT per TTL), prints one line on stderr
+when it runs and changes nothing: dispatch goes on with the stored records.
+"""
+
+import fcntl
+import hashlib
+import json
+import os
+import sys
+import time
+
+from . import cooldown, machine, osx
+
+PROBE_TIMEOUT = 30
+KINDS = ("account", "member", "command")
+
+
+def cache_path():
+    return os.path.join(machine.folder(), "availability.json")
+
+
+def _cache_key(root, command):
+    return hashlib.sha1(("%s\0%s" % (root, command)).encode("utf-8", "surrogateescape")).hexdigest()[:16]
+
+
+def parse(text):
+    """The rows of a probe's stdout: [row] of the valid ones (a dict naming exactly one KINDS string
+    and a bool "usable"). Raises ValueError when the output is not {"rows": [...]}."""
+    try:
+        data = json.loads(text)
+    except ValueError:
+        raise ValueError("its output is not JSON: %r" % (text.strip()[:80],))
+    if not isinstance(data, dict) or not isinstance(data.get("rows"), list):
+        raise ValueError('its output is not an object with a "rows" list: %r' % (text.strip()[:80],))
+    out = []
+    for row in data["rows"]:
+        if not isinstance(row, dict) or not isinstance(row.get("usable"), bool):
+            continue
+        named = [k for k in KINDS if isinstance(row.get(k), str) and row[k]]
+        if len(named) == 1:
+            out.append(row)
+    return out
+
+
+def run(cfg):
+    """Run the probe once (no cache): (rows, None), or (None, why it failed)."""
+    command = cfg.values.get("availability")
+    try:
+        res = osx.run(["/bin/sh", "-c", command], cwd=cfg.root, env=cfg.env(), timeout=PROBE_TIMEOUT,
+                      what="devloop.availability")
+    except osx.OSFailure as exc:
+        return None, str(exc)
+    if res.timed_out:
+        return None, "it did not finish within %d s" % PROBE_TIMEOUT
+    if res.rc != 0:
+        tail = (res.err or res.out).strip().splitlines()[-1:] or [""]
+        return None, "it exited %s: %s" % (res.rc, tail[0][:200])
+    try:
+        return parse(res.out), None
+    except ValueError as exc:
+        return None, str(exc)
+
+
+def probe(cfg, now=None):
+    """(rows or None, error or None, the epoch the probe ran, whether it ran now) from the cache
+    when it holds a result of this root and command younger than availability_ttl_seconds, else
+    from a run (cached). (None, None, None, False) when devloop.availability is not set."""
+    command = cfg.values.get("availability")
+    if not command:
+        return None, None, None, False
+    ttl = cfg.values.get("availability_ttl_seconds")
+    target = cache_path()
+    name = _cache_key(cfg.root, command)
+    try:
+        osx.makedirs(os.path.dirname(target))
+        fd = os.open(target + ".lock", os.O_RDWR | os.O_CREAT, 0o644)
+    except (OSError, osx.OSFailure):
+        fd = None                # no lock and no cache: run it uncached
+    try:
+        if fd is not None:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+        now = time.time() if now is None else now
+        try:
+            data = osx.read_json(target, None) if fd is not None else None
+        except osx.OSFailure:
+            data = None
+        entries = data.get("entries") if isinstance(data, dict) and isinstance(data.get("entries"), dict) else {}
+        hit = entries.get(name)
+        if isinstance(hit, dict) and isinstance(hit.get("at"), (int, float)) and 0 <= now - hit["at"] < ttl:
+            return hit.get("rows"), hit.get("error"), hit["at"], False
+        rows, error = run(cfg)
+        at = time.time()
+        if fd is not None:
+            entries = {k: v for k, v in entries.items()
+                       if isinstance(v, dict) and isinstance(v.get("at"), (int, float)) and at - v["at"] < 86400}
+            entries[name] = {"root": cfg.root, "command": command, "at": at, "rows": rows, "error": error}
+            try:
+                osx.write_json(target, {"version": 1, "entries": entries})
+            except osx.OSFailure as exc:
+                print("availability: cannot write %s (%s)" % (target, exc), file=sys.stderr)
+        return rows, error, at, True
+    finally:
+        if fd is not None:
+            os.close(fd)
+
+
+def _members(rec):
+    """The wrapper members a record names: its "members", else its text's member lines."""
+    names = rec.get("members")
+    if isinstance(names, list):
+        return set(n for n in names if isinstance(n, str))
+    from .agents import member_of
+    return set(filter(None, (member_of(line) for line in str(rec.get("text") or "").splitlines())))
+
+
+def matches(row, key, rec, at):
+    """Whether usable `row` (probe run at epoch `at`) drops record `rec` stored under `key`."""
+    state = rec.get("state")
+    if state not in ("quota", "no_credit", "needs_login") or row.get("usable") is not True:
+        return False
+    if state != "quota" and row.get("state") != "ok":
+        return False
+    since = cooldown.epoch(rec.get("since"))
+    if since is not None and at is not None and since > at:
+        return False
+    if isinstance(row.get("account"), str):
+        aid = row["account"]
+        return key == aid or key.startswith(aid + " ")
+    if isinstance(row.get("command"), str):
+        return key == row["command"]
+    member = row.get("member")
+    return key == member or rec.get("member") == member or member in _members(rec)
+
+
+def describe(row):
+    kind = next(k for k in KINDS if isinstance(row.get(k), str) and row[k])
+    return "%s %s" % (kind, row[kind])
+
+
+def refresh(cfg):
+    """Before a chain is picked: probe (cached) and drop the records its usable rows clear. One
+    line per dropped record, and one line for a probe that failed when it ran, go to stderr (the
+    run's log). Returns the dropped [(key, record)]; [] when devloop.availability is not
+    set, the probe failed or nothing matched. Never raises for the probe's sake."""
+    values = getattr(cfg, "values", None)
+    if not isinstance(values, dict) or not values.get("availability"):
+        return []
+    try:
+        rows, error, at, ran = probe(cfg)
+    except Exception as exc:     # a broken cache or lock must not block a dispatch
+        rows, error, at, ran = None, str(exc), None, True
+    if error is not None:
+        if ran:
+            print("availability: devloop.availability failed, going on with the stored cooldown records (%s)"
+                  % error, file=sys.stderr)
+        return []
+    usable = [r for r in rows or [] if r.get("usable") is True]
+    if not usable:
+        return []
+    why = {}
+
+    def match(key, rec):
+        for row in usable:
+            if matches(row, key, rec, at):
+                why[key] = row
+                return True
+        return False
+    gone = cooldown.drop(match, "availability")
+    for key, rec in gone:
+        print("availability: %s is usable: dropped the %s record of %s%s" % (
+            describe(why[key]), rec.get("state"), key, " (until %s)" % rec["until"] if rec.get("until") else ""),
+            file=sys.stderr)
+    return gone

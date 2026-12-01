@@ -154,6 +154,9 @@ one, `actl doctor: no findings` when there is none, and exits 1 when any row is 
   `--model <name>`, or an accounts entry that gives an account no model (neither the entry's
   `"model"` nor the account's registry `"model"`), is one error row with devloop's text, naming the
   role's chain place, the command or account and the fix; the same text refuses that chain at start.
+- When `devloop.availability` is set (#53), doctor runs the probe once, uncached:
+  `info: devloop.availability (<command>): <n> row(s), <k> usable`, or
+  `warning: devloop.availability (<command>) failed: <why>; dispatch goes on with the stored cooldown records`.
 - Last, when devloop's settings load and the pool folder (devloop.pool) is a git repository
   (has `.git`) whose real path is agent-control's folder or lies under it, and the pool has no
   remote named devloop.pool_remote (null counts as none), one warning row:
@@ -476,6 +479,11 @@ waiting.
 says its credit balance is too low is skipped by every chain start on the machine for this long
 and then tried once more (see "No credit" under Agents, models and tests); a failure that says so
 again skips it this long again, with no second page.
+
+`devloop.availability` (default `null`, a shell command; #53, D-119) and
+`devloop.availability_ttl_seconds` (default `300`, a number of seconds >= 0): an availability probe
+the project provides, asked before a role's chain is picked; see "Availability probe" under Agents,
+models and tests.
 
 `devloop.max_unmeasured_red_checks` (default `2`, a whole number >= 1): a red check that ends
 unmeasured (the test interface could not run the verifier's cases on the code before the change) is
@@ -1259,8 +1267,8 @@ Platform notes:
   too low") in its CLI error text is a no-credit failure, checked after login and before quota.
   `no_credit` is its own state, apart from `needs_login`:
   - A wrapper that tries several members prints each member's line behind the member's name,
-    `<member>: text` (also `<member> | text` or `[<member>] text`; `<member>` is `<word>:<word>`
-    such as `claude-api:opus`, `agents.member_of`). Each member whose line says no credit gets the
+    `<member>: text` (also `<member> | text` or `[<member>] text`; `<member>` is two or more words joined by `:`
+    such as `claude-api:opus` or `agy:acct1:pro`, `agents.member_of`). Each member whose line says no credit gets the
     record `{"state": "no_credit", "until": null, "member", "command", "text", ...}` under its
     name: it parks nothing (the wrapper picks its members) and its first failure sends one env
     page `credit-<member>` naming the member and the wrapper.
@@ -1286,6 +1294,47 @@ Platform notes:
     basename | account id>` removes it at once after you add credit.
   - A `needs_human` record written by an older devloop no longer parks anything and is dropped at
     the next write of the cooldown file.
+- Availability probe (#53, D-119, `devloop.availability`, core/availability.py): a stored quota
+  `until` can be stale (a weekly window refilled early, a wrapper parked for a member that is not
+  the first to come back). With `devloop.availability` set to a shell command, devloop runs it
+  (`sh -c`, cwd = the project root, devloop's environment with `AC_ROOT`, at most 30 s) before every
+  chain start (`agents.start`, each fall-through and restart), on every poll of a parked wait and
+  before the controller decides a `parked` ticket is still held. It prints one JSON object on stdout:
+
+  ```json
+  {"rows": [
+    {"account": "claude/a1", "usable": true,  "resets_at": null},
+    {"member": "agy:acct1:pro", "usable": true},
+    {"command": "rotate.sh large", "usable": false, "resets_at": "2026-12-04T08:36:00Z"}
+  ]}
+  ```
+
+  Each row names exactly one of `account` (an adapter account id), `member` (a wrapper member as its
+  `<member>: ...` lines name it) or `command` (a cooldown record key, as `actl tickets` lists it),
+  and `usable` (true or false); `resets_at` and any other field are informational. Rows that do not
+  fit are skipped. devloop knows no service: the command turns whatever the project reads (a local
+  quota endpoint, a CLI's status) into these rows.
+  - A row with `usable` true drops the matching quota records, one stderr line each (`availability:
+    <kind> <name> is usable: dropped the quota record of <key> (until ...)`, in the run's log), and
+    the command is tried again: `account` → that account's records (`<id>` and `<id> <model>`);
+    `member` → records under the member's name, records whose `member` is it and the quota records
+    of wrappers whose message named it (a wrapper's quota record lists the members its lines named
+    in `members`); `command` → the record under that key.
+  - Conservative rule: `usable` true alone drops only quota records. A `no_credit` or `needs_login`
+    record needs a human (seeing quota proves neither credit nor a login), so it is dropped only when
+    the row also says `"state": "ok"`. A record written after the probe ran is newer evidence and
+    stays. Rows with `usable` false change nothing.
+  - Cache: the result is kept machine-wide in `<machine folder>/availability.json` under the project
+    root and the command string for `devloop.availability_ttl_seconds` (default 300; 0 = every
+    start); a lock held while the cache is read and the probe runs makes a burst of dispatches run it
+    once.
+  - A probe that fails, times out or prints something that is not `{"rows": [...]}` never blocks a
+    dispatch: devloop prints one line (`availability: devloop.availability failed, going on with the
+    stored cooldown records (<why>)`), caches the failure for the same TTL and goes on as without
+    the setting. `actl doctor` runs the probe once (uncached) and shows its row count or the error.
+  - Without the setting the stored records decide, as before; a multi-member wrapper's quota record
+    waits for the earliest reset among its members' lines (`agents.reset_of`; member names may have
+    more than two `:`-joined words, `agy:acct1:pro`).
 - Handoff instead of a long wait: when every command of an issuer's agent chain is parked and the
   earliest quota reset is more than `devloop.handoff_wait_minutes` away (or there is no quota
   record: a login park never resets; `no_credit` records do not count), `finish()` raises `agents.LongWait` instead of
@@ -1423,6 +1472,12 @@ change in the wrapper.
   then; after adding credit run `actl tickets login-ok <member or command>` to try it at once.
   Records `needs_human` from an older devloop (the wrapper's path parked until login-ok) stop
   parking with this version; nothing needs to be cleared by hand.
+- Availability (#53): a project that can read its accounts' live quota (a local quota service,
+  a CLI's status command) sets `devloop.availability` to a script that prints the rows of
+  "Availability probe" (account ids, wrapper members or cooldown keys with `usable`). When that
+  source needs a secret (an API key), the script reads it from wherever the project keeps it and
+  devloop never sees it: devloop only runs the command and reads its stdout. Whether the controller
+  may run a script that uses that secret is the project user's call (D-119).
 - Copied agent wrappers (new projects): a new project copies no agent wrapper scripts (rotate.sh,
   agy.sh, claude-api/claude) and no config paths from another project. Add its accounts with
   `actl accounts add`, then `actl init` writes devloop.agents from them (or, for an existing
