@@ -360,6 +360,7 @@ class T219Acceptance(ConfigSandbox):
             "worker": [e("opus", "medium")],
             "worker_simple": [e("sonnet", "medium")],
             "verifier": [e("opus", "medium")],
+            "verifier_simple": [e("sonnet", "medium")],
             "reviewer": [e("opus", "medium")],
             "fixer": [e("opus", "medium")],
             "consolidator": [e("fable", "medium"), e("opus", "medium")],
@@ -508,7 +509,7 @@ class T219Acceptance(ConfigSandbox):
         block = json.loads(done.stdout)
         self.assertEqual(list(block), list(self._starter()))
         entries = [entry for chain in block.values() for entry in chain]
-        self.assertEqual(len(entries), 9)
+        self.assertEqual(len(entries), 10)
         for entry in entries:
             self.assertEqual(entry["accounts"], ["claude/z9"], entry)
         self.assertEqual(digest(self.config), before)
@@ -1078,9 +1079,9 @@ class T219StarterUnits(ConfigSandbox):
     def test_one_entry_per_default_command(self):
         reg = self.registry({"claude/a": json.dumps({"cli": "claude", "kind": "login"})})
         block = self.starter(reg)
-        self.assertEqual(list(block), ["creator", "worker", "worker_simple", "verifier", "reviewer",
-                                       "fixer", "consolidator", "consolidator_peer"])
-        self.assertEqual([len(v) for v in block.values()], [1, 1, 1, 1, 1, 1, 2, 1])
+        self.assertEqual(list(block), ["creator", "worker", "worker_simple", "verifier", "verifier_simple",
+                                       "reviewer", "fixer", "consolidator", "consolidator_peer"])
+        self.assertEqual([len(v) for v in block.values()], [1, 1, 1, 1, 1, 1, 1, 2, 1])
         self.assertEqual(block["consolidator"],
                          [{"accounts": ["claude/a"], "model": {"claude": "fable"}, "effort": "medium"},
                           {"accounts": ["claude/a"], "model": {"claude": "opus"}, "effort": "medium"}])

@@ -1118,15 +1118,15 @@ class Landing(LoopCase):
             self.assertTrue(os.path.isfile(path), (role, sorted(os.listdir(runs))))
             with open(path) as fh:
                 text = fh.read()
-            self.assertIn("## app.py - The app.\n- `hello(name)` Say hello.", text)
+            self.assertIn("\napp.py - The app.\n", text)
+            self.assertNotIn("hello", text)
             with open(os.path.join(runs, "r1-" + role, "prompt.md")) as fh:
                 prompt = fh.read()
-            self.assertIn("Code map (generated from this tree right before this run; read it before "
-                          "searching, never edit it): " + path, prompt)
+            self.assertIn("then Grep/Read those files; never edit it): " + path + "\n", prompt)
             self.assertNotIn("<<devloop:code-map>>", prompt)
         with open(os.path.join(runs, "r1-reviewer", "code-map.md")) as fh:
             reviewed = fh.read()
-        self.assertIn("## cases/ - test root: 1 file, not listed", reviewed)   # the verifier's case
+        self.assertIn("\ncases/ - test root: 1 file, not listed\n", reviewed)   # the verifier's case
 
     def test_a_failed_code_map_build_still_starts_the_agent(self):
         from core import agents, codemap

@@ -794,7 +794,7 @@ def cost_value(row, key):
     return str(v)
 
 
-DAG_ROLE_TEXT = {"worker": "worker", "worker_simple": "worker", "verifier": "驗證者寫案例", "reviewer": "覆核"}
+DAG_ROLE_TEXT = {"worker": "worker", "worker_simple": "worker", "verifier": "驗證者寫案例", "verifier_simple": "驗證者寫案例", "reviewer": "覆核"}
 NO_GROUP = "未分組"
 BLOCKED_TEXT, BLOCKER_TEXT = "被卡住", "卡住的源頭"
 WAIT_PATH_TEXT, MEMBER_TEXT = "等待路徑", "組內待做"

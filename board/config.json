@@ -277,6 +277,12 @@
   "devloop": {
     "pool_branch": "pool/agent-control",
     "release": "sh scripts/release.sh",
+    "delegate_reading": [
+      "creator",
+      "reviewer",
+      "consolidator"
+    ],
+    "delegate_model": "haiku",
     "required_fields": {
       "vision": "which item of docs/VISION.md and which of its four metrics this ticket improves, and roughly by how much",
       "removes": "which gate, rule or step this ticket removes (VISION: add one, remove one); 'none' only with the reason"

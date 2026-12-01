@@ -110,7 +110,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from core import agents, chain, cooldown, inflight, logtail, memory, osx, pages, phase, sandbox, slots, testrun, ticketlock, worktrees  # noqa: E402
 from core.cases import case_definitions, case_mark, changed_definitions, is_test_path, test_roots  # noqa: E402,F401
-from core.config import Config, pool_for  # noqa: E402
+from core.config import SIMPLE_CHAINS, Config, pool_for  # noqa: E402
 from core.gitx import Git, GitError, TreeInUse  # noqa: E402
 from core.pool import event  # noqa: E402
 import ticket_creator  # noqa: E402
@@ -1188,8 +1188,8 @@ class Issuer:
     def start(self, role, template, t, r, cwd):
         self.check_time()
         run_dir = self.cfg.runs_dir(self.id, "r%d-%s" % (r, role))
-        simple = role == "worker" and complexity(t) == "simple"
-        chain = "worker_simple" if simple else role
+        simple = role in SIMPLE_CHAINS and complexity(t) == "simple"
+        chain = SIMPLE_CHAINS[role] if simple else role
         values = {
             "ticket_id": self.id, "ticket_json": json.dumps(_brief(t), indent=2, ensure_ascii=False),
             "round": r, "max_rounds": self.cfg.max_rounds, "branch": self.branch,

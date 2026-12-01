@@ -2365,6 +2365,18 @@ class T115Acceptance(LoopCase):
         self.assertEqual(t["state"], "landed", t.get("stuck"))
         self.assertEqual(self.worker_rows(t), [(1, "w1"), (2, "w1")])
 
+    def test_a_simple_tickets_verifier_runs_the_verifier_simple_chain(self):
+        def verifier_rows(t):
+            return [row.get("model") for row in t.get("cost") or [] if row.get("role") == "verifier"]
+        self.config(agents=dict({r: AGENT for r in ROLES}, verifier=[BARE_AGENT + ["--model", "v-full"]],
+                                verifier_simple=[BARE_AGENT + ["--model", "v-simple"]]))
+        self.add(1)
+        self.add(2, complexity="complex")
+        snap = self.run_loop()
+        self.assertEqual([snap.ticket(i)["state"] for i in ("1", "2")], ["landed", "landed"])
+        self.assertEqual(verifier_rows(snap.ticket("1")), ["v-simple"])
+        self.assertEqual(verifier_rows(snap.ticket("2")), ["v-full"])
+
     # ------------------------------------------------------------ acceptance 4
 
     def test_4_ids_that_do_not_pass_leave_one_decision_page(self):

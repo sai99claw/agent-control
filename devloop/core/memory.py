@@ -407,7 +407,7 @@ def import_lessons(tx, texts, layer, name, path):
     return queue(tx, texts, layer, name, "lessons import from %s" % path, prefix)
 
 
-READERS = {"creator": ("creator",), "worker": ("worker", "worker_simple"), "verifier": ("verifier",),
+READERS = {"creator": ("creator",), "worker": ("worker", "worker_simple"), "verifier": ("verifier", "verifier_simple"),
            "reviewer": ("reviewer",), "fixer": ("fixer",), "consolidator": ("consolidator",)}
 NOT_PROJECT = ("consolidator",)    # gets its role and model memory, not the project file's path
 

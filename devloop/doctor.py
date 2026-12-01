@@ -25,8 +25,8 @@ import project_config  # noqa: E402
 from core import accounts, config, home_version, osx, phase, rehearse, sandbox  # noqa: E402
 from core.pool import Pool  # noqa: E402
 
-ROLES = ("creator", "worker", "worker_simple", "verifier", "reviewer", "fixer", "consolidator",
-         "consolidator_peer")
+ROLES = ("creator", "worker", "worker_simple", "verifier", "verifier_simple", "reviewer", "fixer",
+         "consolidator", "consolidator_peer")
 NOT_CHECKED = ("warning", "devloop.agents not checked: fix the errors above first", None)
 EDIT = "edit board/config.json"
 
