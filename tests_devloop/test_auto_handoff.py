@@ -142,7 +142,9 @@ class T179Acceptance(LoopCase):
         self.assertIn(reason, fb[-1])
         mark = t.get("parked")
         self.assertIsInstance(mark, dict, t)
-        self.assertEqual(set(mark), {"role", "since", "until", "text"}, mark)
+        # `commands` (the parked commands) lets `tickets login-ok` close this ticket's env page
+        self.assertEqual(set(mark), {"role", "since", "until", "text", "commands"}, mark)
+        self.assertTrue(mark["commands"] and all(isinstance(c, str) for c in mark["commands"]), mark)
         self.assertEqual((mark["role"], mark["until"], mark["text"]), ("worker_simple", until, reason), mark)
         self.assertTrue(began <= mark["since"] <= osx.now(), mark["since"])
 
@@ -366,7 +368,8 @@ class T179Acceptance(LoopCase):
         self.assertEqual(self.state(1), "landed")
         row = self.snap().inbox[name]
         self.assertIs(row.get("acked"), True, row)
-        self.assertEqual(row.get("acked_by"), "superseded")
+        # login-ok closes the env pages of the tickets that waited on that command
+        self.assertEqual(row.get("acked_by"), "tickets login-ok")
 
     # ---------------------------------------------------------------- item 7
 
