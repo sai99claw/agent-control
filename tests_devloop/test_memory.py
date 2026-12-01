@@ -1236,6 +1236,31 @@ class LocalMemoryRepo(LoopCase):
         self.config(memory=os.path.join(self.tmp, "elsewhere"))   # outside the project: as before
         self.cfg()
 
+    def test_a_legacy_custom_folder_in_the_checkout_is_migrated_first(self):
+        from core import memory
+        custom = os.path.join(self.proj, "notes", "mem")
+        old_checkout = os.path.join(self.proj, "memory")
+        self.put(os.path.join(custom, "role", "worker.md"), "CUSTOM-WORKER\n")
+        self.put(os.path.join(old_checkout, "role", "worker.md"), "CHECKOUT-WORKER\n")
+        self.put(os.path.join(old_checkout, "project.md"), "CHECKOUT-PROJECT\n")
+        self.config(memory="notes/mem")
+        err = io.StringIO()
+        with mock.patch("sys.stderr", err):
+            cfg = self.cfg()
+            self.assertEqual(memory.old_places(cfg)[:2], [custom, old_checkout])
+            self.assertEqual(memory.ensure(cfg), self.local)
+        self.assertIn("1 from %s" % custom, err.getvalue())
+        self.assertEqual(self.read(os.path.join(self.local, "role", "worker.md")), "CUSTOM-WORKER\n")
+        self.assertEqual(self.read(os.path.join(self.local, "project.md")), "CHECKOUT-PROJECT\n")
+        # "memory" itself is listed once; the checkout's root is never a place
+        for value, first in (("memory", old_checkout), (".", old_checkout)):
+            self.config(memory=value)
+            with mock.patch("sys.stderr", io.StringIO()):
+                places = memory.old_places(self.cfg())
+            self.assertEqual(places[0], first, value)
+            self.assertEqual(len(places), len({os.path.realpath(p) for p in places}), places)
+            self.assertNotIn(os.path.realpath(self.proj), [os.path.realpath(p) for p in places])
+
     def test_migration_copies_the_old_files_once_and_leaves_them(self):
         from core import memory
         old_checkout = os.path.join(self.proj, "memory")

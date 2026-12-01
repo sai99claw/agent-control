@@ -339,7 +339,21 @@ class Config:
         path = self.values.get("memory")
         if path is None or getattr(self, "_memory_legacy", False):
             return os.path.join(self.root, *LOCAL_MEMORY)
+        return self._memory_setting()
+
+    def _memory_setting(self):
+        path = self.values.get("memory")
         return os.path.normpath(path if os.path.isabs(path) else os.path.join(self.root, path))
+
+    @property
+    def legacy_memory_dir(self):
+        """The legacy devloop.memory folder inside the checkout (_check_memory_folder), else None:
+        the migration into the local repository takes its files first (memory.old_places). The
+        checkout's root itself is never one (its project.md is not memory)."""
+        if not getattr(self, "_memory_legacy", False):
+            return None
+        folder = self._memory_setting()
+        return None if os.path.realpath(folder) == os.path.realpath(self.root) else folder
 
     def _check_memory_folder(self, value):
         """D-109: live memory is never committed into the project's own branch, so a devloop.memory
