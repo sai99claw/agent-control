@@ -22,11 +22,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.join(os.path.dirname(HERE), "scripts")]
 
 import project_config  # noqa: E402
-from core import accounts, config, home_version, osx, phase, rehearse, sandbox  # noqa: E402
+from core import accounts, agents, config, home_version, osx, phase, rehearse, sandbox  # noqa: E402
 from core.pool import Pool  # noqa: E402
 
-ROLES = ("creator", "worker", "worker_simple", "verifier", "verifier_simple", "reviewer", "fixer",
-         "consolidator", "consolidator_peer")
+ROLES = config.ROLES
 NOT_CHECKED = ("warning", "devloop.agents not checked: fix the errors above first", None)
 EDIT = "edit board/config.json"
 
@@ -56,15 +55,33 @@ def program_problem(argv, root, path):
     return None
 
 
-def entry_rows(cfg, role):
-    """A warning for each accounts entry of the role's own setting that selects no account."""
-    value = cfg.values["agents"].get(role)
+def entry_rows(cfg, key):
+    """A warning for each accounts entry of devloop.agents.<key> that selects no account."""
+    value = cfg.values["agents"].get(key)
     entries = [value] if isinstance(value, dict) else value if isinstance(value, list) else []
     registry = accounts.registry_dir(cfg)
     return [("warning", "devloop.agents.%s: the accounts entry %s selects no account in %s"
-             % (role, json.dumps(e["accounts"]), registry), "actl accounts list")
+             % (key, json.dumps(e["accounts"]), registry), "actl accounts list")
             for e in entries if isinstance(e, dict) and "accounts" in e
             and not accounts.select(registry, e["accounts"])]
+
+
+def role_row(cfg, role, chain):
+    """One info row: which chain `role` runs (the shared devloop.agents.default or its own
+    override, D-116) and the models and efforts it runs with."""
+    key, _ = cfg.chain_source(role)
+    source = ("the shared chain (devloop.agents.default)" if key == "default" else "its own chain"
+              if key == role else "%s's own chain (it is set to [] or null)" % key)
+
+    def distinct(values):
+        out = []
+        for v in values:
+            if v not in out:
+                out.append(v)
+        return ", ".join(v or "-" for v in out)
+    return ("info", "devloop.agents: %s runs %s (model %s, effort %s)" % (
+        role, source, distinct(agents.model_of(a) for a in chain), distinct(agents.effort_of(a) for a in chain)),
+        None)
 
 
 def agent_rows(root, rows, path):
@@ -75,14 +92,20 @@ def agent_rows(root, rows, path):
         cfg = config.Config(root)
     except osx.OSFailure as exc:
         return [("error", str(exc), EDIT)]
-    out, problems = [], {}            # key -> [text, fix, roles], first-seen order
+    out, problems, keys = [], {}, []   # problems: key -> [text, fix, roles], first-seen order
     for role in ROLES:
         try:
             chain = cfg.agent_chain(role)
         except osx.OSFailure as exc:
-            out.append(("error", str(exc), EDIT))
+            row = ("error", str(exc), EDIT)
+            if row not in out:          # a broken shared chain is one row, not one per role
+                out.append(row)
             continue
-        out.extend(entry_rows(cfg, role))
+        out.append(role_row(cfg, role, chain))
+        key = cfg.chain_source(role)[0]
+        if key not in keys:
+            keys.append(key)
+            out.extend(entry_rows(cfg, key))
         for argv in chain:
             found = program_problem(argv, root, path)
             if found is None:

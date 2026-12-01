@@ -24,7 +24,7 @@ import threading
 import time
 
 from . import accounts, osx, slots, testrun, worktrees
-from .config import DEFAULT_AGENTS, Config
+from .config import ROLES, Config
 from .gitx import Git
 
 PLAN_ENV = "AC_REHEARSE_PLAN"
@@ -59,7 +59,7 @@ def environments(cfg):
     left out) holds a command that is not an adapter command, then each account id among the
     adapter commands with its first command, in order of first appearance."""
     plain, found = False, {}
-    for role in DEFAULT_AGENTS:
+    for role in ROLES:
         try:
             chain = cfg.agent_chain(role)
         except osx.OSFailure:

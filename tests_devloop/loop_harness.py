@@ -105,7 +105,9 @@ class LoopCase(GitIsolatedCase):
                 "max_parallel": 2, "poll_seconds": 0.2, "issuer_timeout_seconds": 120,
                 "agent_timeout_seconds": 60, "pool_remote": None, "min_free_memory_gib": None,
                 "release": self.release or "echo $DEVLOOP_GROUP $DEVLOOP_TICKETS >> %s" % self.released,
-                "agents": {r: AGENT for r in ROLES}}
+                "agents": {r: AGENT for r in ROLES},
+                # #181: the fixture prompts stay as written; the delegation tests turn it on themselves
+                "delegate_reading": []}
         loop.update(self.loop_extra)
         if self.fill_models and "agents" in self.loop_extra:
             loop["agents"] = fill_models(loop["agents"])
