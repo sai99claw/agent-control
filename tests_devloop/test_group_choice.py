@@ -106,6 +106,24 @@ class T119Acceptance(LoopCase):
         self.assertIn("## Your previous hand-in was rejected", second)
         self.assertIn("new-1: group g1 is pr and takes no new tickets", second)
 
+    def test_51_a_group_whose_fixer_handed_in_a_decision_takes_the_ticket(self):
+        self.add(1, group="g1", state="merged")
+        self.group("g1", "stuck", ["1"])
+        self.pool.update(lambda tx: tx.put_group(dict(tx.data.groups["g1"], fix_round=1, fixer_decision=1)),
+                         "test: fixer decision")
+        res = self.open_with("into_g1")
+        self.assertEqual(res.returncode, 0, self.out(res))
+        self.assertIn("- g1 (stuck: its fixer handed in a decision; takes a new ticket that fixes on its branch "
+                      "what the fixer may not, such as a wrong test a member added): #1 [merged] ticket 1",
+                      self.groups_section(self.prompt(1)))
+        snap = self.snap()
+        g = snap.groups["g1"]
+        self.assertEqual((g["state"], g["fix_round"], g["members"]), ("open", 0, ["1", "2"]))
+        self.assertNotIn("fixer_decision", g)
+        self.assertEqual(events(g)[-2:], ["open again for #2: its fixer handed in a decision (#51)",
+                                          "member #2 added by the opener"])
+        self.assertEqual(snap.ticket("2").get("group"), "g1")
+
     def test_a_ticket_after_a_later_group_moves_its_group_behind(self):
         """#122: the DAG orders the groups, so g1 moves behind g2 instead of the hand-in being refused."""
         from core import chain

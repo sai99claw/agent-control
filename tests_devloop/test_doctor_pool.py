@@ -155,5 +155,60 @@ class PoolRowsTest(GitIsolatedCase):
         self.assertEqual(self.rows(), [])
 
 
+class TestFileRows(GitIsolatedCase):
+    """#50: doctor warns when the project's test files are no test files under its tests config."""
+
+    def setUp(self):
+        super().setUp()
+        self.tmp = os.path.realpath(tempfile.mkdtemp(prefix="test-file-rows-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.proj = os.path.join(self.tmp, "one")
+        self.wt = os.path.join(self.tmp, "wt")
+        for rel in ("e2e/wish-status.e2e.mjs", "e2e/dump-ask.e2e.mjs", "e2e/README.md", "src/app.mjs",
+                    "docs/notes.md"):
+            path = os.path.join(self.proj, rel)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w") as fh:
+                fh.write("x\n")
+        self.configure({"run": "python3 scripts/ac-tests.py run"})
+        git(self.proj, "init", "-q", "-b", "main")
+        git(self.proj, "add", "-A")
+        git(self.proj, "commit", "-q", "-m", "init")
+
+    def configure(self, tests):
+        os.makedirs(os.path.join(self.proj, "board"), exist_ok=True)
+        with open(os.path.join(self.proj, "board", "config.json"), "w") as fh:
+            json.dump({"config_version": 2, "tests": tests,
+                       "devloop": {"pool": os.path.join(self.tmp, "pool"), "worktrees": self.wt}}, fh)
+
+    def test_test_files_by_shape_warn_once_with_examples_and_the_fix(self):
+        rows = doctor.test_file_rows(self.proj)
+        self.assertEqual(rows, [(
+            "warning", "2 test file(s) are no test files to devloop (e2e/dump-ask.e2e.mjs, "
+            "e2e/wish-status.e2e.mjs): a verifier's cases there are refused and the fixer may change them",
+            "set tests.roots in board/config.json to their folders or globs, e.g. [\"e2e\"] "
+            "(devloop/README.md, Test files)")])
+
+    def test_no_row_once_tests_roots_covers_them(self):
+        for roots in (["e2e/**/*.e2e.mjs"], ["e2e"]):
+            self.configure({"run": "x", "roots": roots})
+            self.assertEqual(doctor.test_file_rows(self.proj), [], roots)
+
+    def test_the_last_full_runs_ids_name_the_files(self):
+        out = os.path.join(self.wt, "runs", "regression", "int-g1", "full")
+        os.makedirs(out)
+        with open(os.path.join(out, "result.json"), "w") as fh:
+            json.dump({"schema": 1, "ids": [{"id": "src/app.mjs.App.starts", "status": "pass"},
+                                            {"id": "e2e/README.md", "status": "pass"}]}, fh)
+        self.configure({"run": "x", "roots": ["e2e"]})
+        rows = doctor.test_file_rows(self.proj)
+        self.assertEqual(len(rows), 1, rows)
+        self.assertIn("1 test file(s) are no test files to devloop (src/app.mjs)", rows[0][1])
+
+    def test_a_unittest_root_holding_code_gives_no_row(self):
+        self.configure({"unittest": {"roots": ["src"]}, "roots": ["e2e"]})
+        self.assertEqual(doctor.test_file_rows(self.proj), [])
+
+
 if __name__ == "__main__":
     unittest.main()

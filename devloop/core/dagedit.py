@@ -33,6 +33,31 @@ def _mentions(t, ident):
     return False
 
 
+def takes_fix_ticket(g):
+    """#51: a stuck group whose fixer handed its red regression to the user (`fixer_decision`, set
+    when auto_fixer ends a round with rc 3: a decision, blocked or rejected hand-in, or a round
+    refused for changing a case or test) takes a ready ticket. The fixer changes no test (D-110),
+    so a test a member added that is wrong is fixed by a ticket whose worker works on the group
+    branch; the group opens again and goes back to the regression once that ticket merged."""
+    return g.get("state") == "stuck" and g.get("fixer_decision") is not None and not g.get("job")
+
+
+def reopen(g, n, by=None, why=None):
+    """Open the takes_fix_ticket group `g` for #n (in place, one event): fix rounds back to 0 and
+    the old round's report dropped, as `tickets ready gN` does."""
+    g["state"], g["fix_round"], g["job"] = "open", 0, None
+    for key in ("fixer_decision", "fix_end_sha", "fix_retry", "fix_report", "paused"):
+        g.pop(key, None)
+    detail = {k: v for k, v in (("by", by), ("why", why)) if v}
+    event(g, "open again for #%s: its fixer handed in a decision (#51)" % n, **detail)
+    return g
+
+
+def takes_tickets(g):
+    """An open group, or a stuck one takes_fix_ticket lets a ticket into."""
+    return g.get("state") == "open" or takes_fix_ticket(g)
+
+
 class Refused(Exception):
     """A change refused by its check; nothing was written. str() is the refusal line."""
 
@@ -100,7 +125,7 @@ def _refusal(data, n, why, add, drop, to, mentions=True):
         g = data.groups.get(to)
         if g is None:
             return "group %s does not exist" % to
-        if g.get("state") != "open":
+        if not takes_tickets(g):
             return "group %s is %s" % (to, g.get("state"))
         if t.get("group") == to:
             return "#%s is already in %s" % (n, to)
@@ -121,6 +146,8 @@ def _changed(data, n, add, drop, to):
     gid = data.next_group_id() if to == "new" else to
     if to == "new":
         snap.groups[gid] = {"id": gid, "state": "open", "members": [], "created": osx.now()}
+    elif takes_fix_ticket(snap.groups[gid]):
+        snap.groups[gid]["state"] = "open"
     if old in snap.groups:
         g = snap.groups[old]
         g["members"] = [x for x in g.get("members") or [] if x != n]
@@ -182,6 +209,9 @@ def apply(tx, n, by, why, add=None, drop=None, to=None, mentions=True):
     else:
         gid = to
         g = tx.data.groups[gid]
+        if takes_fix_ticket(g):
+            reopen(g, n, by=by, why=why)
+            close_pages(tx, gid, "dag move")      # its fixer's decision page: this ticket answers it
         g["members"] = list(g.get("members") or []) + [n]
         event(g, "dag: member #%s moved in from %s" % (n, old_name), by=by, why=why)
         tx.put_group(g)

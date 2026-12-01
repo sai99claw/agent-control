@@ -306,13 +306,16 @@ def group_problems(result, snap):
             valid[key] = g
         elif g not in groups:
             out.append("%s: group %s does not exist" % (key, g))
-        elif (groups[g] or {}).get("state") != "open":
+        elif not dagedit.takes_tickets(groups[g] or {}):
             out.append("%s: group %s is %s and takes no new tickets" % (key, g, groups[g].get("state")))
         else:
             valid[key] = g
     trial = Snapshot(copy.deepcopy(snap.raw))
     for k, g in enumerate(news):
         trial.groups[g] = {"id": g, "state": "open", "created": "~%06d" % k}
+    for g in set(valid.values()) - set(news):
+        if dagedit.takes_fix_ticket(trial.groups[g]):
+            trial.groups[g]["state"] = "open"
     for t in result["tickets"]:
         key = str(t["key"])
         trial.dag[key] = {"depends_on": [str(d) for d in (dag.get(key) or {}).get("depends_on") or []]}
@@ -383,6 +386,9 @@ def write_new(pool, result, request, fields=EDITABLE, by=None, cost=None, origin
             if not NEW_GROUP.match(gid):
                 row["group"] = gid
                 g = tx.data.groups[gid]
+                if dagedit.takes_fix_ticket(g):
+                    dagedit.reopen(g, ident, by="opener")
+                    close_pages(tx, gid, "opener")
                 g["members"] = list(g.get("members") or []) + [ident]
                 event(g, "member #%s added by the opener" % ident)
                 tx.put_group(g)
@@ -437,6 +443,9 @@ def groups_section(snap):
         g = snap.groups[gid]
         state = g.get("state")
         head = ("- %s (open, takes new tickets): " % gid if state == "open"
+                else "- %s (stuck: its fixer handed in a decision; takes a new ticket that fixes on its "
+                     "branch what the fixer may not, such as a wrong test a member added): " % gid
+                if dagedit.takes_fix_ticket(g)
                 else "- %s (%s, takes no new tickets): " % (gid, state))
         members = []
         for m in g.get("members") or []:

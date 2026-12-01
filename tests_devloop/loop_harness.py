@@ -111,7 +111,7 @@ class LoopCase(GitIsolatedCase):
             loop["agents"] = fill_models(loop["agents"])
         config = {"config_version": 2,
                   "tests": {"preflight": TESTS + " preflight", "run": TESTS + " run", "full": TESTS + " full",
-                            "unittest": {"roots": ["cases"]}},   # the fake verifier's cases folder
+                            "roots": ["cases"]},   # the fake verifier's cases folder (#50)
                   "hard_block": {"paths": ["docs/DECISIONS.md"], "dirs": [], "patterns": []},
                   "devloop": loop}
         with open(os.path.join(self.proj, "board", "config.json"), "w") as fh:

@@ -3,7 +3,6 @@ revisions. Shared by ticket_issuer (a ticket branch changes the verifier's cases
 worker declared it, D-110) and auto_fixer (a fix round changes no case and no test, issue #36)."""
 
 import ast
-import fnmatch
 import re
 
 from .gitx import GitError
@@ -51,37 +50,78 @@ def changed_definitions(mine, theirs):
                   key=lambda k: (k[0], k[1] or ""))
 
 
+def _as_list(value):
+    return [str(v).replace("\\", "/").strip() for v in (value if isinstance(value, list) else [value]) if v]
+
+
+def _is_glob(rule):
+    return any(ch in rule for ch in "*?[")
+
+
 def test_roots(cfg):
-    """The project's configured test locations (board/config.json `tests`): every
-    tests.unittest.roots folder and every tests.junit.files glob, as a tuple of strings."""
+    """The project's test locations (board/config.json `tests`) as is_test_path rules, a tuple of
+    strings: every `tests.roots` entry as written (a folder or a glob, #50); every
+    `tests.junit.files` entry as written (a glob or a file); and for every `tests.unittest.roots`
+    folder only its discovery pattern, `<root>/**/<tests.unittest.pattern>` (default test_*.py):
+    a discovery start folder also holds the code its tests sit next to (#51)."""
     raw = getattr(cfg, "raw", None) or {}
     tests = raw.get("tests") or {}
-    out = []
-    for key, sub in (("unittest", "roots"), ("junit", "files")):
-        vals = (tests.get(key) or {}).get(sub) or []
-        out += [str(v) for v in (vals if isinstance(vals, list) else [vals]) if v]
+    tests = tests if isinstance(tests, dict) else {}
+    unit = tests.get("unittest") if isinstance(tests.get("unittest"), dict) else {}
+    junit = tests.get("junit") if isinstance(tests.get("junit"), dict) else {}
+    pattern = str(unit.get("pattern") or "test_*.py")
+    out = _as_list(tests.get("roots"))
+    for root in _as_list(unit.get("roots")):
+        root = root.strip("/")
+        out.append("**/" + pattern if root in ("", ".") else "%s/**/%s" % (root, pattern))
+    out += _as_list(junit.get("files"))
     return tuple(out)
 
 
-def _under_root(path, root):
-    root = root.replace("\\", "/").strip("/")
-    if not root or root == ".":
-        return False
-    if any(ch in root for ch in "*?["):
-        return fnmatch.fnmatch(path, root) or fnmatch.fnmatch(path, root.replace("**/", ""))
-    return path == root or path.startswith(root + "/")
+def glob_match(path, pattern):
+    """`path` (relative, `/`-separated) matches the glob `pattern` as Python's recursive glob reads
+    it: `*`, `?` and `[...]` stay inside one folder level, `**` spans any number of levels."""
+    rx, i = "", 0
+    while i < len(pattern):
+        if pattern.startswith("**/", i):
+            rx, i = rx + "(?:.*/)?", i + 3
+        elif pattern.startswith("**", i):
+            rx, i = rx + ".*", i + 2
+        elif pattern[i] == "*":
+            rx, i = rx + "[^/]*", i + 1
+        elif pattern[i] == "?":
+            rx, i = rx + "[^/]", i + 1
+        elif pattern[i] == "[" and "]" in pattern[i + 2:]:
+            j = pattern.index("]", i + 2)
+            inner = pattern[i + 1:j]
+            inner = "^" + inner[1:] if inner.startswith("!") else inner
+            rx, i = rx + "[" + inner.replace("\\", "\\\\") + "]", j + 1
+        else:
+            rx, i = rx + re.escape(pattern[i]), i + 1
+    return re.fullmatch(rx, path) is not None
+
+
+def _matches(path, rule):
+    rule = rule.replace("\\", "/").strip()
+    if rule.startswith("./"):
+        rule = rule[2:]
+    if _is_glob(rule):
+        return glob_match(path, rule)
+    rule = rule.strip("/")
+    return bool(rule) and rule != "." and (path == rule or path.startswith(rule + "/"))
 
 
 def is_test_path(path, roots=()):
-    """A path the project's tests live in: under a configured test root (`roots`, test_roots(cfg):
-    a folder or a glob), any conftest.py, and by the usual conventions a tests/ or test/ folder,
-    test_*.py, *_test.*, *.test.*, *.spec.*."""
+    """A path the project's tests live in: one a rule of `roots` (test_roots(cfg)) takes, any
+    conftest.py, and by the usual conventions a tests/ or test/ folder, test_*.py, *_test.*,
+    *.test.*, *.spec.*. A rule is a glob (the files it matches) or a folder or file (the file and
+    everything under the folder)."""
     path = path.replace("\\", "/")
     parts = path.split("/")
     base = parts[-1]
     if "__pycache__" in parts or base.endswith((".pyc", ".pyo")):
         return False                                    # generated, not a test
-    if base == "conftest.py" or any(_under_root(path, r) for r in roots or ()):
+    if base == "conftest.py" or any(_matches(path, r) for r in roots or ()):
         return True
     if any(p in ("test", "tests", "__tests__") for p in parts[:-1]):
         return True

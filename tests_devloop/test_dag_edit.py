@@ -258,6 +258,25 @@ class T125Acceptance(LoopCase):
         self.pool.update(lambda tx: tx.put_group(dict(tx.data.groups["g2"], state="open")), "test: open")
         self.ok("move", "1", "--to", "g2", "--reason", "r")
 
+    def test_51_move_into_a_group_whose_fixer_handed_in_a_decision(self):
+        self.fixture({"g1": ("open", ["1"]), "g2": ("stuck", ["2"])},
+                     {"1": dict(group="g1"), "2": dict(group="g2", state="merged")})
+        self.pages(p_g2="g2")
+        stuck = dict(fix_round=2, fixer_decision=2, fix_end_sha="abc", fix_report="r.json", job={"kind": "fixer"})
+        self.pool.update(lambda tx: tx.put_group(dict(tx.data.groups["g2"], **stuck)), "test: fixer job")
+        self.refused(("move", "1", "--to", "g2", "--reason", "r"), "group g2 is stuck")
+        self.pool.update(lambda tx: tx.put_group(dict(tx.data.groups["g2"], job=None)), "test: fixer done")
+        self.ok("move", "1", "--to", "g2", "--reason", "fix the test #2 added", "--by", "bob")
+        snap = self.snap()
+        g2 = snap.groups["g2"]
+        self.assertEqual((g2["state"], g2["fix_round"], g2["members"]), ("open", 0, ["2", "1"]))
+        for key in ("fixer_decision", "fix_end_sha", "fix_report"):
+            self.assertNotIn(key, g2)
+        self.assertEqual(self.by_why(g2, "open again for #1: its fixer handed in a decision (#51)"),
+                         [("bob", "fix the test #2 added")])
+        self.assertEqual(snap.tickets["1"]["group"], "g2")
+        self.assertEqual(self.acked_by(), {"p_g2": "dag move"})
+
     def test_e_ticket_cycle(self):
         self.fixture({"g1": ("open", ["1", "2"])},
                      {"1": dict(group="g1"), "2": dict(group="g1", deps=["1"])})

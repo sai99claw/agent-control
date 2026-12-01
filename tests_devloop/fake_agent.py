@@ -108,6 +108,8 @@ if role == "worker":
                               "    def test_it(self):\n        pass\n" % ticket)
     if action == "red":
         open("red.txt", "w").write("x")
+    if action == "unred" and os.path.exists("red.txt"):   # #51: a ticket that fixes what a member broke
+        os.unlink("red.txt")
     if action == "move_main_files":   # #29: $FAKE_WORKER_FILES here, then $FAKE_MAIN_FILES committed to main
         for rel, text in json.loads(os.environ.get("FAKE_WORKER_FILES") or "{}").items():
             os.makedirs(os.path.dirname(rel) or ".", exist_ok=True)

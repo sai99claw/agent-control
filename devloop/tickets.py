@@ -133,7 +133,7 @@ def cmd_ready_group(pool, cfg, gid, why, note=None, by=None, page=None, via=None
             raise osx.OSFailure("group %s: its integration branch %s no longer exists" % (gid, g["branch"]))
         g["state"], g["fix_round"], g["job"] = "pr", 0, None
         g.pop("fix_end_sha", None)   # the user's re-verify is not the regression after a fix round
-        for key in ("fix_retry", "fix_report", "paused"):   # no fixer with the old report: verify first
+        for key in ("fix_retry", "fix_report", "paused", "fixer_decision"):   # no fixer with the old report: verify first
             g.pop(key, None)
         detail = {"why": why}
         if note is not None:

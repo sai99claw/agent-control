@@ -258,7 +258,7 @@ class RegressionMixin:
             return
         end = {"fix_end_sha": self.repo.sha(g["branch"])} if g.get("branch") else {}
         if rc == 3:
-            self.set_group(gid, "stuck", "fixer needs a decision", job=None, **end)
+            self.set_group(gid, "stuck", "fixer needs a decision", job=None, fixer_decision=rnd, **end)
             return
         self.set_group(gid, "pr", "fixer done (rc %s): verify again" % rc, job=None, **end)
 

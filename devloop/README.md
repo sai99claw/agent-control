@@ -156,6 +156,14 @@ one, `actl doctor: no findings` when there is none, and exits 1 when any row is 
   `warning: the pool <pool> is inside agent-control's checkout <AC_HOME> and has no remote: a git clean -x in <AC_HOME> deletes it with its tickets and memory`
   with the fix `give it a remote (git -C <pool> remote add <pool_remote or origin> <url>, then push), or set devloop.pool to a folder outside <AC_HOME>`.
   The check writes nothing (no pool record).
+- Then, when devloop's settings load, one warning row when the project's test files are no test
+  files to devloop (core/cases.py `is_test_path` with the project's rules, "Test files" under
+  "Test interface"): the tracked files the ids of the newest full regression result
+  (`<worktrees>/runs/regression/*/full/result.json`) start with, or when that names none, the
+  tracked code files shaped like tests (`*.e2e.*`, `*.spec.*`, `*-spec.*`, `*_spec.*`, `*-test.*`,
+  ... or under a `test`, `tests`, `__tests__`, `e2e`, `spec` or `specs` folder):
+  `warning: <n> test file(s) are no test files to devloop (<up to 3 of them>): a verifier's cases there are refused and the fixer may change them`
+  with the fix `set tests.roots in board/config.json to their folders or globs, e.g. ["<the first one's folder>"] (devloop/README.md, Test files)`.
 
 Doctor checks the PATH of the shell it runs in. A controller run by launchd or systemd has the PATH
 its unit gives it, so run doctor with that PATH to check what the controller will find. A missing
@@ -559,7 +567,7 @@ a blank `--reason`; N unknown or not ready (running, stuck, merged or landed tic
 stuck one is readied first); M unknown, M == N, a dependency N already has, a cancelled M (N would
 wait forever), dropping one N does not have or one N's text mentions (`#M`: that is ticket content,
 so the route for a mentioned dependency is `actl new --revise N`, whose opener judges it and may change
-depends_on and group through its hand-in's `dag`); a group that does not exist, is not open or already holds N; and a change
+depends_on and group through its hand-in's `dag`); a group that does not exist, is not open (a stuck group whose fixer handed in a decision takes N and opens again, #51) or already holds N; and a change
 that makes the ticket DAG or the group order a cycle. `actl dag after gA --add|--drop gB --reason R`
 (D-099) refuses the same way: a blank `--reason`; gA or gB not a group; gA == gB; gA with a regression
 running, verified, landed or cancelled (a group in pr, fixing or stuck may still be reordered); for
@@ -591,8 +599,9 @@ A `done` fix round is checked against its real diff (#36), not only its hand-in.
 what the round's commits (`fix_start_sha`..HEAD) changed, with the issuer's own case reader
 (`core/cases.py`, the one ticket_issuer uses to keep a ticket branch off the verifier's cases):
 every class / function carrying a case mark `T<id>Acceptance` whose definition differs, and every
-changed test file (a `tests/` or `test/` folder, `test_*.py`, `*_test.*`, `*.test.*`, `*.spec.*`)
-that differs in more than its acceptance cases and imports. When the round merged main, what is at
+changed test file ("Test files" under "Test interface": the project's `tests.roots`, `tests.junit.files`
+and unittest discovery pattern, `conftest.py`, a `tests/` or `test/` folder, `test_*.py`, `*_test.*`,
+`*.test.*`, `*.spec.*`) that differs in more than its acceptance cases and imports. When the round merged main, what is at
 HEAD exactly as on main is left out. The fixer changes no test and no acceptance case (D-110): it
 only makes tests that passed before pass again, in code, and hands in `decision` when it thinks a
 test is wrong. Any changed case or test file refuses the round, whatever the hand-in says (a user
@@ -600,6 +609,17 @@ ruling, `tickets.py ready gN --note`, lets the fixer go beyond a ticket's text i
 HEAD is kept under `refs/devloop/refused/<gid>-r<round>`, the branch is reset to `fix_start_sha`,
 one decision page lists what was found (`group-ready` fixes again from the old head,
 `group-cancel`), and auto_fixer exits 3: the group stops.
+
+A group stopped by its fixer (auto_fixer exit 3: a `decision`, `blocked` or `rejected` hand-in, or
+a round refused for changing a case or test) is stuck with `fixer_decision` (the round) and takes
+a ready ticket (#51): `actl dag move N --to gK`, or the opener placing a new ticket in gK. That is
+the way to fix what the fixer may not, such as a wrong test one of the group's own tickets added
+that exists only on int/gK: the ticket's worker works on the group branch (D-110 lets a worker
+change a test it is sure is wrong, declared). The move opens the group again (fix rounds back to 0,
+`fixer_decision`, `fix_end_sha`, `fix_report`, `fix_retry` and `paused` dropped, one `open again
+for #N` event, its pages closed), and once the ticket merged the group goes on as any open group:
+to the regression, and with a red one to the fixer. A group stuck for any other reason takes no
+ticket (`group gK is stuck`); `tickets ready gN` drops `fixer_decision`.
 
 A controller stopped with SIGTERM or SIGINT leaves its issuers, regressions, fixers and release jobs
 running, and the next controller adopts them (#124). An issuer holds a BSD flock on
@@ -720,6 +740,26 @@ devloop runs a project's tests only through `scripts/testiface.py`. Each command
 optional `quick`, `run <id>...`, `full`) is the shell string in `tests.<command>` (`tests.run`,
 `tests.full`, ...) or, when that key is null or absent, the built-in adapter's. Exit codes and the
 fields of `result.json` (schema 1) are those in the docstring of `scripts/testiface.py`.
+
+### Test files
+
+devloop tells test files from code (core/cases.py `is_test_path`, #50, #51): a verifier's branch may
+change only test files (ticket_issuer), and a fix round may change none (D-110). A path is a test
+file when
+
+- one of the project's rules takes it: every `tests.roots` entry (a folder: every file under it; a
+  glob: the files it matches, `*` and `?` inside one folder level, `**` any number of levels);
+  every `tests.junit.files` entry (a glob, or one file); and for every `tests.unittest.roots`
+  folder only the files its discovery pattern matches, `<root>/**/<tests.unittest.pattern>`
+  (default `test_*.py`): a discovery start folder may also hold the code its tests sit next to, so
+  the rest of it is code;
+- or it is any `conftest.py`, or by the usual conventions in a `tests/`, `test/` or `__tests__/`
+  folder, or named `test_*.py`, `*_test.*`, `*.test.*` or `*.spec.*`.
+
+Generated files (`__pycache__/`, `*.pyc`) never are. A project whose tests run through its own
+`tests.run` / `tests.full` and are named otherwise (e.g. `e2e/*.e2e.mjs`) sets `tests.roots`, e.g.
+`["e2e/**/*.e2e.mjs"]`, or `["e2e"]` when that folder holds nothing but tests and their helpers;
+`actl doctor` warns when its test files are not test files under these rules.
 
 ### Timeouts and stopping
 

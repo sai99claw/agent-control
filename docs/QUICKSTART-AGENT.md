@@ -99,6 +99,13 @@ approves it.
 - Python unittest projects can use the built-in adapter (`"adapter": "unittest"` with
   `unittest.roots`); runners that write junit XML can use `"adapter": "junit"`. Anything else: copy
   `templates/project-tests.example.sh` into the project and map each command to the existing runner.
+- Say where the tests live when they are not named `test_*.py`, `*_test.*`, `*.test.*`, `*.spec.*`
+  or sit in a `tests/` / `test/` folder, as with a project's own runner (e.g. `e2e/*.e2e.mjs`): set
+  `tests.roots` to their folders or globs, e.g. `["e2e/**/*.e2e.mjs"]`. devloop refuses a
+  verifier's cases outside test files and lets the fixer change no test file (A's
+  `devloop/README.md`, "Test files"); `actl doctor` warns when existing test files are not covered.
+  A `unittest.roots` folder counts only for its `test_*.py` files (`unittest.pattern`), not for
+  the code beside them.
 - Rehearse each one: `actl test preflight`, `actl test run <one id>`, `actl test full`.
 - A project with no tests yet: wire what exists (even one smoke test) and make "add tests for X"
   among the first requests.

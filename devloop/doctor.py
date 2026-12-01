@@ -7,14 +7,17 @@
 Prints the rows of `scripts/project_config.py doctor`, then one row per devloop.agents command
 that cannot start on this machine (checked against this shell's PATH), the devloop.sandbox
 setting with whether its program is on PATH (an error when it is on and missing, #44), the project
-phase in force (D-114), and a warning when the pool
-lies inside agent-control's checkout with no remote (#226), in the same form; rc 1
+phase in force (D-114), a warning when the pool
+lies inside agent-control's checkout with no remote (#226), and a warning when the project's test
+files are not test files under its tests config (#50), in the same form; rc 1
 when any row is an error. Rows are (severity, text, fix or None). With --rehearse the rehearsal
 follows the rows: rc 2 when it cannot start, else 1 when it or a row failed, else 0.
 """
 
+import glob
 import json
 import os
+import re
 import shutil
 import sys
 
@@ -22,7 +25,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.join(os.path.dirname(HERE), "scripts")]
 
 import project_config  # noqa: E402
-from core import accounts, config, home_version, osx, phase, rehearse, sandbox  # noqa: E402
+from core import accounts, cases, config, home_version, osx, phase, rehearse, sandbox  # noqa: E402
+from core.gitx import Git  # noqa: E402
 from core.pool import Pool  # noqa: E402
 
 ROLES = ("creator", "worker", "worker_simple", "verifier", "verifier_simple", "reviewer", "fixer",
@@ -143,6 +147,59 @@ def pool_rows(root, home=None):
              "folder outside %s" % (path, cfg.pool_remote or "origin", home))]
 
 
+CODE_EXT = (".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".mts", ".cts", ".rb", ".go", ".rs",
+            ".java", ".kt", ".swift", ".sh", ".php", ".cs")
+TEST_FOLDERS = ("test", "tests", "__tests__", "e2e", "spec", "specs")
+TEST_SHAPE = re.compile(r"(\.(e2e|spec|specs|test|tests)|[-_](e2e|spec)|-test)\.[^.]+$")
+
+
+def reported_files(cfg, files):
+    """The tracked files the ids of the newest full regression result (runs/regression/*/full/
+    result.json) start with: the longest file an id equals or continues with `.`, `:`, ` `, `/`
+    or `>`; [] when there is no such result."""
+    found = sorted(glob.glob(os.path.join(cfg.worktree_root, "runs", "regression", "*", "full", "result.json")),
+                   key=lambda p: os.path.getmtime(p))
+    try:
+        rows = (osx.read_json(found[-1], {}) or {}).get("ids") or [] if found else []
+    except (osx.OSFailure, AttributeError):
+        rows = []
+    rows = rows if isinstance(rows, list) else []
+    have, out = set(files), set()
+    for row in rows:
+        ident = str((row or {}).get("id") or "") if isinstance(row, dict) else ""
+        for k in sorted({len(ident)} | {i for i, ch in enumerate(ident) if ch in ".: />"}, reverse=True):
+            if ident[:k] in have:
+                out.add(ident[:k])
+                break
+    return sorted(out)
+
+
+def test_file_rows(root):
+    """#50: one warning when the project's test files are not test files under the current rules
+    (core.cases.is_test_path with test_roots): the files the newest full run reported ids in, else
+    tracked code files shaped like tests (*.e2e.*, *-spec.*, ... or under a test/tests/e2e/spec
+    folder). A verifier's cases in such a file are refused and the fixer may change it."""
+    try:
+        cfg = config.Config(root)
+    except osx.OSFailure:
+        return []
+    res = Git(root).run("ls-files", check=False)
+    files = [f for f in res.out.splitlines() if f] if res.ok else []
+    roots = cases.test_roots(cfg)
+    seen = reported_files(cfg, files)
+    if not seen:
+        seen = [f for f in files if f.endswith(CODE_EXT) and (
+            TEST_SHAPE.search(os.path.basename(f)) or any(p in TEST_FOLDERS for p in f.split("/")[:-1]))]
+    missing = [f for f in seen if not cases.is_test_path(f, roots)]
+    if not missing:
+        return []
+    return [("warning", "%d test file(s) are no test files to devloop (%s%s): a verifier's cases there are "
+             "refused and the fixer may change them" % (len(missing), ", ".join(missing[:3]),
+                                                         ", ..." if len(missing) > 3 else ""),
+             "set tests.roots in board/config.json to their folders or globs, e.g. [\"%s\"] "
+             "(devloop/README.md, Test files)" % (os.path.dirname(missing[0]) or missing[0]))]
+
+
 def main(argv):
     if argv not in ([], ["--rehearse"]):
         sys.stderr.write("usage: actl doctor [--rehearse]\n")
@@ -158,7 +215,7 @@ def main(argv):
     rows = [("warning", text, fix) for text, fix in warnings] + rows
     code = project_config.print_rows(rows + agent_rows(root, rows, os.environ.get("PATH", ""))
                                      + sandbox_rows(root, os.environ.get("PATH", "")) + phase_rows(root)
-                                     + pool_rows(root))
+                                     + pool_rows(root) + test_file_rows(root))
     if not argv:
         return code
     sys.stdout.flush()

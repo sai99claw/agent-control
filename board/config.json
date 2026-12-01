@@ -16,6 +16,9 @@
   },
   "tests": {
     "adapter": "unittest",
+    "roots": [
+      "tests_devloop"
+    ],
     "unittest": {
       "roots": [
         "tests",

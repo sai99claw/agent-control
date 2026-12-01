@@ -749,6 +749,17 @@ class FixerDiffAuditUnits(GitIsolatedCase):
         self.assertFalse(cases.is_test_path("tests_devloopx/helper.py", ("tests_devloop",)))
         self.assertFalse(cases.is_test_path("src/app.py", ("tests_devloop",)))
 
+    def test_51_product_code_under_a_unittest_root_is_no_test(self):
+        # a project with tests.unittest.roots ["demo"], test_*.py next to the app's code; the rule
+        # test_roots gives for that root (checked in FixerNonDoneKeepsNoCommit)
+        from core import cases
+        roots = ("demo/**/test_*.py",)
+        self.write("demo/web/clipboard.js", "x = 1\n")
+        self.write("demo/test_web_refresh.py", "def test_x():\n    pass\n")
+        self.commit()
+        self.assertEqual(cases.round_changes(self.g, self.start, "HEAD", roots=roots)[1],
+                         ["demo/test_web_refresh.py"])
+
     def test_a_test_change_that_came_from_main_is_not_listed(self):
         git(self.tmp, "checkout", "-q", "main")
         self.write("t/test_a.py", "class T1Acceptance:\n    x = 1\n\n\ndef test_other():\n    assert 1\n")
@@ -807,6 +818,50 @@ class FixerNonDoneKeepsNoCommit(LoopCase):
         from core import cases
         from core.config import Config
         self.assertEqual(cases.test_roots(Config(self.proj)), ("cases",))
+        self.configure_tests({"unittest": {"roots": ["cases"]}})
+        self.assertEqual(cases.test_roots(Config(self.proj)), ("cases", "cases/**/test_*.py"))
+
+    def configure_tests(self, tests):
+        path = os.path.join(self.proj, "board", "config.json")
+        with open(path) as fh:
+            cfg = json.load(fh)
+        cfg["tests"] = dict(cfg["tests"], **tests)
+        with open(path, "w") as fh:
+            json.dump(cfg, fh)
+        from core import cases
+        from core.config import Config
+        roots = cases.test_roots(Config(self.proj))
+        return lambda path: cases.is_test_path(path, roots)
+
+    def test_51_a_unittest_root_takes_only_its_discovery_pattern(self):
+        is_test = self.configure_tests({"unittest": {"roots": ["demo", "scripts/tests"]}})
+        for path in ("demo/web/clipboard.js", "demo/server.py", "demo/web/app/main.js", "demo/test_dir/x.py"):
+            self.assertFalse(is_test(path), path)
+        for path in ("demo/test_x.py", "demo/web/test_clip.py", "demo/conftest.py", "scripts/tests/helper.py",
+                     "demo/web/clipboard.test.js"):
+            self.assertTrue(is_test(path), path)
+        is_test = self.configure_tests({"unittest": {"roots": ["demo"], "pattern": "check_*.py"}})
+        self.assertTrue(is_test("demo/sub/check_a.py"))
+        self.assertFalse(is_test("demo/sub/a.py"))
+
+    def test_50_tests_roots_globs_and_folders(self):
+        is_test = self.configure_tests({"roots": ["e2e/**/*.e2e.mjs"]})
+        self.assertTrue(is_test("e2e/wish-status.e2e.mjs"))
+        self.assertTrue(is_test("e2e/deep/dump-ask.e2e.mjs"))
+        self.assertFalse(is_test("e2e/helpers.mjs"))
+        self.assertFalse(is_test("src/wish.e2e.mjs"))
+        is_test = self.configure_tests({"roots": ["e2e"]})
+        self.assertTrue(is_test("e2e/helpers.mjs"))
+        self.assertTrue(is_test("e2e/wish-status.e2e.mjs"))
+        self.assertFalse(is_test("e2ex/a.mjs"))
+        self.assertFalse(is_test("src/app.mjs"))
+
+    def test_51_junit_files_count_as_their_globs_only(self):
+        is_test = self.configure_tests({"junit": {"files": ["spec/**/*.check.mjs", "web/run-all.mjs"]}})
+        self.assertTrue(is_test("spec/a/b.check.mjs"))
+        self.assertTrue(is_test("web/run-all.mjs"))
+        self.assertFalse(is_test("spec/a/helper.mjs"))
+        self.assertFalse(is_test("web/app.mjs"))
 
 
 class FixRoundStartUnits(LoopCase):
@@ -3570,6 +3625,58 @@ class FixAgentRoundUnits(LoopCase):
         import auto_fixer
         with self.assertRaises(osx.OSFailure):
             auto_fixer.mark_agent_round(self.pool, "g7", 1)
+
+
+class FixerDecisionTakesATicket(LoopCase):
+    """#51: what a group's own ticket broke on int/gK (a wrong test, here red.txt) the fixer may not
+    fix (D-110) and hands in as a decision; a ready ticket moved into that stuck group works on the
+    group branch, and once it merged the group goes back to the regression and lands."""
+
+    def setUp(self):
+        super().setUp()
+        self.env.pop("DEVLOOP_TICKET", None)
+        self.env.pop("DEVLOOP_GROUP", None)
+
+    def test_dag_move_into_a_fixer_decision_group_then_it_lands(self):
+        self.add(1)
+        self.plan(worker={"1": ["red"], "2": ["unred"]}, fixer={"g1": ["decision"]})
+        res = self.controller()
+        self.assertEqual(res.returncode, 0, res.stderr)
+        g = self.snap().groups["g1"]
+        self.assertEqual((g["state"], g.get("fixer_decision")), ("stuck", 1), g)
+        self.assertEqual(self.state(1), "merged")
+        self.add(2)
+        res = self.run_py("dag_edit.py", "move", "2", "--to", "g1", "--reason", "fix the test #1 added")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        snap = self.snap()
+        g = snap.groups["g1"]
+        self.assertEqual((g["state"], g["fix_round"], g.get("fixer_decision")), ("open", 0, None), g)
+        self.assertEqual(g["members"], ["1", "2"])
+        self.assertEqual(snap.tickets["2"]["group"], "g1")
+        self.assertFalse([r for r in snap.inbox.values() if r.get("ref") == "g1" and not r.get("acked")],
+                         "the fixer's decision page stays open")
+        res = self.controller()
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual((self.state(1), self.state(2)), ("landed", "landed"))
+        g = self.snap().groups["g1"]
+        self.assertEqual(g["state"], "landed")
+        self.assertEqual(len([e for e in g["history"] if e.get("event") == "fixer started"]), 1, g["history"])
+        self.assertTrue(self.main_has("impl_2.txt"))
+        self.assertFalse(self.main_has("red.txt"))
+
+    def test_a_group_stuck_for_another_reason_still_refuses(self):
+        self.add(1)
+        self.config(max_rounds=1)
+        self.plan(worker={"1": ["red"]}, fixer={"g1": ["worse"]})
+        res = self.controller()
+        self.assertEqual(res.returncode, 0, res.stderr)
+        g = self.snap().groups["g1"]
+        self.assertEqual(g["state"], "stuck", g)
+        self.assertIsNone(g.get("fixer_decision"), g)
+        self.add(2)
+        res = self.run_py("dag_edit.py", "move", "2", "--to", "g1", "--reason", "r")
+        self.assertEqual(res.returncode, 2, res.stdout + res.stderr)
+        self.assertIn("group g1 is stuck", res.stderr)
 
 
 if __name__ == "__main__":
