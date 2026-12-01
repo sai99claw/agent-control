@@ -79,15 +79,21 @@ class RegressionMixin:
                         drop=("fix_retry", "paused"), fix_round=rnd, fix_report=report_path)
 
     def _start_job(self, gid, kind, argv, out, state=None, before=None, drop=None, **fields):
-        """Spawn first, then one group write; a failed spawn writes nothing."""
+        """Spawn first, then one group write; a failed spawn writes nothing, a failed write stops
+        the spawned job."""
         log = os.path.join(self.cfg.runs_dir(kind, gid), "%s.log" % kind)
         proc = osx.spawn(argv, cwd=self.cfg.root, env=self.cfg.env(), log_path=log)
-        self.children["%s:%s" % (kind, gid)] = proc
+        key = "%s:%s" % (kind, gid)
+        self.children[key] = proc
         stamp = {"pid": proc.pid, "host": osx.host(), "boot": osx.boot_id(), "started": osx.now()}
         if drop is None:
             drop = ("paused",) if kind == "regression" else ()
-        self.set_group(gid, state, "%s started" % kind, job={"kind": kind, "stamp": stamp, "out": out},
-                       drop=drop, superseded=True, before=before, **fields)
+        try:
+            self.set_group(gid, state, "%s started" % kind, job={"kind": kind, "stamp": stamp, "out": out},
+                           drop=drop, superseded=True, before=before, **fields)
+        except BaseException:                   # no job names it: stop it rather than lose track of it
+            self.drop_child(key)
+            raise
 
     def pause(self, gid, reason, text):
         """Mark a group whose environment broke; a --forever controller leaves it alone until
@@ -142,8 +148,10 @@ class RegressionMixin:
                     str(f.get("id") if isinstance(f, dict) else f) for f in flaky), flaky=flaky)
                 tx.put_group(grp)
             self.pool.update(note, "group %s: flaky" % gid)
-        g = self.set_group(gid, None, "regression %s" % status, job=None,
-                           last_regression=report.get("summary"))
+        red = {} if status in ("green", "env", "unmeasured") else {"red_sha": report.get("sha") or self.repo.sha(
+            "refs/heads/" + str(self.pool.snapshot().groups[gid].get("branch")))}
+        g = self.set_group(gid, None, "regression %s" % status, job=None, drop=("red_sha",) if not red else (),
+                           last_regression=report.get("summary"), **red)
         if status == "green":
             if self.repo.sha(g["branch"]) != report.get("sha"):
                 return                          # branch moved while testing: test again

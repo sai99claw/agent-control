@@ -2994,8 +2994,10 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "re
         self.assertEqual(self.new_ran(), ["a1", "b1"])
         self.assertEqual(hand.cost.get("command"), "claude/b1", hand.cost)
         self.assertEqual(self.tier('["claude/a1 m", "claude/a2 m"]'), {"last": 0}, "a one-account level took a rotation step")
-        # a3 added: [a1, a3] is a new tier and begins with a1
+        # a3 added: [a1, a3] is a new tier and begins with a1 (a1's quota record of the fourth
+        # start, a short one since its text names no reset, is cleared too)
         self.account("claude", "a3", priority=1)
+        osx.write_json(os.environ["AC_COOLDOWN_FILE"], {"version": 1, "commands": {}})
         hand = self.start(5)
         self.assertEqual(self.new_ran(), ["a1", "a3"])
         self.assertEqual(hand.result, {"kind": "done"}, (hand.why, hand.cooling))

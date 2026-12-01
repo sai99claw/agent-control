@@ -8,8 +8,8 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from loop_harness import LoopCase  # noqa: E402
-from core import osx, phase  # noqa: E402
+from loop_harness import LoopCase, git  # noqa: E402
+from core import osx, phase, release_pause  # noqa: E402
 from core.config import Config  # noqa: E402
 
 
@@ -130,6 +130,109 @@ class PhaseLoop(LoopCase):
             c.finish_jobs(self.snap())
         start.assert_not_called()
         self.assertEqual(self.snap().groups[gid]["release"], "held")
+
+    def pr_group(self, **fields):
+        """g1 in pr on int/g1 (main's head) with ticket 1 merged; returns the branch head."""
+        sha = git(self.proj, "rev-parse", "main").strip()
+        git(self.proj, "branch", "-f", "int/g1", sha)
+        self.add(1, state="merged", group="g1")
+        g = dict({"id": "g1", "branch": "int/g1", "state": "pr", "members": ["1"], "fix_round": 0}, **fields)
+        self.pool.update(lambda tx: tx.put_group(g), "test: g1 in pr")
+        return sha
+
+    def explore_ctl(self):
+        c = self.ctl()
+        c.rules = phase.EXPLORE
+        c.forever = False
+        return c
+
+    def g1_decisions(self):
+        return [p for p in self.snap().inbox.values() if p["kind"] == "decision" and p["ref"] == "g1"]
+
+    def test_explore_does_not_land_a_group_whose_fix_round_waits(self):
+        self.pr_group(fix_retry=True, fix_report="/nowhere.json", fix_round=1)
+        c = self.explore_ctl()
+        with mock.patch.object(c, "land") as land:
+            c.verify_without_regression(self.snap().groups["g1"], False)
+        land.assert_not_called()
+        g = self.snap().groups["g1"]
+        self.assertEqual(g["state"], "stuck")
+        self.assertNotIn("verified_sha", g)
+        pages = self.g1_decisions()
+        self.assertEqual(len(pages), 1, pages)
+        self.assertIn("a fix round still waits to run", pages[0]["text"])
+        self.assertEqual([o["action"] for o in pages[0]["options"]], ["group-ready", "group-cancel"])
+        # the user's group-ready (tickets.py ready g1): it lands at the next look
+        res = self.run_py("tickets.py", "ready", "g1", timeout=60)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        with mock.patch.object(c, "land") as land:
+            c.verify_without_regression(self.snap().groups["g1"], False)
+        land.assert_called_once()
+        self.assertEqual(self.snap().groups["g1"]["state"], "verified")
+
+    def test_explore_does_not_land_a_head_its_last_regression_found_red(self):
+        sha = self.pr_group()
+        c = self.explore_ctl()
+        out = os.path.join(self.tmp, "red.json")
+        osx.write_json(out, {"status": "red", "sha": sha, "summary": "quick: 1 failing", "failures": [{"id": "a"}]})
+        self.pool.update(lambda tx: tx.put_group(dict(tx.data.groups["g1"], job={"kind": "regression", "out": out})),
+                         "test: regression job")
+        c.after_regression("g1", {"kind": "regression", "out": out}, 1)   # started before the switch to explore
+        g = self.snap().groups["g1"]
+        self.assertEqual(g["red_sha"], sha)
+        self.pool.update(lambda tx: tx.put_group(dict(tx.data.groups["g1"], state="pr")), "test: back to pr")
+        before = len(self.g1_decisions())
+        with mock.patch.object(c, "land") as land:
+            c.verify_without_regression(self.snap().groups["g1"], False)
+        land.assert_not_called()
+        self.assertEqual(self.snap().groups["g1"]["state"], "stuck")
+        pages = self.g1_decisions()
+        self.assertEqual(len(pages), before + 1)
+        self.assertTrue(any("its last regression was red at %s" % sha[:12] in p["text"] for p in pages), pages)
+
+    def test_explore_lands_a_branch_that_moved_since_its_red_regression(self):
+        self.pr_group(red_sha="0" * 40)
+        c = self.explore_ctl()
+        with mock.patch.object(c, "land") as land:
+            c.verify_without_regression(self.snap().groups["g1"], False)
+        land.assert_called_once()
+        g = self.snap().groups["g1"]
+        self.assertEqual(g["state"], "verified")
+        self.assertNotIn("red_sha", g)
+
+    def test_explore_with_the_branch_gone_is_stuck_with_a_page_naming_it(self):
+        self.pr_group()
+        git(self.proj, "branch", "-D", "int/g1")
+        c = self.explore_ctl()
+        with mock.patch.object(c, "land") as land:
+            c.verify_without_regression(self.snap().groups["g1"], False)
+            c.advance_groups(self.snap())       # stuck: not looked at again every tick
+        land.assert_not_called()
+        self.assertEqual(self.snap().groups["g1"]["state"], "stuck")
+        pages = self.g1_decisions()
+        self.assertEqual(len(pages), 1, pages)
+        self.assertIn("int/g1 is missing", pages[0]["text"])
+        self.assertEqual([o["action"] for o in pages[0]["options"]], ["group-cancel", "ack"])
+
+    def test_a_pause_held_release_stays_held_by_the_phase_when_the_pause_ends_in_explore(self):
+        self.add(1, state="landed", group="g1")
+        sha = git(self.proj, "rev-parse", "main").strip()
+        self.pool.update(lambda tx: tx.put_group({
+            "id": "g1", "state": "landed", "landed_sha": sha, "branch": "int/g1", "members": ["1"],
+            "release": "held", "release_held": {"pause": "p1", "at": osx.now()}}), "test: held by a pause")
+        c = self.explore_ctl()                   # no pause in force now
+        with mock.patch.object(c, "start_release") as start:
+            c.finish_jobs(self.snap())
+            c.finish_jobs(self.snap())
+        start.assert_not_called()
+        g = self.snap().groups["g1"]
+        self.assertEqual(g["release"], "held")
+        self.assertEqual(g["release_held"]["phase"], "explore")
+        self.assertTrue(release_pause.phase_held(g))
+        c.rules = phase.ITERATE                  # a phase-held release is released by hand only
+        with mock.patch.object(c, "start_release") as start:
+            c.finish_jobs(self.snap())
+        start.assert_not_called()
 
     # ------------------------------------------------------------ iterate, switching
 

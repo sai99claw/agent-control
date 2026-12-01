@@ -2062,6 +2062,61 @@ class TestRunTake(LoopCase):
         self.assertIsNone(run.path)
         self.assertEqual(sorted(os.listdir(self.slot_dir)), ["exclusive", "slot-0"])   # no tests file
 
+    def test_needed_honours_the_machine_holders_mark_too(self):
+        from core import slots
+        self.config(machine_slots=1)
+        self.assertTrue(slots.needed(self.cfg()))
+        os.environ[slots.MACHINE_ENV] = os.path.join(self.slot_dir, "exclusive")
+        self.assertFalse(slots.needed(self.cfg()))
+        self.assertFalse(slots.take(self.cfg(), time.time()).held)
+
+    def test_a_regression_without_exclusive_puts_its_children_under_its_slot(self):
+        import regression
+        from core import slots
+        self.config(machine_slots=1)
+        out = os.path.join(self.tmp, "regression.json")
+        seen = {}
+
+        def fake(cfg, repo, branch, sha, out_path, deadline):
+            seen["slot"], seen["machine"] = os.environ.get(slots.ENV), os.environ.get(slots.MACHINE_ENV)
+            seen["nested"] = slots.take_test_run(cfg, time.time())
+            return 0
+        with mock.patch.object(regression, "_verify", side_effect=fake):
+            self.assertEqual(regression.verify(self.cfg(), "main", out), 0)
+        self.assertEqual(seen["slot"], os.path.join(self.slot_dir, "slot-0"))
+        self.assertIsNone(seen["machine"])
+        self.assertIsNone(seen["nested"].path, "a nested test run took a second slot")
+        seen["nested"].release()
+
+    def test_a_release_under_a_slot_still_asks_the_take_by_machine_slots(self):
+        from core import release, slots
+        self.config(machine_slots=1, release="true")
+        os.environ[slots.ENV] = os.path.join(self.slot_dir, "slot-0")
+        sha = git(self.proj, "rev-parse", "main").strip()
+        with mock.patch.object(slots, "take_test_run", wraps=slots.take_test_run) as take:
+            ok, text = release.run(self.cfg(), {"id": "g1", "members": []}, sha)
+        self.assertTrue(ok, text)
+        take.assert_called_once()
+        self.config(machine_slots=None, release="true")
+        with mock.patch.object(slots, "take_test_run", side_effect=AssertionError("taken")):
+            ok, text = release.run(self.cfg(), {"id": "g1", "members": []}, sha)
+        self.assertTrue(ok, text)
+
+    def test_a_wait_ended_by_an_exception_stops_the_child(self):
+        proc = osx.spawn(["sleep", "60"])
+        with mock.patch.object(proc, "wait", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                osx.wait(proc, 60)
+        self.assertIsNotNone(proc.wait(timeout=10))
+
+    def test_a_setup_ended_by_an_exception_removes_the_worktree(self):
+        from core import worktrees
+        repo = mock.Mock()
+        with mock.patch.object(worktrees, "setup", side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                worktrees.detached_tree(self.cfg(), repo, os.path.join(self.tmp, "tree"), "main")
+        repo.remove_worktree.assert_called_once_with(os.path.join(self.tmp, "tree"))
+
     def test_without_exclusive_it_is_the_agent_slot_and_nested_takes_nothing(self):
         from core import slots
         self.config(machine_slots=1)

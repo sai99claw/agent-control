@@ -271,11 +271,16 @@ class Controller(GroupsMixin, RegressionMixin, LandingMixin, ReleaseMixin, Dispa
         for g in snap.groups.values():
             job = g.get("job")
             if not job:
-                if g.get("state") == "landed" and g.get("release") == "pending":
+                if g.get("release_queued") is not None:
+                    pass                        # start_queued_release below
+                elif g.get("state") == "landed" and g.get("release") == "pending":
                     self.release_lost(g["id"])  # stopped between landing and the job's start
                 elif (g.get("state") == "landed" and g.get("release") == "held" and release_pause.paused(snap) is None
                       and not release_pause.phase_held(g)   # D-114: held by explore, released by hand only
                       and self.restart_to is None):   # #227: the restarted controller resumes it
+                    if not self.rules.release_auto:
+                        self.hold_for_phase(g["id"])   # D-114: the pause ended in a phase that holds releases
+                        continue
                     ids = [i for i in g.get("members") or []
                            if (snap.tickets.get(i) or {}).get("state") == "landed"
                            and (snap.tickets.get(i) or {}).get("group") == g["id"]]
@@ -298,6 +303,19 @@ class Controller(GroupsMixin, RegressionMixin, LandingMixin, ReleaseMixin, Dispa
                 self.after_release(g["id"], job, rc)
             else:
                 self.after_fixer(g["id"], rc)
+        self.start_queued_release()
+        self.reap_unreferenced()
+
+    def reap_unreferenced(self):
+        """Forget the exited group-job children no group's job refers to any more (the job was
+        cleared elsewhere, or the group write after the spawn never happened): without this they
+        stay in self.children, keep the controller busy and hold a restart (#227) forever."""
+        jobs = {"%s:%s" % ((g.get("job") or {}).get("kind"), gid)
+                for gid, g in self.pool.snapshot().groups.items() if g.get("job")}
+        for key, proc in list(self.children.items()):
+            if (key.split(":")[0] in ("regression", "fixer", "release") and key not in jobs
+                    and proc.poll() is not None):
+                self.children.pop(key, None)
 
     def _release_orphan(self, ident):
         def change(tx):

@@ -22,6 +22,10 @@ class OSFailure(Exception):
     """An operating-system level failure, already explained in `str(self)`."""
 
 
+class LockHeld(OSFailure):
+    """PidLock.acquire: another holder has the flock."""
+
+
 class CwdMissing(OSFailure):
     """The command could not start because its working directory does not exist."""
 
@@ -143,7 +147,8 @@ def _close(stdin):
 
 
 def wait(proc, timeout):
-    """Wait for a spawned child; on timeout kill its tree. Returns (rc, timed_out)."""
+    """Wait for a spawned child; on timeout kill its tree. Returns (rc, timed_out). Anything else
+    that ends the wait (a signal's exception, KeyboardInterrupt) kills the tree too and is raised."""
     try:
         return proc.wait(timeout=timeout), False
     except subprocess.TimeoutExpired:
@@ -153,6 +158,9 @@ def wait(proc, timeout):
         except subprocess.TimeoutExpired:
             pass
         return -9, True
+    except BaseException:
+        kill_tree(proc.pid)
+        raise
 
 
 def kill_tree(pid, grace=5.0):
@@ -362,8 +370,9 @@ class PidLock:
     """One instance per lock file. Holding the lock means holding an exclusive flock on the file
     (kept open while held, not inherited by child processes); the stamp is written into the same
     file in place, never through a replace, since a lock on a replaced file stops counting. The
-    file stays after release, emptied. A stamp of a live process left by a holder without a flock
-    still refuses; one left by a dead process is taken over."""
+    file stays after release, emptied. The flock is the only liveness test: once it is taken, a
+    stamp left in the file (a dead holder, another host's, a reused pid) is overwritten. A refusal
+    raises LockHeld."""
 
     def __init__(self, path):
         self.path = path
@@ -389,14 +398,10 @@ class PidLock:
             except BlockingIOError:
                 holder = self._stamp()
                 if isinstance(holder, dict) and holder:
-                    raise OSFailure("already running (pid %s on %s since %s); lock %s" % (
+                    raise LockHeld("already running (pid %s on %s since %s); lock %s" % (
                         holder.get("pid"), holder.get("host"), holder.get("started"), self.path))
-                raise OSFailure("already running (the holder has not written its stamp yet); "
-                                "lock %s" % self.path)
-            holder = self._stamp()
-            if isinstance(holder, dict) and holder and not stamp_dead(holder):
-                raise OSFailure("already running (pid %s on %s since %s); lock %s" % (
-                    holder.get("pid"), holder.get("host"), holder.get("started"), self.path))
+                raise LockHeld("already running (the holder has not written its stamp yet); "
+                               "lock %s" % self.path)
             os.ftruncate(fd, 0)
             os.pwrite(fd, json.dumps(dict(stamp(), **(extra or {}))).encode(), 0)
             os.fsync(fd)

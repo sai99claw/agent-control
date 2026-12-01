@@ -86,8 +86,8 @@ def verify(cfg, branch, out_path):
                                   "summary": "could not measure: " + busy(cfg, time.time() - began),
                                   "failures": [], "flaky": [], "at": osx.now()})
         return CODES[testrun.UNMEASURED]
-    if cfg.regression_exclusive and slot.path:
-        os.environ[slots.MACHINE_ENV] = slot.path   # testrun.run passes cfg.env(), a copy of os.environ
+    if slot.path:                   # testrun.run passes cfg.env(), a copy of os.environ: nested runs take nothing
+        os.environ[slots.MACHINE_ENV if cfg.regression_exclusive else slots.ENV] = slot.path
     try:
         return _verify(cfg, repo, branch, sha, out_path, time.time() + cfg.regression_timeout_seconds)
     finally:
