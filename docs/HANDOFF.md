@@ -808,3 +808,19 @@ Source: `sai99claw/tabby_pool` default branch, commit 7a5c0cfb (read 2026-10-21 
 - 全套驗證 2538 個，只紅 T20(#47 記錄的偶發)。
 - 實測：設定裡留著舊的 `devloop.index_path`,`actl check` 一樣通過，不會被擋。
 - 教訓：拆分工作時要逐項對照原清單，子代理回報後也要逐項核對，不能只看它說「做完了」。
+
+## 2026-12-01 省 token 與記憶整理
+- main 已推。全套驗證 2543 個，只紅 T54(#47 的偶發)。
+- 省 token(依外部建議逐項實測後改):
+  - code map 改成一檔一行,A 自己的從 89 KB 降到 8.6 KB。
+  - 新增 `verifier_simple`(預設 sonnet medium)。
+  - `devloop.revise_effort` 預設 medium。
+  - A 開了 delegate_reading(creator/reviewer/consolidator,用 haiku)。
+  - 開題者在 outline 寫明要動的檔案和符號。
+  - controller 看 HEAD 改成先比對檔案指紋，最多每 60 秒才真的跑一次 git。
+- 修好 T227 的偶發(#47):controller 改成先裝 SIGTERM 處理程序，再取鎖。
+- 記憶由主線用整理者的方式手動整理過一遍(使用者要求):
+  - A 的範本 `memory/`:44.5 → 22.7 KB,通用化，拿掉來源專案的票號，刪掉過時的條目。
+  - A 的本地 `.devloop/memory`:60 → 45 KB,內容是範本加上「On this project」一節。
+  - 主線自評：範本合格;本地記憶只算及格。`project.md` 和 creator 那節專案心得沒有逐條對照現在的程式，下一輪要逐條查證。
+- 給 T:沒設定 `verifier_simple` 的話，簡單票的驗證者會從 opus 改成 sonnet。
