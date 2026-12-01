@@ -471,3 +471,12 @@ agy/API key 轉接器與 D-102 第 3 點「多 CLI 轉接器與多帳號這一�
 3. 第 24 項：不再新建 `*_units.py`、不用 `.__new__`+mock 內部呼叫的測試、每張票淨增測試軟上限 400 行，
    這些規矩只寫進驗證者的 prompt(不放進 CLAUDE.md);現有 `*_units.py` 併回同名整合測試檔。
 4. A 範本 `memory/role/worker.md`、`fixer.md` 裡跟 D-110 矛盾的舊規則由主線直接刪(D-109:範本由 A 開發者維護)。
+
+## D-116(2026-12-01)所有角色平常共用一套 agent 設定;特別指定的角色才用自己那套
+使用者原話:「所有腳色的 模型現在是share 同一個config 嗎?  我希望他們平常是share, 如果特別指令才會用另一套優先權config」;
+主線問「內建的各角色差異要怎麼處理」,使用者選「共用帳號，角色只調檔位」。
+1. 實測：目前沒有共用，每個角色在 `devloop.agents.<role>` 各有一條 chain,沒寫的就用 A 內建、按角色分開的預設(D-084)。
+2. 新的做法:`devloop.agents.default` 是一套共用的 chain(帳號、優先權、模型),所有角色平常都用它。
+   某個角色在 `devloop.agents.<role>` 特別寫了 chain,才改用自己那套。
+3. 角色只保留小設定：思考檔位(effort),以及簡單票改用的模型(worker_simple/verifier_simple 的模型)。
+   整理者不再內建用 fable;要用的話在 `devloop.agents.consolidator` 特別指定。
