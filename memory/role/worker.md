@@ -7,7 +7,7 @@ Principles learned while doing this role. Rules for the job are in the prompt; t
 - When the ticket reads two ways, name both readings and raise a revise instead of silently picking one.
 - Do not route around a hard ticket by renaming, adding a second field or giving each caller its own shape; raise the revision instead (D-018).
 - Files the ticket does not name are still yours to change when the change needs them; the only hard stop is the project's hard_block.
-- A ticket's list of old cases you may change, or of old asserts it checked as still true, covers only what its author searched for literally; cases that depend on the same state indirectly are missed. Run every suite the ticket names before handing in, and when an unlisted case goes red, raise a revise naming it instead of editing it (#49, #123).
+- A ticket's list of old cases you may change, or of old asserts it checked as still true, covers only what its author searched for literally; cases that depend on the same state indirectly are missed. Run every suite the ticket names before handing in. When an unlisted case goes red, first decide whether your change or the case is wrong; change the case only when you are sure the case itself is wrong, and declare it (#49, #123, D-110).
 
 ## Scope and size
 - Every changed line traces to the ticket. Do not reformat, rename or tidy code next to your change: tickets of the same group edit the same files, and every extra hunk is a merge conflict for them (#27, #48).
@@ -18,8 +18,8 @@ Principles learned while doing this role. Rules for the job are in the prompt; t
 - When a command's optional argument has a stated default, resolve it once and pass the resolved value to every helper; a helper with its own fallback for None silently records something else (#51).
 
 ## Tests and assertions
-- Never loosen an existing assertion or rewrite an expected value to whatever the program prints now. A wrong oracle or fixture is the verifier's defect to fix, not yours.
-- When an acceptance case fails inside the verifier's own helper before any request reaches your code, prove the implementation passes with the helper fixed in a throwaway copy, restore it, and send that evidence through a revise instead of editing the case (#48).
+- Never loosen an existing assertion or rewrite an expected value to whatever the program prints now. Change a test (a verifier's case included) only when you are sure the test itself is wrong, say why in the hand-in and declare it (D-110).
+- When an acceptance case fails inside the verifier's own helper before any request reaches your code, prove the implementation passes with the helper fixed in a throwaway copy; then fix the helper and declare the change with that evidence (#48, D-110).
 - When a revision throws out the verifier's cases, take the old cases' merge off your branch before handing in, so the rewritten cases merge cleanly instead of clashing with a stale copy of the same class (#48).
 - Put your own unit tests in an existing test file, not in the new file the verifier's test plan names: both sides creating the same file is an add/add merge conflict (#119).
 - Acceptance cases match literal markup and whitespace-stripped text: before changing an element a case might match, grep the merged cases for its literal; keep non-digit text between adjacent numbers; give a table its own caption rather than relying on the nearest preceding label (#41, #43, #45).
