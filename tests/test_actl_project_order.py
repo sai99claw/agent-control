@@ -73,6 +73,43 @@ class T221Acceptance(unittest.TestCase):
                       "hook must read P2's pool")
         self.assertNotIn("pool-one", r.stdout, "hook must not read P1's pool")
 
+    def test_hook_and_actl_resolve_a_ticket_worktree_to_its_main_repository(self):
+        """Without -C, AC_ROOT or CLAUDE_PROJECT_DIR both take the main repository root of the
+        cwd's git tree (one shared rule, scripts/wtbase.sh ac_project_root), not the worktree."""
+        git = ["git", "-C", self.p1, "-c", "user.name=t", "-c", "user.email=t@t"]
+        with open(os.path.join(self.p1, "board", "config.json"), "w") as f:
+            json.dump({"config_version": 2,
+                       "devloop": {"release": "true", "pool": os.path.join(self.tmp, "pool-wt")}}, f)
+        subprocess.run(git + ["add", "-A"], check=True, capture_output=True)
+        subprocess.run(git + ["commit", "-q", "-m", "c"], check=True, capture_output=True)
+        wt = os.path.join(self.tmp, "p1-wt")
+        subprocess.run(git + ["worktree", "add", "-q", wt], check=True, capture_output=True)
+        # the main checkout's working copy names pool-one; the worktree's committed copy pool-wt
+        with open(os.path.join(self.p1, "board", "config.json"), "w") as f:
+            json.dump({"config_version": 2, "devloop": {"release": "true", "pool": self.pool_one}}, f)
+        env = self._env()
+        r = subprocess.run(["sh", HOOK], env=env, cwd=os.path.join(wt, "board"), input="",
+                           capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("no ticket pool at %s" % self.pool_one, r.stdout)
+        self.assertNotIn("pool-wt", r.stdout)
+        r = subprocess.run(["sh", ACTL, "version"], env=env, cwd=os.path.join(wt, "board"),
+                           capture_output=True, text=True, timeout=60)
+        self.assertIn("AC_ROOT=" + os.path.realpath(self.p1), r.stdout.splitlines())
+
+    def test_hook_normalises_CLAUDE_PROJECT_DIR_like_actl(self):
+        link = os.path.join(self.tmp, "link-to-p2")
+        os.symlink(self.p2, link)
+        env = self._env(CLAUDE_PROJECT_DIR=link)
+        r = self._run(["sh", ACTL, "version"], env)
+        self.assertIn("AC_ROOT=" + os.path.realpath(self.p2), r.stdout.splitlines())
+        r = self._run(["sh", HOOK], env, stdin="")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("no ticket pool at %s" % self.pool_two, r.stdout)
+        r = self._run(["sh", HOOK], self._env(CLAUDE_PROJECT_DIR=os.path.join(self.tmp, "missing"),
+                                              AC_ROOT=self.p1), stdin="")
+        self.assertEqual((r.returncode, r.stdout), (0, ""), "a missing named project prints nothing")
+
 
 if __name__ == "__main__":
     unittest.main()
