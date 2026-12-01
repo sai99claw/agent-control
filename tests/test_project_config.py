@@ -1155,6 +1155,32 @@ class T42OneKeyList(unittest.TestCase):
         self.assertEqual(str(caught.exception),
                          "board/config.json devloop.max_parallel must be a whole number, not '2'")
 
+    def test_tests_adapter_and_parallel_may_be_null(self):
+        conf = {"devloop": {"release": "true"}, "tests": {"adapter": None, "parallel": None}}
+        self.assertEqual(self.pc.type_errors(conf), [])
+        conf["tests"] = {"adapter": 1, "parallel": "2"}
+        self.assertEqual(self.pc.type_errors(conf),
+                         ["board/config.json key 'tests.adapter': expected string?, got 1",
+                          "board/config.json key 'tests.parallel': expected int?, got \"2\""])
+
+    def test_config_refuses_a_poll_or_parallel_out_of_range(self):
+        from core import osx
+        root = os.path.join(self._tmp(), "proj")
+        os.makedirs(os.path.join(root, "board"))
+        cases = [({"poll_seconds": 0}, "devloop.poll_seconds must be a number of seconds > 0, not 0"),
+                 ({"poll_seconds": -1.5}, "devloop.poll_seconds must be a number of seconds > 0, not -1.5"),
+                 ({"max_parallel": 0}, "devloop.max_parallel must be a whole number >= 1, not 0")]
+        for extra, want in cases:
+            with self.subTest(extra=extra):
+                with open(os.path.join(root, "board", "config.json"), "w", encoding="utf-8") as handle:
+                    json.dump({"devloop": dict({"release": "true"}, **extra)}, handle)
+                with self.assertRaises(osx.OSFailure) as caught:
+                    self.config.Config(root)
+                self.assertEqual(str(caught.exception), "board/config.json " + want)
+        with open(os.path.join(root, "board", "config.json"), "w", encoding="utf-8") as handle:
+            json.dump({"devloop": {"release": "true", "poll_seconds": 0.2, "max_parallel": 1}}, handle)
+        self.assertEqual(self.config.Config(root).values["max_parallel"], 1)
+
     def _tmp(self):
         import tempfile
         where = tempfile.mkdtemp()

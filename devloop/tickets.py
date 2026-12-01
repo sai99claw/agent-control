@@ -34,7 +34,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from core import chain, memory  # noqa: E402
 from core import dag as dagmod  # noqa: E402
 from core import accounts, cooldown, osx, pages, release  # noqa: E402
-from core.gitx import Git  # noqa: E402
+from core.gitx import Git, GitError  # noqa: E402
 from core.config import Config, pool_for  # noqa: E402
 from core.pool import close_pages, event, frozen_reason, leave_group, shown_state  # noqa: E402
 
@@ -149,9 +149,10 @@ def cmd_ready_group(pool, cfg, gid, why, note=None, by=None, page=None, via=None
     return 0
 
 
-def cmd_cancel_group(pool, gid, why, by=None, page=None):
+def cmd_cancel_group(pool, gid, why, by=None, page=None, cfg=None):
     """Close a stuck or open group that has no running member. Its ready and merged members become
-    cancelled; other members and the integration branch are left as they are. One page lists them."""
+    cancelled; other members and the integration branch are left as they are. One page lists them.
+    With `cfg`, the group's preview worktree (#45, kept until the group lands) is removed too."""
     def change(tx):
         g = tx.data.groups.get(gid)
         if not g:
@@ -178,6 +179,13 @@ def cmd_cancel_group(pool, gid, why, by=None, page=None):
             close_pages(tx, ref, "tickets cancel")
         return done
     done = pool.update(change, "group %s: cancelled (main)" % gid)
+    if cfg is not None:
+        tree = os.path.join(cfg.worktree_root, "preview-" + gid)
+        if os.path.exists(tree):
+            try:
+                Git(cfg.root).remove_worktree(tree)
+            except (GitError, osx.OSFailure) as exc:
+                print("tickets: could not remove %s: %s" % (tree, exc), file=sys.stderr)
     text = "group %s cancelled by %s (%s); cancelled tickets: %s" % (
         gid, by or "the user", why, ", ".join(done) or "none")
     pool.report("cancelled", gid, text)
@@ -539,7 +547,7 @@ def main(argv=None):
         if args.cmd == "ready" and not _is_ticket_id(args.id):
             return cmd_ready_group(pool, cfg, args.id, args.why, args.note, args.by, args.page, args.via)
         if args.cmd == "cancel" and not _is_ticket_id(args.id):
-            return cmd_cancel_group(pool, args.id, args.why, args.by, args.page)
+            return cmd_cancel_group(pool, args.id, args.why, args.by, args.page, cfg=cfg)
         if args.cmd == "rerun":
             if _is_ticket_id(args.id):
                 print("tickets: rerun is for a group g<N>, not for ticket %s" % args.id, file=sys.stderr)

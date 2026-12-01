@@ -108,6 +108,51 @@ class PoolRules(TwoClones):
         self.assertEqual(sorted(snap.tickets), ["1", "2"])
         self.assertTrue(snap.tickets["2"]["saw_1"])
 
+    def test_a_change_that_touches_nothing_runs_no_git_add_or_commit(self):
+        head = self.a.git.sha("HEAD")
+        seen = []
+        run = self.a.git.run
+
+        def counted(*args, **kw):
+            seen.append(args[0] if args else None)
+            return run(*args, **kw)
+        with mock.patch.object(self.a.git, "run", side_effect=counted):
+            self.assertEqual(self.a.update(lambda tx: "read only", "nothing"), "read only")
+        self.assertNotIn("add", seen)
+        self.assertNotIn("commit", seen)
+        self.assertEqual(self.a.git.sha("HEAD"), head)
+
+    def test_a_rejected_push_backs_off_before_the_next_try(self):
+        calls, sleeps = [], []
+
+        def change_b(tx):
+            calls.append(1)
+            if len(calls) == 1:
+                self.a.update(lambda t2: t2.write("tickets/1.json", {"id": "1"}), "a")
+            tx.write("tickets/2.json", {"id": "2"})
+        with mock.patch("core.pool.time.sleep", side_effect=sleeps.append):
+            self.b.update(change_b, "b")
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(len(sleeps), 1)
+        self.assertTrue(0 < sleeps[0] <= 2.0, sleeps)
+
+    def test_gc_auto_runs_every_gc_every_commits(self):
+        from core import pool as pool_mod
+        seen = []
+        run = self.a.git.run
+
+        def counted(*args, **kw):
+            if args and args[0] == "gc":
+                seen.append(args)
+            return run(*args, **kw)
+        with mock.patch.object(pool_mod, "GC_EVERY", 3), \
+                mock.patch.object(self.a.git, "run", side_effect=counted):
+            for i in range(7):
+                self.a.update(lambda tx, i=i: tx.write("tickets/%d.json" % i, {"id": str(i)}), "w%d" % i)
+        self.assertEqual(seen, [("gc", "--auto", "--quiet")] * 2)
+        with open(os.path.join(self.a.path, ".git", "devloop-commits")) as fh:
+            self.assertEqual(fh.read().strip(), "1")
+
     def test_a_write_counts_only_once_pushed(self):
         self.a.update(lambda tx: tx.write("tickets/5.json", {"id": "5"}), "a")
         self.assertIn("5", self.b.snapshot().tickets)
@@ -524,6 +569,13 @@ class RemindUnits(LoopCase):
             pool.notify = None
             self.assertEqual(pool.remind(2, 3), [])
         update.assert_not_called()
+
+    def test_nothing_due_enters_no_update(self):
+        pool = self.pool_with({"young": self.page(age=600), "acked": self.page(acked=True)})
+        with mock.patch.object(pool, "update") as update, mock.patch("core.osx.spawn") as spawn:
+            self.assertEqual(pool.remind(2, 3), [])
+        update.assert_not_called()
+        spawn.assert_not_called()
 
     def test_settings_are_checked(self):
         from core.config import Config

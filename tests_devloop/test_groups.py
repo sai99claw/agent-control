@@ -1401,6 +1401,14 @@ class DagEditUnits(LoopCase):
         for r in chained:
             self.assertIn("test_dag_edit", r["ids"], r["match"])
 
+    def test_a_devloop_change_selects_every_devloop_test_module(self):
+        with open(os.path.join(HOME, "board", "config.json")) as fh:
+            rows = json.load(fh)["tests"]["unittest"]["map"]
+        modules = sorted(os.path.basename(f)[:-3] for f in glob.glob(os.path.join(HOME, "tests_devloop", "test_*.py")))
+        for match in ("devloop/*", "tests_devloop/*"):
+            row = next(r for r in rows if r["match"] == match)
+            self.assertEqual(sorted(row["ids"]), modules, match)
+
 class ChainGateUnits(LoopCase):
     """#117 acceptance 2, 6, 7, 8 (the implementer's): what the controller starts for a group in
     pr or fixing while an earlier group holds the chain, and what tick() counts as work."""

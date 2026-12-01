@@ -4,6 +4,7 @@ and lands after `actl tickets ready gN`. hard_block still stops it first."""
 
 import os
 import sys
+import time
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -142,6 +143,48 @@ class ManualLanding(LoopCase):
         tree = os.path.join(self.tmp, "wt", "preview-g1")
         self.assertRegex(row["text"], r"\nPreview: file://\S*/preview-g1/impl_1\.txt\n")
         self.assertTrue(os.path.isfile(os.path.join(tree, "impl_1.txt")), "the preview tree is at the verified sha")
+
+    def test_cancelling_a_waiting_group_removes_its_preview_tree(self):
+        self.config(preview_command="echo file://$PWD/impl_1.txt")
+        git(self.proj, "commit", "-q", "-am", "config")
+        self.manual()
+        self.assertEqual(self.controller().returncode, 0)
+        name, _ = self.manual_page()
+        tree = os.path.join(self.tmp, "wt", "preview-g1")
+        self.assertTrue(os.path.isdir(tree))
+        res = self.run_py("tickets.py", "cancel", "g1", "--why", "not wanted", "--page", name)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(self.snap().groups["g1"]["state"], "cancelled")
+        self.assertFalse(os.path.exists(tree), "the preview tree goes with the group")
+        self.assertNotIn("preview-g1", git(self.proj, "worktree", "list"))
+
+    def test_the_board_offers_landing_not_re_verifying(self):
+        import board_data
+        import board_render
+        self.manual()
+        self.assertEqual(self.controller().returncode, 0)
+        name, _ = self.manual_page()
+        snap = self.snap()
+        self.assertEqual(board_data.group_category(snap, snap.groups["g1"]), "decision")
+        card = next(c for c in board_data.waiting_cards(snap, time.time()) if c["subject"] == "g1")
+        self.assertTrue(card["manual"])
+        self.assertIn("看過了就落地", card["want"])
+        self.assertNotIn("重驗,", card["want"])
+        self.assertEqual(board_data.act_label(card, "group-ready"), board_data.MANUAL_READY_LABEL)
+        form = board_render.render_act_form(card, board_data.card_actions(snap, card))
+        options = board_render.render_options(card, True)
+        for html_text in (form, options):
+            self.assertIn(board_data.MANUAL_READY_LABEL, html_text)
+            self.assertNotIn(board_data.ACT_LABELS["group-ready"], html_text)
+        # a stuck group that does not wait for the manual check keeps the re-verify wording
+        g = dict(snap.groups["g1"])
+        g.pop("manual_wait")
+        self.pool.update(lambda tx: tx.put_group(g), "test: a plain stuck group")
+        snap = self.snap()
+        self.assertIn("帶著你的話重驗", board_data.card_want(snap, "group", "g1"))
+        card = next(c for c in board_data.waiting_cards(snap, time.time()) if c["subject"] == "g1")
+        self.assertFalse(card["manual"])
+        self.assertEqual(board_data.act_label(card, "group-ready"), board_data.ACT_LABELS["group-ready"])
 
     def test_a_failing_preview_command_is_named_and_the_page_still_comes(self):
         self.config(preview_command="echo broken; exit 4")

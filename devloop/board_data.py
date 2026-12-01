@@ -146,7 +146,8 @@ def ticket_category(t):
 
 
 GROUP_EVENT_CATEGORY = (("red after", "red"), ("fixer needs a decision", "decision"),
-                        ("main kept moving", "conflict"), ("no ticket of the group got merged", "member"))
+                        ("main kept moving", "conflict"), ("no ticket of the group got merged", "member"),
+                        ("waits for the user's manual check", "decision"))
 
 
 def group_category(snap, g):
@@ -209,6 +210,8 @@ def card_want(snap, kind, subject, ref=None):
         return "#%s 有一頁要你看" % subject
     if kind == "group":
         g = snap.groups[subject] or {}
+        if g.get("state") == "stuck" and g.get("manual_wait"):
+            return "%s 綠了,等你看過:看過了就落地(不再重驗),或取消這組" % subject
         if g.get("state") == "stuck":
             return "%s 卡住了:帶著你的話重驗,或取消這組" % subject
         if g.get("paused"):
@@ -282,6 +285,9 @@ def waiting_cards(snap, now):
                       "cat": CATEGORY_TEXT.get(cat) if cat else None, "feedback": waiting.get("text"), "text": None,
                       "of": kind})
     for c in cards:
+        if c["kind"] == "group":
+            g = snap.groups.get(c["subject"]) or {}
+            c["manual"] = g.get("state") == "stuck" and bool(g.get("manual_wait"))
         of = c.get("of", c["kind"])
         c["timeline"] = None if of == "other" else "?%s=%s" % ("ticket" if of == "ticket" else "group",
                                                              quote(str(c["subject"])))
@@ -609,6 +615,17 @@ def live_idle_reason(cfg, snap, now):
 
 ACT_LABELS = {"revise": "照我的話改", "retry": "再試一次", "cancel": "取消", "approve": "核准(只在主線 CLI)", "group-ready": "帶著我的話重驗",
               "group-cancel": "取消這組", "rerun": "環境修好了,重跑", "release": "重跑發版", "ack": "知道了"}
+MANUAL_READY_LABEL = "看過了,落地"   # group-ready on a group waiting for the manual check (#45): it lands, no re-verify
+
+
+def act_label(c, action):
+    """The button text of `action` on card `c`: group-ready lands a group waiting for the user's
+    manual check without verifying it again, so it is not called 重驗 there."""
+    if action == "group-ready" and c.get("manual"):
+        return MANUAL_READY_LABEL
+    return ACT_LABELS[action]
+
+
 NOTE_ACTIONS = ("revise", "retry", "cancel", "group-ready", "group-cancel", "rerun")   # options with a note box
 
 

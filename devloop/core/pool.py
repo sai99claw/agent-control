@@ -26,7 +26,9 @@ read returns a copy of the last parse. A loop that calls begin_tick() at the sta
 import fcntl
 import json
 import os
+import random
 import re
+import time
 
 from . import osx, pages
 from .gitx import Git, GitError
@@ -43,6 +45,9 @@ def shown_state(state):
 
 class PoolError(osx.OSFailure):
     pass
+
+
+GC_EVERY = 200          # the pool runs `git gc --auto` after about this many of its own commits
 
 
 class Pool:
@@ -198,14 +203,19 @@ class Pool:
         fh = self._lock()
         try:
             last = None
-            for _ in range(self.tries):
+            for attempt in range(self.tries):
+                if attempt:     # another clone won the race: back off a little before the next try
+                    time.sleep(min(0.1 * 2 ** attempt, 2.0) * (0.5 + random.random()))
                 self._sync_locked()
                 tx = Tx(self)
                 result = change(tx)
+                if not tx.touched:
+                    return result
                 self.git.run("add", "-A")
                 if self.git.run("diff", "--cached", "--quiet", check=False).rc == 0:
                     return result
                 self.git.run("commit", "-q", "-m", message)
+                self._count_commit()
                 if not self.remote:
                     return result
                 res = self.git.run("push", "-q", self.remote_name,
@@ -225,6 +235,24 @@ class Pool:
             raise
         finally:
             fh.close()
+
+    def _count_commit(self):
+        """Count this clone's commits in .git/devloop-commits; every GC_EVERY of them run
+        `git gc --auto` (a pool commits on every change, and loose objects pile up). Best effort."""
+        path = os.path.join(self.path, ".git", "devloop-commits")
+        try:
+            with open(path) as fh:
+                n = int(fh.read().strip() or 0)
+        except (OSError, ValueError):
+            n = 0
+        n += 1
+        if n >= GC_EVERY:
+            self.git.run("gc", "--auto", "--quiet", check=False)
+            n = 0
+        try:
+            osx.atomic_write(path, "%d\n" % n)
+        except (OSError, osx.OSFailure):
+            pass
 
     # ------------------------------------------------------------ helpers
 
@@ -288,26 +316,16 @@ class Pool:
         Nothing else on the page changes. Returns the reminded page names."""
         if self.notify is None or hours is None:
             return []
+        if not _due_reminders(self.snapshot().inbox, hours, most, osx._epoch(osx.now())):
+            return []       # nothing due: no update() (no sync under the lock, no commit)
         sent = []
 
         def change(tx):
             del sent[:]
             stamp = osx.now()
             clock = osx._epoch(stamp)
-            for name in sorted(tx.data.inbox):
+            for name, born, reminded in _due_reminders(tx.data.inbox, hours, most, clock):
                 row = tx.data.inbox[name]
-                if row.get("kind") not in ("decision", "env") or row.get("acked") is True:
-                    continue
-                reminded = row.get("reminded") or []
-                if len(reminded) >= most:
-                    continue
-                try:
-                    born = osx._epoch(row.get("at"))
-                    last = osx._epoch(reminded[-1]) if reminded else born
-                except (TypeError, ValueError):
-                    continue
-                if clock - last < hours * 3600:
-                    continue
                 row = dict(row, reminded=list(reminded) + [stamp])
                 tx.write("inbox/%s.json" % name, row)
                 minutes = int((clock - born) // 60)
@@ -320,21 +338,48 @@ class Pool:
         return [name for name, _, _ in sent]
 
 
+def _due_reminders(inbox, hours, most, clock):
+    """[(name, born epoch, reminded stamps)] of the unread decision and env pages whose next
+    reminder is due at `clock` (remind())."""
+    due = []
+    for name in sorted(inbox):
+        row = inbox[name]
+        if row.get("kind") not in ("decision", "env") or row.get("acked") is True:
+            continue
+        reminded = row.get("reminded") or []
+        if len(reminded) >= most:
+            continue
+        try:
+            born = osx._epoch(row.get("at"))
+            last = osx._epoch(reminded[-1]) if reminded else born
+        except (TypeError, ValueError):
+            continue
+        if clock - last < hours * 3600:
+            continue
+        due.append((name, born, reminded))
+    return due
+
+
 class Tx:
-    """What a change function may do: read and write pool files, nothing else."""
+    """What a change function may do: read and write pool files, nothing else. `touched` says
+    whether it wrote or deleted anything (a change that touched nothing commits nothing)."""
 
     def __init__(self, pool):
         self.pool = pool
         self.data = Snapshot(pool._read_cached())
+        self.touched = False
 
     def write(self, rel, obj):
+        self.touched = True
         osx.write_json(os.path.join(self.pool.path, rel), obj)
         self._refresh(rel, obj)
 
     def write_text(self, rel, text):
+        self.touched = True
         osx.atomic_write(os.path.join(self.pool.path, rel), text)
 
     def delete(self, rel):
+        self.touched = True
         try:
             os.unlink(os.path.join(self.pool.path, rel))
         except FileNotFoundError:

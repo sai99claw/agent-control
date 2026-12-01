@@ -228,6 +228,14 @@ class Config:
         if isinstance(same, bool) or not isinstance(same, int) or same < 1:
             raise osx.OSFailure("board/config.json devloop.max_same_red_checks must be a whole "
                                 "number >= 1, not %r" % (same,))
+        poll = self.values.get("poll_seconds")
+        if type_ok(poll, "number") and not poll > 0:      # a wrong type is the generic check's
+            raise osx.OSFailure("board/config.json devloop.poll_seconds must be a number of seconds "
+                                "> 0, not %r" % (poll,))
+        parallel = self.values.get("max_parallel")
+        if type_ok(parallel, "int") and parallel < 1:
+            raise osx.OSFailure("board/config.json devloop.max_parallel must be a whole number >= 1, "
+                                "not %r" % (parallel,))
         most = self.values.get("notify_remind_max")
         if not (isinstance(most, int) and not isinstance(most, bool) and most >= 1):
             raise osx.OSFailure("board/config.json devloop.notify_remind_max must be a whole number "

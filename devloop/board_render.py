@@ -18,9 +18,9 @@ from core import dag as dagmod  # noqa: E402
 from core import memory, osx, phase, release_pause  # noqa: E402
 from core import pages as pagemod  # noqa: E402
 from board_data import (USAGE_WINDOWS, account_usage, cooldown_text, cooldowns, countdown, row_until,
-    ACT_LABELS, BLOCKED_TEXT, BLOCKER_TEXT, CATEGORY_TEXT, FILTER_STATES, HOST_CHARTS,
+    BLOCKED_TEXT, BLOCKER_TEXT, CATEGORY_TEXT, FILTER_STATES, HOST_CHARTS,
     HOST_WINDOWS, MEMBER_TEXT, NOTE_ACTIONS, RELEASE_TEXT, STATE_TEXT, TABLE_MEASURES, TOKEN_MEASURES, UNKNOWN,
-    WAIT_PATH_TEXT, _clip, _num_key, _number, act_draft, cache_written, card_actions, cell, clock, cost_rows,
+    WAIT_PATH_TEXT, _clip, _num_key, _number, act_draft, act_label, cache_written, card_actions, cell, clock, cost_rows,
     cost_value, dag_blocked, dag_blockers, dag_group_rows, dag_lanes, dag_last_regression, dag_layers, dag_node_live,
     dag_now_parts, dag_opening, dag_shown, dag_wait_marks, dag_waits, decide_default, detail_wanted, feedback_text,
     group_category, group_shown, group_state_text, host_buckets, host_files, host_runs, host_samples, host_text,
@@ -192,7 +192,7 @@ def render_act_form(c, actions):
     """One card's form: POST act with its subject and page, a text box kept as a draft, and its buttons."""
     if not actions:
         return ""
-    buttons = " ".join('<button name="action" value="%s">%s</button>' % (e(a), e(ACT_LABELS[a])) for a in actions)
+    buttons = " ".join('<button name="action" value="%s">%s</button>' % (e(a), e(act_label(c, a))) for a in actions)
     return ('<form method="post" action="act" class="act">'
             '<input type="hidden" name="subject" value="%s"><input type="hidden" name="page" value="%s">'
             '<textarea name="text" maxlength="8000" rows="2" data-draft="%s" '
@@ -211,7 +211,7 @@ def render_options(c, may_submit):
     for i, o in enumerate(c["options"], 1):
         action = o["action"]
         attrs = 'class="option" data-action="%s"%s' % (e(action), ' data-recommended="1"' if i == 1 else "")
-        label = ACT_LABELS[action] + ("(建議)" if i == 1 else "")
+        label = act_label(c, action) + ("(建議)" if i == 1 else "")
         consequence = '<p class="consequence">%s</p>' % e(o["consequence"])
         if action == "approve":
             out.append('<div %s><span class="label">%s</span>%s<p class="cli">%s</p></div>'
