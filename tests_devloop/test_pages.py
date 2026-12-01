@@ -280,6 +280,19 @@ class T50Acceptance(LoopCase):
         self.assertEqual(g["notes"][-1]["by"], "user", g["notes"])
         self.assertEqual(snap.inbox["p2"], p2, "an acked page changed")
 
+    def test_ready_group_drops_the_old_fix_retry_report_and_pause(self):
+        # review item 21: a readied group is verified first, never sent to the fixer with an old report
+        self.stuck_group()
+        self.pool.update(lambda tx: tx.put_group(dict(
+            tx.data.groups["g1"], fix_retry=True, fix_report="/old/regression.json",
+            paused={"at": osx.now(), "kind": "regression"})), "test: old fix marks")
+        res = self.run_py("tickets.py", "ready", "g1")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        g = self.snap().groups["g1"]
+        self.assertEqual((g["state"], g["fix_round"]), ("pr", 0))
+        for key in ("fix_retry", "fix_report", "paused"):
+            self.assertNotIn(key, g)
+
     # ------------------------------------------------ item 5: cancel gN --by --page
 
     def test_item5_cancel_group_by_and_page(self):

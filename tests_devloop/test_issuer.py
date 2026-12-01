@@ -1995,12 +1995,15 @@ class CaseDefinitionsGate(LoopCase):
         t = self.run_one(worker={"1": ["write_files", "ok"]}, verifier={"1": ["weak", "ok"]})
         self.assertEqual((t["state"], t["round"]), ("landed", 2))
 
-    def test_a_round_with_a_revision_after_its_start_is_not_compared(self):
+    def test_a_round_with_a_revision_that_keeps_the_cases_is_still_compared(self):
+        # review item 21: only a revision that threw the cases out skips the comparison
+        self.config(max_rounds=2)
         t = self.run_one(extra={"complexity": "complex"}, worker={"1": ["write_files", "revise"]},
                          reviewer={"1": ["fail", "pass"]}, creator={"1": ["revised_estimate"]})
-        self.assertEqual((t["state"], t["round"]), ("landed", 2))
-        starts = [i for i, h in enumerate(t["history"]) if h["event"] == "round start"]
-        self.assertTrue(any(h["event"] == "revised" for h in t["history"][starts[-1]:]))
+        self.assertEqual((t["state"], t["stuck"]["reason"]), ("stuck", "rounds"))
+        self.assertIn("changes the verifier's acceptance cases", t["feedback"][-1])
+        revised = [h for h in t["history"] if h["event"] == "revised"]
+        self.assertTrue(revised and not any(h.get("cases_wrong") for h in revised), t["history"])
 
     def test_a_ticket_without_verifier_is_not_compared(self):
         t = self.run_one(extra={"complexity": "complex", "needs_verifier": False},
@@ -4140,3 +4143,209 @@ class BlockedCheckUnits(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class CaseNamedExactly(unittest.TestCase):
+    """Review item 21: a declared case names a definition exactly (alone, as Class.method, a dotted
+    id or path::Class), never by a substring."""
+
+    def test_forms(self):
+        import ticket_issuer
+        f = ticket_issuer.case_named
+        for case in ("T1Acceptance", "T1Acceptance.test_a", "cases.test_case_1.T1Acceptance.test_it",
+                     "cases/test_case_1.py::T1Acceptance", "test_it (cases.test_case_1.T1Acceptance)"):
+            self.assertTrue(f("T1Acceptance", case), case)
+        for case in ("T1AcceptanceExtra", "XT1Acceptance", "T11Acceptance.test_a", "", None):
+            self.assertFalse(f("T1Acceptance", case), case)
+        self.assertFalse(f(None, "T1Acceptance"))
+
+
+class RoundLogBeyondHistory(LoopCase):
+    """Review item 21: the round counters read the ticket's round_log, which is not capped like the
+    history (50 events); a ticket without one falls back to the history."""
+
+    def issuer(self):
+        import ticket_issuer
+        from core.config import Config
+        return ticket_issuer.Issuer(Config(self.proj), self.pool, "1", "int/none")
+
+    def test_fed_back_rounds_are_logged_and_counted_past_the_history_cap(self):
+        import ticket_issuer
+        from core.pool import event
+        iss = self.issuer()
+        t = {"round": 0, "history": []}
+        for r in range(1, 9):
+            t["round"] = r
+            if r == 1:
+                t["round_log"] = []
+            event(t, "round start", round=r)
+            iss._free = "merge" if r % 2 else "unmeasured"
+            iss._red = {"kind": "passes", "ids": ["a"]} if r >= 5 else None
+            iss._fed_back(t, r, "x", [])
+            for i in range(10):
+                event(t, "filler %d" % i)
+        self.assertEqual(len(t["history"]), 50)
+        self.assertFalse(any(h["event"] == "round start" and h.get("round") == 1 for h in t["history"]))
+        self.assertEqual([e["round"] for e in t["round_log"]], list(range(1, 9)))
+        self.assertEqual(ticket_issuer.free_rounds(t)["merge"], 4)
+        self.assertEqual(ticket_issuer.free_rounds(t)["unmeasured"], 4)
+        self.assertEqual(ticket_issuer.same_red_streak(t, 9, {"kind": "passes", "ids": ["a"]}), 4)
+        t["round_log"][-1]["free"] = "unmeasured"
+        self.assertEqual(ticket_issuer.unmeasured_streak(t, 9), 1)
+
+    def test_a_ticket_without_round_log_reads_its_history(self):
+        import ticket_issuer
+        t = {"round": 2, "history": [{"event": "round start", "round": 1},
+                                     {"event": "feedback", "round": 1, "free": "merge"},
+                                     {"event": "round start", "round": 2},
+                                     {"event": "feedback", "round": 2, "free": "unmeasured"}]}
+        self.assertEqual(ticket_issuer.free_rounds(t)["merge"], 1)
+        self.assertEqual(ticket_issuer.unmeasured_streak(t, 3), 1)
+        iss = self.issuer()
+        iss._free, iss._red = "revision", None
+        iss._fed_back(t, 2, "again", [])
+        self.assertEqual([(e["round"], e["free"]) for e in t["round_log"]],
+                         [(1, "merge"), (2, "unmeasured"), (2, "revision")])
+
+    def test_a_run_writes_its_round_log(self):
+        for k in [k for k in self.env if k.startswith("DEVLOOP_")]:
+            del self.env[k]
+        self.add(1)
+        self.plan(worker={"1": ["wrong", "ok"]})
+        res = self.controller()
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        t = self.snap().ticket("1")
+        self.assertEqual((t["state"], t["round"]), ("landed", 2))
+        self.assertEqual(t["round_log"], [{"round": 1, "free": None, "red_check": None}])
+
+
+class ApprovalPendingFlag(LoopCase):
+    """Review item 21: `tickets approve` marks the approval pending on the ticket (approval_pending), so a
+    history cut to 50 events still knows it; tickets ready / a round start end it."""
+
+    HB = {"paths": ["docs/DECISIONS.md"], "lines": [], "fingerprint": "cd" * 32}
+
+    def approve(self):
+        self.add(1, state="stuck", round=1, stuck={"reason": "hard_block", "text": "x",
+                                                   "at": "2026-11-28T00:00:00Z", "hard_block": self.HB})
+        page = self.pool.report("decision", "1", "#1 is stuck (hard_block): x", hard_block=self.HB)
+        res = self.run_py("tickets.py", "approve", "1", "--page", page, "--reason", "ok")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        return self.snap().ticket("1")
+
+    def test_pending_survives_a_full_history(self):
+        import ticket_issuer
+        from core.pool import event
+        t = self.approve()
+        self.assertIs(t["approval_pending"], True)
+        for i in range(60):
+            event(t, "filler %d" % i)
+        self.assertNotIn("hard_block approved", [h["event"] for h in t["history"]])
+        self.assertTrue(ticket_issuer.approval_pending(t))
+        ticket_issuer.end_approval(t)
+        self.assertFalse(ticket_issuer.approval_pending(t))
+
+    def test_tickets_ready_ends_it(self):
+        import ticket_issuer
+        self.approve()
+        self.pool.update(lambda tx: tx.put_ticket(dict(tx.ticket("1"), state="stuck")), "test: stuck")
+        res = self.run_py("tickets.py", "ready", "1", "--why", "again")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        t = self.snap().ticket("1")
+        self.assertIs(t["approval_pending"], False)
+        self.assertFalse(ticket_issuer.approval_pending(t))
+
+
+class ParkedMarkCleared(LoopCase):
+    """Review item 21: the 'parked' mark goes when the user readies the ticket or decides on it."""
+
+    PARK = {"role": "worker", "since": "2026-11-28T00:00:00Z", "until": None, "text": "x",
+            "commands": ["sh"]}
+
+    def test_tickets_ready_drops_it(self):
+        self.add(1, state="stuck", parked=dict(self.PARK))
+        res = self.run_py("tickets.py", "ready", "1", "--why", "go")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        t = self.snap().ticket("1")
+        self.assertEqual(t["state"], "ready")
+        self.assertNotIn("parked", t)
+
+    def test_a_user_retry_drops_it(self):
+        self.add(1, state="stuck", parked=dict(self.PARK))
+        res = self.run_py("ticket_creator.py", "--revise", "1", "--from", "user", "--decision", "retry",
+                          "--reason", "again")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        t = self.snap().ticket("1")
+        self.assertEqual(t["state"], "ready")
+        self.assertNotIn("parked", t)
+
+
+class VerifierAndReviewerStayInTheirLane(LoopCase):
+    """Review item 21: a verifier branch that changes a non-test file is refused; a reviewer that
+    changes the worktree has it discarded and the round ends with that feedback."""
+
+    def setUp(self):
+        super().setUp()
+        for k in [k for k in self.env if k.startswith("DEVLOOP_")]:
+            del self.env[k]
+
+    def run_one(self, extra=None, **plan):
+        self.add(1, **(extra or {}))
+        self.plan(**plan)
+        res = self.controller()
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        return self.snap().ticket("1")
+
+    def round_two_prompt(self):
+        with open(os.path.join(self.tmp, "wt", "runs", "1", "r2-worker", "prompt.md")) as fh:
+            return " ".join(fh.read().split())
+
+    def test_a_verifier_changing_a_non_test_file_is_refused(self):
+        self.config(max_rounds=1)
+        t = self.run_one(verifier={"1": ["touch_src"]})
+        self.assertEqual((t["state"], t["stuck"]["reason"]), ("stuck", "rounds"))
+        self.assertIn("changes files that are not tests: app_verifier.txt", t["feedback"][-1])
+        self.assertIsNone(t.get("cases"))
+        self.assertTrue(any(h["event"] == "verifier changes refused" and h["paths"] == ["app_verifier.txt"]
+                            for h in t["history"]), t["history"])
+        self.assertFalse(self.main_has("app_verifier.txt"))
+
+    def test_a_reviewer_commit_is_discarded(self):
+        t = self.run_one(extra={"complexity": "complex"}, reviewer={"1": ["edit", "pass"]})
+        self.assertEqual((t["state"], t["round"]), ("landed", 2), t["history"])
+        self.assertIn("review refused: the reviewer changed the worktree (new commits)", self.round_two_prompt())
+        self.assertFalse(self.main_has("reviewer_note.txt"))
+        kept = git(self.proj, "rev-parse", "refs/devloop/dropped/t1-review-r1")
+        self.assertIn("reviewer_note.txt", git(self.proj, "show", "--name-only", "--format=", kept))
+        ev = [h for h in t["history"] if h["event"] == "reviewer changes discarded"]
+        self.assertEqual([(h["round"], h["kept"]) for h in ev], [(1, "refs/devloop/dropped/t1-review-r1")])
+
+    def test_a_reviewer_edit_left_uncommitted_is_discarded(self):
+        t = self.run_one(extra={"complexity": "complex"}, reviewer={"1": ["edit_dirty", "pass"]})
+        self.assertEqual((t["state"], t["round"]), ("landed", 2), t["history"])
+        self.assertIn("review refused: the reviewer changed the worktree (uncommitted changes)",
+                      self.round_two_prompt())
+        self.assertEqual(git(self.proj, "show", "main:README.md"), "demo")
+        self.assertFalse(self.main_has("reviewer_note.txt"))
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "wt", "t1", "reviewer_note.txt")))
+
+
+class ThrownOutCasesAreDropped(LoopCase):
+    """Review item 21: a cases_wrong revision during a round drops t/<N>-cases and the verifier's
+    clone once the verifier stopped (kept under refs/devloop/dropped/t<N>-cases-thrown-<n>)."""
+
+    def setUp(self):
+        super().setUp()
+        for k in [k for k in self.env if k.startswith("DEVLOOP_")]:
+            del self.env[k]
+
+    def test_a_running_tickets_thrown_out_cases_are_dropped_and_written_again(self):
+        self.add(1)
+        self.plan(worker={"1": ["wrong", "revise", "ok"]}, creator={"1": ["revised"]})
+        res = self.controller()
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        t = self.snap().ticket("1")
+        self.assertEqual(t["state"], "landed", t["history"])
+        old = git(self.proj, "rev-parse", "refs/devloop/dropped/t1-cases-thrown-1")
+        self.assertTrue(old)
+        self.assertIn(("verifier", 3), [(c["role"], c["round"]) for c in t.get("cost") or []])

@@ -96,6 +96,41 @@ class OpenerCostRows(LoopCase):
         snap = self.snap()
         self.assertEqual([snap.ticket(i).get("cost") for i in ("1", "2")], [None, None])
 
+class ThrownOutCasesUserRevise(LoopCase):
+    """Review item 21: a user revision with cases_wrong drops t/<N>-cases and the verifier's clone
+    (kept under refs/devloop/dropped/t<N>-cases-thrown-<n>), so the next verifier starts afresh."""
+
+    def test_cases_branch_and_clone_go(self):
+        from core import worktrees
+        from core.config import Config
+        from core.gitx import Git
+        cfg = Config(self.proj)
+        clone = os.path.join(cfg.worktree_root, "t1-cases")
+        worktrees.cases_clone(cfg, Git(self.proj), clone, "t/1-cases", start="main")
+        with open(os.path.join(clone, "case.txt"), "w") as fh:
+            fh.write("old case\n")
+        git(clone, "add", "-A")
+        git(clone, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "old cases")
+        made = git(clone, "rev-parse", "HEAD")
+        self.add(1, state="stuck", cases={"branch": "t/1-cases", "run": ["case_1"]})
+        self.plan(creator={"1": ["revised"]})
+        res = self.run_py("ticket_creator.py", "--revise", "1", "--from", "user", "--reason", "drop item 2")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        t = self.snap().ticket("1")
+        self.assertEqual((t["state"], t["cases"]), ("ready", None))
+        self.assertFalse(os.path.exists(clone))
+        self.assertEqual(git(self.proj, "branch", "--list", "t/1-cases"), "")
+        self.assertEqual(git(self.proj, "rev-parse", "refs/devloop/dropped/t1-cases-thrown-1"), made)
+
+    def test_a_revision_that_keeps_the_cases_keeps_the_branch(self):
+        git(self.proj, "branch", "t/1-cases", "main")
+        self.add(1, state="stuck", cases={"branch": "t/1-cases", "run": ["case_1"]})
+        self.plan(creator={"1": ["revised_kept_cases"]})
+        res = self.run_py("ticket_creator.py", "--revise", "1", "--from", "user", "--reason", "x")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(git(self.proj, "branch", "--list", "t/1-cases").strip(), "t/1-cases")
+
+
 class T103Acceptance(LoopCase):
     """#103: an out-of-quota opener makes one attempt, exits 1, and its one page and stdout say out of
     quota, the CLI's excerpt and the reset time (verifier's acceptance cases 1-5)."""

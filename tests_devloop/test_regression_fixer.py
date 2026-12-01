@@ -725,6 +725,83 @@ class FixerDiffAuditUnits(GitIsolatedCase):
         self.assertIs(ticket_issuer.case_mark, cases.case_mark)
         self.assertIs(self.fixer.case_mark, cases.case_mark)
 
+    def test_an_import_change_in_a_test_file_is_listed(self):
+        # review item 1: any change to a test file counts for the fixer, an import too
+        self.write("t/test_a.py", "import os\n\n\nclass T1Acceptance:\n    x = 1\n\n\ndef test_other():\n    pass\n")
+        self.commit()
+        self.assertEqual(self.check(), ["t/test_a.py: test file changed"])
+
+    def test_conftest_and_configured_roots_are_tests(self):
+        from core import cases
+        self.write("src/conftest.py", "x = 1\n")
+        self.write("suite/check.py", "x = 1\n")
+        self.commit()
+        self.assertEqual(self.check(), ["src/conftest.py: test file changed"])
+        self.assertEqual(cases.round_changes(self.g, self.start, "HEAD", roots=("suite",))[1],
+                         ["src/conftest.py", "suite/check.py"])
+        self.assertTrue(cases.is_test_path("tests_devloop/helper.py", ("tests", "tests_devloop")))
+        self.assertFalse(cases.is_test_path("tests_devloopx/helper.py", ("tests_devloop",)))
+        self.assertFalse(cases.is_test_path("src/app.py", ("tests_devloop",)))
+
+    def test_a_test_change_that_came_from_main_is_not_listed(self):
+        git(self.tmp, "checkout", "-q", "main")
+        self.write("t/test_a.py", "class T1Acceptance:\n    x = 1\n\n\ndef test_other():\n    assert 1\n")
+        self.commit()
+        git(self.tmp, "checkout", "-q", "int/g1")
+        git(self.tmp, "merge", "-q", "--no-edit", "main")
+        self.assertEqual(self.check(), [])
+
+    def test_a_test_put_back_to_mains_unchanged_version_is_listed(self):
+        # the branch changed a test (a ticket's change); main did not touch it; the fixer puts it
+        # back as main has it: equal to main's blob, but not a change that came from main
+        self.write("t/test_a.py", "class T1Acceptance:\n    x = 1\n\n\ndef test_other():\n    assert 2\n")
+        self.start = self.commit()
+        git(self.tmp, "checkout", "-q", "main")
+        self.write("src/other.py", "y = 1\n")
+        self.commit()
+        git(self.tmp, "checkout", "-q", "int/g1")
+        git(self.tmp, "merge", "-q", "--no-edit", "main")
+        self.write("t/test_a.py", "class T1Acceptance:\n    x = 1\n\n\ndef test_other():\n    pass\n")
+        self.commit()
+        self.assertEqual(self.check(), ["t/test_a.py: test file changed"])
+
+
+class FixerNonDoneKeepsNoCommit(LoopCase):
+    """Review item 1: a fixer round handed in as decision / blocked / rejected keeps none of its
+    commits: they are kept under refs/devloop/dropped/<gid>-r<round>, the branch goes back to the
+    round's start, and the page says so (naming the test it changed)."""
+
+    def setUp(self):
+        super().setUp()
+        self.env.pop("DEVLOOP_TICKET", None)
+        self.env.pop("DEVLOOP_GROUP", None)
+
+    def test_decision_with_commits_drops_them(self):
+        self.add(1)
+        self.plan(worker={"1": ["red"]}, fixer={"g1": ["decision_commit"]})
+        res = self.controller()
+        self.assertEqual(res.returncode, 0, res.stderr)
+        g = self.snap().groups["g1"]
+        self.assertEqual(g["state"], "stuck", g)
+        tree = os.path.join(self.tmp, "wt", "fix-g1")
+        self.assertEqual(git(tree, "rev-parse", "int/g1"), g["fix_start_sha"])
+        kept = git(tree, "rev-parse", "refs/devloop/dropped/g1-r1")
+        self.assertNotEqual(kept, g["fix_start_sha"])
+        self.assertEqual(git(tree, "show", "%s:tests/test_suite.py" % kept), "def test_red():\n    assert True")
+        rows = [row for row in self.snap().inbox.values() if row["kind"] == "decision"]
+        self.assertEqual(len(rows), 1, rows)
+        self.assertIn("the fixer needs your decision", rows[0]["text"])
+        self.assertIn("were not kept", rows[0]["text"])
+        self.assertIn("tests/test_suite.py: test file changed", rows[0]["text"])
+        ev = [h for h in g["history"] if h["event"] == "fixer commits dropped"]
+        self.assertEqual(len(ev), 1, g["history"])
+        self.assertEqual((ev[0]["kind"], ev[0]["round"], ev[0]["commits"]), ("decision", 1, 1))
+
+    def test_configured_test_roots_reach_the_audit(self):
+        from core import cases
+        from core.config import Config
+        self.assertEqual(cases.test_roots(Config(self.proj)), ("cases",))
+
 
 class FixRoundStartUnits(LoopCase):
     """auto_fixer.round_start: the fix worktree is reused, left alone when it is no worktree, and

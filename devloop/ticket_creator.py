@@ -47,7 +47,8 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from core import agents, cooldown, inflight, memory, osx, pages, phase  # noqa: E402
+from core import agents, cooldown, inflight, memory, osx, pages, phase, worktrees  # noqa: E402
+from core.gitx import Git  # noqa: E402
 from core import chain as chainmod  # noqa: E402
 from core import dag as dagmod  # noqa: E402
 from core import dagedit  # noqa: E402
@@ -623,7 +624,10 @@ def user_reset(pool, ident, state, note, changes=None, cases_wrong=False, by=Non
         row["state"] = state
         if state == "ready":
             row["round"], row["stuck"], row["run"] = 0, None, None
+            row.pop("parked", None)    # the user's decision: the controller does not hold it back
             leave_group(tx, row)
+        if "approval_pending" in row:
+            row["approval_pending"] = False   # a user decision ends a pending approval
         event(row, "user decision: %s" % state, note=note[:500], fields=sorted(changes or {}),
               **({"by": by} if by else {}))
         tx.put_ticket(row)
@@ -673,12 +677,44 @@ def apply_revised(cfg, pool, ident, source, res, run_name, applied_by=None):
         row.update(changes)
         if res.get("cases_wrong"):
             row["cases"] = None
+        if "approval_pending" in row:
+            row["approval_pending"] = False   # a revision ends a pending approval
         extra = {"applied_by": applied_by} if applied_by else {}
         event(row, "revised", source=source, fields=sorted(changes),
               cases_wrong=bool(res.get("cases_wrong")), run=run_name, **extra)
         tx.put_ticket(row)
     pool.update(with_dag(body, ident, res.get("dag"), res.get("note")), "#%s: revised (%s)" % (ident, source))
     return changes
+
+
+DROPPED_CASES = "refs/devloop/dropped/t%s-cases-thrown"   # % ticket id; '-<n>' added per drop
+
+
+def drop_cases(cfg, ident):
+    """The ticket's cases were thrown out (cases_wrong): its verifier clone <worktrees>/t<N>-cases
+    and its branch t/<N>-cases go, so the next verifier writes the cases again from the target.
+    The branch's head (with what the clone had committed) is kept first under
+    refs/devloop/dropped/t<N>-cases-thrown-<n>. Returns the ref, or None when there was no branch.
+    Call it only while no verifier of the ticket runs: the issuer does for a running ticket."""
+    repo = Git(cfg.root)
+    branch = "t/%s-cases" % ident
+    path = os.path.join(cfg.worktree_root, "t%s-cases" % ident)
+    try:
+        worktrees.fetch_back(repo, path, branch)
+    except Exception as exc:   # the clone's commits are lost, the branch head is still kept
+        print("ticket_creator: could not fetch %s back from %s: %s" % (branch, path, exc), file=sys.stderr)
+    sha = repo.sha("refs/heads/" + branch)
+    ref = None
+    if sha:
+        for n in range(1, 1000):
+            name = "%s-%d" % (DROPPED_CASES % ident, n)
+            if repo.run("update-ref", name, sha, "", check=False).ok:
+                ref = name
+                break
+    worktrees.remove_tree(repo, path)
+    if sha and ref:
+        repo.run("branch", "-D", branch, check=False)
+    return ref
 
 
 def apply_unapplied(cfg, pool, ident, since):
@@ -809,6 +845,8 @@ def _revise(cfg, pool, ident, source, reason, via, by, cur, outcome):
             outcome.update(kind="failed", why=str(exc))
             print("REVISE FAILED: %s" % exc)
             return 1
+        if res.get("cases_wrong"):
+            drop_cases(cfg, ident)
         outcome.update(kind="ready", note=res.get("note") or "")
         print("READY AGAIN after your decision: %s" % (res.get("note") or ""))
         return 0
@@ -833,6 +871,8 @@ def _revise(cfg, pool, ident, source, reason, via, by, cur, outcome):
             outcome.update(kind="failed", why=str(exc))
             print("REVISE FAILED: %s" % exc)
             return 1
+        if res.get("cases_wrong") and (pool.snapshot().tickets.get(str(ident)) or {}).get("state") != "running":
+            drop_cases(cfg, ident)       # a running ticket's issuer drops them once its agents stopped
         outcome.update(kind="revised", note=res.get("note") or "")
         print("REVISED: %s\nChanged: %s%s" % (res.get("note") or "", ", ".join(sorted(changes)) or "nothing",
               "\nThe verifier's cases were judged wrong; they are written again next round."

@@ -190,6 +190,8 @@ elif role == "verifier":
     if action != "nocommit":
         os.makedirs("cases", exist_ok=True)
         open("cases/case_%s.txt" % ticket, "w").write("case")
+        if action == "touch_src":   # review item 21: the verifier also changes a file that is no test
+            open("app_verifier.txt", "w").write("not a test")
         for kind in ("weak", "error", "unnamed", "skip", "xfail"):   # #166: skip, xfail
             marker = "cases/case_%s.%s" % (ticket, kind)
             if action == kind:
@@ -216,6 +218,14 @@ elif role == "verifier":
         commit("cases %s" % ticket)
     hand({"kind": "cases", "run": ["case_%s" % ticket]})
 elif role == "reviewer":
+    if action in ("edit", "edit_dirty"):   # review item 21: a reviewer that changes the worktree, then passes
+        open("reviewer_note.txt", "w").write("the reviewer wrote this")
+        if action == "edit":
+            commit("reviewer edit")
+        else:
+            open("README.md", "a").write("reviewer\n")
+        hand({"kind": "review", "verdict": "pass", "feedback": ""})
+        sys.exit(0)
     hand({"kind": "review", "verdict": action, "feedback": "" if action == "pass" else "missing part"})
 elif role == "fixer":
     git("merge", "--no-edit", "main", check=False)
@@ -232,6 +242,14 @@ elif role == "fixer":
             open("impl_1.txt", "w").write("fixed")
             commit("conflict")
         hand({"kind": "done", "summary": action})
+        sys.exit(0)
+    if action == "decision_commit":   # review item 1: commits (a fix and a test change), then decision
+        if os.path.exists("red.txt"):
+            os.unlink("red.txt")
+        os.makedirs("tests", exist_ok=True)
+        open("tests/test_suite.py", "w").write("def test_red():\n    assert True\n")
+        commit("fix and test")
+        hand({"kind": "decision", "text": "#1 and #2 contradict on impl output"})
         sys.exit(0)
     if action == "decision":   # #28: a contradiction handed to the user, no commit
         hand({"kind": "decision", "text": "#1 and #2 contradict on impl output; open a new ticket that picks one"})
