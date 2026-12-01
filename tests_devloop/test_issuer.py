@@ -2264,6 +2264,10 @@ class NotOwnedWrites(LoopCase):
         repo.move_ref.assert_called_once_with("int/g1", "new", "old")
 
     def run_go(self, issuer):
+        # _outcome() sets SIGTERM/SIGINT to SIG_IGN on Interrupted (a real issuer exits right after);
+        # restore them so later tests' children are not born with TERM ignored, which bash cannot trap.
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            self.addCleanup(signal.signal, sig, signal.getsignal(sig))
         err = io.StringIO()
         with mock.patch.object(sys, "stderr", err):
             rc = self.ti._go(issuer)
