@@ -824,3 +824,15 @@ Source: `sai99claw/tabby_pool` default branch, commit 7a5c0cfb (read 2026-10-21 
   - A 的本地 `.devloop/memory`:60 → 45 KB,內容是範本加上「On this project」一節。
   - 主線自評：範本合格;本地記憶只算及格。`project.md` 和 creator 那節專案心得沒有逐條對照現在的程式，下一輪要逐條查證。
 - 給 T:沒設定 `verifier_simple` 的話，簡單票的驗證者會從 opus 改成 sonnet。
+
+## 2026-12-01 晚:共用 chain、子代理、測試路徑修正、worker unit test 把關
+- main 已推。全套驗證 2573 個全綠。
+- D-116:`devloop.agents.default` 是所有角色共用的 chain;各角色的檔位設在 `devloop.roles.<role>`;特別指定的角色寫在 `devloop.agents.<role>`。
+- D-117:每個角色都可以開子代理，子代理用低一階的模型(`devloop.model_tiers`)。提示用通用說法寫，所有 CLI 都會收到;只有 claude 會額外加上工具和環境變數。
+- #50/#51/#52 是 66368d4 帶進來的退化，已修:
+  - 測試根目錄只把符合命名規則的檔案算成測試。
+  - 新增 `tests.roots`,doctor 會在既有測試檔不符合規則時發警告。
+  - 因為 fixer 交了 decision 而卡住的組，可以把修正票移進去。
+- D-118:issuer 合併前也會跑 worker 的 unit test(票新增或修改的測試，不含驗證者的案例);紅了就退回 worker。
+- 開著的 issue:#3、#47、#48。另外子代理開了一張建議任務卡:T207 的幾個測試跟 test_issuer 放在同一個 process 跑時會紅(main 本來就這樣)。
+- 給 T 的說明在 scratchpad `T-migrate-accounts-2026-12-01.md`(精簡版)。
