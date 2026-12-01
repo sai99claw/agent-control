@@ -505,3 +505,10 @@ agy/API key 轉接器與 D-102 第 3 點「多 CLI 轉接器與多帳號這一�
    每次派角色前跑一次，快取約 5 分鐘;回報能用的，就把它的冷卻記錄刪掉、拿去試。
 3. 沒設定時照舊，但輪替指令的冷卻改成停到所有成員裡最早恢復的那個時間。
 4. 讀額度要用的 key 由專案的指令自己處理;controller 能不能用那把 key,由專案的使用者決定。
+
+## D-120(2026-12-01)test_issuer 洩漏 SIGTERM 忽略設定的修正，直接改、不開票
+使用者原話:「直接改 你合進去八」
+1. 實測:`test_issuer` 的 `run_go` 在測試程序內呼叫 `ticket_issuer._go()` 並拋 `Interrupted`,`_outcome` 把 SIGTERM/SIGINT 設成 SIG_IGN 後沒有還原;
+   之後同一輪起的子程序繼承 SIG_IGN,bash 無法 trap 啟動時已被忽略的訊號，所以 T207 的 trap 不跑、`TimeoutGraceUnits` 也紅。
+2. 只改測試:`run_go` 先記下兩個訊號的處理方式，測試結束還原。`ticket_issuer.py` 不改(真的 issuer 接著就結束，忽略是對的)。
+3. 依使用者原話，這次不開票、不經 controller(一次性例外)。實測：修正 commit `dab6dcc` 在主線推之前已經由 merge `9f06122` 進了 main;主線只推這則記錄。
