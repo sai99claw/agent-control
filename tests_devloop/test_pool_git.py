@@ -580,6 +580,22 @@ class RemindUnits(LoopCase):
         self.assertEqual(sorted(after), sorted(before))
         self.assertFalse(inbox["a-due"]["acked"])
 
+    def test_a_page_of_a_landed_or_cancelled_subject_is_not_reminded(self):
+        pool = self.pool_with({
+            "a-landed": self.page(ref="5"), "b-cancelled": self.page(ref="6"), "c-ready": self.page(ref="7"),
+            "d-group-cancelled": self.page(ref="g1"), "e-group-open": self.page(ref="g2"),
+            "f-unknown": self.page(ref="login-x"),
+        })
+
+        def change(tx):
+            for ident, state in (("5", "landed"), ("6", "cancelled"), ("7", "ready")):
+                tx.put_ticket({"id": ident, "state": state, "history": []})
+            for gid, state in (("g1", "cancelled"), ("g2", "open")):
+                tx.put_group({"id": gid, "state": state, "members": [], "history": []})
+        pool.update(change, "test subjects")
+        with mock.patch("core.osx.spawn"):
+            self.assertEqual(pool.remind(2, 3), ["c-ready", "e-group-open", "f-unknown"])
+
     def test_no_notify_or_no_hours_writes_nothing(self):
         pool = self.pool_with({"a": self.page()})
         with mock.patch.object(pool, "update") as update:

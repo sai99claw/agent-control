@@ -313,10 +313,11 @@ class Pool:
     def remind(self, hours, most):
         """Push every unread decision or env page again (through notify) when `hours` have passed
         since its last push, at most `most` times; the push times go in the row's `reminded`.
+        A page whose subject (ticket or group) is landed or cancelled is not pushed again.
         Nothing else on the page changes. Returns the reminded page names."""
         if self.notify is None or hours is None:
             return []
-        if not _due_reminders(self.snapshot().inbox, hours, most, osx._epoch(osx.now())):
+        if not _due_reminders(self.snapshot(), hours, most, osx._epoch(osx.now())):
             return []       # nothing due: no update() (no sync under the lock, no commit)
         sent = []
 
@@ -324,7 +325,7 @@ class Pool:
             del sent[:]
             stamp = osx.now()
             clock = osx._epoch(stamp)
-            for name, born, reminded in _due_reminders(tx.data.inbox, hours, most, clock):
+            for name, born, reminded in _due_reminders(tx.data, hours, most, clock):
                 row = tx.data.inbox[name]
                 row = dict(row, reminded=list(reminded) + [stamp])
                 tx.write("inbox/%s.json" % name, row)
@@ -338,13 +339,18 @@ class Pool:
         return [name for name, _, _ in sent]
 
 
-def _due_reminders(inbox, hours, most, clock):
-    """[(name, born epoch, reminded stamps)] of the unread decision and env pages whose next
-    reminder is due at `clock` (remind())."""
+def _due_reminders(data, hours, most, clock):
+    """[(name, born epoch, reminded stamps)] of the unread decision and env pages of `data` (a
+    Snapshot) whose next reminder is due at `clock` and whose subject is not done (remind())."""
     due = []
+    inbox = data.inbox
     for name in sorted(inbox):
         row = inbox[name]
         if row.get("kind") not in ("decision", "env") or row.get("acked") is True:
+            continue
+        ref = str(row.get("ref"))
+        subject = data.tickets.get(ref) or data.groups.get(ref) or {}
+        if subject.get("state") in ("landed", "cancelled"):
             continue
         reminded = row.get("reminded") or []
         if len(reminded) >= most:

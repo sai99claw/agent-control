@@ -17,7 +17,7 @@ import re
 from . import chain
 from . import dag as dagmod
 from . import osx
-from .pool import Snapshot, event, frozen_reason, new_group
+from .pool import Snapshot, close_pages, event, frozen_reason, new_group
 
 DONE = ("landed", "cancelled")
 TEXT_FIELDS = ("objective", "acceptance", "test_plan", "outline", "notes")
@@ -54,6 +54,9 @@ class Dry:
 
     def put_dag(self, dag):
         self.data.raw["dag"] = dag
+
+    def write(self, rel, row):
+        """Inbox rows close in place on the copy (pool.close_pages); nothing else to keep."""
 
 
 def _ticket_refusal(data, n, why):
@@ -189,7 +192,10 @@ def apply(tx, n, by, why, add=None, drop=None, to=None, mentions=True):
         if not og["members"]:
             og["state"] = "cancelled"
             event(og, "cancelled: its last member #%s moved to %s" % (n, gid), by=by, why=why)
+            close_pages(tx, old, "superseded")
         tx.put_group(og)
+    elif not old:
+        close_pages(tx, n, "dag move")     # the 'place it in a group or cancel it' page (D-097 3)
     t["group"], t["target"] = gid, None
     event(t, "dag: moved from %s to %s" % (old_name, gid), by=by, why=why)
     tx.put_ticket(t)

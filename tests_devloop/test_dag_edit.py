@@ -124,10 +124,23 @@ class T125Acceptance(LoopCase):
 
     # ------------------------------------------------------------ item 6 (c), (d): move
 
+    def pages(self, **refs):
+        """Write one unread decision page per name, ref the given ticket or group id."""
+        def change(tx):
+            for name, ref in refs.items():
+                tx.write("inbox/%s.json" % name, {"kind": "decision", "ref": ref, "text": "t", "at": STAMP,
+                                                  "acked": False})
+        self.pool.update(change, "test: pages")
+
+    def acked_by(self):
+        return {name: row.get("acked_by") for name, row in self.snap().inbox.items() if row.get("acked")}
+
     def test_c_move_the_last_member_cancels_the_old_group(self):
         self.fixture({"g1": ("open", ["1"]), "g2": ("open", ["2"])},
                      {"1": dict(group="g1"), "2": dict(group="g2")})
+        self.pages(p_g1="g1", p_g2="g2", p_t1="1")
         res = self.ok("move", "1", "--to", "g2", "--reason", "r")
+        self.assertEqual(self.acked_by(), {"p_g1": "superseded"}, "the cancelled group's page closes, only it")
         self.assertEqual(self.last_line(res), "chain: g2")
         snap = self.snap()
         g1, g2, t1 = snap.groups["g1"], snap.groups["g2"], snap.tickets["1"]
@@ -163,7 +176,9 @@ class T125Acceptance(LoopCase):
 
     def test_move_a_ticket_with_no_group(self):
         self.fixture({"g2": ("open", ["2"])}, {"1": dict(), "2": dict(group="g2")})
+        self.pages(p_t1="1", p_t2="2", p_g2="g2")
         self.ok("move", "1", "--to", "g2", "--reason", "r")
+        self.assertEqual(self.acked_by(), {"p_t1": "dag move"}, "the ticket's no-group page closes, only it")
         snap = self.snap()
         self.assertEqual(snap.groups["g2"]["members"], ["2", "1"])
         self.assertEqual(snap.tickets["1"]["group"], "g2")
