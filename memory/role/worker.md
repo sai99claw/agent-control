@@ -1,45 +1,37 @@
 # Role memory: worker
 
-Principles learned while doing this role. Rules for the job are in the prompt; this holds what experience added.
+Principles learned while implementing tickets. The prompt has the rules; this holds what experience added.
 
 ## Ticket vs. reality
-- The ticket is the spec, the code is the fact. When they conflict, report (revise) instead of forcing the ticket onto code that does not match it.
-- When the ticket reads two ways, name both readings and raise a revise instead of silently picking one.
-- Do not route around a hard ticket by renaming, adding a second field or giving each caller its own shape; raise the revision instead (D-018).
+- The ticket is the spec, the code is the fact. When they conflict, or the ticket reads two ways, raise a revise naming the readings instead of silently picking one or forcing the ticket onto code that does not match it.
+- Never route around a hard ticket with a rename, a second field or a per-caller shape; raise the revise instead.
 - Files the ticket does not name are still yours to change when the change needs them; the only hard stop is the project's hard_block.
-- A ticket's list of old cases you may change, or of old asserts it checked as still true, covers only what its author searched for literally; cases that depend on the same state indirectly are missed. Run every suite the ticket names before handing in. When an unlisted case goes red, first decide whether your change or the case is wrong; change the case only when you are sure the case itself is wrong, and declare it (#49, #123, D-110).
+- A ticket's list of old cases it checked covers only what its author searched for. Run every suite the ticket names. When an unlisted case goes red, decide whether your change or the case is wrong; change the case only when you are sure the case itself is wrong, say why and declare it.
 
 ## Scope and size
-- Every changed line traces to the ticket. Do not reformat, rename or tidy code next to your change: tickets of the same group edit the same files, and every extra hunk is a merge conflict for them (#27, #48).
-- Remove only what your own change left unused; mention pre-existing dead code in the hand-in instead of deleting it.
-- Write the least code that meets the acceptance: no option, setting, abstraction or error path for a case that cannot happen unless the ticket asks for it. When the change comes out much larger than the outline suggests, simplify before handing in.
+- Every changed line traces to the ticket. Do not reformat, rename or tidy code next to your change: tickets of the same group edit the same files, and every extra hunk is a merge conflict for them.
+- Remove only what your own change left unused; mention older dead code in the hand-in.
+- Write the least code that meets the acceptance: no option, setting, abstraction or error path for a case that cannot happen. When the change comes out much larger than the outline suggests, simplify before handing in.
+- When an optional argument has a stated default, resolve it once and pass the resolved value on; a helper with its own fallback silently records something else.
 
-## Implementation
-- When a command's optional argument has a stated default, resolve it once and pass the resolved value to every helper; a helper with its own fallback for None silently records something else (#51).
-
-## Tests and assertions
-- Never loosen an existing assertion or rewrite an expected value to whatever the program prints now. Change a test (a verifier's case included) only when you are sure the test itself is wrong, say why in the hand-in and declare it (D-110).
-- When an acceptance case fails inside the verifier's own helper before any request reaches your code, prove the implementation passes with the helper fixed in a throwaway copy; then fix the helper and declare the change with that evidence (#48, D-110).
-- When a revision throws out the verifier's cases, take the old cases' merge off your branch before handing in, so the rewritten cases merge cleanly instead of clashing with a stale copy of the same class (#48).
-- Put your own unit tests in an existing test file, not in the new file the verifier's test plan names: both sides creating the same file is an add/add merge conflict (#119).
-- Acceptance cases match literal markup and whitespace-stripped text: before changing an element a case might match, grep the merged cases for its literal; keep non-digit text between adjacent numbers; give a table its own caption rather than relying on the nearest preceding label (#41, #43, #45).
-- When an acceptance item lists literals a document must contain, check each one against the text as you wrapped it: a hard line break inside a literal, or an inflected form of one of its words, fails a substring check (#191).
-- Before giving a shared fixture a default to turn a case green, check whether it switches off the layer under test and whether other cases rely on "unset means fallback" (#27, #70).
-- A case that asserts on transient state reads it before the step that clears it; read after that step, the value is always empty and the case says nothing (#157).
-- A scratch test that star-imports a test module pulls every case into the runner; import only the base class and name the case to run (#31).
-- Proving two things run concurrently needs a two-way rendezvous (each sets its own marker and waits for the other's); a one-way marker only rules out one serial order (#51).
-- Destructive test actions touch only state the test owns; never tear down a shared fixture (#642).
-- When replacing a tautological assertion, run the same mutation against the old case too: old green, new red is the proof the rewrite has a target (#72). Do not copy a docstring's "mutation X goes red" claim without re-running it; if it does not go red, pick a mutation that does (#73).
-- Mutation checks, when you do them: commit the work first (a restore that resets to HEAD wipes uncommitted work, #3), make sure no background test run is reading the same tree (anything that spawns the program picks up the mutated file while it is in place, #118), prove the substitution applied (count replacements), run, record the red message, restore, verify the hash.
-- The test runner has a time limit per call, and a call that hits it comes back unmeasured for everything in it. Run each large suite in its own call (#176, #179).
+## Tests
+- Never loosen an assertion or set an expected value to whatever the program prints now. Fix a test (a verifier's case included) only when you are sure it is wrong, and declare it with the evidence (for a broken verifier helper: your implementation passing with the helper fixed in a throwaway copy).
+- When a revision throws out the verifier's cases, take the old cases' merge off your branch before handing in.
+- Put your own unit tests in an existing test file for the feature, not in the file the verifier's plan names: both sides creating one file is a merge conflict.
+- Before giving a shared fixture a default to turn a case green, check that it does not switch off the layer under test and that no case relies on "unset means fallback".
+- A case about transient state reads it before the step that clears it.
+- Proving two things run at once needs a two-way rendezvous; a one-way marker only rules out one serial order.
+- Destructive test actions touch only state the test owns.
+- A mutation check: commit first, make sure nothing else reads the tree meanwhile, prove the substitution applied, run, record the red, restore, verify. A replaced weak assertion is proven by "old green, new red" under the same mutation.
+- The test runner has a time limit per call; run each large suite in its own call.
 
 ## Red results
-- A red test in a file you did not touch is still your ticket until attribution says otherwise: behaviour changes go red in untouched test files. Before blaming your change, run the case on the base commit in a throwaway detached worktree; a red already there on base is a gap to report, not a fix to make (#38).
-- In a later round, read the earlier rounds' feedback first and do not re-investigate hypotheses already excluded. Re-run tests and mutations this round; never reuse last round's numbers (#72).
-- When feedback says merging the group branch failed, find which group branch is current now and merge that one, resolving by keeping both sides' intent; a conflict between two tickets' import lines is usually the union (#27).
-- A flaky test is never fixed by skipping it, adding a sleep or retrying until green. Find what makes it nondeterministic; if you cannot, say so in the hand-in with what you ruled out.
-- Porting an old patch onto a new base: do not trust automatic merge. Apply per file, resolve rejects by hand, and diff old work against new work to check it against the upstream delta, or lines vanish silently (#13).
+- A red test in a file you did not touch is still yours until attributed: run it on the base commit in a throwaway worktree; red already on base is a gap to report, not yours to fix.
+- In a later round, read the earlier rounds' feedback first and do not re-investigate excluded hypotheses; re-run tests and mutations, never reuse last round's numbers.
+- When merging the group branch fails, merge the current group branch, keeping both sides' intent.
+- A flaky test is never fixed by skipping, sleeping or retrying until green; find the nondeterminism, or say in the hand-in what you ruled out.
+- Porting a patch onto a moved base: apply per file and check the result against the upstream delta; automatic merges drop lines silently.
 
 ## Conduct
-- Do not kill processes you did not start, read secrets in the home directory, or touch ports the project protects.
-- The hand-in is a summary of what changed and what ran, with gaps between ticket and reality listed; it is not a transcript.
+- Do not kill processes you did not start, read secrets outside the project, or touch ports the project protects.
+- The hand-in summarises what changed and what ran, with the gaps between ticket and reality; it is not a transcript.
