@@ -7,6 +7,7 @@ import io
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -2422,32 +2423,28 @@ class T181Acceptance(LoopCase):
     # ------------------------------------------------------------ items 2 and 3
 
     def test_item3_prompt_line_on_disk_and_stdin(self):
-        stdin_file = os.path.join(self.tmp, "stdin.txt")
-        chain = [["sh", "-c", "cat > %s; echo '{\"kind\": \"done\"}' > \"$DEVLOOP_RESULT\"" % stdin_file]]
-        cfg = self.cfg(chain, delegate_reading=["worker"], delegate_model="fixture-cheap")
+        exe = self.fixture("c3/bin", "claude")
+        cfg = self.cfg([[exe, "-p"]], delegate_reading=["worker"], delegate_model="fixture-cheap")
         self.need_keys(cfg)
         _, hand, run_dir = self.start(cfg)
         self.assertEqual(hand.kind, "done")
         want = "go\n\n" + self.LINE % "fixture-cheap" + "\n"
         with open(os.path.join(run_dir, "prompt.md")) as fh:
             self.assertEqual(fh.read(), want)
-        with open(stdin_file) as fh:
-            self.assertEqual(fh.read(), want)
+        self.assertEqual(self.calls(exe)[-1]["stdin"], want)
 
     def test_item3_trailing_newlines_removed_and_default_model(self):
-        stdin_file = os.path.join(self.tmp, "stdin.txt")
-        chain = [["sh", "-c", "cat > %s; echo '{\"kind\": \"done\"}' > \"$DEVLOOP_RESULT\"" % stdin_file]]
-        cfg = self.cfg(chain, delegate_reading=["worker"])
+        exe = self.fixture("c3b/bin", "claude")
+        cfg = self.cfg([[exe, "-p"]], delegate_reading=["worker"])
         self.need_keys(cfg)
         _, hand, run_dir = self.start(cfg, prompt="do it\n\n\n")
         want = "do it\n\n" + self.LINE % "haiku" + "\n"
         with open(os.path.join(run_dir, "prompt.md")) as fh:
             self.assertEqual(fh.read(), want)
-        with open(stdin_file) as fh:
-            self.assertEqual(fh.read(), want)
+        self.assertEqual(self.calls(exe)[-1]["stdin"], want)
 
     def test_item2_chain_role_worker_simple_delegates(self):
-        exe = self.fixture("ws", "agent.sh")
+        exe = self.fixture("ws/bin", "claude")
         for listed in (["worker"], ["worker_simple"]):
             with self.subTest(listed=listed):
                 cfg = self.cfg([[exe]], delegate_reading=listed, delegate_model="fixture-cheap")
@@ -2489,17 +2486,29 @@ class T181Acceptance(LoopCase):
 
     # ------------------------------------------------------------ item 5
 
-    def test_item5_other_programs_get_only_the_line(self):
+    def test_item5_other_programs_get_neither_the_line_nor_the_tool(self):
+        """Only claude can act on the line, so another command's prompt goes as written; in a chain
+        that falls through from another command to claude, claude's prompt has the line."""
         exe = self.fixture("c5/bin", "agent.sh")
         cfg = self.cfg([[exe, "--model", "m"]], delegate_reading=["worker"], delegate_model="fixture-cheap")
         self.need_keys(cfg)
-        _, hand, _ = self.start(cfg)
+        _, hand, run_dir = self.start(cfg)
         self.assertEqual(hand.kind, "done")
         got = self.calls(exe)
         self.assertEqual(len(got), 1)
         self.assertEqual(got[0]["argv"], ["--model", "m"])
         self.assertIsNone(got[0]["env"])
-        self.assertTrue(got[0]["stdin"].endswith("\n\n" + self.LINE % "fixture-cheap" + "\n"), got[0]["stdin"])
+        self.assertEqual(got[0]["stdin"], "go")
+        with open(os.path.join(run_dir, "prompt.md")) as fh:
+            self.assertEqual(fh.read(), "go")
+        other = self.fixture("c5b/bin", "agent.sh", quota_runs=99)
+        claude = self.fixture("c5c/bin", "claude")
+        cfg = self.cfg([[other, "--model", "m"], [claude, "-p", "--model", "m"]], delegate_reading=["worker"],
+                       delegate_model="fixture-cheap")
+        _, hand, _ = self.start(cfg)
+        self.assertEqual(hand.kind, "done")
+        self.assertEqual(self.calls(other)[0]["stdin"], "go")
+        self.assertEqual(self.calls(claude)[0]["stdin"], "go\n\n" + self.LINE % "fixture-cheap" + "\n")
 
     # ------------------------------------------------------------ item 6
 
@@ -2539,7 +2548,17 @@ class T181Acceptance(LoopCase):
         for k in [k for k in self.env if k.startswith("DEVLOOP_")]:
             del self.env[k]
         self.env.pop("CLAUDE_CODE_SUBAGENT_MODEL", None)
-        self.config(delegate_reading=["creator"])
+        # the line is for claude only: the creator runs the fake agent under the name claude
+        folder = os.path.join(self.tmp, "creator-bin")
+        os.makedirs(folder)
+        claude = os.path.join(folder, "claude")
+        with open(claude, "w") as fh:
+            fh.write("#!/bin/sh\nexec %s \"$@\"\n" % " ".join(shlex.quote(a) for a in BARE_AGENT))
+        os.chmod(claude, 0o755)
+        with open(os.path.join(self.proj, "board", "config.json")) as fh:
+            agents_cfg = json.load(fh)["devloop"]["agents"]
+        self.config(delegate_reading=["creator"],
+                    agents=dict(agents_cfg, creator=[claude, "-p", "--model", "fake"]))
         try:
             res = self.run_py("ticket_creator.py", "--request", "delegate probe", timeout=120)
         except subprocess.TimeoutExpired:

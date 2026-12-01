@@ -705,12 +705,12 @@ fixer, reviewer, verifier, worker, worker_simple) whose agent runs hand bulk rea
 a run delegates when its role or its chain role is listed, so `worker` covers simple tickets'
 `worker_simple` runs too. `devloop.delegate_model` (default `"haiku"`, a claude model alias: a
 project whose delegating roles run another CLI names that CLI's cheap model there) is the
-subagent's model. A delegating run's prompt ends with a blank line and the line `Bulk reading: hand
+subagent's model. A delegating run's prompt to a claude command ends with a blank line and the line `Bulk reading: hand
 broad reading, searching and file sweeps to a subagent on the cheaper model <model> and keep only
 its conclusion; do the judging and the edits yourself.` Each claude command of such a run also gets
 `Agent` in its `--allowedTools` (inserted after the flag, or `--allowedTools Agent` appended when
-the command has none) and `CLAUDE_CODE_SUBAGENT_MODEL=<model>` in its environment; other CLIs get
-only the line. A command's own `--tools` or `--disallowedTools` are left as written. Anything else
+the command has none) and `CLAUDE_CODE_SUBAGENT_MODEL=<model>` in its environment; other CLIs, which cannot act on it, get
+neither (their prompt goes as written). A command's own `--tools` or `--disallowedTools` are left as written. Anything else
 (not a list of those names, an empty or non-string model) makes the config fail with a text
 containing the key.
 

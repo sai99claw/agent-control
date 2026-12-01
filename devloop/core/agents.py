@@ -300,7 +300,6 @@ def start(cfg, role, prompt, cwd, run_dir, timeout, extra_env=None, effort=None,
     delegate = None
     if role in getattr(cfg, "delegate_reading", []) or chain_role in getattr(cfg, "delegate_reading", []):
         delegate = cfg.delegate_model
-        prompt = prompt.rstrip("\n") + "\n\n" + DELEGATE_LINE.format(model=delegate) + "\n"
     env = cfg.env(DEVLOOP_ROLE=role, DEVLOOP_RUN_DIR=run_dir, DEVLOOP_RESULT=result_path,
                   **(extra_env or {}))
     order = chain_order(cfg, chain_role or role, effort, first)
@@ -389,12 +388,16 @@ class Pending:
 
     def prompt_for(self, argv):
         """The prompt as sent to `argv`: MEMORY_MARK replaced by the role and model memory of that
-        command's model (#37); a prompt without the mark is sent as given."""
-        if MEMORY_MARK not in self.prompt or self.cfg is None:
-            return self.prompt
-        from . import memory
-        text = memory.for_prompt(self.cfg, self.role, model_of(argv))
-        return self.prompt.replace(MEMORY_MARK, text)
+        command's model (#37); a prompt without the mark is sent as given. In a run that delegates
+        bulk reading (#181), a claude command's prompt ends with DELEGATE_LINE (only claude gets
+        the Agent tool to act on it, with_delegate)."""
+        prompt = self.prompt
+        if MEMORY_MARK in prompt and self.cfg is not None:
+            from . import memory
+            prompt = prompt.replace(MEMORY_MARK, memory.for_prompt(self.cfg, self.role, model_of(argv)))
+        if self.delegate is not None and argv and os.path.basename(str(argv[0])) == "claude":
+            prompt = prompt.rstrip("\n") + "\n\n" + DELEGATE_LINE.format(model=self.delegate) + "\n"
+        return prompt
 
     def launch(self):
         """Start the next command of the chain that exists, under a machine slot (not for the roles
