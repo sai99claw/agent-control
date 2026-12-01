@@ -13,9 +13,13 @@ stderr interleaved, also what was printed before a timeout) is kept in
 After the command ended (exit or timeout stop) and before the checkout is removed, run() writes what
 `git status --porcelain --untracked-files=no` reports there to <worktrees>/runs/release/<group>.checkout.json
 (checkout_path); checkout_line() turns it into the line release pages carry.
+One release runs per project at a time: run() first takes the flock <worktrees>/release.lock
+(lock_path; osx.PidLock), waiting at most devloop.release_timeout_seconds, before it touches the log,
+the checkout record or the worktree, and holds it until it returns.
 """
 
 import os
+import sys
 import time
 
 from . import inflight, logtail, osx, slots, worktrees
@@ -135,10 +139,46 @@ def product_failed(text):
     return (text or "").split("\n")[0] == "rc 1"
 
 
+def lock_path(cfg):
+    """The project's release lock: held by the one release.run of the project that runs."""
+    return os.path.join(cfg.worktree_root, "release.lock")
+
+
+LOCK_POLL = 2.0
+
+
+def _lock(cfg, gid, sha):
+    """Take the project's release lock, waiting at most devloop.release_timeout_seconds.
+    Returns (lock, None) or (None, the sentence saying who holds it)."""
+    deadline, said = time.time() + cfg.release_timeout_seconds, False
+    while True:
+        try:
+            return osx.PidLock(lock_path(cfg)).acquire(extra={"group": gid, "sha": sha}), None
+        except osx.LockHeld as exc:
+            if time.time() >= deadline:
+                return None, "another release of this project still runs after %s s: %s" % (
+                    cfg.release_timeout_seconds, exc)
+            if not said:
+                print("release %s: waiting for the project's release lock: %s" % (gid, exc), file=sys.stderr)
+                said = True
+            time.sleep(max(0.05, min(LOCK_POLL, deadline - time.time())))
+
+
 def run(cfg, group, sha):
     """Run devloop.release for `group` at `sha` once. Returns (ok, text): the output tail, or on
     failure 'rc N[ (timeout)]' followed by it. Never retries, never rolls back."""
     cmd = cfg.require_release()
+    gid = group["id"]
+    lock, busy = _lock(cfg, gid, sha)
+    if lock is None:
+        return False, busy
+    try:
+        return _run(cfg, group, sha, cmd)
+    finally:
+        lock.release()
+
+
+def _run(cfg, group, sha, cmd):
     repo = Git(cfg.root)
     gid = group["id"]
     tree = os.path.join(cfg.worktree_root, "release-" + gid)
@@ -154,7 +194,7 @@ def run(cfg, group, sha):
     try:
         out_dir = os.path.abspath(cfg.runs_dir("release", gid))
         run_env = env(cfg, group, sha, out_dir)
-        if slots.needed(cfg):
+        if cfg.machine_slots is not None:     # take_* decide whether this process needs anything
             hold, busy = _take(cfg, gid, sha, log, live_name)
             if hold is None:
                 with open(log, "a") as f:

@@ -3,7 +3,7 @@ pool's release is paused, and what its result leads to (a page, a fix ticket, on
 
 import os
 
-from core import osx, pages, release, release_pause
+from core import chain, osx, pages, release, release_pause
 from core import dag as dagmod
 from core.pool import event
 
@@ -19,6 +19,9 @@ def release_ask(gid, main, sha12):
         "the release log says why it failed, and a re-run before that cause is fixed fails the same way")
 
 
+CLI_CLAIM = "tickets release"   # the `by` of the job `tickets release` claims for its run
+
+
 class ReleaseMixin:
     """Controller step 2, the release after landing; mixed into ticket_controller.Controller."""
 
@@ -30,16 +33,45 @@ class ReleaseMixin:
         if first:
             self.pool.report("landed", gid, with_flaky("\n".join([head] + release_pause.page_lines(mark, gid)), g, fix))
 
+    def release_running(self, snap, but=None):
+        """The id of a group (other than `but`) whose release job lives: this controller's child
+        still running, or a job stamp that is not dead (an adopted job, or `tickets release`
+        holding it); else None. The controller starts at most one release job per project."""
+        for gid in sorted(snap.groups):
+            g = snap.groups[gid]
+            job = g.get("job") or {}
+            if gid == but or job.get("kind") != "release":
+                continue
+            proc = self.children.get("release:" + gid)
+            if proc is not None:
+                if proc.poll() is None:
+                    return gid
+                continue
+            if not osx.stamp_dead(job.get("stamp"), grace_seconds=6 * 3600):
+                return gid
+        return None
+
     def start_release(self, gid, sha, ids, rerun=None, release=None):
         """Start release_job.py for a landed group and record it as the group's job; acks no page.
         `rerun` (the rc-1 context: fix_tickets, fix_open, line) marks the one run more and is kept
-        on the group as release_rerun until that run is collected. `release` is written with the job."""
+        on the group as release_rerun until that run is collected. `release` is written with the job.
+        While another group's release job lives, nothing starts: the group is queued
+        (release_queued keeps `rerun` and `release`) and finish_jobs starts it once none runs.
+        The job is written only when the group has no live release job (a `tickets release` run
+        claimed it meanwhile): otherwise the spawned job is stopped and nothing is written."""
+        other = self.release_running(self.pool.snapshot(), but=gid)
+        if other is not None:
+            fields = {"release": release} if release is not None else {}
+            self.set_group(gid, None, "release waits: %s's release is running" % other,
+                           release_queued={"rerun": rerun, "release": release}, **fields)
+            return False
         out = self._regression_out(gid, "release-job")
         argv = ["python3", os.path.join(LOOP, "release_job.py"), "--group", gid, "--sha", sha,
                 "--tickets", ",".join(ids), "--out", out]
         log = os.path.join(self.cfg.runs_dir("release-job", gid), "release-job.log")
         proc = osx.spawn(argv, cwd=self.cfg.root, env=self.cfg.env(), log_path=log)
-        self.children["release:" + gid] = proc
+        key = "release:" + gid
+        self.children[key] = proc
         job = {"kind": "release", "stamp": {"pid": proc.pid, "host": osx.host(), "boot": osx.boot_id(),
                                              "started": osx.now()}, "out": out}
         fields = {}
@@ -47,7 +79,67 @@ class ReleaseMixin:
             job["rerun"], fields["release_rerun"] = True, rerun
         if release is not None:
             fields["release"] = release
-        self.set_group(gid, None, "release %sstarted" % ("rerun " if rerun is not None else ""), job=job, **fields)
+        why = "release %sstarted" % ("rerun " if rerun is not None else "")
+
+        def change(tx):
+            grp = tx.data.groups[gid]
+            held = grp.get("job") or {}
+            if held.get("by") == CLI_CLAIM and not osx.stamp_dead(held.get("stamp"), grace_seconds=6 * 3600):
+                return False                    # `tickets release` claimed it after the snapshot
+            grp.update(fields, job=job)
+            grp.pop("release_queued", None)
+            event(grp, why)
+            tx.put_group(grp)
+            return True
+        try:
+            started = self.pool.update(change, "group %s: %s" % (gid, why))
+        except BaseException:
+            self.drop_child(key)
+            raise
+        if not started:
+            self.drop_child(key)
+        return started
+
+    def drop_child(self, key):
+        """Stop a job this controller spawned whose group write did not happen, and forget it."""
+        proc = self.children.pop(key, None)
+        if proc is not None:
+            osx.kill_tree(proc.pid)
+
+    def start_queued_release(self):
+        """finish_jobs: the first queued release in chain order starts once no release job lives;
+        one the phase or a pause holds now is held instead (D-114: release_auto)."""
+        snap = self.pool.snapshot()
+        queued = [gid for gid in chain.sequence(snap)
+                  if (snap.groups[gid].get("release_queued") is not None and not snap.groups[gid].get("job")
+                      and snap.groups[gid].get("state") == "landed")]
+        if not queued or self.restart_to is not None or self.release_running(snap) is not None:
+            return
+        gid = queued[0]
+        if not self.rules.release_auto:
+            self.hold_for_phase(gid)
+            return
+        if release_pause.paused(snap) is not None:
+            return                              # waits until the pause ends
+        g, q = snap.groups[gid], snap.groups[gid]["release_queued"]
+        ids = [i for i in g.get("members") or []
+               if (snap.tickets.get(i) or {}).get("state") == "landed"
+               and (snap.tickets.get(i) or {}).get("group") == gid]
+        self.start_release(gid, g["landed_sha"], ids, rerun=q.get("rerun"), release=q.get("release"))
+
+    def hold_for_phase(self, gid):
+        """D-114: a release about to start (resumed after a pause, or queued) while the phase in
+        force has no release_auto stays held, now by the phase (released by hand only)."""
+        name = self.rules.phase
+
+        def change(tx):
+            grp = tx.data.groups[gid]
+            release_pause.hold_for_phase(grp, name)
+            grp.pop("release_queued", None)
+            grp.pop("release_rerun", None)
+            event(grp, "release held", phase=name)
+            tx.put_group(grp)
+        self.pool.update(change, "group %s: release held by phase %s" % (gid, name))
 
     def release_lost(self, gid):
         """A landed group whose release job ended without a result, or that has release pending and
@@ -64,7 +156,8 @@ class ReleaseMixin:
         A first run that exited 1 gets the fix ticket and one run more instead, unless its log has
         the deployed stage line: prod has it, so it is not run again and its page says so."""
         try:
-            res = osx.read_json(job.get("out"), {}) or {}
+            # a `tickets release` claim has no out: its process died without its outcome
+            res = (osx.read_json(job["out"], {}) or {}) if job.get("out") else {}
         except osx.OSFailure:
             res = {}
         if not isinstance(res, dict) or not isinstance(res.get("ok"), bool):

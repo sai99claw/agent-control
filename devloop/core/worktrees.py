@@ -68,7 +68,7 @@ def _exists(path):
 def _set_up_or_remove(cfg, repo, path):
     try:
         setup(cfg, path)
-    except SetupFailed:
+    except BaseException:           # a failed setup, or a signal / OS failure that ended it
         try:
             repo.remove_worktree(path)
         except osx.OSFailure:

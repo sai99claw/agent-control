@@ -402,6 +402,7 @@ class T180Acceptance(LoopCase):
         self.assertEqual(hand.cost.get("fell_back_from"), [fb1, fb2])
         for name in ("q1", "q2", "d"):
             self.assertEqual(self.prompt_of(name), "go-1", name)
+        self.write_cool({})      # their quota (no reset named) cooled them: that cooldown has ended
         _, hand = self.go("go-2")
         self.assertEqual(hand.result, {"kind": "done"})
         self.assertEqual(hand.cost.get("fell_back_from"), [fb2, fb1])
@@ -1421,7 +1422,7 @@ class QuotaWaitUnits(LoopCase):
         self.assertEqual([c[0] for c in calls], ["wait", "over"])
         _, row, until, text, at = calls[0]
         self.assertEqual((row["outcome"], row["round"], row["role"]), ("quota", 1, "worker"))
-        self.assertAlmostEqual(until, at + 1, delta=0.5)
+        self.assertAlmostEqual(until, at + 1, delta=1.1)      # whole seconds, as the cooldown record
         self.assertIn("usage limit", text)
         self.assertLessEqual(len(text), 200)
         self.assertEqual(hand.cost["outcome"], "done")
@@ -1439,6 +1440,7 @@ class QuotaWaitUnits(LoopCase):
         first = self.counted(2)
         second = list(first)
         second[2] = second[2].replace("cat >/dev/null", "cat >/dev/null; : second")
+        second[-1] = "m2"        # its own cooldown key: the first's quota (no reset named) cools only the first
         hook = lambda phase, row=None, **kw: rows.append(row) if row else None   # noqa: E731
         p = agents.start(self.cfg([first, second], quota_retry_seconds=1), "worker", "go", self.proj,
                          os.path.join(self.tmp, "run"), 30, on_quota=hook)
@@ -1464,6 +1466,66 @@ class QuotaWaitUnits(LoopCase):
         time.sleep(0.2)
         self.assertTrue(p.sleeping)
         self.assertIsNone(p.stop())
+
+    def test_stop_of_a_run_that_got_no_slot_returns_none(self):
+        """Review 5: launch got no machine slot, so no command ever started (argv None)."""
+        from core import agents, slots
+        os.environ.pop("DEVLOOP_MACHINE", None)
+        cfg = self.cfg(self.counted(0), machine_slots=1, slot_wait_seconds=1)
+        hold = slots.take(cfg, time.time() + 1)
+        self.addCleanup(hold.release)
+        self.assertTrue(hold.held)
+        p = agents.start(cfg, "worker", "go", self.proj, os.path.join(self.tmp, "run"), 30)
+        self.assertIsNone(p.proc)
+        self.assertIsNone(p.argv)
+        self.assertIsNone(p.stop())
+
+    def test_quota_then_every_command_left_missing_waits_for_the_quota(self):
+        """Review 14a: after a quota hit, a chain whose remaining commands are all missing waits
+        for the quota (as when they all cool) instead of raising OSFailure."""
+        from core import agents
+        calls = []
+        cfg = self.cfg([self.counted(1), ["/no/such/agent-cli", "--model", "x"]], quota_retry_seconds=1)
+        p = agents.start(cfg, "worker", "go", self.proj, os.path.join(self.tmp, "run"), 30,
+                         on_quota=lambda phase, **kw: calls.append(phase))
+        hand = p.finish()
+        self.assertEqual(calls, ["wait", "over"])
+        self.assertEqual(hand.cost["outcome"], "done")
+        self.assertEqual(hand.result, {"kind": "done"})
+
+    def test_quota_then_every_command_left_missing_without_the_hook_ends_the_run(self):
+        from core import agents
+        cfg = self.cfg([self.counted(1), ["/no/such/agent-cli", "--model", "x"]], quota_retry_seconds=30)
+        hand = agents.start(cfg, "worker", "go", self.proj, os.path.join(self.tmp, "run"), 30).finish()
+        self.assertEqual(hand.cost["outcome"], "out of quota")
+        self.assertIsNone(hand.result)
+
+    def test_a_quota_sleep_past_handoff_after_hands_off(self):
+        """Review 14b: the sleep after a quota hit (no reset named: quota_retry_seconds) goes
+        through the handoff_after check like a parked wait."""
+        from core import agents
+        calls = []
+        cfg = self.cfg(self.counted(1), quota_retry_seconds=600)
+        p = agents.start(cfg, "worker", "go", self.proj, os.path.join(self.tmp, "run"), 30,
+                         on_quota=lambda phase, **kw: calls.append(phase), handoff_after=60)
+        began = time.time()
+        with self.assertRaises(agents.LongWait) as cm:
+            p.finish()
+        self.assertLess(time.time() - began, 20)
+        self.assertEqual(calls, [])
+        self.assertEqual(cm.exception.row["outcome"], "quota")
+        self.assertAlmostEqual(cm.exception.until, began + 600, delta=30)
+        self.assertEqual([r["state"] for r in cm.exception.parked], ["quota"])
+        self.assertIsNone(p.stop())
+
+    def test_a_quota_sleep_within_handoff_after_is_waited(self):
+        from core import agents
+        calls = []
+        cfg = self.cfg(self.counted(1), quota_retry_seconds=1)
+        hand = agents.start(cfg, "worker", "go", self.proj, os.path.join(self.tmp, "run"), 30,
+                            on_quota=lambda phase, **kw: calls.append(phase), handoff_after=60).finish()
+        self.assertEqual(hand.result, {"kind": "done"})
+        self.assertEqual(calls, ["wait", "over"])
 
     def test_a_readable_reset_alone_says_quota(self):
         from core import agents
@@ -2021,7 +2083,8 @@ class T148Acceptance(LoopCase):
         waits = [c for c in calls if c[0] == "wait"]
         self.assertEqual(len(waits), 1, [c[0] for c in calls])
         self.assertTrue(waits[0][1] == self.QUOTA_RESULT, "the wait text is not the result string")
-        self.assertAlmostEqual(waits[0][2], waits[0][3] + 1, delta=0.5)   # quota_retry_seconds
+        # quota_retry_seconds (the command's cooldown record keeps whole seconds)
+        self.assertAlmostEqual(waits[0][2], waits[0][3] + 1, delta=1.1)
         self.assertEqual(hand.kind, "done")
 
     def test_item5_opener_page_text(self):
@@ -2477,15 +2540,16 @@ class T181Acceptance(LoopCase):
     def test_item6_fall_through_gets_agent_too(self):
         a = self.fixture("a", "claude", quota_runs=99)
         b = self.fixture("b", "claude")
-        cfg = self.cfg([[a, "-p", "--model", "m"], [b, "-p", "--model", "m"]], delegate_reading=["worker"],
+        # b has a model of its own: a's quota (no reset named) cools "claude m" machine-wide
+        cfg = self.cfg([[a, "-p", "--model", "m"], [b, "-p", "--model", "m2"]], delegate_reading=["worker"],
                        delegate_model="fixture-cheap")
         self.need_keys(cfg)
         _, hand, _ = self.start(cfg)
         self.assertEqual(hand.kind, "done")
-        for exe in (a, b):
+        for exe, model in ((a, "m"), (b, "m2")):
             got = self.calls(exe)
             self.assertEqual(len(got), 1, exe)
-            self.assertEqual(got[0]["argv"], ["-p", "--model", "m", "--allowedTools", "Agent"], exe)
+            self.assertEqual(got[0]["argv"], ["-p", "--model", model, "--allowedTools", "Agent"], exe)
             self.assertEqual(got[0]["env"], "fixture-cheap", exe)
 
     def test_item6_restart_after_quota_wait_gets_agent_too(self):
@@ -2920,17 +2984,22 @@ class CooldownUnits(LoopCase):
         cooldown.record_quota(["new"], now + 50, "t", "p", "worker")
         self.assertEqual(sorted(self.data()["commands"]), ["live", "new"])
 
-    def test_a_reset_records_and_no_reset_does_not(self):
+    def test_a_reset_records_and_no_reset_cools_for_quota_retry_seconds(self):
         from core import agents
         fixture = os.path.join(self.tmp, "text")
         for text in (self.NO_RESET_TEXT, self.RESET_TEXT):
             with open(fixture, "w") as fh:
                 fh.write(text + "\n")
-            hand = agents.start(self.cfg([self.cmd("m1", "cat %s; exit 1" % fixture)]), "worker", "go",
-                                self.proj, os.path.join(self.tmp, "run"), 30).finish()
+            if os.path.exists(self.file):
+                os.remove(self.file)
+            hand = agents.start(self.cfg([self.cmd("m1", "cat %s; exit 1" % fixture)], quota_retry_seconds=300),
+                                "worker", "go", self.proj, os.path.join(self.tmp, "run"), 30).finish()
             self.assertEqual(hand.cost["outcome"], "out of quota")
-            if text == self.NO_RESET_TEXT:
-                self.assertFalse(os.path.exists(self.file))
+            if text == self.NO_RESET_TEXT:      # no reset named: a short cooldown, not none (review 14b)
+                rec = self.data()["commands"]["sh m1"]
+                self.assertEqual(rec["text"], self.NO_RESET_TEXT)
+                self.assertAlmostEqual(calendar.timegm(time.strptime(rec["until"], "%Y-%m-%dT%H:%M:%SZ")),
+                                       time.time() + 300, delta=3)
         rec = self.data()["commands"]["sh m1"]
         self.assertEqual(rec["text"], self.RESET_TEXT)
         self.assertAlmostEqual(calendar.timegm(time.strptime(rec["until"], "%Y-%m-%dT%H:%M:%SZ")),

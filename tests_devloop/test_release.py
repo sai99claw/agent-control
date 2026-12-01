@@ -414,6 +414,82 @@ class ReleaseJobUnit(LoopCase):
         self.assertTrue(g["job"]["rerun"])
         self.assertEqual(g["release_rerun"]["fix_open"], ["9"])
 
+    def test_start_release_queues_while_another_release_job_lives_then_starts(self):
+        import ticket_controller
+        self.pool.update(lambda tx: tx.put_group({
+            "id": "g2", "state": "landed", "landed_sha": self.sha, "branch": "int/g2", "members": [],
+            "release": "pending", "job": {"kind": "release", "stamp": osx.stamp(), "out": None}}), "test: g2")
+        c = self.ctl()
+        c.children["release:g2"] = mock.Mock(pid=1, poll=mock.Mock(return_value=None))
+        with mock.patch.object(ticket_controller.osx, "spawn") as spawn:
+            self.assertFalse(c.start_release("g1", self.sha, ["1"]))
+            c.finish_jobs(self.snap())          # queued, so not "pending without a job" (lost)
+        spawn.assert_not_called()
+        g = self.g1()
+        self.assertEqual(g["release"], "pending")
+        self.assertIn("release_queued", g)
+        self.assertNotIn("job", {k: v for k, v in g.items() if v})
+        self.assertEqual(self.g1_pages("decision"), [])
+        # g2's release ends (its job collected elsewhere): the queued one starts at the next look
+        c.children.pop("release:g2")
+        self.pool.update(lambda tx: tx.put_group(dict(tx.data.groups["g2"], job=None, release="ok")), "test: g2 done")
+        with mock.patch.object(ticket_controller.osx, "spawn", return_value=mock.Mock(pid=4244)) as spawn:
+            c.finish_jobs(self.snap())
+        spawn.assert_called_once()
+        g = self.g1()
+        self.assertEqual(g["job"]["stamp"]["pid"], 4244)
+        self.assertNotIn("release_queued", g)
+
+    def test_start_release_stops_its_job_when_tickets_release_claimed_the_group(self):
+        import ticket_controller
+        claim = {"kind": "release", "stamp": osx.stamp(), "out": None, "by": "tickets release"}
+        self.pool.update(lambda tx: tx.put_group(dict(tx.data.groups["g1"], job=claim)), "test: CLI claim")
+        c = self.ctl()
+        with mock.patch.object(c, "release_running", return_value=None), \
+                mock.patch.object(ticket_controller.osx, "spawn", return_value=mock.Mock(pid=4245)), \
+                mock.patch("controller.release.osx.kill_tree") as kill:
+            self.assertFalse(c.start_release("g1", self.sha, ["1"]))
+        kill.assert_called_once_with(4245)
+        self.assertEqual(self.g1()["job"], claim)
+        self.assertEqual(c.children, {})
+
+    def test_a_failed_group_write_after_the_spawn_stops_the_release_job(self):
+        import ticket_controller
+        c = self.ctl()
+        with mock.patch.object(ticket_controller.osx, "spawn", return_value=mock.Mock(pid=4246)), \
+                mock.patch("controller.release.osx.kill_tree") as kill, \
+                mock.patch.object(self.pool, "update", side_effect=osx.OSFailure("pool down")):
+            with self.assertRaises(osx.OSFailure):
+                c.start_release("g1", self.sha, ["1"])
+        kill.assert_called_once_with(4246)
+        self.assertEqual(c.children, {})
+
+    def test_core_release_run_waits_for_the_project_release_lock_and_leaves_the_log_alone(self):
+        from core import release
+        from core.config import Config
+        marker = os.path.join(self.tmp, "ran")
+        self.config(release="touch %s" % marker, release_timeout_seconds=1)
+        cfg = Config(self.proj)
+        os.makedirs(os.path.dirname(self.log), exist_ok=True)
+        with open(self.log, "w") as fh:
+            fh.write("the running release's output\n")
+        lock = osx.PidLock(release.lock_path(cfg)).acquire()
+        self.addCleanup(lock.release)
+        began = time.time()
+        ok, text = release.run(cfg, {"id": "g1", "members": ["1"]}, self.sha)
+        self.assertGreaterEqual(time.time() - began, 0.9)
+        self.assertFalse(ok)
+        self.assertTrue(text.startswith("another release of this project still runs after 1 s"), text)
+        self.assertFalse(release.product_failed(text))
+        self.assertFalse(os.path.exists(marker))
+        with open(self.log) as fh:
+            self.assertEqual(fh.read(), "the running release's output\n")
+        lock.release()
+        ok, text = release.run(cfg, {"id": "g1", "members": ["1"]}, self.sha)
+        self.assertTrue(ok, text)
+        self.assertTrue(os.path.exists(marker))
+        self.assertEqual(os.path.getsize(release.lock_path(cfg)), 0, "the lock is let go after the run")
+
     def test_ok_result_releases_with_the_landed_page(self):
         self.ctl().after_release("g1", {"kind": "release", "out": self.out({"ok": True, "text": "x", "sha": self.sha})}, 0)
         g = self.g1()
@@ -448,6 +524,15 @@ class ReleaseJobUnit(LoopCase):
 
     def test_no_result_is_lost(self):
         self.ctl().after_release("g1", {"kind": "release", "out": os.path.join(self.tmp, "none.json")}, None)
+        self.assert_lost()
+
+    def test_a_dead_tickets_release_claim_is_lost_at_finish_jobs(self):
+        p = subprocess.Popen(["true"])
+        p.wait()
+        claim = {"kind": "release", "out": None, "by": "tickets release",
+                 "stamp": {"pid": p.pid, "host": osx.host(), "boot": osx.boot_id(), "started": osx.now()}}
+        self.pool.update(lambda tx: tx.put_group(dict(tx.data.groups["g1"], job=claim)), "test: dead CLI claim")
+        self.ctl().finish_jobs(self.snap())
         self.assert_lost()
 
     def test_pending_without_a_job_is_lost_at_finish_jobs(self):
@@ -1372,6 +1457,24 @@ class T142Acceptance(LoopCase):
         with open(self.group_file(), "rb") as fh:
             self.assertEqual(fh.read(), before)
         self.assertFalse(os.path.exists(self.marker), "the release command ran")
+
+    def test_item8_tickets_release_claims_the_job_so_a_second_run_is_refused_meanwhile(self):
+        self.landed_fixture(release="failed")
+        self.config(release="sleep 4; touch %s" % self.marker)
+        first = subprocess.Popen(["python3", os.path.join(LOOP, "tickets.py"), "release", "g1"], cwd=self.proj,
+                                 env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.addCleanup(lambda: first.poll() is None and first.kill())
+        self.wait_for(lambda: (self.snap().groups["g1"].get("job") or {}).get("stamp", {}).get("pid") == first.pid,
+                      30, "tickets.py release wrote its claim on g1's job")
+        self.assertEqual(self.snap().groups["g1"]["job"]["by"], "tickets release")
+        second = self.run_py("tickets.py", "release", "g1", timeout=30)
+        self.assertEqual(second.returncode, 2, second.stdout + second.stderr)
+        self.assertIn("group g1: its release is still running (pid %d" % first.pid, second.stderr)
+        out, err = first.communicate(timeout=60)
+        self.assertEqual(first.returncode, 0, out + err)
+        g = self.snap().groups["g1"]
+        self.assertEqual(g.get("release"), "ok", g)
+        self.assertNotIn("job", g)
 
     def test_item8_with_a_dead_release_job_tickets_release_runs_and_drops_the_job(self):
         out = self.release_job_out()

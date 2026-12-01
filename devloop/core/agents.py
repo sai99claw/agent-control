@@ -69,6 +69,7 @@ import calendar
 import glob
 import hashlib
 import json
+import math
 import os
 import re
 import string
@@ -286,10 +287,12 @@ def start(cfg, role, prompt, cwd, run_dir, timeout, extra_env=None, effort=None,
     `handoff_after`: when given (seconds), a parked wait (every command of the chain has a
     cooldown record) whose earliest quota reset is more than that away, or that has no quota
     record, is not waited: finish() raises LongWait (on_quota is not called; stop() then returns
-    None).
+    None). The sleep after a quota hit is checked the same way: a reset more than handoff_after
+    away, or a login wait, raises LongWait.
 
     `quota_waits_only`: when true, a parked wait whose records are only no_credit or needs_login
-    (none is a quota record) is not waited: finish() raises LongWait with `until` None (#49).
+    (none is a quota record) is not waited: finish() raises LongWait with `until` None (#49); nor is
+    the sleep after a login or no-credit hit.
 
     `limit_name`: what set `timeout`, named in a timed-out run's problem text (None =
     devloop.agent_timeout_seconds)."""
@@ -521,12 +524,15 @@ class Pending:
     def stop(self):
         """Stop the run. Returns its cost row with outcome "interrupted", or None when finish()
         already collected it (that row is in its Hand), it is waiting for a quota reset (that
-        row went to on_quota) or nothing runs because every command is parked."""
+        row went to on_quota), nothing runs because every command is parked, or no command ever
+        started (launch got no machine slot)."""
         if self.proc is not None:
             osx.kill_tree(self.proc.pid)
         self._release()
         self._unlive()
         if self.hand is not None or self.sleeping or (self.proc is None and self.cooling is not None):
+            return None
+        if self.argv is None:
             return None
         return self._cost(None, None, False, False, outcome="interrupted")
 
@@ -594,7 +600,12 @@ class Pending:
                 ran = (self.argv, self.log, self.attempt_started, len(self.tried))
                 self.tried.append({"command": command_name(self.argv, True), "model": model_of(self.argv),
                                    "outcome": parked or "out of quota"})
-                self.launch()
+                try:
+                    self.launch()
+                except (osx.CwdMissing, sandbox.Unavailable):
+                    raise
+                except osx.OSFailure:    # every command left is missing: as when every one is cooling
+                    self.proc = None
                 if self.proc is not None:
                     continue
                 # every command left is parked: the run that said quota or login is the one that ends
@@ -769,13 +780,12 @@ class Pending:
                 print("agents: cannot write the no-credit page for %s (%s)" % (who, exc), file=sys.stderr)
 
     def _cool(self):
-        """An out-of-quota run whose message names a reset cools its command machine-wide."""
+        """An out-of-quota run cools its command machine-wide: until a minute after the reset its
+        message names, or for devloop.quota_retry_seconds when it names none (quota_wait)."""
         text, at = without_credit(cli_error(self.log))
-        if reset_of(text, at) is None:
-            return
         now = time.time()
         retry = getattr(self.cfg, "quota_retry_seconds", None) or 1800
-        cooldown.record_quota(self.argv, now + quota_wait(text, at, now, retry), _excerpt(text),
+        cooldown.record_quota(self.argv, math.ceil(now + quota_wait(text, at, now, retry)), _excerpt(text),
                               getattr(self.cfg, "name", None), self.chain_role or self.role)
 
     def _wait_for_quota(self, parked=None):
@@ -791,16 +801,37 @@ class Pending:
             return
         text, at = without_credit(cli_error(self.log))
         retry = getattr(self.cfg, "quota_retry_seconds", None) or 1800
-        until = now + quota_wait(text, at, now, retry)
+        until = math.ceil(now + quota_wait(text, at, now, retry))   # as _cool records it
         own = cooldown.key(self.argv)
         for argv in self.full_chain:
             rec = cooldown.blocking(argv, now) if cooldown.key(argv) != own else None
             if rec is not None and rec.get("state") == "quota":
                 until = min(until, cooldown.epoch(rec["until"]))
         self.proc = None
+        self._long_sleep(row, until, now, parked)
         self._live("quota", osx.stamp(), self.argv, until=until)
         self.on_quota("wait", row=row, until=until, text=_excerpt(text))
         self._sleep_and_restart(until)
+
+    def _long_sleep(self, row, until, now, parked):
+        """The checks of _long_wait for the sleep of _wait_for_quota (`parked`: the outcome that
+        made it, None for a quota). A quota sleep raises LongWait (until) when handoff_after is set
+        and it ends more than handoff_after from `now`. Any other raises LongWait (until None)
+        with quota_waits_only, or with handoff_after unless it is a no-credit wait (#33)."""
+        if parked is None:
+            if self.handoff_after is None or until - now <= self.handoff_after:
+                return
+        elif not self.quota_waits_only and (self.handoff_after is None or parked == "no credit"):
+            return
+        listed = []
+        for argv in self.full_chain:
+            rec = cooldown.blocking(argv, now)
+            if rec is not None:
+                listed.append({"command": cooldown.record_key(argv, rec), "state": rec.get("state"),
+                               "until": rec.get("until")})
+        self.sleeping = True     # the row goes with the LongWait: stop() returns None
+        self.until = until if parked is None else None
+        raise LongWait(row, self.until, listed, self.chain_role or self.role)
 
     def _sleep_and_restart(self, until):
         """Sleep until `until` with no slot held, then start the whole chain again with a fresh

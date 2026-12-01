@@ -130,5 +130,23 @@ class T227Acceptance(LoopCase):
         self.assertEqual(len(self.moved_lines(old, new)), 1, self.stderr_lines())
 
 
+
+class RestartWithLostChildren(LoopCase):
+    """Review 18: a child whose group job was cleared elsewhere does not hold a restart forever."""
+
+    def test_run_restarts_once_only_unreferenced_exited_children_are_left(self):
+        from unittest import mock
+        import ticket_controller
+        from core.config import Config
+        self.pool.update(lambda tx: tx.put_group({"id": "g1", "branch": "int/g1", "state": "stuck",
+                                                  "members": [], "fix_round": 0, "job": None}), "test: g1")
+        c = ticket_controller.Controller(Config(self.proj), self.pool)
+        c.restart_to = "0" * 40
+        c.children["regression:g1"] = mock.Mock(pid=4252, returncode=0, poll=mock.Mock(return_value=0))
+        with mock.patch.object(c, "check_home"), \
+                mock.patch.object(c, "remind", side_effect=[None, AssertionError("a second loop: no restart")]):
+            self.assertEqual(c.run(forever=True), ticket_controller.RESTART)
+        self.assertEqual(c.children, {})
+
 if __name__ == "__main__":
     unittest.main()

@@ -10,6 +10,7 @@ from core.pool import close_pages, event
 
 from .common import LOST
 from .idle import ready_waits
+from .regression import with_flaky
 
 
 class GroupsMixin:
@@ -54,18 +55,54 @@ class GroupsMixin:
     def verify_without_regression(self, g, behind):
         """D-114: a phase without a regression (explore). A PR whose branch contains main becomes
         verified at its head (no_regression marks it) and lands; one that conflicts with main goes
-        to fix_main_moved (a phase without a fixer stops it there)."""
+        to fix_main_moved (a phase without a fixer stops it there). It does not land, but stops
+        with a decision page, when the integration branch is gone, or when the group still waits
+        for a fix round (fix_retry) or its last regression was red at the head it has now (red_sha):
+        landing would drop what is known to be wrong. The user's group-ready lands it."""
         if self.restart_to is not None:
             return                             # #227: the restarted controller lands it
         if behind:
             self.fix_main_moved(g)
             return
+        gid = g["id"]
         head = self.repo.sha("refs/heads/" + g["branch"]) if g.get("branch") else None
         if not head:
+            self.branch_missing(g)
             return
-        self.set_group(g["id"], "verified", "phase %s: no regression, verified at %s" % (self.rules.phase, head[:12]),
-                       verified_sha=head, no_regression=True, drop=("fix_retry", "paused"))
-        self.land(self.pool.snapshot().groups[g["id"]])
+        why = ("a fix round still waits to run" if g.get("fix_retry")
+               else "its last regression was red at %s" % head[:12] if g.get("red_sha") == head else None)
+        if why is not None:
+            self.set_group(gid, "stuck", "phase %s: not landed without a regression: %s" % (self.rules.phase, why),
+                           drop=("fix_retry", "red_sha"))
+            self.pool.report("decision", gid, chain.with_behind(with_flaky(
+                "group %s is not landed without a regression in phase %s: %s (%s)\nlast regression: %s" % (
+                    gid, self.rules.phase, why, head[:12], g.get("last_regression") or "-"), g),
+                self.pool.snapshot(), gid), **pages.ask(
+                "%s: %s, and phase %s runs no regression or fixer: land it as it is, or cancel it?" % (
+                    gid, why, self.rules.phase),
+                [pages.option("group-ready", "%s lands at its head %s without a regression and without the fix "
+                                             "round" % (gid, head[:12])),
+                 pages.option("group-cancel", self.cancel_consequence(gid), note="")],
+                "explore lands without a regression by design; cancel it, or switch to iterate so the fixer "
+                "works on it, when what is red must not reach main"))
+            return
+        self.set_group(gid, "verified", "phase %s: no regression, verified at %s" % (self.rules.phase, head[:12]),
+                       verified_sha=head, no_regression=True, drop=("fix_retry", "paused", "red_sha"))
+        self.land(self.pool.snapshot().groups[gid])
+
+    def branch_missing(self, g):
+        """A pr or fixing group whose integration branch is gone: stuck, with one decision page
+        naming the branch (nothing can be verified or landed without it)."""
+        gid, branch = g["id"], g.get("branch") or "(none recorded)"
+        self.set_group(gid, "stuck", "integration branch %s is missing" % branch)
+        self.pool.report("decision", gid, "group %s: its integration branch %s is missing; nothing can be verified "
+                         "or landed without it" % (gid, branch), **pages.ask(
+                             "%s's integration branch %s is missing: cancel the group?" % (gid, branch),
+                             [pages.option("group-cancel", self.cancel_consequence(gid), note=""),
+                              pages.option("ack", "%s stays stuck until the branch %s is back or the group is "
+                                                  "cancelled" % (gid, branch))],
+                             "the merged tickets of %s are only on that branch; restore it if it was removed "
+                             "by mistake" % gid))
 
     def follow_main(self, g):
         """Merge main into a waiting integration branch (any state but landed, cancelled or

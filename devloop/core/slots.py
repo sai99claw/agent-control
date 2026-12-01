@@ -107,8 +107,9 @@ class Machine:
 
 
 def needed(cfg):
-    """True when a run in this process must take a slot."""
-    return cfg.machine_slots is not None and not os.environ.get(ENV)
+    """True when a run in this process must take a slot: not when it already runs under one
+    (DEVLOOP_SLOT) or inside the holder of the whole machine (DEVLOOP_MACHINE)."""
+    return cfg.machine_slots is not None and not os.environ.get(ENV) and not os.environ.get(MACHINE_ENV)
 
 
 def slot_dir(cfg):

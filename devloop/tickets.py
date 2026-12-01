@@ -306,25 +306,50 @@ def cmd_lessons(pool, args):
 
 def cmd_release(pool, cfg, args):
     """Re-run the release of a landed group the way the controller does at landing; once, no
-    retry, no rollback. The outcome goes on the group and in a page."""
+    retry, no rollback. The outcome goes on the group and in a page. The group's job is claimed
+    first, in one pool write that refuses while a release job of the group lives (this process's
+    stamp is the job until the run ends), so the controller or a second CLI run cannot start the
+    same release meanwhile; core.release.run's project lock keeps any other release out."""
     gid = args.group
-    snap = pool.snapshot()
-    g, before = snap.groups.get(gid), set(snap.inbox)
-    if not g:
-        raise osx.OSFailure("no group %s" % gid)
-    job = g.get("job") or {}
-    if job.get("kind") == "release" and not osx.stamp_dead(job.get("stamp"), grace_seconds=6 * 3600):
-        stamp = job.get("stamp") or {}
-        print("group %s: its release is still running (pid %s, started %s); wait for its page" % (
-            gid, stamp.get("pid"), stamp.get("started")), file=sys.stderr)
-        return 2
-    if g.get("state") != "landed" or not g.get("landed_sha"):
-        raise osx.OSFailure("group %s is %s, not landed; only a landed group is released" % (gid, g.get("state")))
-    if g.get("release") == "ok" and not args.again:
-        raise osx.OSFailure("group %s is already released; --again runs the release once more" % gid)
     cfg.require_release()
+    before = set(pool.snapshot().inbox)
+    mine = {"kind": "release", "stamp": osx.stamp(), "out": None, "by": "tickets release"}   # controller/release.CLI_CLAIM
+
+    def claim(tx):
+        g = tx.data.groups.get(gid)
+        if not g:
+            raise osx.OSFailure("no group %s" % gid)
+        job = g.get("job") or {}
+        if job.get("kind") == "release" and not osx.stamp_dead(job.get("stamp"), grace_seconds=6 * 3600):
+            return dict(job.get("stamp") or {}, busy=True)
+        if g.get("state") != "landed" or not g.get("landed_sha"):
+            raise osx.OSFailure("group %s is %s, not landed; only a landed group is released" % (gid, g.get("state")))
+        if g.get("release") == "ok" and not args.again:
+            raise osx.OSFailure("group %s is already released; --again runs the release once more" % gid)
+        g["job"] = mine
+        tx.put_group(g)
+        return dict(g)
+    g = pool.update(claim, "group %s: release re-run claimed" % gid)
+    if g.get("busy"):
+        print("group %s: its release is still running (pid %s, started %s); wait for its page" % (
+            gid, g.get("pid"), g.get("started")), file=sys.stderr)
+        return 2
     sha = g["landed_sha"]
-    ok, text = release.run(cfg, g, sha)
+
+    def unclaim(tx):
+        grp = tx.data.groups[gid]
+        if (grp.get("job") or {}).get("stamp") == mine["stamp"]:
+            grp.pop("job", None)
+            event(grp, "release re-run stopped before its outcome")
+            tx.put_group(grp)
+    try:
+        ok, text = release.run(cfg, g, sha)
+    except BaseException:
+        try:
+            pool.update(unclaim, "group %s: release re-run stopped" % gid)
+        except Exception:   # noqa: BLE001 - the stamp dies with this process; the controller reads it then
+            pass
+        raise
     rel_log = release.log_path(cfg, gid)
 
     def change(tx):

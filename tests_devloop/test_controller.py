@@ -1809,16 +1809,24 @@ class PidLockFlockUnits(unittest.TestCase):
         self.assertEqual(os.path.getsize(self.path), 0)
         self.assertIsNone(lock.fd)
 
-    def test_live_stamp_without_flock_refuses_and_lets_flock_go(self):
-        with open(self.path, "w") as fh:
-            json.dump(osx.stamp(), fh)
-        before = open(self.path).read()
-        with self.assertRaises(osx.OSFailure) as cm:
+    def test_a_stamp_without_a_flock_is_taken_over_the_flock_is_the_only_liveness_test(self):
+        # a live pid (this one, e.g. a reused pid), another host's stamp: neither holds the flock
+        for st in (dict(osx.stamp(), pid=os.getppid()), dict(osx.stamp(), host="elsewhere", boot="b")):
+            with open(self.path, "w") as fh:
+                json.dump(st, fh)
+            lock = osx.PidLock(self.path).acquire()
+            try:
+                self.assertEqual(osx.read_json(self.path)["pid"], os.getpid())
+                self.assertEqual(osx.read_json(self.path)["host"], osx.host())
+                self.assertFalse(self._flock_free())
+            finally:
+                lock.release()
+            self.assertTrue(self._flock_free())
+
+    def test_a_flock_holder_refuses_with_lockheld(self):
+        proc, _end = self._child()
+        with self.assertRaises(osx.LockHeld):
             osx.PidLock(self.path).acquire()
-        self.assertIn("already running (pid %d on " % os.getpid(), str(cm.exception))
-        self.assertIn("; lock %s" % self.path, str(cm.exception))
-        self.assertEqual(open(self.path).read(), before)
-        self.assertTrue(self._flock_free())
 
     def test_dead_stamp_is_taken_over(self):
         proc = subprocess.Popen([sys.executable, "-c", "pass"])
@@ -1851,6 +1859,43 @@ class PidLockFlockUnits(unittest.TestCase):
         self.assertIn("lock.release()", src)
         self.assertIn("flock", osx.PidLock.__doc__)
         self.assertIn("emptied", osx.PidLock.__doc__)
+
+
+class GroupJobChildren(LoopCase):
+    """Review 18: a group-job child that no job names any more is not kept forever, and a spawn
+    whose group write failed is stopped."""
+
+    def ctl(self):
+        import ticket_controller
+        from core.config import Config
+        c = ticket_controller.Controller(Config(self.proj), self.pool)
+        c.forever = False
+        return c
+
+    def child(self, rc):
+        return mock.Mock(pid=4250, returncode=rc, poll=mock.Mock(return_value=rc))
+
+    def test_an_exited_child_no_job_names_is_forgotten_a_running_one_is_kept(self):
+        self.pool.update(lambda tx: tx.put_group({"id": "g1", "branch": "int/g1", "state": "stuck",
+                                                  "members": [], "fix_round": 0, "job": None}), "test: g1")
+        c = self.ctl()
+        running = self.child(None)
+        c.children.update({"regression:g1": self.child(0), "fixer:g1": running, "release:g9": self.child(-15)})
+        c.finish_jobs(self.snap())
+        self.assertEqual(c.children, {"fixer:g1": running})
+
+    def test_a_failed_group_write_after_the_spawn_stops_the_regression(self):
+        import ticket_controller
+        c = self.ctl()
+        g = {"id": "g1", "branch": "int/g1", "state": "pr", "members": [], "fix_round": 0}
+        self.pool.update(lambda tx: tx.put_group(g), "test: g1")
+        with mock.patch.object(ticket_controller.osx, "spawn", return_value=mock.Mock(pid=4251)), \
+                mock.patch("controller.release.osx.kill_tree") as kill, \
+                mock.patch.object(c, "set_group", side_effect=osx.OSFailure("pool down")):
+            with self.assertRaises(osx.OSFailure):
+                c.start_regression(g)
+        kill.assert_called_once_with(4251)
+        self.assertEqual(c.children, {})
 
 
 class HeldTicketUnits(LoopCase):
