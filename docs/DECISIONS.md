@@ -488,3 +488,12 @@ agy/API key 轉接器與 D-102 第 3 點「多 CLI 轉接器與多帳號這一�
    若明確設了 `devloop.delegate_model`,以它為準。
 3. ~~只有 claude 指令能開子代理~~(主線說錯了)。使用者更正原話:「codex 和 agy 都可以開 子代理 但名稱不一樣,  你用通用名詞寫就好」:
    這行 prompt 用通用名詞寫，所有 CLI 都加。只有 claude 另外自動加上子代理工具和模型環境變數;codex、agy 的對應參數主線沒查證，不加，只靠 prompt 指示。
+
+## D-118(2026-12-01)worker 的 unit test 與驗證者的 functional test 分開;unit test 合併前就要跑綠
+使用者原話:「worker 寫的 unit test 跟 驗證者寫的 真正functional test 應該要切開 吧? worker 寫的 unit test 在他提交前就該跑過 unit test 跟 functional test 會進 group regression」
+(同一句裡的「unit test 不參與發版regression」,使用者後來說:「我搞錯了 我說的發版 regression 不要管他」。)
+1. 實測：合併前 issuer 只跑驗證者的驗收案例(`run_cases`);worker 自己的測試只靠它自己回報，壞掉的要等 group regression 才會紅,
+   再交給不准改測試的 fixer 就會卡住(#51 g132)。
+2. 分開：驗證者的驗收案例(帶票號標記的類別)是 functional test;票的分支新增或修改、不帶標記的測試是 worker 的 unit test,兩者放不同檔案。
+3. issuer 合併前也跑這張票新增或修改的 unit test,紅了就退回 worker,跟驗收案例沒過一樣處理。
+4. group regression 照舊兩種都跑。
