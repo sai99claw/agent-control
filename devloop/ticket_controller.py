@@ -342,6 +342,17 @@ def main(argv=None):
     ap.add_argument("--forever", action="store_true", help="keep watching the pool")
     argv = sys.argv[1:] if argv is None else list(argv)
     args = ap.parse_args(argv)
+    # The handlers go in before the lock is taken: whoever sees the lock's stamp may stop this
+    # process at once, and a signal before the handlers exist would kill it with no cleanup.
+    stop_asked = []
+
+    def on_signal(signum, frame):
+        stop_asked.append(signum)
+        if ctl is not None:
+            ctl.stopping = True
+    ctl = None
+    signal.signal(signal.SIGTERM, on_signal)
+    signal.signal(signal.SIGINT, on_signal)
     try:
         cfg = Config()
         pool = pool_for(cfg)
@@ -352,6 +363,8 @@ def main(argv=None):
         print("ticket_controller: %s" % exc, file=sys.stderr)
         return 2
     ctl = Controller(cfg, pool, ac_sha=ac_sha)
+    if stop_asked:
+        ctl.stopping = True
     line, warnings = home_version.check(cfg.home)
     print("ticket_controller: %s" % line, file=sys.stderr)
     for text, _fix in warnings:
@@ -362,10 +375,6 @@ def main(argv=None):
               file=sys.stderr)
     sampler = host.Sampler(cfg).start()      # #44: one line per devloop.host_sample_seconds
 
-    def on_signal(signum, frame):
-        ctl.stopping = True
-    signal.signal(signal.SIGTERM, on_signal)
-    signal.signal(signal.SIGINT, on_signal)
     try:
         rc = ctl.run(forever=args.forever)
     except Stop as exc:
