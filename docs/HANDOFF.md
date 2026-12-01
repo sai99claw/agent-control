@@ -793,3 +793,18 @@ Source: `sai99claw/tabby_pool` default branch, commit 7a5c0cfb (read 2026-10-21 
 - 過程：子代理碰上每週額度上限兩次，主線接手收尾。其中 B 批中斷時留下約 730 行未 commit 的改動，主線先審過 diff 才合進來。
   A、B 兩批合在一起時 T179 會壞，原因是 A 刻意改了行為，所以改的是測試。
 - 開著的 issue:#3、#47、#48。devloop 仍停著。
+
+## 2026-12-01 review 遺漏項補齊(主線的疏失)
+- 使用者指出 review 有 6 項沒做到。其中 5 項是主線拆工作時漏派或只修一半:#21 的看板、dag move 與提醒、發版暫停這三組沒派給任何子代理;核准提早被消耗只修了一半;fetch_back 鎖路徑沒照建議改。
+  第 5 項(專案根目錄的優先順序)原本是刻意照 #221 的設計，這次一起改成同一條規則。
+- 已修，在 main:
+  - 看板：網頁 job 寫 stamp、清快取移進鎖內、加安全標頭、cookie 加 Path。
+  - 頁:dag move 關掉舊頁;提醒跳過已經落地或取消的主體。
+  - 發版：暫停時保留 release_rerun;發版結束後清掉 release_held。
+  - 核准：改在合併時才消耗。
+  - 根目錄規則:-C > (有 DEVLOOP_ROLE 時)AC_ROOT > CLAUDE_PROJECT_DIR > AC_ROOT > cwd 的主 repo。
+  - fetch_back:鎖放在 --git-common-dir 底下。
+  - 測試 harness 會清掉 CLAUDE_PROJECT_DIR(不然新規則會讓測試去動真的專案)。
+- 全套驗證 2538 個，只紅 T20(#47 記錄的偶發)。
+- 實測：設定裡留著舊的 `devloop.index_path`,`actl check` 一樣通過，不會被擋。
+- 教訓：拆分工作時要逐項對照原清單，子代理回報後也要逐項核對，不能只看它說「做完了」。
