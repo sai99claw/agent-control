@@ -1087,6 +1087,8 @@ class Issuer:
         roots = test_roots(self.cfg)
         theirs = self.cases_branch if self.repo.sha(self.cases_branch) else None
         out = []
+        if not self.repo.sha(self.target):
+            return out                      # no target to compare with: no unit run (the cases still gate)
         for path in g.changed_files(self.target):
             full = os.path.join(self.wt, path)
             if not is_test_path(path, roots) or not os.path.isfile(full):
