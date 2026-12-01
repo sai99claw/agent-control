@@ -28,3 +28,5 @@ pools/*
 !pools/README.md
 # devloop: this project's local memory repository (D-109), its own git repo with no remote
 /.devloop/
+# D-115: the code map is built per agent run into <run_dir>/code-map.md; a committed one would go stale
+/CODE-MAP.md

@@ -96,6 +96,46 @@ class OpenerCostRows(LoopCase):
         snap = self.snap()
         self.assertEqual([snap.ticket(i).get("cost") for i in ("1", "2")], [None, None])
 
+class OpenerCodeMap(LoopCase):
+    """D-115: the opener and the revising opener get a code map of the project checkout in their run dir."""
+
+    LINE = "Code map (generated from this tree right before this run; read it before searching, never edit it): "
+
+    def setUp(self):
+        super().setUp()
+        for k in ("DEVLOOP_TICKET", "DEVLOOP_GROUP", "DEVLOOP_SLOT"):
+            self.env.pop(k, None)
+        with open(os.path.join(self.proj, "app.py"), "w") as fh:
+            fh.write('"""The app."""\n\n\ndef hello(name):\n    """Say hello."""\n')
+        git(self.proj, "add", "app.py")
+        git(self.proj, "commit", "-q", "-m", "app")
+
+    def assert_map(self, run_dir):
+        path = os.path.join(run_dir, "code-map.md")
+        with open(path) as fh:
+            self.assertIn("## app.py - The app.\n- `hello(name)` Say hello.", fh.read())
+        with open(os.path.join(run_dir, "prompt.md")) as fh:
+            prompt = fh.read()
+        self.assertEqual(prompt.count(self.LINE), 1, prompt)
+        self.assertIn(self.LINE + path + "\n", prompt)
+
+    def test_the_opener_gets_the_map(self):
+        self.plan(creator={"-": ["tickets"]})
+        res = self.run_py("ticket_creator.py", "--request", "two things")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        runs = glob.glob(os.path.join(self.tmp, "wt", "runs", "creator", "*-a1"))
+        self.assertEqual(len(runs), 1, runs)
+        self.assert_map(runs[0])
+
+    def test_the_revising_opener_gets_the_map_once(self):
+        self.add(1)
+        self.plan(creator={"1": ["nothing"]})
+        self.run_py("ticket_creator.py", "--revise", "1", "--from", "worker", "--reason", "x")
+        runs = glob.glob(os.path.join(self.tmp, "wt", "runs", "1", "revise-*"))
+        self.assertEqual(len(runs), 1, runs)
+        self.assert_map(runs[0])
+
+
 class ThrownOutCasesUserRevise(LoopCase):
     """Review item 21: a user revision with cases_wrong drops t/<N>-cases and the verifier's clone
     (kept under refs/devloop/dropped/t<N>-cases-thrown-<n>), so the next verifier starts afresh."""

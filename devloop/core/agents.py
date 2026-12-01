@@ -77,7 +77,7 @@ import subprocess
 import sys
 import time
 
-from . import accounts, cooldown, inflight, osx, rotation, sandbox, slots
+from . import accounts, codemap, cooldown, inflight, osx, rotation, sandbox, slots
 
 PROMPTS = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "prompts")
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
@@ -165,6 +165,9 @@ def web_guarded(text):
 # Where a prompt's memory section goes: Pending replaces it, per command start, with the role and
 # model memory of the command it starts (#37).
 MEMORY_MARK = "<<devloop:memory>>"
+# Where a prompt names its code map: start() builds the map of the agent's cwd into
+# <run_dir>/code-map.md and puts that path (or why there is none) here (D-115).
+CODE_MAP_MARK = "<<devloop:code-map>>"
 
 
 def render(name, values):
@@ -295,10 +298,15 @@ def start(cfg, role, prompt, cwd, run_dir, timeout, extra_env=None, effort=None,
     the sleep after a login or no-credit hit.
 
     `limit_name`: what set `timeout`, named in a timed-out run's problem text (None =
-    devloop.agent_timeout_seconds)."""
+    devloop.agent_timeout_seconds).
+
+    A prompt holding CODE_MAP_MARK gets the code map of `cwd`, built now into
+    <run_dir>/code-map.md (D-115); a failed build names why there is none and the run starts."""
     osx.makedirs(run_dir)
     # devloop.sandbox on but unusable (#44): refuse before waiting for a slot or starting anything
     sandbox.resolve(cfg, path=os.environ.get("PATH"))
+    if CODE_MAP_MARK in prompt:
+        prompt = prompt.replace(CODE_MAP_MARK, codemap.for_run(cfg, cwd, run_dir))
     result_path = os.path.join(run_dir, "result.json")
     delegate = None
     if role in getattr(cfg, "delegate_reading", []) or chain_role in getattr(cfg, "delegate_reading", []):

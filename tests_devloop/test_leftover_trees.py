@@ -169,9 +169,6 @@ class T197Acceptance(LoopCase):
     def test_4_release_g1(self):
         self.landed_with("release-g1")
 
-    def test_4_index_g1(self):
-        self.landed_with("index-g1")
-
     def test_4_fix_g1(self):
         self.landed_with("fix-g1", worker={"1": ["red", "ok"]})
 

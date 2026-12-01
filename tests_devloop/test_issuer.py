@@ -1855,7 +1855,7 @@ class TimeoutTextIssuerUnits(LoopCase):
         for agent_limit, left in ((60, 30.0), (60, 600.0)):
             iss = mock.Mock()
             iss.cfg.agent_timeout_seconds, iss.cfg.handoff_wait_minutes = agent_limit, None
-            iss.cfg.base_test_ids, iss.cfg.index_path = [], None
+            iss.cfg.base_test_ids = []
             iss.cfg.agent.return_value = ["a"]
             iss.cfg.runs_dir.return_value = "/nowhere/runs/9"
             iss.id, iss.next_worker, iss.pending, iss.started_agents = "9", 0, [], []
@@ -4124,7 +4124,7 @@ class BlockedCheckUnits(unittest.TestCase):
         iss = self.issuer()
         iss.next_worker, iss.pending = 1, []
         iss.cfg.max_rounds, iss.cfg.agent_timeout_seconds = 1, 60
-        iss.cfg.base_test_ids, iss.cfg.index_path = [], None
+        iss.cfg.base_test_ids = []
         iss.cfg.handoff_wait_minutes = None
         iss.cfg.agent.return_value = ["a"]
         iss.check_time = lambda: None

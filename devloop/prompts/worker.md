@@ -28,7 +28,7 @@ touch any other branch, do not push, do not merge into {target} (a script does t
 Project memory (this project's design reasons and invariants; read it when your work touches
 them): {project_memory}
 
-Code index (generated from the code; read it before searching, never edit it): {index}
+Code map (generated from this tree right before this run; read it before searching, never edit it): <<devloop:code-map>>
 
 ## How to work
 

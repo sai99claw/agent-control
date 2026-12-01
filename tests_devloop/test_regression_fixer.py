@@ -34,6 +34,12 @@ class Regression(LoopCase):
         g = self.snap().groups["g1"]
         self.assertEqual(g["fix_round"], 1)
         self.assertFalse(self.main_has("red.txt"))
+        # D-115: the fixer got a code map of its fix tree, named in its prompt
+        run_dir = os.path.join(self.tmp, "wt", "runs", "fix", "g1", "r1")
+        with open(os.path.join(run_dir, "code-map.md")) as fh:
+            self.assertTrue(fh.read().startswith("# Code map\n"))
+        with open(os.path.join(run_dir, "prompt.md")) as fh:
+            self.assertIn("never edit it): %s\n" % os.path.join(run_dir, "code-map.md"), fh.read())
 
     def test_environment_stops_the_controller_with_one_page(self):
         self.add(1)

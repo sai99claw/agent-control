@@ -36,7 +36,7 @@ What the branch changes compared with {main}:
 Project memory (this project's design reasons and invariants; read it when your work touches
 them): {project_memory}
 
-Code index (generated from the code; never edit it): {index}
+Code map (generated from this tree right before this run; read it before searching, never edit it): <<devloop:code-map>>
 
 {ruling}
 ## How to work

@@ -1197,7 +1197,6 @@ class Issuer:
             "case_mark": case_mark(self.id),
             "base_cmd": ("python3 %s %s" % (os.path.join(LOOP, "run_tests.py"), " ".join(self.cfg.base_test_ids))
                          if self.cfg.base_test_ids else "(this project has no base set)"),
-            "index": (os.path.join(cwd, self.cfg.index_path) if self.cfg.index_path else "(no code index)"),
             "tests_rule": (
                 "Write unit tests for the code you write (its helpers and internal pieces). The "
                 "acceptance cases - one per acceptance item - belong to the verifier: do not write those, "

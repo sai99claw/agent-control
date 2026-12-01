@@ -102,7 +102,8 @@ KEYS = [
                                                 # null = one layer `base` (the base ids)
     ("rehearse_ignored_files", "list", [".env*"]), # #217: fnmatch patterns of gitignored files the rehearsal names
                                                 # when the main checkout has them and a worktree lacks them; [] = off
-    ("index_path", "string?", "CODE-MAP.md"),   # D-038 / D-084: generated code index, refreshed at landing; null = off
+    ("code_map", "bool", True),                 # D-038 / D-115: every agent start gets a code map built from its tree
+                                                # in <run_dir>/code-map.md; false = off
     ("required_fields", "object", {}),          # extra ticket fields the opener must fill: {"name": "what to write"}
     ("unlimited_tokens", "bool", False),        # D-084 Q1: when true, memory consolidation is a two-model discussion
     ("machine_slots", "int?", None),            # at most N agent / test runs at once on the machine; null = no limit

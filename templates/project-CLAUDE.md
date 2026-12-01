@@ -10,6 +10,8 @@ These rules bind the main session and every agent that works in this project.
 
 Why they reach agents: devloop starts agents as `claude -p` in a worktree of the project (the opener in the project checkout itself), so Claude Code loads this CLAUDE.md for them. The file must be committed, because a worktree holds only tracked files. Codex agents read AGENTS.md, which needs the same rules.
 
+Code map: devloop builds a map of the code from the agent's own tree right before every agent run and names it in the prompt (`<run_dir>/code-map.md`, under `<worktrees>/runs/`). It is not committed: do not point agents to a `CODE-MAP.md` in the repository (an old one there is stale).
+
 ## For the main session
 This project is developed with agent-control (`../agent-control`, entry `../agent-control/bin/actl`).
 The main session follows `../agent-control/CLAUDE.md`.
