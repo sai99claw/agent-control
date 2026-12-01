@@ -70,7 +70,8 @@ class LessonsHelpers(unittest.TestCase):
 class ReadersHelpers(unittest.TestCase):
     class Cfg:
         chains = {"creator": ["c"], "worker": ["a", "b"], "worker_simple": ["s", "a"],
-                  "verifier": ["v"], "reviewer": ["r"], "fixer": ["f"], "consolidator": ["k"]}
+                  "verifier": ["v"], "verifier_simple": ["vs", "v"], "reviewer": ["r"], "fixer": ["f"],
+                  "consolidator": ["k"]}
 
         memory_dir = "/nonexistent-memory-folder"
 
@@ -84,7 +85,8 @@ class ReadersHelpers(unittest.TestCase):
         self.assertEqual(memory.readers(cfg, "role", "consolidator"), ["k"])
         self.assertEqual(memory.readers(cfg, "role", "nosuchrole"), [])
         self.assertEqual(memory.readers(cfg, "model", "m"), ["m"])
-        self.assertEqual(memory.readers(cfg, "project", "project"), ["c", "a", "b", "s", "v", "r", "f"])
+        self.assertEqual(memory.readers(cfg, "role", "verifier"), ["v", "vs"])
+        self.assertEqual(memory.readers(cfg, "project", "project"), ["c", "a", "b", "s", "v", "vs", "r", "f"])
         text = memory.readers_section(cfg, "role", "nosuchrole")
         self.assertIn("- no agent's prompt includes this file", text)
 
@@ -202,8 +204,8 @@ class T156Acceptance(LoopCase):
         """worker_simple: True -> [m-ws, m-w1]; OMIT -> key left out; anything else -> that value."""
         c = self.cmd
         out = {"creator": [c("m-creator")], "worker": [c("m-w1"), c("m-w2")],
-               "verifier": [c("m-v")], "reviewer": [c("m-r")], "fixer": [c("m-f")],
-               "consolidator": [c("m-c")], "consolidator_peer": [c("m-c")]}
+               "verifier": [c("m-v")], "verifier_simple": [c("m-v")], "reviewer": [c("m-r")],
+               "fixer": [c("m-f")], "consolidator": [c("m-c")], "consolidator_peer": [c("m-c")]}
         if worker_simple is True:
             out["worker_simple"] = [c("m-ws"), c("m-w1")]
         elif worker_simple is not self.OMIT:

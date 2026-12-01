@@ -110,6 +110,7 @@ class Controller(GroupsMixin, RegressionMixin, LandingMixin, ReleaseMixin, Dispa
         self.cfg, self.pool = cfg, pool
         self.ac_sha = ac_sha        # #227: agent-control's HEAD at start (None: unknown)
         self.restart_to = None      # #227: agent-control's new HEAD once a restart began
+        self.home_watch = home_version.HeadWatch(cfg.home)   # runs git only when HEAD's files moved
         self.repo = Git(cfg.root)
         self.children = {}          # key -> Popen, for jobs this process started
         self.release_cmd = cfg.require_release()
@@ -133,8 +134,14 @@ class Controller(GroupsMixin, RegressionMixin, LandingMixin, ReleaseMixin, Dispa
         """#227: begin the restart (once) when agent-control's HEAD moved from the sha recorded at
         start; an unreadable HEAD or an unknown recorded sha never begins one. A move whose diff
         touches only memory files (agent-control's memory/ and the devloop.memory folder when it is
-        inside agent-control, #39) is taken as the new recorded sha instead."""
+        inside agent-control, #39) is taken as the new recorded sha instead. git runs only when
+        HEAD's files changed since the last tick, or at least once a minute (HeadWatch)."""
         if self.restart_to is not None or self.ac_sha is None:
+            return
+        watch = getattr(self, "home_watch", None)
+        if watch is None or watch.home != self.cfg.home:
+            watch = self.home_watch = home_version.HeadWatch(self.cfg.home)
+        if not watch.changed():
             return
         new = home_version.head(self.cfg.home)
         if new is None or new == self.ac_sha:

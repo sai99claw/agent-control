@@ -18,7 +18,7 @@ import unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from loop_harness import AGENT, HERE, HOME, LOOP, ROLES, TESTS, GitIsolatedCase, LoopCase, git, own_origin  # noqa: E402,F401
+from loop_harness import AGENT, BARE_AGENT, HERE, HOME, LOOP, ROLES, TESTS, GitIsolatedCase, LoopCase, git, own_origin  # noqa: E402,F401
 from core import dag as dagmod  # noqa: E402
 from core import osx, pages  # noqa: E402
 from core import pool as pool_mod  # noqa: E402
@@ -85,6 +85,29 @@ class OpenerCostRows(LoopCase):
         self.assertEqual([(r["role"], r["outcome"]) for r in cost], [("creator", "no hand-in")])
         self.assertFalse(any(p.get("cost") for p in self.snap().inbox.values()))
 
+    def test_the_revising_opener_runs_at_revise_effort(self):
+        """The revise runs the creator chain at devloop.revise_effort (default medium); the opener of
+        a request keeps the chain's own effort; revise_effort null keeps it for a revise too."""
+        with open(os.path.join(self.proj, "board", "config.json")) as fh:
+            ag = json.load(fh)["devloop"]["agents"]
+        creator = [BARE_AGENT + ["--model", "fake", "--effort", "xhigh"]]
+        self.config(agents=dict(ag, creator=creator))
+        self.add(1)
+        self.plan(creator={"1": ["nothing"], "-": ["tickets"]})
+        self.run_py("ticket_creator.py", "--revise", "1", "--from", "worker", "--reason", "x")
+        self.assertEqual([r["effort"] for r in self.snap().ticket("1")["cost"]], ["medium"])
+        res = self.run_py("ticket_creator.py", "--request", "two things")
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual([r["effort"] for r in self.snap().ticket("2")["cost"]], ["xhigh"])
+        self.config(agents=dict(ag, creator=creator), revise_effort=None)
+        self.run_py("ticket_creator.py", "--revise", "1", "--from", "worker", "--reason", "x")
+        self.assertEqual([r["effort"] for r in self.snap().ticket("1")["cost"]], ["medium", "xhigh"])
+        from core import osx
+        from core.config import Config
+        self.config(revise_effort="huge")
+        with self.assertRaisesRegex(osx.OSFailure, "devloop.revise_effort must be null or one of low"):
+            Config(self.proj)
+
     def test_refused_revise_and_retry_add_no_row(self):
         self.add(1, state="merged")
         self.add(2, state="stuck")
@@ -99,7 +122,8 @@ class OpenerCostRows(LoopCase):
 class OpenerCodeMap(LoopCase):
     """D-115: the opener and the revising opener get a code map of the project checkout in their run dir."""
 
-    LINE = "Code map (generated from this tree right before this run; read it before searching, never edit it): "
+    LINE = ("Code map (one line per file, generated from this tree right before this run; use it to pick "
+            "which files to open, then Grep/Read those files; never edit it): ")
 
     def setUp(self):
         super().setUp()
@@ -113,7 +137,7 @@ class OpenerCodeMap(LoopCase):
     def assert_map(self, run_dir):
         path = os.path.join(run_dir, "code-map.md")
         with open(path) as fh:
-            self.assertIn("## app.py - The app.\n- `hello(name)` Say hello.", fh.read())
+            self.assertIn("\napp.py - The app.\n", fh.read())
         with open(os.path.join(run_dir, "prompt.md")) as fh:
             prompt = fh.read()
         self.assertEqual(prompt.count(self.LINE), 1, prompt)

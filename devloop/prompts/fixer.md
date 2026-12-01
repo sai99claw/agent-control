@@ -36,7 +36,7 @@ What the branch changes compared with {main}:
 Project memory (this project's design reasons and invariants; read it when your work touches
 them): {project_memory}
 
-Code map (generated from this tree right before this run; read it before searching, never edit it): <<devloop:code-map>>
+Code map (one line per file, generated from this tree right before this run; use it to pick which files to open, then Grep/Read those files; never edit it): <<devloop:code-map>>
 
 {ruling}
 ## How to work

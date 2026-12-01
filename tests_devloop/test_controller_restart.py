@@ -272,6 +272,43 @@ class RestartUnits(LoopCase):
         self.assertEqual(c.restart_to, new)
         self.assertEqual(self.snap().inbox, {})
 
+    def test_git_runs_only_when_head_files_move_or_a_minute_passed(self):
+        ac, old = self.ac_repo()
+        c = self.ctl(ac_sha=old, home=ac)
+        now = [1000.0]
+        c.home_watch = home_version.HeadWatch(ac, clock=lambda: now[0])
+        real = home_version.head
+        with mock.patch.object(home_version, "head", side_effect=real) as head:
+            self.assertEqual(self.check(c), [])
+            self.assertEqual(self.check(c), [])
+            now[0] += home_version.HEAD_RECHECK - 1
+            self.assertEqual(self.check(c), [])
+            self.assertEqual(head.call_count, 1)        # one git reading while nothing moved
+            now[0] += 1
+            self.assertEqual(self.check(c), [])
+            self.assertEqual(head.call_count, 2)        # a minute on: git again
+            git(ac, "commit", "-q", "--allow-empty", "-m", "two")
+            new = git(ac, "rev-parse", "HEAD")
+            lines = self.check(c)
+            self.assertEqual(head.call_count, 3)        # the branch's ref moved: git at once
+        self.assertEqual(len(lines), 1, lines)
+        self.assertTrue(lines[0].startswith(MOVED % (old[:12], new[:12])), lines)
+        self.assertEqual(c.restart_to, new)
+
+    def test_head_stamp_follows_a_worktree_and_a_branch_switch(self):
+        ac, _ = self.ac_repo()
+        wt = os.path.join(self.tmp, "ac-wt")
+        git(ac, "worktree", "add", "-q", "-b", "side", wt)
+        before = home_version.head_stamp(wt)
+        self.assertIsNotNone(before)
+        self.assertEqual(home_version.head_stamp(wt), before)
+        git(wt, "commit", "-q", "--allow-empty", "-m", "side")
+        moved = home_version.head_stamp(wt)
+        self.assertNotEqual(moved, before)
+        git(wt, "checkout", "-q", "--detach")
+        self.assertNotEqual(home_version.head_stamp(wt), moved)
+        self.assertIsNone(home_version.head_stamp(os.path.join(self.tmp, "missing")))
+
     # ---------------------------------------------------- item 3
 
     def test_fix_round_is_recorded_with_fix_retry(self):

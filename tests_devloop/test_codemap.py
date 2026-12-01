@@ -1,4 +1,5 @@
-"""codemap.build: test files by path only, no private module functions; test roots folded (D-115)"""
+"""codemap.build: one line per file (path, module doc, top-level classes); test files by path only;
+test roots folded (D-115)"""
 
 import os
 import subprocess
@@ -35,22 +36,41 @@ class CodeMapBuild(GitIsolatedCase):
         self.text = codemap.build(self.tree)
 
     def test_test_files_are_listed_by_path_only(self):
-        self.assertTrue(self.text.endswith("## tests/test_a.py\n"))
-        self.assertIn("## pkg/test_b.py\n\n", self.text)
-        for gone in ("Alpha", "check", "run_it", "Beta", "`b(", "tests/test_a.py -"):
+        self.assertTrue(self.text.endswith("\ntests/test_a.py\n"))
+        self.assertIn("\npkg/test_b.py\n", self.text)
+        for gone in ("Alpha", "check", "run_it", "Beta", "tests/test_a.py -"):
             self.assertNotIn(gone, self.text)
 
-    def test_other_files_under_a_test_root_are_listed_as_before(self):
-        self.assertIn("## tests/helper.py - Helps.\n- class `Help` Helper class.\n"
-                      "  - `go(n)` Goes.\n- `util(y)` Utility.\n\n", self.text)
+    def test_one_line_per_file_with_module_doc_and_class_names_only(self):
+        self.assertIn("\ntests/helper.py - Helps. [classes: Help]\n", self.text)
+        self.assertIn("\npkg/mod.py - Mod.\n", self.text)
+        for gone in ("Helper class", "go(", "Goes", "util", "Utility", "public", "Shown", "_private", "##"):
+            self.assertNotIn(gone, self.text)
+        body = self.text[len(codemap.HEADER):].strip().splitlines()
+        self.assertEqual(body, ["pkg/mod.py - Mod.", "pkg/run.sh - Runs it.", "pkg/test_b.py",
+                                "tests/helper.py - Helps. [classes: Help]", "tests/test_a.py"])
 
-    def test_private_module_functions_are_not_listed(self):
-        self.assertIn("## pkg/mod.py - Mod.\n- `public(a, *r)` Shown.\n\n", self.text)
-        self.assertNotIn("_private", self.text)
+    def test_long_docstrings_are_cut_short(self):
+        path = os.path.join(self.tree, "pkg/long.py")
+        with open(path, "w") as fh:
+            fh.write('"""%s"""\n' % ("word " * 60))
+        subprocess.run(["git", "add", "-A"], cwd=self.tree, check=True)
+        line = next(x for x in codemap.build(self.tree).splitlines() if x.startswith("pkg/long.py"))
+        self.assertLessEqual(len(line), len("pkg/long.py - ") + 100)
+        self.assertTrue(line.endswith("..."), line)
 
-    def test_other_source_files_and_header_are_unchanged(self):
-        self.assertIn("## pkg/run.sh - Runs it.\n", self.text)
+    def test_header_names_how_to_use_the_map(self):
         self.assertTrue(self.text.startswith(codemap.HEADER))
+        self.assertIn("pick which files to open, then Grep/Read", codemap.HEADER)
+
+    def test_agent_controls_own_map_stays_small(self):
+        """The map of this repository, with its configured test roots, stays well under 15 KB (it was
+        89 KB with every function's parameters)."""
+        home = os.path.dirname(LOOP)
+        cfg = mock.Mock(raw={"tests": {"unittest": {"roots": ["tests", "tests_devloop"]}}})
+        text = codemap.build(home, roots=codemap.test_roots(cfg))
+        self.assertLess(len(text.encode()), 15 * 1024, "%d bytes" % len(text.encode()))
+        self.assertIn("\ndevloop/core/codemap.py - ", text)
 
 
 class CodeMapFolding(GitIsolatedCase):
@@ -82,17 +102,17 @@ class CodeMapFolding(GitIsolatedCase):
 
     def test_each_test_root_is_one_line(self):
         text = codemap.build(self.tree, roots=("tests", "cases"))
-        self.assertIn("## cases/ - test root: 1 file, not listed\n", text)
-        self.assertIn("## tests/ - test root: 3 files, not listed\n", text)
+        self.assertIn("\ncases/ - test root: 1 file, not listed\n", text)
+        self.assertIn("\ntests/ - test root: 3 files, not listed\n", text)
         for gone in ("tests/test_a.py", "tests/helper.py", "Utility", "cases/test_c.py", "data.json"):
             self.assertNotIn(gone, text)
-        self.assertIn("## pkg/mod.py - Mod.\n- `public(a)` Shown.\n", text)
+        self.assertIn("\npkg/mod.py - Mod.\n", text)
 
     def test_harness_and_test_named_files_are_listed_by_path_only(self):
         text = codemap.build(self.tree, roots=("tests", "cases"))
-        self.assertIn("## pkg/loop_harness.py\n\n", text)
-        self.assertIn("## pkg/thing_test.go\n\n", text)
-        self.assertIn("## web/app.test.js\n", text)
+        self.assertIn("\npkg/loop_harness.py\n", text)
+        self.assertIn("\npkg/thing_test.go\n", text)
+        self.assertIn("\nweb/app.test.js\n", text)
         for gone in ("Harness", "make()", "Thing tests", "App tests"):
             self.assertNotIn(gone, text)
 
@@ -108,7 +128,7 @@ class CodeMapFolding(GitIsolatedCase):
         line = codemap.for_run(cfg, self.tree, run_dir)
         self.assertEqual(line, os.path.join(run_dir, "code-map.md"))
         with open(line) as fh:
-            self.assertIn("## tests/ - test root: 3 files, not listed", fh.read())
+            self.assertIn("\ntests/ - test root: 3 files, not listed\n", fh.read())
 
     def test_for_run_on_a_tree_that_is_not_a_checkout_names_why(self):
         run_dir = tempfile.mkdtemp(prefix="codemap-run-")

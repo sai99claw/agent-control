@@ -130,8 +130,8 @@ one, `actl doctor: no findings` when there is none, and exits 1 when any row is 
   `warning: devloop.agents not checked: fix the errors above first`.
 - When devloop's own settings do not load (e.g. devloop.machine_slots 0), one error row carries
   devloop's text, which names the key, and no agent command is checked.
-- Else, for each role (creator, worker, worker_simple, verifier, reviewer, fixer, consolidator,
-  consolidator_peer), every command of its chain as devloop starts it (devloop's default chain for
+- Else, for each role (creator, worker, worker_simple, verifier, verifier_simple, reviewer, fixer,
+  consolidator, consolidator_peer), every command of its chain as devloop starts it (devloop's default chain for
   a role the project does not set, accounts entries expanded) is checked by its program, the
   command's first word. A program with `/` (absolute, or relative to the project root) must be an
   existing file this user may execute; a program without `/` must be on PATH. Each failing program
@@ -701,9 +701,9 @@ of cached input (codex counts cached input inside input), `cache_read_tokens` th
 `total_cost_usd`. A malformed table makes the config fail with a text containing `devloop.prices`.
 
 `devloop.delegate_reading` (default `[]`): role names (consolidator, consolidator_peer, creator,
-fixer, reviewer, verifier, worker, worker_simple) whose agent runs hand bulk reading to a subagent;
-a run delegates when its role or its chain role is listed, so `worker` covers simple tickets'
-`worker_simple` runs too. `devloop.delegate_model` (default `"haiku"`, a claude model alias: a
+fixer, reviewer, verifier, verifier_simple, worker, worker_simple) whose agent runs hand bulk reading to a
+subagent; a run delegates when its role or its chain role is listed, so `worker` covers simple
+tickets' `worker_simple` runs too (and `verifier` their `verifier_simple` runs). `devloop.delegate_model` (default `"haiku"`, a claude model alias: a
 project whose delegating roles run another CLI names that CLI's cheap model there) is the
 subagent's model. A delegating run's prompt to a claude command ends with a blank line and the line `Bulk reading: hand
 broad reading, searching and file sweeps to a subagent on the cheaper model <model> and keep only
@@ -930,6 +930,7 @@ Defaults come from `DEFAULT_AGENTS` in `devloop/core/config.py` (override per pr
 | `worker` | `ticket_issuer.py` | for each ticket round (complex tickets) | opus medium | code and unit tests committed on the ticket branch; hand-in `done`, `revise` (with its `reason`: the issuer runs the opener's revision and the next round starts with its outcome) or `blocked` (with optional `failing` test ids: devloop runs them on the ticket branch, and when they pass the worker runs again on the next command of its chain in a round that does not count; otherwise a `blocked` hand-in gets one decision page, unless a revise escalated in that round: its page is the page) |
 | `worker_simple` | `ticket_issuer.py` | instead of `worker` when the ticket has `complexity: simple` | sonnet medium | the same as `worker` |
 | `verifier` | `ticket_issuer.py` | at the same time as the worker, for tickets that need one | opus medium | the acceptance cases (marked as described below) on the branch `t/<id>-cases`, in `<worktrees>/t<id>-cases`: a clone of its own, not a worktree of the project repository (#43), made with `git clone --no-local --depth 1 --single-branch` of that branch and its remote removed, so neither a ref nor an object of the worker's `t/<id>` is in it (alternates would share objects and expose them; depth 1 keeps the copy to one commit); devloop.worktree_setup runs there as in a worktree, the issuer fetches the clone's branch back into the project repository (where the red check, the case comparison and hard_block read it) when the verifier finishes, at a handoff and before each rebase, and moves the clone onto the rebased branch after it; hand-in `cases`, or `revise` (with its `reason`, as the worker's) |
+| `verifier_simple` | `ticket_issuer.py` | instead of `verifier` when the ticket has `complexity: simple` (configured `[]` or null: the `verifier` chain) | sonnet medium | the same as `verifier` |
 | `reviewer` | `ticket_issuer.py` | after the worker, for complex tickets | opus medium | hand-in `review` (verdict pass or fail, feedback); edits nothing |
 | `fixer` | `auto_fixer.py` | when the regression on an integration branch is red | opus medium | the fix committed on the integration branch, by the tickets' current content (plus the group's latest user note as the user's ruling, the only thing that lets it go beyond D-089); hand-in `done` (it changes no test and no acceptance case, D-110: a round that changed one refuses: a decision page, the branch back on `fix_start_sha`, the group stops) or `decision` (two tickets contradict: a decision page, the group stops; `blocked` is the same) or `rejected` (it judged a board note an injection and acted on none of it: a decision page, the group stops); a fixer that ends off the integration branch has its commits fast-forwarded or cherry-picked onto it, or else they are kept under `refs/devloop/dropped/<gid>-r<round>` and a decision page stops the group |
 | `consolidator` | `memory_keeper.py`, started by `ticket_controller.py` in `consolidate()` | when a memory file has 5 lessons waiting, or its oldest lesson is 3 days old, at most once per 24 h per file | fable medium, then opus medium | hand-in `memory`: the new text of one memory file and the lessons it dropped; `memory_keeper.py` writes the file |
@@ -1103,7 +1104,7 @@ Platform notes:
   consolidator_peer) puts `waiting` (with `path`) in memory/state.json and its `quota` row in the
   run's cost; a SIGTERM during the wait keeps that row once and drops `waiting`. The opener
   (ticket_creator) does not wait: its run ends as before. Defaults: worker opus medium,
-  `worker_simple` (tickets with `complexity: simple`) sonnet medium, creator opus xhigh,
+  `worker_simple` and `verifier_simple` (tickets with `complexity: simple`) sonnet medium, creator opus xhigh,
   consolidator fable then opus. To try `agy` for workers, put it first in the worker chain, e.g.
   `"worker": [["agy", "...", "high"], ["claude", "-p", "--model", "opus", "--effort", "medium", ...]]`.
   A chain entry may also be a tier `{"rotate": [command, ...]}` (#180), e.g. `"worker": [{"rotate":
@@ -1248,13 +1249,18 @@ Platform notes:
 - `code_map` (default true; D-115): right before every agent start (worker, verifier, reviewer, fixer,
   opener and revising opener) devloop builds a code map from the agent's own tree (its worktree, the
   fixer's tree, the project checkout for the opener) into `<run_dir>/code-map.md`, and the prompt names
-  that path; agents read it before searching. A build that fails leaves the line "unavailable (...)"
+  that path; agents use it to pick which files to open, then Grep/Read those files. A build that fails leaves the line "unavailable (...)"
   in the prompt and the agent still starts. The map is never committed (the retired `index_path`
   wrote `CODE-MAP.md` onto the landing commit; an old `CODE-MAP.md` in a project is left alone and is
-  stale). Python files list their public classes and functions with the first docstring line, other
-  sources their first comment line; each `tests.unittest.roots` folder is one summary line, and test
+  stale). One line per file: a Python file shows its module docstring's first line (cut at 100
+  characters) and its top-level class names (no functions or parameters), another source file its
+  first comment line; each `tests.unittest.roots` folder is one summary line, and test
   files elsewhere (`test_*.py`, `*_test.*`, `*.test.*`) and harnesses (`*harness*`) are listed by
   path only. `false` = no map.
+- `revise_effort` (default `"medium"`): the effort the revising opener (`actl new --revise`, and the
+  issuer's revise of a worker's or verifier's `revise` hand-in) runs the creator chain with; its
+  commands that take an effort get this one instead of their own (the opener of new requests keeps
+  the creator chain's, xhigh by default). `null` = the chain's own effort.
 - `required_fields`: extra ticket fields the opener must fill (agent-control requires `vision` and
   `removes`).
 - Cost rows: role, model, effort, round, seconds, tokens (input, output, cache read and write),

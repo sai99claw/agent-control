@@ -25,15 +25,21 @@ def claude(model, effort, edit=True):
             "--allowedTools"] + tools + ["--output-format", "json"]
 
 
+# The chain a simple ticket's role runs instead (D-075 complexity); configured as [] or null it
+# falls back to the role's own chain.
+SIMPLE_CHAINS = {"worker": "worker_simple", "verifier": "verifier_simple"}
+
 # Each role: a chain of commands, tried in order (D-049 ②; a chain entry may also be a tier
 # {"rotate": [command, ...]} whose members take turns per chain start, #180; the user's defaults in D-084:
-# worker opus medium, simple tickets sonnet medium, opener opus extra-high). The consolidator
+# worker opus medium, simple tickets sonnet medium, opener opus extra-high; a simple ticket's
+# verifier runs verifier_simple, sonnet medium, like its worker). The consolidator
 # is the higher model (D-013) with opus as its fallback.
 DEFAULT_AGENTS = {
     "creator": [claude("opus", "xhigh", edit=False)],
     "worker": [claude("opus", "medium")],
     "worker_simple": [claude("sonnet", "medium")],
     "verifier": [claude("opus", "medium")],
+    "verifier_simple": [claude("sonnet", "medium")],
     "reviewer": [claude("opus", "medium", edit=False)],
     "fixer": [claude("opus", "medium")],
     "consolidator": [claude("fable", "medium", edit=False), claude("opus", "medium", edit=False)],
@@ -127,6 +133,8 @@ KEYS = [
                                                 # million tokens, for codex cost rows; null/{} = dollars unknown
     ("delegate_reading", "list", []),           # #181: roles whose runs hand bulk reading to a subagent on delegate_model
     ("delegate_model", "string", "haiku"),      # #181: the subagent's model (claude: CLAUDE_CODE_SUBAGENT_MODEL)
+    ("revise_effort", "string?", "medium"),     # the revising opener's (actl new --revise) effort on the creator
+                                                # chain; null = the chain's own effort (creator: xhigh)
     ("agy_efforts", "object", {}),              # #189: agy model -> the highest effort it offers (adapter --max-effort)
     ("agy_chrome_shim", "string?", None),       # #189: absolute path of the Chrome program agy accounts wrap; null = none
     ("sandbox", "string?", None),               # #44: null/"off" | "auto" | "bwrap" | "sandbox-exec": agents write only
@@ -296,6 +304,10 @@ class Config:
         if not (isinstance(model, str) and model):
             raise osx.OSFailure("board/config.json devloop.delegate_model must be a model name (a "
                                 "non-empty string), not %r" % (model,))
+        revise_effort = self.values.get("revise_effort")
+        if revise_effort is not None and revise_effort not in agents_mod.EFFORTS:
+            raise osx.OSFailure("board/config.json devloop.revise_effort must be null or one of %s, not %r"
+                                % (", ".join(agents_mod.EFFORTS), revise_effort))
         efforts = self.values.get("agy_efforts")
         if not (isinstance(efforts, dict) and all(isinstance(k, str) and k and v in agents_mod.EFFORTS
                                                   for k, v in efforts.items())):
@@ -398,8 +410,9 @@ class Config:
         per priority level of the registry's matching accounts (#189), read at every call."""
         name = role
         value = self.values["agents"].get(role)
-        if role == "worker_simple" and not value:
-            name, value = "worker", self.values["agents"].get("worker")
+        if role in SIMPLE_CHAINS.values() and not value:
+            name = next(full for full, simple in SIMPLE_CHAINS.items() if simple == role)
+            value = self.values["agents"].get(name)
         where = "board/config.json devloop.agents.%s" % name
 
         def command(c):

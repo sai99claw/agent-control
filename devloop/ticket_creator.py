@@ -413,6 +413,8 @@ def opener_live(cfg, title=None, revise=None, via="main"):
     """Put this process's opener record (core/inflight.py); returns its name for inflight.drop."""
     name = "opener-%d" % os.getpid()
     creator = cfg.agent("creator")
+    if revise is not None:
+        creator = agents.with_effort(creator, cfg.revise_effort)
     inflight.put(cfg, name, {
         "kind": "opener", "stamp": osx.stamp(), "title": title, "revise": revise, "via": via,
         "model": agents.model_of(creator), "effort": agents.effort_of(creator), "result": None})
@@ -810,7 +812,7 @@ def _revise(cfg, pool, ident, source, reason, via, by, cur, outcome):
     osx.write_json(os.path.join(run_dir, "revise.json"), {"ticket": ident, "source": source})
     p = agents.start(cfg, "creator", prompt, cfg.root, run_dir,
                      min(REVISE_TIMEOUT, cfg.agent_timeout_seconds),
-                     extra_env={"DEVLOOP_TICKET": ident},
+                     extra_env={"DEVLOOP_TICKET": ident}, effort=cfg.revise_effort,
                      limit_name="the revising opener's limit" if REVISE_TIMEOUT < cfg.agent_timeout_seconds else None)
     if cur is not None:
         cur.append(p)

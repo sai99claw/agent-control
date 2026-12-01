@@ -28,7 +28,8 @@ touch any other branch, do not push, do not merge into {target} (a script does t
 Project memory (this project's design reasons and invariants; read it when your work touches
 them): {project_memory}
 
-Code map (generated from this tree right before this run; read it before searching, never edit it): <<devloop:code-map>>
+Code map (one line per file, generated from this tree right before this run; use it to pick which files to open, then Grep/Read those files; never edit it): <<devloop:code-map>>
+Start from the files and symbols the ticket's `outline` names: open those directly.
 
 ## How to work
 
