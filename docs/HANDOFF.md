@@ -781,3 +781,15 @@ Source: `sai99claw/tabby_pool` default branch, commit 7a5c0cfb (read 2026-10-21 
   T 那邊已經在跑的舊版整理程序要手動停一次(`memory_keeper.py`、ppid 1)。issuer 沒改，因為 #33 的等待本來就是這樣設計的;使用者要的話再改。
 - 驗證時找到的 bug:兩個 issuer 同時從驗證者的淺 clone 抓回案例，會撞上 "did not send all necessary objects"。是 #43 帶進來的，已用鎖讓它們依序抓、失敗重試一次(24c5bbe)。
 - 開著的 issue:#3、#47、#48。
+
+## 2026-12-01 外部 review 24 項處理完(D-115)
+- main 已推。最後一次全套驗證 2531 個，只紅 1 個:T20 test_3,是 #47 記錄過的偶發。
+- 已做：正確性與安全(fixer 不論交件結果都要稽核、explore 的漏洞、發版鎖與一次只跑一個發版、git 不跑 hooks、bwrap 探測、
+  Pending/osx/slots 的例外處理、子程序回收、PidLock 只認 flock、agy 純文字誤判、issuer 與票的狀態修正);
+  省成本(改票帶記憶、沒人讀的記憶不重整、pool 不空寫並定期 gc、delegate 那行只給 claude、開題者不重複列票、agy prompt 上限);
+  清理(看板人工驗收文字、projects root 解析統一、測試對照表涵蓋全部模組、設定範圍檢查、A 範本移除與 D-110 矛盾的規則)。
+- CODE-MAP 不再進 git:每個 agent 啟動前在 run 目錄產生 `code-map.md`;設定改名為 `devloop.code_map`(bool,原本是 `index_path`)。
+- 測試：驗證者 prompt 加上精簡規則;刪掉 3 個冗餘的 units 檔，其餘 17 個 `*_units.py` 併回同名整合檔(少約 870 行，刪掉 40 個重複測試)。
+- 過程：子代理碰上每週額度上限兩次，主線接手收尾。其中 B 批中斷時留下約 730 行未 commit 的改動，主線先審過 diff 才合進來。
+  A、B 兩批合在一起時 T179 會壞，原因是 A 刻意改了行為，所以改的是測試。
+- 開著的 issue:#3、#47、#48。devloop 仍停著。
