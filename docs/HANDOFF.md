@@ -836,3 +836,9 @@ Source: `sai99claw/tabby_pool` default branch, commit 7a5c0cfb (read 2026-10-21 
 - D-118:issuer 合併前也會跑 worker 的 unit test(票新增或修改的測試，不含驗證者的案例);紅了就退回 worker。
 - 開著的 issue:#3、#47、#48。另外子代理開了一張建議任務卡:T207 的幾個測試跟 test_issuer 放在同一個 process 跑時會紅(main 本來就這樣)。
 - 給 T 的說明在 scratchpad `T-migrate-accounts-2026-12-01.md`(精簡版)。
+
+## 2026-12-01 修 test_issuer 洩漏 SIGTERM 忽略(D-120)
+- 原因：見 D-120。只改 `tests_devloop/test_issuer.py` 的 `run_go`(還原 SIGTERM/SIGINT)。上一節提到的建議任務卡就是這件，已解決。
+- 使用者說「直接改 你合進去八」,主線沒開票。修正 commit `dab6dcc` 已經由 merge `9f06122` 進了 main(不是主線推的)。
+- 實測:`test_issuer test_regression_fixer.T207Acceptance`(235 個)與七個模組全跑(1021 個)都綠。
+- 觀察到一次 `FreeRounds.test_only_free_rounds_stop_at_twice_max_rounds` 紅(`stuck/error` 而非 `stuck/rounds`),當時兩組測試同時跑;單獨重跑都綠。推論是負載下的偶發，未證實。
