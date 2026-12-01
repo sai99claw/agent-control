@@ -650,7 +650,7 @@ def card_actions(snap, c):
 
 def last_act_text(meta, rc, tail):
     """The last-act line of a card: what was pressed, by whom, and how it ended."""
-    status = {None: "處理中", "0": "完成", "3": "要你決定(看收件匣)"}.get(rc)
+    status = {None: "處理中", "0": "完成", "3": "要你決定(看收件匣)", JOB_DIED: "中斷(程序已不在)"}.get(rc)
     if status is None:
         status = "沒有執行(rc %s):%s" % (rc, tail)
     who = " · %s" % meta["by"] if meta.get("by") else ""
@@ -1332,16 +1332,29 @@ def jobs_dir(cfg):
 
 
 JOB_LOGS = ("job.log", "creator.log")     # tickets.py jobs write job.log; ticket_creator jobs (and older jobs) creator.log
+JOB_STAMP = "stamp.json"                   # osx.stamp() of the job's process, written when it starts
+JOB_DIED = "died"                          # job_state's rc of a job whose process is gone without an rc
+
+
+def _job_rc(folder):
+    try:
+        with open(os.path.join(folder, "rc")) as fh:
+            return fh.read().strip()
+    except OSError:
+        return None
 
 
 def job_state(folder):
-    """(job.json dict, rc text or None while it runs, last non-empty line of its log) of one web job."""
+    """(job.json dict, rc text or None while it runs, last non-empty line of its log) of one web job.
+
+    A job with no rc whose stamp says its process is gone ended without writing one: rc JOB_DIED.
+    A job with no stamp (not started yet, or made before stamps) counts as running."""
     meta = osx.read_json(os.path.join(folder, "job.json"), {}) or {}
-    try:
-        with open(os.path.join(folder, "rc")) as fh:
-            rc = fh.read().strip()
-    except OSError:
-        rc = None
+    rc = _job_rc(folder)
+    if rc is None:
+        st = osx.read_json(os.path.join(folder, JOB_STAMP), None)
+        if isinstance(st, dict) and osx.stamp_dead(st):
+            rc = _job_rc(folder) or JOB_DIED     # it may have written rc just before it exited
     tail = ""
     for name in JOB_LOGS:
         try:

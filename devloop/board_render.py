@@ -19,7 +19,7 @@ from core import memory, osx, phase, release_pause  # noqa: E402
 from core import pages as pagemod  # noqa: E402
 from board_data import (USAGE_WINDOWS, account_usage, cooldown_text, cooldowns, countdown, row_until,
     BLOCKED_TEXT, BLOCKER_TEXT, CATEGORY_TEXT, FILTER_STATES, HOST_CHARTS,
-    HOST_WINDOWS, MEMBER_TEXT, NOTE_ACTIONS, RELEASE_TEXT, STATE_TEXT, TABLE_MEASURES, TOKEN_MEASURES, UNKNOWN,
+    HOST_WINDOWS, JOB_DIED, MEMBER_TEXT, NOTE_ACTIONS, RELEASE_TEXT, STATE_TEXT, TABLE_MEASURES, TOKEN_MEASURES, UNKNOWN,
     WAIT_PATH_TEXT, _clip, _num_key, _number, act_draft, act_label, cache_written, card_actions, cell, clock, cost_rows,
     cost_value, dag_blocked, dag_blockers, dag_group_rows, dag_lanes, dag_last_regression, dag_layers, dag_node_live,
     dag_now_parts, dag_opening, dag_shown, dag_wait_marks, dag_waits, decide_default, detail_wanted, feedback_text,
@@ -953,7 +953,8 @@ def render_jobs(cfg):
         out.append("<p class='quiet'>還沒有。</p>")
     for name in names:
         meta, rc, tail = job_state(os.path.join(folder, name))
-        status = {None: "處理中", "0": "完成", "3": "要你決定(看收件匣)"}.get(rc, "失敗(rc %s)" % rc)
+        status = {None: "處理中", "0": "完成", "3": "要你決定(看收件匣)",
+                  JOB_DIED: "中斷(程序已不在)"}.get(rc, "失敗(rc %s)" % rc)
         who = " · %s" % e(meta["by"]) if meta.get("by") else ""
         out.append("<div class='page'><div class='ph'>%s · %s%s · %s</div><pre>%s</pre></div>" % (
             e(meta.get("at")), e(meta.get("what")), who, e(status), e(tail[:300])))

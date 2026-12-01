@@ -292,11 +292,15 @@ class T37Acceptance(LoopCase):
         self.assertTrue(morsel["httponly"])
         self.assertEqual(morsel["samesite"], "Strict")
         self.assertEqual(morsel["max-age"], "2592000")
-        self.assertEqual(morsel["path"], "")
-        self.assertNotIn("path=", sets[0].lower())
+        self.assertEqual(morsel["path"], "/")
         status, headers, _ = self.req("GET", "/?key=WRONG")
         self.assertEqual(status, 403)
         self.assertEqual(self.header(headers, "Set-Cookie"), [])
+        # every body the board sends refuses framing and MIME sniffing
+        for path, hdrs in (("/", {"X-Board-Key": self.KEY}), ("/?key=WRONG", {})):
+            status, headers, _ = self.req("GET", path, hdrs)
+            self.assertEqual(self.header(headers, "X-Frame-Options"), ["DENY"], path)
+            self.assertEqual(self.header(headers, "X-Content-Type-Options"), ["nosniff"], path)
 
     # acceptance 2
     def test_the_redirect_keeps_other_parameters_and_the_last_segment(self):
@@ -475,6 +479,23 @@ class BoardActButtons(LoopCase):
                 with open(os.path.join(folder, "rc"), "w") as fh:
                     fh.write("2\n")
                 self.assertEqual(board.job_state(folder), ({"what": "w", "subject": "3"}, "2", "last line"))
+
+    def test_job_state_reads_a_dead_stamp_without_rc_as_died(self):
+        import board
+        folder = os.path.join(self.tmp, "job")
+        os.makedirs(folder)
+        osx.write_json(os.path.join(folder, "job.json"), {"what": "w"})
+        self.assertIsNone(board.job_state(folder)[1], "no stamp yet: still starting")
+        osx.write_json(os.path.join(folder, board.JOB_STAMP), osx.stamp())
+        self.assertIsNone(board.job_state(folder)[1], "a live stamp is a running job")
+        dead = subprocess.Popen(["true"])
+        dead.wait()
+        osx.write_json(os.path.join(folder, board.JOB_STAMP), dict(osx.stamp(), pid=dead.pid))
+        self.assertEqual(board.job_state(folder)[1], board.JOB_DIED)
+        self.assertIn("中斷", board.last_act_text({"what": "w"}, board.JOB_DIED, ""))
+        with open(os.path.join(folder, "rc"), "w") as fh:
+            fh.write("0\n")
+        self.assertEqual(board.job_state(folder)[1], "0", "an rc wins over the stamp")
 
     def test_no_sign_in_route(self):
         """D-093: no /login, /logout, /auth or /auth/callback, whichever way the board is served."""
@@ -790,7 +811,9 @@ class T47Acceptance(LoopCase):
     def test_item4_jobs_list_shows_the_name(self):
         self.board_settings({"trusted_user_header": self.HEADER, "allowed_users": [self.NAME]})
         port = self.start("--host", "127.0.0.1")
-        self.submit(port, "/request", {self.HEADER: self.NAME}, "text=x")
+        folder = self.submit(port, "/request", {self.HEADER: self.NAME}, "text=x")
+        stamp = osx.read_json(os.path.join(folder, "stamp.json"))
+        self.assertIsInstance(stamp.get("pid"), int, "the job's process is stamped when it starts")
         status, page = self.call(port, "GET", "/", {self.HEADER: self.NAME})
         self.assertEqual(status, 200)
         start = page.find("網頁送出的")

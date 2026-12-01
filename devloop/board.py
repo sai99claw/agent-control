@@ -59,7 +59,7 @@ from core.config import Config, pool_for  # noqa: E402
 # board_data and board_render are re-exported whole: tests and other scripts import their names from board.
 from board_data import *  # noqa: E402,F401,F403
 from board_data import _clip, _num_key, _number  # noqa: E402,F401
-from board_data import (ACT_LABELS, accounts_summary, act_draft, inbox_summary, jobs_dir,  # noqa: E402
+from board_data import (ACT_LABELS, JOB_STAMP, accounts_summary, act_draft, inbox_summary, jobs_dir,  # noqa: E402
                         status_summary, usage_summary)
 from board_render import *  # noqa: E402,F401,F403
 from board_render import _dl, _measure_cells, _measure_heads  # noqa: E402,F401
@@ -134,8 +134,10 @@ def submit(cfg, what, argv_tail, text, by=None, script="ticket_creator.py", act=
     path = os.path.join(os.path.dirname(os.path.abspath(__file__)), script)
     argv = ["sh", "-c", 'python3 "$@"; echo $? > "$DEVLOOP_JOB_RC"', "devloop-web", path] + \
         [text_path if a == "{input}" else a for a in argv_tail] + (["--by", by] if by and add_by else [])
-    osx.spawn(argv, cwd=cfg.root, env=cfg.env(DEVLOOP_JOB_RC=os.path.join(folder, "rc")),
-              log_path=os.path.join(folder, "creator.log" if script == "ticket_creator.py" else "job.log"))
+    proc = osx.spawn(argv, cwd=cfg.root, env=cfg.env(DEVLOOP_JOB_RC=os.path.join(folder, "rc")),
+                     log_path=os.path.join(folder, "creator.log" if script == "ticket_creator.py" else "job.log"))
+    # who runs the job: job_state() reads a dead stamp without an rc as a job that died
+    osx.write_json(os.path.join(folder, JOB_STAMP), dict(osx.stamp(), pid=proc.pid))
     return folder
 
 
@@ -342,7 +344,7 @@ def serve(cfg, pool, host, port, key):
                         self._send(403, "wrong key")
                         return
                     self.send_response(303)
-                    self.send_header("Set-Cookie", "%s=%s; HttpOnly; SameSite=Strict; Max-Age=%d"
+                    self.send_header("Set-Cookie", "%s=%s; Path=/; HttpOnly; SameSite=Strict; Max-Age=%d"
                                      % (COOKIE, cookie_value(key), COOKIE_AGE))
                     self.send_header("Location", key_redirect(url))
                     self.send_header("Content-Length", "0")
@@ -420,7 +422,8 @@ def serve(cfg, pool, host, port, key):
             except osx.OSFailure as exc:
                 self._send(500, str(exc))
                 return
-            cache["snap"] = None
+            with lock:
+                cache["snap"] = None
             self.send_response(303)
             self.send_header("Location", where + quote(sent))
             self.send_header("Content-Length", "0")
@@ -430,6 +433,8 @@ def serve(cfg, pool, host, port, key):
             data = body.encode("utf-8")
             self.send_response(code)
             self.send_header("Content-Type", ctype)
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             self.wfile.write(data)
