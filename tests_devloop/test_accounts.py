@@ -3231,3 +3231,140 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "re
         self.assertEqual(hand.cost["fell_back_from"],
                          [{"command": "claude/a1", "model": "m", "outcome": "out of quota"},
                           {"command": "claude/a2", "model": "m", "outcome": "out of quota"}])
+
+
+class SharedChainUnits(LoopCase):
+    """D-116: devloop.agents.default is the chain every role runs unless devloop.agents.<role> gives
+    the role its own; devloop.roles sets each role's effort and the simple roles' model."""
+
+    def setUp(self):
+        super().setUp()
+        patch = mock.patch.dict(os.environ)
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.reg = os.path.join(self.tmp, "reg")
+        os.environ["AC_ACCOUNTS_DIR"] = self.reg
+        self.adapters = os.path.join(HOME, "devloop", "adapters")
+
+    def account(self, cli, name, **data):
+        d = os.path.join(self.reg, cli, name)
+        os.makedirs(d, exist_ok=True)
+        with open(os.path.join(d, "account.json"), "w") as fh:
+            json.dump(dict({"cli": cli, "kind": "login"}, **data), fh)
+
+    def cfg(self, agents, **devloop):
+        """The config with devloop.agents exactly `agents` (the harness's per-role chains dropped)."""
+        from core.config import Config
+        path = os.path.join(self.proj, "board", "config.json")
+        with open(path) as fh:
+            conf = json.load(fh)
+        conf["devloop"]["agents"] = agents
+        conf["devloop"].update(devloop)
+        with open(path, "w") as fh:
+            json.dump(conf, fh)
+        return Config(self.proj)
+
+    @staticmethod
+    def flag(argv, name):
+        return argv[argv.index(name) + 1] if name in argv else None
+
+    def test_built_in_shared_chain_per_role(self):
+        from core.config import READ_ONLY_ROLES, ROLES, claude
+        cfg = self.cfg({})
+        want = {"creator": ("opus", "xhigh"), "worker_simple": ("sonnet", "medium"),
+                "verifier_simple": ("sonnet", "medium")}
+        for role in ROLES:
+            with self.subTest(role=role):
+                model, effort = want.get(role, ("opus", "medium"))
+                self.assertEqual(cfg.agent_chain(role), [claude(model, effort, edit=role not in READ_ONLY_ROLES)])
+        # the consolidator no longer defaults to fable (D-116 point 3)
+        self.assertEqual(len(cfg.agent_chain("consolidator")), 1)
+        self.assertNotIn("Edit", cfg.agent_chain("consolidator")[0])
+
+    def test_user_shared_chain_plain_commands_and_tiers(self):
+        """A plain claude command keeps its tools as written, gets the role's effort and, for a simple
+        role, the simple model; another program gets only the effort when it has --effort; a command
+        of the built-in claude shape gets the role's tools; tiers are shaped member by member."""
+        from core.config import claude
+        shared = [["claude", "-p", "--model", "opus", "--allowedTools", "Read", "Edit"],
+                  {"rotate": [["wrap.sh", "--model", "gpt-x", "--effort", "low"], ["other.sh", "--model", "o"]]},
+                  claude("fable", "low")]
+        cfg = self.cfg({"default": shared}, roles={"reviewer": {"effort": "high"}})
+        self.assertEqual(cfg.agent_entries("reviewer"), [
+            [["claude", "-p", "--model", "opus", "--allowedTools", "Read", "Edit", "--effort", "high"]],
+            [["wrap.sh", "--model", "gpt-x", "--effort", "high"], ["other.sh", "--model", "o"]],
+            [claude("fable", "high", edit=False)]])
+        self.assertEqual(cfg.agent_entries("worker_simple"), [
+            [["claude", "-p", "--model", "sonnet", "--allowedTools", "Read", "Edit", "--effort", "medium"]],
+            [["wrap.sh", "--model", "gpt-x", "--effort", "medium"], ["other.sh", "--model", "o"]],
+            [claude("sonnet", "medium")]])
+        self.assertEqual(cfg.agent_chain("worker")[0][-2:], ["--effort", "medium"])
+        # null: the simple role keeps the shared chain's own model
+        cfg = self.cfg({"default": shared}, roles={"worker_simple": {"model": None, "effort": "low"}})
+        self.assertEqual(cfg.agent_chain("worker_simple")[0],
+                         ["claude", "-p", "--model", "opus", "--allowedTools", "Read", "Edit", "--effort", "low"])
+
+    def test_shared_accounts_entry_gets_role_effort_tools_and_simple_model(self):
+        self.account("claude", "a1", priority=1)
+        self.account("codex", "c1", priority=2, model="gpt-x")
+        cfg = self.cfg({"default": [{"accounts": ["*"], "model": {"claude": "opus"}, "effort": "low"}]})
+        creator = cfg.agent_chain("creator")
+        self.assertEqual([c[:3] for c in creator], [[os.path.join(self.adapters, "claude"), "--account", "claude/a1"],
+                                                    [os.path.join(self.adapters, "codex"), "--account", "codex/c1"]])
+        self.assertEqual([(self.flag(c, "--model"), self.flag(c, "--effort")) for c in creator],
+                         [("opus", "xhigh"), ("gpt-x", "xhigh")])
+        self.assertNotIn("Edit", creator[0])
+        worker = cfg.agent_chain("worker")
+        self.assertIn("Edit", worker[0])
+        self.assertEqual([(self.flag(c, "--model"), self.flag(c, "--effort")) for c in worker],
+                         [("opus", "medium"), ("gpt-x", "medium")])
+        simple = cfg.agent_chain("verifier_simple")
+        self.assertEqual([(self.flag(c, "--model"), self.flag(c, "--effort")) for c in simple],
+                         [("sonnet", "medium"), ("gpt-x", "medium")])   # the simple model is claude's
+        # the starter block from init runs the same way
+        from core.config import starter_agents
+        cfg = self.cfg(starter_agents(self.reg))
+        self.assertEqual([self.flag(c, "--model") for c in cfg.agent_chain("worker_simple")], ["sonnet", "gpt-x"])
+
+    def test_own_chain_overrides_and_runs_as_written(self):
+        mine = [["claude", "-p", "--model", "fable", "--effort", "low"], ["claude", "-p", "--model", "opus"]]
+        cfg = self.cfg({"consolidator": mine, "worker": ["w.sh", "--model", "w"]},
+                       roles={"consolidator": {"effort": "max"}})
+        self.assertEqual(cfg.agent_chain("consolidator"), mine)
+        self.assertEqual(cfg.chain_source("consolidator"), ("consolidator", None))
+        self.assertEqual(cfg.agent_chain("worker"), [["w.sh", "--model", "w"]])
+        # worker_simple has no chain of its own: the shared chain with the simple model
+        self.assertEqual(cfg.chain_source("worker_simple"), ("default", "worker_simple"))
+        self.assertEqual(self.flag(cfg.agent_chain("worker_simple")[0], "--model"), "sonnet")
+        # a simple role set to [] or null runs its full role's chain, as before
+        for empty in ([], None):
+            cfg = self.cfg({"worker": [["w.sh", "--model", "w"]], "worker_simple": empty,
+                            "verifier_simple": empty})
+            self.assertEqual(cfg.agent_chain("worker_simple"), [["w.sh", "--model", "w"]])
+            self.assertEqual(cfg.chain_source("verifier_simple"), ("default", "verifier"))
+            self.assertEqual(self.flag(cfg.agent_chain("verifier_simple")[0], "--model"), "opus")
+
+    def test_old_per_role_configs_are_unchanged(self):
+        from core.config import ROLES
+        old = {role: [["claude", "-p", "--model", "m-" + role, "--effort", "low"]] for role in ROLES}
+        cfg = self.cfg(old, roles={"worker": {"effort": "max"}})
+        for role in ROLES:
+            self.assertEqual(cfg.agent_chain(role), old[role])
+
+    def test_shared_chain_and_role_settings_are_checked(self):
+        from core.config import Config
+        cases = [({"default": [["claude", "-p"]]}, {}, "devloop.agents.default[0]: the command"),
+                 ({"default": []}, {}, "devloop.agents.default must be a command"),
+                 ({}, {"roles": []}, "devloop.roles must be an object"),
+                 ({}, {"roles": {"writer": {}}}, 'devloop.roles has the unknown role "writer"'),
+                 ({}, {"roles": {"worker": {"model": "sonnet"}}}, 'devloop.roles.worker has the unknown key "model"'),
+                 ({}, {"roles": {"worker": {"effort": "huge"}}}, "devloop.roles.worker.effort must be one of"),
+                 ({}, {"roles": {"worker_simple": {"model": ""}}}, "devloop.roles.worker_simple.model must be null"),
+                 ({}, {"roles": {"fixer": "high"}}, "devloop.roles.fixer must be an object")]
+        for agents, devloop, text in cases:
+            with self.subTest(text=text):
+                with self.assertRaises(osx.OSFailure) as cm:
+                    self.cfg(agents, **devloop).agent_chain("worker")
+                self.assertIn(text, str(cm.exception))
+        self.cfg({}, roles={"worker_simple": {"model": "haiku"}})
+        self.assertEqual(self.flag(Config(self.proj).agent_chain("worker_simple")[0], "--model"), "haiku")

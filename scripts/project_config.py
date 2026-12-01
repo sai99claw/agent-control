@@ -456,15 +456,16 @@ def cmd_init(root, print_agents=False):
     registry, block = starter_block(root, path)
     conf = defaults()
     if block is not None:
-        conf["devloop"] = {"agents": block}
+        conf["devloop"] = {"agents": block, "roles": json.loads(json.dumps(devloop_config.ROLE_SETTINGS))}
     os.makedirs(os.path.dirname(path), exist_ok=True)
     with open(path, "x", encoding="utf-8") as handle:
         handle.write(json.dumps(conf, ensure_ascii=False, indent=2) + "\n")
     print(path)
     if block is not None:
-        print("devloop.agents: written for every role from the accounts in %s: %s (they run through "
-              "agent-control's adapters in %s; do not copy another project's agent wrappers)"
-              % (registry, ", ".join(block["worker"][0]["accounts"]),
+        print("devloop.agents: written as the shared chain devloop.agents.default, which every role runs "
+              "(efforts and the simple tickets' model in devloop.roles), from the accounts in %s: %s (they "
+              "run through agent-control's adapters in %s; do not copy another project's agent wrappers)"
+              % (registry, ", ".join(block["default"][0]["accounts"]),
                  os.path.join(AC_HOME, "devloop", "adapters")))
     else:
         print("devloop.agents: not written: no account in %s; add accounts with actl accounts add "

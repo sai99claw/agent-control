@@ -348,24 +348,15 @@ class T219Acceptance(ConfigSandbox):
     `actl init --print-agents` prints it and writes nothing. Expected strings and STARTER are the
     ticket's; registries are written raw here."""
 
-    @staticmethod
-    def _entry(model, effort):
-        return {"accounts": ["agy/g1", "claude/a1", "codex/c1"], "model": {"claude": model},
-                "effort": effort}
-
     def _starter(self):
-        e = self._entry
-        return {
-            "creator": [e("opus", "xhigh")],
-            "worker": [e("opus", "medium")],
-            "worker_simple": [e("sonnet", "medium")],
-            "verifier": [e("opus", "medium")],
-            "verifier_simple": [e("sonnet", "medium")],
-            "reviewer": [e("opus", "medium")],
-            "fixer": [e("opus", "medium")],
-            "consolidator": [e("fable", "medium"), e("opus", "medium")],
-            "consolidator_peer": [e("opus", "medium")],
-        }
+        """D-116: one shared chain, one accounts entry, no effort (efforts are devloop.roles)."""
+        return {"default": [{"accounts": ["agy/g1", "claude/a1", "codex/c1"], "model": {"claude": "opus"}}]}
+
+    ROLES_BLOCK = {"creator": {"effort": "xhigh"}, "worker": {"effort": "medium"},
+                   "worker_simple": {"effort": "medium", "model": "sonnet"}, "verifier": {"effort": "medium"},
+                   "verifier_simple": {"effort": "medium", "model": "sonnet"}, "reviewer": {"effort": "medium"},
+                   "fixer": {"effort": "medium"}, "consolidator": {"effort": "medium"},
+                   "consolidator_peer": {"effort": "medium"}}
 
     def _account(self, reg, ident, body):
         folder = os.path.join(reg, *ident.split("/"))
@@ -417,7 +408,7 @@ class T219Acceptance(ConfigSandbox):
         conf = self._load(path)
         # item 2: today's keys plus devloop.agents = STARTER, nothing else under devloop
         self.assertIn("devloop", conf, "init wrote no devloop key")
-        self.assertEqual(conf["devloop"], {"agents": self._starter()})
+        self.assertEqual(conf["devloop"], {"agents": self._starter(), "roles": self.ROLES_BLOCK})
         self.assertEqual(conf["config_version"], 2)
         self.assertEqual(conf["tests"], {"adapter": "unittest"})
         self.assertEqual(conf["hard_block"], {"paths": [], "dirs": [], "patterns": []})
@@ -430,8 +421,9 @@ class T219Acceptance(ConfigSandbox):
         self.assertEqual(check.stderr, "")
         # item 3: exactly two stdout lines
         ac_home = os.path.realpath(self.ac_home)
-        line = ("devloop.agents: written for every role from the accounts in %s: agy/g1, "
-                "claude/a1, codex/c1 (they run through agent-control's adapters in "
+        line = ("devloop.agents: written as the shared chain devloop.agents.default, which every role "
+                "runs (efforts and the simple tickets' model in devloop.roles), from the accounts in %s: "
+                "agy/g1, claude/a1, codex/c1 (they run through agent-control's adapters in "
                 "%s/devloop/adapters; do not copy another project's agent wrappers)"
                 % (os.path.abspath(reg), ac_home))
         self.assertEqual(done.stdout, path + "\n" + line + "\n")
@@ -442,8 +434,18 @@ class T219Acceptance(ConfigSandbox):
         from unittest import mock
         with mock.patch.dict(os.environ, {"AC_ACCOUNTS_DIR": reg}):
             from core import config as core_config
-            chain = core_config.Config(fresh).agent_chain("worker")
+            fresh_cfg = core_config.Config(fresh)
+            chain = fresh_cfg.agent_chain("worker")
+            simple = fresh_cfg.agent_chain("worker_simple")
+            creator = fresh_cfg.agent_chain("creator")
         self.assertEqual(len(chain), 3, chain)
+        # D-116: the simple role runs the same accounts with claude on sonnet; the opener at xhigh
+        # and without Edit
+        self.assertIn(("--model", "sonnet"), list(zip(simple[1], simple[1][1:])), simple)
+        self.assertEqual([c[1:3] for c in simple], [c[1:3] for c in chain])
+        self.assertIn(("--effort", "xhigh"), list(zip(creator[1], creator[1][1:])), creator)
+        self.assertNotIn("Edit", creator[1])
+        self.assertIn("Edit", chain[1])
         expect = [["--account", "agy/g1"], ["--account", "claude/a1"], ["--account", "codex/c1"]]
         self.assertEqual([list(c[1:3]) for c in chain], expect)
         for argv, (_, ident) in zip(chain, expect):
@@ -509,7 +511,7 @@ class T219Acceptance(ConfigSandbox):
         block = json.loads(done.stdout)
         self.assertEqual(list(block), list(self._starter()))
         entries = [entry for chain in block.values() for entry in chain]
-        self.assertEqual(len(entries), 10)
+        self.assertEqual(len(entries), 1)
         for entry in entries:
             self.assertEqual(entry["accounts"], ["claude/z9"], entry)
         self.assertEqual(digest(self.config), before)
@@ -600,10 +602,39 @@ class DoctorAgentRowsUnit(unittest.TestCase):
             handle.write("#!/bin/sh\n")
         os.chmod(os.path.join(self.bin, "claude"), 0o755)
 
-    def rows(self, agents, before=()):
+    def all_rows(self, agents, before=(), roles=None):
         with open(os.path.join(self.root, "board", "config.json"), "w") as handle:
-            json.dump({"devloop": {"agents": agents}}, handle)
+            json.dump({"devloop": dict({"agents": agents}, **({"roles": roles} if roles else {}))}, handle)
         return self.doctor.agent_rows(self.root, list(before), self.bin)
+
+    def rows(self, agents, before=()):
+        """The rows but the per-role info rows (test_role_rows reads those)."""
+        return [r for r in self.all_rows(agents, before) if r[0] != "info"]
+
+    def test_role_rows_name_the_chain_and_its_model_and_effort(self):
+        """D-116: one info row per role: the shared chain or its own, with model and effort."""
+        rows = self.all_rows({"consolidator": [["claude", "-p", "--model", "fable"], ["claude", "-p", "--model", "opus"]],
+                              "worker_simple": []}, roles={"worker": {"effort": "high"}})
+        self.assertEqual([r[1] for r in rows if r[0] == "info"], [
+            "devloop.agents: creator runs the shared chain (devloop.agents.default) (model opus, effort xhigh)",
+            "devloop.agents: worker runs the shared chain (devloop.agents.default) (model opus, effort high)",
+            "devloop.agents: worker_simple runs the shared chain (devloop.agents.default) (model opus, effort high)",
+            "devloop.agents: verifier runs the shared chain (devloop.agents.default) (model opus, effort medium)",
+            "devloop.agents: verifier_simple runs the shared chain (devloop.agents.default) (model sonnet, "
+            "effort medium)",
+            "devloop.agents: reviewer runs the shared chain (devloop.agents.default) (model opus, effort medium)",
+            "devloop.agents: fixer runs the shared chain (devloop.agents.default) (model opus, effort medium)",
+            "devloop.agents: consolidator runs its own chain (model fable, opus, effort -)",
+            "devloop.agents: consolidator_peer runs the shared chain (devloop.agents.default) (model opus, "
+            "effort medium)"])
+        rows = self.all_rows({"worker": [["claude", "-p", "--model", "w"]], "worker_simple": None})
+        self.assertIn(("info", "devloop.agents: worker_simple runs worker's own chain (it is set to [] or null) "
+                               "(model w, effort -)", None), rows)
+
+    def test_a_broken_shared_chain_is_one_error_row(self):
+        rows = self.all_rows({"default": [["claude", "-p"]]})
+        self.assertEqual(len(rows), 1, rows)
+        self.assertIn("devloop.agents.default[0]", rows[0][1])
 
     def test_defaults_with_claude_on_path_give_no_row(self):
         self.assertEqual(self.rows({}), [])
@@ -644,6 +675,8 @@ class DoctorAgentRowsUnit(unittest.TestCase):
         self.assertIn('["claude", "-p"] names no model', rows[0][1])
         self.assertIn('add "--model", "<name>"', rows[0][1])
         self.assertEqual(self.rows({"worker": [["claude", "-p", "--model", "opus"]]}), [])
+        self.assertEqual(len([r for r in self.all_rows({"worker": [["claude", "-p", "--model", "opus"]]})
+                              if r[0] == "info"]), 9)
 
 
 class T184CoexistenceAndRelease(ConfigSandbox):
@@ -1076,16 +1109,12 @@ class T219StarterUnits(ConfigSandbox):
             for entry in entries:
                 self.assertEqual(entry["accounts"], ["claude/z", "codex/b", "claude/m", "agy/a"])
 
-    def test_one_entry_per_default_command(self):
+    def test_one_shared_entry(self):
+        """D-116: the starter is the shared chain only: one accounts entry, claude on opus, no
+        per-role chains (no fable consolidator) and no effort (that is devloop.roles)."""
         reg = self.registry({"claude/a": json.dumps({"cli": "claude", "kind": "login"})})
         block = self.starter(reg)
-        self.assertEqual(list(block), ["creator", "worker", "worker_simple", "verifier", "verifier_simple",
-                                       "reviewer", "fixer", "consolidator", "consolidator_peer"])
-        self.assertEqual([len(v) for v in block.values()], [1, 1, 1, 1, 1, 1, 1, 2, 1])
-        self.assertEqual(block["consolidator"],
-                         [{"accounts": ["claude/a"], "model": {"claude": "fable"}, "effort": "medium"},
-                          {"accounts": ["claude/a"], "model": {"claude": "opus"}, "effort": "medium"}])
-        self.assertEqual(list(block["creator"][0]), ["accounts", "model", "effort"])
+        self.assertEqual(block, {"default": [{"accounts": ["claude/a"], "model": {"claude": "opus"}}]})
 
     def run_config(self, *args):
         return subprocess.run([sys.executable, self.script("scripts/project_config.py"), *args],

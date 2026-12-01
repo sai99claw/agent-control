@@ -64,6 +64,11 @@ account's registry file gives one), and a hand-written command needs `--model <n
 doctor` refuses a chain without it. Do not copy agent wrapper scripts from another project; agents
 run through A's `devloop/adapters/`.
 
+The starter is one shared chain, `devloop.agents.default`, that every role runs, plus
+`devloop.roles` (each role's effort, and the simple tickets' model). Give a role its own chain in
+`devloop.agents.<role>` only when it needs other commands or another model (D-116; devloop/README.md,
+Shared chain and role settings).
+
 ## 4. Read the project before you configure it
 
 Spend real effort here; everything after depends on it. For a half-developed project read:

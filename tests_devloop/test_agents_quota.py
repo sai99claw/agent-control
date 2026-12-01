@@ -2375,11 +2375,17 @@ class QuotaWaitFixerKeeper(LoopCase):
         self.assertEqual(len(snap.lessons), 5)
 
 class T181Acceptance(LoopCase):
-    """#181: roles in devloop.delegate_reading are told (and, for claude, enabled) to hand bulk
-    reading to a subagent on devloop.delegate_model (verifier's cases for items 1-6, 8 and 9)."""
+    """#181: roles in devloop.delegate_reading (default every role) are told (and, for claude,
+    enabled) to hand bulk simple work to subagents one model tier below the started command's model
+    (devloop.model_tiers), or on devloop.delegate_model when set (verifier's cases for items 1-6, 8
+    and 9, updated for the tier ladder and the generic line)."""
 
-    LINE = ("Bulk reading: hand broad reading, searching and file sweeps to a subagent on the cheaper "
-            "model %s and keep only its conclusion; do the judging and the edits yourself.")
+    LINE = ("You may run several helper agents (subagents) at once. Hand bulk simple work - searching, "
+            "sweeping files, reading for a fact - to helpers on the model %s (one tier below yours) and "
+            "keep only their conclusions; do the judging and the edits yourself.")
+    UNNAMED = ("You may run several helper agents (subagents) at once. Hand bulk simple work - searching, "
+               "sweeping files, reading for a fact - to helpers on a cheaper model than yours and keep only "
+               "their conclusions; do the judging and the edits yourself.")
 
     def setUp(self):
         super().setUp()
@@ -2444,17 +2450,35 @@ class T181Acceptance(LoopCase):
 
     def need_keys(self, cfg):
         self.assertIsNotNone(getattr(cfg, "delegate_reading", None), "Config has no delegate_reading")
-        self.assertIsNotNone(getattr(cfg, "delegate_model", None), "Config has no delegate_model")
+        self.assertIsNotNone(getattr(cfg, "model_tiers", None), "Config has no model_tiers")
 
     # ------------------------------------------------------------ item 1
 
     def test_item1_defaults(self):
         from core import config as config_mod
-        self.assertEqual(config_mod.DEFAULTS.get("delegate_reading", "missing"), [])
-        self.assertEqual(config_mod.DEFAULTS.get("delegate_model", "missing"), "haiku")
+        self.assertEqual(config_mod.DEFAULTS.get("delegate_reading", "missing"), list(config_mod.ROLES))
+        self.assertIsNone(config_mod.DEFAULTS.get("delegate_model", "missing"))
+        self.assertEqual(config_mod.DEFAULTS.get("model_tiers"), ["fable", "opus", "sonnet", "haiku"])
+        self.config(delegate_reading=list(config_mod.ROLES))   # the harness pins [] for its fixtures
         cfg = config_mod.Config(self.proj)
-        self.assertEqual(getattr(cfg, "delegate_reading", None), [])
-        self.assertEqual(getattr(cfg, "delegate_model", None), "haiku")
+        self.assertEqual(getattr(cfg, "delegate_reading", None), list(config_mod.ROLES))
+        self.assertIsNone(cfg.delegate_model)
+        self.assertEqual([cfg.subagent_model(m) for m in ("fable", "opus", "sonnet", "haiku", "gpt-x", None)],
+                         ["opus", "sonnet", "haiku", "haiku", None, None])
+        self.config(model_tiers=["big", "mid"], delegate_model=None)
+        cfg = config_mod.Config(self.proj)
+        self.assertEqual([cfg.subagent_model(m) for m in ("big", "mid", "opus")], ["mid", "mid", None])
+        self.config(delegate_model="cheap")
+        self.assertEqual(config_mod.Config(self.proj).subagent_model("big"), "cheap")
+
+    def test_item1_model_tiers_validation(self):
+        from core.config import Config
+        for bad in ([], ["a", "a"], [""], "opus", None, [3]):
+            with self.subTest(bad=bad):
+                self.config(model_tiers=bad)
+                with self.assertRaises(osx.OSFailure) as cm:
+                    Config(self.proj)
+                self.assertIn("devloop.model_tiers", str(cm.exception))
 
     def test_item1_delegate_reading_validation(self):
         from core.config import Config
@@ -2472,13 +2496,13 @@ class T181Acceptance(LoopCase):
 
     def test_item1_delegate_model_validation(self):
         from core.config import Config
-        for bad in ("", 3, None, ["haiku"]):
+        for bad in ("", 3, ["haiku"]):
             with self.subTest(bad=bad):
                 self.config(delegate_model=bad)
                 with self.assertRaises(osx.OSFailure) as cm:
                     Config(self.proj)
                 self.assertIn("devloop.delegate_model", str(cm.exception))
-        for good in ("sonnet", "claude-haiku-5-5"):
+        for good in ("sonnet", "claude-haiku-5-5", None):
             with self.subTest(good=good):
                 self.config(delegate_model=good)
                 self.assertEqual(getattr(Config(self.proj), "delegate_model", None), good)
@@ -2501,7 +2525,7 @@ class T181Acceptance(LoopCase):
         cfg = self.cfg([[exe, "-p"]], delegate_reading=["worker"])
         self.need_keys(cfg)
         _, hand, run_dir = self.start(cfg, prompt="do it\n\n\n")
-        want = "do it\n\n" + self.LINE % "haiku" + "\n"
+        want = "do it\n\n" + self.UNNAMED + "\n"   # its model "claude" is off the ladder
         with open(os.path.join(run_dir, "prompt.md")) as fh:
             self.assertEqual(fh.read(), want)
         self.assertEqual(self.calls(exe)[-1]["stdin"], want)
@@ -2549,29 +2573,105 @@ class T181Acceptance(LoopCase):
 
     # ------------------------------------------------------------ item 5
 
-    def test_item5_other_programs_get_neither_the_line_nor_the_tool(self):
-        """Only claude can act on the line, so another command's prompt goes as written; in a chain
-        that falls through from another command to claude, claude's prompt has the line."""
+    def test_item5_other_programs_get_the_line_but_no_tool(self):
+        """Every CLI can run helpers under its own name for them, so every command's prompt has the
+        line; only claude gets the Agent tool and CLAUDE_CODE_SUBAGENT_MODEL (other CLIs' flags are
+        not verified, so their argv and environment stay as configured)."""
         exe = self.fixture("c5/bin", "agent.sh")
-        cfg = self.cfg([[exe, "--model", "m"]], delegate_reading=["worker"], delegate_model="fixture-cheap")
+        cfg = self.cfg([[exe, "--model", "opus"]], delegate_reading=["worker"])
         self.need_keys(cfg)
         _, hand, run_dir = self.start(cfg)
         self.assertEqual(hand.kind, "done")
         got = self.calls(exe)
         self.assertEqual(len(got), 1)
-        self.assertEqual(got[0]["argv"], ["--model", "m"])
+        self.assertEqual(got[0]["argv"], ["--model", "opus"])
         self.assertIsNone(got[0]["env"])
-        self.assertEqual(got[0]["stdin"], "go")
+        want = "go\n\n" + self.LINE % "sonnet" + "\n"
+        self.assertEqual(got[0]["stdin"], want)
         with open(os.path.join(run_dir, "prompt.md")) as fh:
-            self.assertEqual(fh.read(), "go")
+            self.assertEqual(fh.read(), want)
         other = self.fixture("c5b/bin", "agent.sh", quota_runs=99)
         claude = self.fixture("c5c/bin", "claude")
         cfg = self.cfg([[other, "--model", "m"], [claude, "-p", "--model", "m"]], delegate_reading=["worker"],
                        delegate_model="fixture-cheap")
         _, hand, _ = self.start(cfg)
         self.assertEqual(hand.kind, "done")
-        self.assertEqual(self.calls(other)[0]["stdin"], "go")
+        self.assertEqual(self.calls(other)[0]["stdin"], "go\n\n" + self.LINE % "fixture-cheap" + "\n")
+        self.assertEqual(self.calls(other)[0]["argv"], ["--model", "m"])
         self.assertEqual(self.calls(claude)[0]["stdin"], "go\n\n" + self.LINE % "fixture-cheap" + "\n")
+
+    def test_item5_the_tier_follows_the_started_command(self):
+        """The subagent model is one tier below the model of the command that runs: a fall-through
+        from opus to sonnet tells (and gives) sonnet's run haiku; fable gets opus, haiku stays haiku."""
+        for i, (model, lower) in enumerate((("fable", "opus"), ("opus", "sonnet"), ("sonnet", "haiku"),
+                                            ("haiku", "haiku"))):
+            with self.subTest(model=model):
+                exe = self.fixture("t%d/bin" % i, "claude")
+                cfg = self.cfg([[exe, "-p", "--model", model]], delegate_reading=["worker"])
+                _, hand, _ = self.start(cfg)
+                self.assertEqual(hand.kind, "done")
+                got = self.calls(exe)[-1]
+                self.assertEqual(got["stdin"], "go\n\n" + self.LINE % lower + "\n")
+                self.assertEqual(got["env"], lower)
+        a = self.fixture("fa/bin", "claude", quota_runs=99)
+        b = self.fixture("fb/bin", "claude")
+        cfg = self.cfg([[a, "-p", "--model", "opus"], [b, "-p", "--model", "sonnet"]], delegate_reading=["worker"])
+        _, hand, run_dir = self.start(cfg)
+        self.assertEqual(hand.kind, "done")
+        self.assertEqual((self.calls(a)[0]["env"], self.calls(a)[0]["stdin"]), ("sonnet", "go\n\n" + self.LINE % "sonnet" + "\n"))
+        self.assertEqual((self.calls(b)[0]["env"], self.calls(b)[0]["stdin"]), ("haiku", "go\n\n" + self.LINE % "haiku" + "\n"))
+        with open(os.path.join(run_dir, "prompt-2.md")) as fh:
+            self.assertEqual(fh.read(), "go\n\n" + self.LINE % "haiku" + "\n")
+
+    def test_item5_a_model_off_the_ladder_names_no_model(self):
+        """A wrapper whose --model is a tier name of its own ("large") or a codex/agy account's
+        model is not on devloop.model_tiers: the line names no model and claude gets the Agent tool
+        but no CLAUDE_CODE_SUBAGENT_MODEL; an explicit delegate_model is named again."""
+        wrap = self.fixture("off1/bin", "agent.sh")
+        cfg = self.cfg([[wrap, "--model", "large"]], delegate_reading=["worker"])
+        _, hand, _ = self.start(cfg)
+        self.assertEqual(hand.kind, "done")
+        got = self.calls(wrap)[-1]
+        self.assertEqual((got["argv"], got["env"], got["stdin"]), (["--model", "large"], None, "go\n\n" + self.UNNAMED + "\n"))
+        self.assertNotIn("haiku", got["stdin"])
+        exe = self.fixture("off2/bin", "claude")
+        cfg = self.cfg([[exe, "-p", "--model", "tier1"]], delegate_reading=["worker"])
+        _, hand, _ = self.start(cfg)
+        got = self.calls(exe)[-1]
+        self.assertEqual((got["argv"], got["env"], got["stdin"]),
+                         (["-p", "--model", "tier1", "--allowedTools", "Agent"], None, "go\n\n" + self.UNNAMED + "\n"))
+        cfg = self.cfg([[wrap, "--model", "large"]], delegate_reading=["worker"], delegate_model="cheap")
+        self.start(cfg)
+        self.assertEqual(self.calls(wrap)[-1]["stdin"], "go\n\n" + self.LINE % "cheap" + "\n")
+
+    def test_item5_empty_delegate_reading_turns_it_off(self):
+        exe = self.fixture("off/bin", "claude")
+        cfg = self.cfg([[exe, "-p", "--model", "opus"]], delegate_reading=[])
+        _, hand, _ = self.start(cfg)
+        self.assertEqual(hand.kind, "done")
+        got = self.calls(exe)[-1]
+        self.assertEqual((got["argv"], got["env"], got["stdin"]), (["-p", "--model", "opus"], None, "go"))
+
+    def test_item5_every_role_delegates_by_default(self):
+        from core import agents
+        from core.config import ROLES
+        exe = self.fixture("roles/bin", "claude")
+        with open(os.path.join(self.proj, "board", "config.json")) as fh:
+            conf = json.load(fh)
+        conf["devloop"]["agents"] = {"default": [[exe, "-p", "--model", "opus"]]}
+        conf["devloop"].pop("delegate_reading", None)
+        with open(os.path.join(self.proj, "board", "config.json"), "w") as fh:
+            json.dump(conf, fh)
+        from core.config import Config
+        cfg = Config(self.proj)
+        for role in ROLES:
+            with self.subTest(role=role):
+                run_dir = os.path.join(self.tmp, "role-" + role)
+                p = agents.start(cfg, role, "go", self.proj, run_dir, 30)
+                self.assertEqual(p.finish().kind, "done")
+                lower = "haiku" if role.endswith("_simple") else "sonnet"   # simple roles run sonnet (D-116)
+                self.assertEqual(self.calls(exe)[-1]["stdin"], "go\n\n" + self.LINE % lower + "\n")
+                self.assertEqual(self.calls(exe)[-1]["env"], lower)
 
     # ------------------------------------------------------------ item 6
 
@@ -2632,7 +2732,7 @@ class T181Acceptance(LoopCase):
         newest = max(prompts, key=lambda p: (os.path.getmtime(p), p))
         with open(newest) as fh:
             text = fh.read()
-        self.assertTrue(text.endswith("\n\n" + self.LINE % "haiku" + "\n"), text[-400:])
+        self.assertTrue(text.endswith("\n\n" + self.UNNAMED + "\n"), text[-400:])   # model "fake": off the ladder
 
 class AgentEnv(LoopCase):
     def test_agents_do_not_inherit_the_parent_claude_session(self):
@@ -3940,7 +4040,8 @@ class DelegateUnits(LoopCase):
              (["/x/claude", "--allowedTools", "Agent", "Read", "-p", "Agent"], e)),
             (["/x/claude", "--allowedTools=Read"], "m", (["/x/claude", "--allowedTools=Read", "--allowedTools", "Agent"], e)),
             (["/x/agent.sh", "--model", "m"], "m", (["/x/agent.sh", "--model", "m"], {})),
-            (["/x/claude", "-p"], None, (["/x/claude", "-p"], {})),
+            (["/x/claude", "-p"], None, (["/x/claude", "-p", "--allowedTools", "Agent"], {})),   # no named model
+            (["/x/agent.sh", "--model", "large"], None, (["/x/agent.sh", "--model", "large"], {})),
         ]
         for argv, model, want in cases:
             with self.subTest(argv=argv, model=model):

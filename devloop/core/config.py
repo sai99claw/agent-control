@@ -25,47 +25,39 @@ def claude(model, effort, edit=True):
             "--allowedTools"] + tools + ["--output-format", "json"]
 
 
+ROLES = ("creator", "worker", "worker_simple", "verifier", "verifier_simple", "reviewer", "fixer",
+         "consolidator", "consolidator_peer")
+
 # The chain a simple ticket's role runs instead (D-075 complexity); configured as [] or null it
 # falls back to the role's own chain.
 SIMPLE_CHAINS = {"worker": "worker_simple", "verifier": "verifier_simple"}
 
-# Each role: a chain of commands, tried in order (D-049 ②; a chain entry may also be a tier
-# {"rotate": [command, ...]} whose members take turns per chain start, #180; the user's defaults in D-084:
-# worker opus medium, simple tickets sonnet medium, opener opus extra-high; a simple ticket's
-# verifier runs verifier_simple, sonnet medium, like its worker). The consolidator
-# is the higher model (D-013) with opus as its fallback.
-DEFAULT_AGENTS = {
-    "creator": [claude("opus", "xhigh", edit=False)],
-    "worker": [claude("opus", "medium")],
-    "worker_simple": [claude("sonnet", "medium")],
-    "verifier": [claude("opus", "medium")],
-    "verifier_simple": [claude("sonnet", "medium")],
-    "reviewer": [claude("opus", "medium", edit=False)],
-    "fixer": [claude("opus", "medium")],
-    "consolidator": [claude("fable", "medium", edit=False), claude("opus", "medium", edit=False)],
-    "consolidator_peer": [claude("opus", "medium", edit=False)],
-}
+# D-116: one shared chain, devloop.agents.default, runs every role that has no chain of its own in
+# devloop.agents.<role> (a chain given there is that role's override and runs as written). The
+# shared chain's entries have the shapes of a role chain: commands, {"rotate": [...]} tiers and
+# accounts entries (D-049 ②, #180, #189). The built-in one is a single claude opus command.
+DEFAULT_AGENTS = {"default": [claude("opus", "medium")]}
+
+# D-116: what each role sets for itself on the shared chain, in devloop.roles.<role>: its effort
+# (D-084: the opener extra-high, everyone else medium) and, for a simple ticket's roles only, the
+# model the shared chain's claude commands run with (D-084: sonnet; null = the shared chain's own).
+ROLE_SETTINGS = {role: {"effort": "xhigh" if role == "creator" else "medium"} for role in ROLES}
+for _simple in SIMPLE_CHAINS.values():
+    ROLE_SETTINGS[_simple]["model"] = "sonnet"
 
 
 def starter_agents(registry):
-    """`actl init`'s starter devloop.agents (#219): per role of DEFAULT_AGENTS, one accounts entry per
-    default command, naming the registry's usable accounts in (priority, id) order with that command's
-    claude model and effort; None when the registry has no usable account. An account of another
-    CLI is named only when its registry file gives its model: every command names its model (D-113)."""
+    """`actl init`'s starter devloop.agents (#219, D-116): the shared chain `default` as one accounts
+    entry naming the registry's usable accounts in (priority, id) order, with the built-in shared
+    command's claude model (efforts are role settings, devloop.roles); None when the registry has no
+    usable account. An account of another CLI is named only when its registry file gives its model:
+    every command names its model (D-113)."""
     ids = [a["id"] for a in accounts.select(registry, ["*"]) if a["cli"] == "claude" or a["model"]]
     if not ids:
         return None
-    block = {}
-    for role, chain in DEFAULT_AGENTS.items():
-        block[role] = []
-        for argv in chain:
-            entry = {"accounts": list(ids)}
-            if "--model" in argv:
-                entry["model"] = {"claude": agents_mod.model_of(argv)}
-            if agents_mod.effort_of(argv) is not None:
-                entry["effort"] = agents_mod.effort_of(argv)
-            block[role].append(entry)
-    return block
+    return {"default": [{"accounts": list(ids), "model": {"claude": agents_mod.model_of(argv)}}
+                        for argv in DEFAULT_AGENTS["default"]]}
+
 
 # The one list of devloop.* keys (#42): (key, type, default). scripts/project_config.py derives its
 # devloop.* schema rows from it (check and doctor type every key here); DEFAULTS is its defaults.
@@ -131,8 +123,13 @@ KEYS = [
                                                 # no new agent or regression; null = off
     ("prices", "object?", None),                # model name -> {"input", "cached_input", "output"} US dollars per
                                                 # million tokens, for codex cost rows; null/{} = dollars unknown
-    ("delegate_reading", "list", []),           # #181: roles whose runs hand bulk reading to a subagent on delegate_model
-    ("delegate_model", "string", "haiku"),      # #181: the subagent's model (claude: CLAUDE_CODE_SUBAGENT_MODEL)
+    ("delegate_reading", "list", list(ROLES)),  # #181: roles whose runs hand bulk work to subagents; default every
+                                                # role, [] = off
+    ("delegate_model", "string?", None),        # #181: the subagents' model (claude: CLAUDE_CODE_SUBAGENT_MODEL);
+                                                # null = one tier below the run's model on model_tiers
+    ("model_tiers", "list", ["fable", "opus", "sonnet", "haiku"]),
+                                                # the model ladder, highest first: a run's subagents get the model one
+                                                # below its own (the lowest stays itself; off the ladder: unnamed)
     ("revise_effort", "string?", "medium"),     # the revising opener's (actl new --revise) effort on the creator
                                                 # chain; null = the chain's own effort (creator: xhigh)
     ("agy_efforts", "object", {}),              # #189: agy model -> the highest effort it offers (adapter --max-effort)
@@ -142,7 +139,8 @@ KEYS = [
     ("sandbox_writable", "list", []),           # #44: more paths sandboxed agents may write (absolute or ~/...)
     ("phase", "string", "iterate"),             # D-114: "explore" | "iterate" | "stable", the starting phase;
                                                 # `actl phase set` (the pool's phase.json) wins once used
-    ("agents", "object", DEFAULT_AGENTS),
+    ("agents", "object", DEFAULT_AGENTS),     # D-116: "default" = the shared chain; "<role>" = that role's own
+    ("roles", "object", ROLE_SETTINGS),       # D-116: role -> {"effort", and for worker_simple/verifier_simple "model"}
 ]
 DEFAULTS = {key: default for key, _, default in KEYS}
 REQUIRED = ("release",)
@@ -172,10 +170,11 @@ class Config:
             raise osx.OSFailure("board/config.json: \"devloop\" must be an object")
         self.raw = raw
         self.values = dict(DEFAULTS)
-        self.values.update({k: v for k, v in loop.items() if k != "agents"})
+        self.values.update({k: v for k, v in loop.items() if k not in ("agents", "roles")})
         agents = dict(DEFAULTS["agents"])
         agents.update(loop.get("agents") or {})
         self.values["agents"] = agents
+        self.values["roles"] = self._role_settings(loop.get("roles"))
         slots = self.values.get("machine_slots")
         if slots is not None and (isinstance(slots, bool) or not isinstance(slots, int) or slots < 1):
             raise osx.OSFailure("board/config.json devloop.machine_slots must be null or a whole number "
@@ -295,15 +294,20 @@ class Config:
         if isinstance(retry, bool) or not isinstance(retry, int) or retry < 1:
             raise osx.OSFailure("board/config.json devloop.quota_retry_seconds must be a whole number "
                                 ">= 1, not %r" % (retry,))
-        names = sorted(DEFAULT_AGENTS)
+        names = sorted(ROLES)
         roles = self.values.get("delegate_reading")
         if not (isinstance(roles, list) and all(isinstance(r, str) and r in names for r in roles)):
             raise osx.OSFailure("board/config.json devloop.delegate_reading must be a list of role names "
                                 "(%s), not %r" % (", ".join(names), roles))
         model = self.values.get("delegate_model")
-        if not (isinstance(model, str) and model):
-            raise osx.OSFailure("board/config.json devloop.delegate_model must be a model name (a "
+        if not (model is None or (isinstance(model, str) and model)):
+            raise osx.OSFailure("board/config.json devloop.delegate_model must be null or a model name (a "
                                 "non-empty string), not %r" % (model,))
+        tiers = self.values.get("model_tiers")
+        if not (isinstance(tiers, list) and tiers and all(isinstance(m, str) and m for m in tiers)
+                and len(set(tiers)) == len(tiers)):
+            raise osx.OSFailure("board/config.json devloop.model_tiers must be a non-empty list of distinct "
+                                "model names, highest first, not %r" % (tiers,))
         revise_effort = self.values.get("revise_effort")
         if revise_effort is not None and revise_effort not in agents_mod.EFFORTS:
             raise osx.OSFailure("board/config.json devloop.revise_effort must be null or one of %s, not %r"
@@ -403,30 +407,90 @@ class Config:
     def runs_dir(self, *parts):
         return osx.makedirs(os.path.join(self.worktree_root, "runs", *parts))
 
+    def subagent_model(self, model):
+        """The model a run on `model` hands its bulk work to (#181): devloop.delegate_model when set,
+        else the one below `model` on devloop.model_tiers (the lowest stays itself); None for a model
+        off the ladder (a wrapper's tier name such as "large"): devloop names no model then."""
+        if self.values["delegate_model"] is not None:
+            return self.values["delegate_model"]
+        tiers = self.values["model_tiers"]
+        if model not in tiers:
+            return None
+        return tiers[min(tiers.index(model) + 1, len(tiers) - 1)]
+
+    def _role_settings(self, given):
+        """devloop.roles over ROLE_SETTINGS (D-116), refused when malformed: an object of role ->
+        {"effort": low ... max, "model": a model name or null (worker_simple / verifier_simple only)}."""
+        out = {role: dict(v) for role, v in ROLE_SETTINGS.items()}
+        if given is None:
+            return out
+        where = "board/config.json devloop.roles"
+        if not isinstance(given, dict):
+            raise osx.OSFailure("%s must be an object of role -> {\"effort\": ...}, not %s"
+                                % (where, json.dumps(given)))
+        for role, settings in given.items():
+            if role not in ROLES:
+                raise osx.OSFailure("%s has the unknown role %s; roles are %s"
+                                    % (where, json.dumps(role), ", ".join(ROLES)))
+            keys = ("effort", "model") if role in SIMPLE_CHAINS.values() else ("effort",)
+            if not isinstance(settings, dict):
+                raise osx.OSFailure("%s.%s must be an object with %s, not %s"
+                                    % (where, role, " and ".join('"%s"' % k for k in keys), json.dumps(settings)))
+            for key, value in settings.items():
+                if key not in keys:
+                    raise osx.OSFailure(
+                        "%s.%s has the unknown key %s; it takes %s (a role that needs another model or "
+                        "commands gets its own chain in devloop.agents.%s)"
+                        % (where, role, json.dumps(key), " and ".join('"%s"' % k for k in keys), role))
+                if key == "effort" and value not in agents_mod.EFFORTS:
+                    raise osx.OSFailure("%s.%s.effort must be one of %s, not %s"
+                                        % (where, role, ", ".join(agents_mod.EFFORTS), json.dumps(value)))
+                if key == "model" and not (value is None or (isinstance(value, str) and value)):
+                    raise osx.OSFailure("%s.%s.model must be null or a model name (a non-empty string), "
+                                        "not %s" % (where, role, json.dumps(value)))
+            out[role].update(settings)
+        return out
+
+    def chain_source(self, role):
+        """(key, settings role): the devloop.agents key whose chain `role` runs - the role itself when
+        given there (its override, D-116), the full role for a simple role given as [] or null when
+        that role is given, else "default" (the shared chain) - and the role whose devloop.roles
+        settings shape the shared chain (None for an own chain)."""
+        agents = self.values["agents"]
+        name = role
+        if role in SIMPLE_CHAINS.values() and role in agents and not agents[role]:
+            name = next(full for full, simple in SIMPLE_CHAINS.items() if simple == role)
+        if (name in agents and name != "default") or name not in ROLES:
+            return name, None           # (a name that is no role keeps its own key, refused there)
+        return "default", name
+
     def agent_entries(self, role):
         """A role's chain as a list of entries, each a list of commands: a command entry is a
         one-command list, a tier {"rotate": [command, ...]} is its members in configured order, and
         an accounts entry {"accounts": [pattern, ...], "model": ..., "effort": ...} becomes one entry
-        per priority level of the registry's matching accounts (#189), read at every call."""
-        name = role
-        value = self.values["agents"].get(role)
-        if role in SIMPLE_CHAINS.values() and not value:
-            name = next(full for full, simple in SIMPLE_CHAINS.items() if simple == role)
-            value = self.values["agents"].get(name)
+        per priority level of the registry's matching accounts (#189), read at every call. A role
+        without a chain of its own runs the shared chain devloop.agents.default with its
+        devloop.roles settings (shared_entry, D-116)."""
+        name, settings_role = self.chain_source(role)
+        value = self.values["agents"].get(name)
         where = "board/config.json devloop.agents.%s" % name
+        shared = None
+        if settings_role is not None:
+            settings = self.values["roles"][settings_role]
+            shared = (settings["effort"], settings.get("model"))
 
         def command(c):
             return isinstance(c, list) and bool(c) and all(isinstance(x, str) for x in c)
 
         if isinstance(value, dict) and "accounts" in value:
             self._check_accounts_entry(where, value)
-            return self._expand(name, role, [value], where, single=True)
+            return self._expand(name, role, [value], where, single=True, shared=shared)
         if not (isinstance(value, list) and value):
             raise osx.OSFailure("%s must be a command (a list of strings) or a chain (a list of commands "
                                 "and {\"rotate\": [command, ...]} tiers), not %s" % (where, json.dumps(value)))
         if command(value):
             _check_model(where, value)
-            return [[list(value)]]
+            return [[shared_command(value, role, shared)]]
         for i, entry in enumerate(value):
             if isinstance(entry, dict) and "accounts" in entry:
                 self._check_accounts_entry("%s[%d]" % (where, i), entry)
@@ -457,7 +521,7 @@ class Config:
             elif "rotate" in entry and "accounts" not in entry:
                 for j, m in enumerate(entry["rotate"]):
                     _check_model("%s[%d].rotate[%d]" % (where, i, j), m)
-        return self._expand(name, role, value, where)
+        return self._expand(name, role, value, where, shared=shared)
 
     def _check_accounts_entry(self, where, entry):
         """Refuse a malformed accounts entry (keys, accounts, model, effort, in that order)."""
@@ -480,25 +544,31 @@ class Config:
             raise osx.OSFailure("%s.effort must be null or one of low, medium, high, xhigh, max, not %s"
                                 % (where, json.dumps(effort)))
 
-    def _expand(self, name, role, value, where, single=False):
+    def _expand(self, name, role, value, where, single=False, shared=None):
         """The checked chain `value` as entries, each accounts entry replaced in place by one entry
         per priority level of the accounts it selects; refuses a chain left with no command, and an
-        account the entry gives no model (D-113)."""
+        account the entry gives no model (D-113). `shared` (effort, claude model or None) shapes
+        the shared chain for `role` (D-116): every command and accounts entry runs at that effort,
+        and the claude ones on that model when one is given."""
         out, patterns, registry = [], [], None
         for i, e in enumerate(value):
             if isinstance(e, dict) and "rotate" in e and "accounts" not in e:
-                out.append([list(m) for m in e["rotate"]])
+                out.append([shared_command(m, role, shared) for m in e["rotate"]])
                 continue
             if not isinstance(e, dict):
-                out.append([list(e)])
+                out.append([shared_command(e, role, shared)])
                 continue
             patterns.extend(e["accounts"])
             if registry is None:
                 registry = accounts.registry_dir(self)
             model, effort = e.get("model"), e.get("effort")
+            if shared is not None:
+                effort = shared[0]
             levels = {}
             for a in accounts.select(registry, e["accounts"]):
-                if isinstance(model, dict):
+                if shared is not None and shared[1] and a["cli"] == "claude":
+                    m = shared[1]
+                elif isinstance(model, dict):
                     m = model.get(a["id"]) or model.get(a["cli"]) or a["model"]
                 else:
                     m = model or a["model"]
@@ -560,6 +630,25 @@ PARENT_SESSION = ("CLAUDE_CODE_SESSION_ID", "CLAUDE_CODE_REMOTE_SESSION_ID", "CL
                   "CLAUDE_CODE_CHILD_SESSION", "CLAUDE_CODE_SESSION_ATTENDED", "CLAUDE_CODE_SYNC_SESSION_REFS",
                   "CLAUDE_CODE_POST_FOR_SESSION_INGRESS_V2", "CLAUDE_CODE_MESSAGING_SOCKET",
                   "CLAUDE_CODE_MESSAGING_TOKEN", "CLAUDE_PID")
+
+
+def shared_command(argv, role, shared):
+    """`argv` of a chain as `role` runs it: as written for a role's own chain (`shared` None); on the
+    shared chain (D-116), with `shared` = (effort, claude model or None), a command of the built-in
+    claude shape (claude()) is built again with the role's tools, effort and model, and any other
+    command gets the effort (agents.with_effort) and, when it is a claude command, the model."""
+    argv = list(argv)
+    if shared is None:
+        return argv
+    effort, model = shared
+    own = agents_mod.model_of(argv)
+    was = agents_mod.effort_of(argv)
+    if own is not None and was is not None and argv in (claude(own, was), claude(own, was, edit=False)):
+        return claude(model or own, effort, edit=role not in READ_ONLY_ROLES)
+    argv = agents_mod.with_effort(argv, effort)
+    if model and os.path.basename(argv[0]) == "claude":
+        argv[argv.index("--model") + 1] = model
+    return argv
 
 
 def _check_model(where, argv):

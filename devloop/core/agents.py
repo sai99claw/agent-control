@@ -197,18 +197,28 @@ def with_effort(argv, effort):
     return argv
 
 
-DELEGATE_LINE = ("Bulk reading: hand broad reading, searching and file sweeps to a subagent on the cheaper "
-                 "model {model} and keep only its conclusion; do the judging and the edits yourself.")
+DELEGATE_LINE = ("You may run several helper agents (subagents) at once. Hand bulk simple work - searching, "
+                 "sweeping files, reading for a fact - to helpers on {on} and keep only their conclusions; "
+                 "do the judging and the edits yourself.")
+DELEGATE_NAMED = "the model {model} (one tier below yours)"
+DELEGATE_UNNAMED = "a cheaper model than yours"
+
+
+def delegate_line(model):
+    """DELEGATE_LINE naming the subagent model, or, for None (the command's model is off
+    devloop.model_tiers and no delegate_model is set), a cheaper model without a name."""
+    return DELEGATE_LINE.format(on=DELEGATE_UNNAMED if model is None else DELEGATE_NAMED.format(model=model))
 
 
 def with_delegate(argv, model):
-    """(argv, extra env) to start `argv` with in a run that delegates bulk reading to `model` (#181):
-    a claude command gets the Agent tool in --allowedTools and CLAUDE_CODE_SUBAGENT_MODEL; any other
-    command, or model None, is started as configured."""
+    """(argv, extra env) to start `argv` with in a run that delegates bulk work to subagents on
+    `model` (#181; None = a model devloop does not name): a claude command gets the Agent tool in
+    --allowedTools and, when `model` is named, CLAUDE_CODE_SUBAGENT_MODEL; any other command is
+    started as configured."""
     argv = list(argv)
-    if model is None or os.path.basename(argv[0]) != "claude":
+    if os.path.basename(argv[0]) != "claude":
         return argv, {}
-    env = {"CLAUDE_CODE_SUBAGENT_MODEL": model}
+    env = {} if model is None else {"CLAUDE_CODE_SUBAGENT_MODEL": model}
     for i, item in enumerate(argv):
         if item in ("--allowedTools", "--allowed-tools"):
             for value in argv[i + 1:]:
@@ -310,7 +320,7 @@ def start(cfg, role, prompt, cwd, run_dir, timeout, extra_env=None, effort=None,
     result_path = os.path.join(run_dir, "result.json")
     delegate = None
     if role in getattr(cfg, "delegate_reading", []) or chain_role in getattr(cfg, "delegate_reading", []):
-        delegate = cfg.delegate_model
+        delegate = cfg.subagent_model
     env = cfg.env(DEVLOOP_ROLE=role, DEVLOOP_RUN_DIR=run_dir, DEVLOOP_RESULT=result_path,
                   **(extra_env or {}))
     order = chain_order(cfg, chain_role or role, effort, first)
@@ -368,7 +378,7 @@ class Pending:
         # `indexes`: each chain command's index in the configured chain (a rotated tier, #180);
         # None = the chain is the configured one from `first` on
         self.indexes = indexes
-        # the subagent model of a run that delegates bulk reading (#181), applied per start; None = no
+        # model -> subagent model in a run that delegates bulk work (#181), applied per start; None = no
         self.delegate = delegate
         # the configured commands (configured order, from first) the run last started from
         self.configured = list(chain) if indexes is None else \
@@ -397,17 +407,23 @@ class Pending:
             os.path.abspath(run_dir).encode("utf-8", "surrogateescape")).hexdigest()[:16]
         self.parent = os.getpid()
 
+    def subagent(self, argv):
+        """The subagent model of the command `argv` in a delegating run (`delegate` maps the
+        command's model to it, Config.subagent_model; None when it names none), else None."""
+        return None if self.delegate is None else self.delegate(model_of(argv))
+
     def prompt_for(self, argv):
         """The prompt as sent to `argv`: MEMORY_MARK replaced by the role and model memory of that
         command's model (#37); a prompt without the mark is sent as given. In a run that delegates
-        bulk reading (#181), a claude command's prompt ends with DELEGATE_LINE (only claude gets
-        the Agent tool to act on it, with_delegate)."""
+        bulk work (#181), every command's prompt ends with DELEGATE_LINE naming that command's
+        subagent model (whatever its CLI; only claude also gets the Agent tool and the subagent
+        model in its environment, with_delegate)."""
         prompt = self.prompt
         if MEMORY_MARK in prompt and self.cfg is not None:
             from . import memory
             prompt = prompt.replace(MEMORY_MARK, memory.for_prompt(self.cfg, self.role, model_of(argv)))
-        if self.delegate is not None and argv and os.path.basename(str(argv[0])) == "claude":
-            prompt = prompt.rstrip("\n") + "\n\n" + DELEGATE_LINE.format(model=self.delegate) + "\n"
+        if self.delegate is not None and argv:
+            prompt = prompt.rstrip("\n") + "\n\n" + delegate_line(self.subagent(argv)) + "\n"
         return prompt
 
     def launch(self):
@@ -507,7 +523,7 @@ class Pending:
             prompt = self.prompt_for(argv)
             for name in ("prompt-%d.md" % self.logs, "prompt.md"):
                 osx.atomic_write(os.path.join(self.run_dir, name), prompt)
-            argv, more = with_delegate(argv, self.delegate)
+            argv, more = with_delegate(argv, self.subagent(argv)) if self.delegate is not None else (argv, {})
             run_env = dict(env, **more) if more else env
             try:
                 account = accounts.account_of(argv)

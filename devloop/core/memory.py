@@ -144,8 +144,8 @@ def old_places(cfg):
 
 def chain_models(cfg):
     """The models of every role's command chain (their model files are seeded)."""
-    from . import agents
-    return sorted({agents.model_of(c) for r in cfg.agents for c in cfg.agent_chain(r)})
+    from . import agents, config
+    return sorted({agents.model_of(c) for r in config.ROLES for c in cfg.agent_chain(r)})
 
 
 BRANCH = "main"

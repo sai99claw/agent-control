@@ -131,8 +131,12 @@ one, `actl doctor: no findings` when there is none, and exits 1 when any row is 
 - When devloop's own settings do not load (e.g. devloop.machine_slots 0), one error row carries
   devloop's text, which names the key, and no agent command is checked.
 - Else, for each role (creator, worker, worker_simple, verifier, verifier_simple, reviewer, fixer,
-  consolidator, consolidator_peer), every command of its chain as devloop starts it (devloop's default chain for
-  a role the project does not set, accounts entries expanded) is checked by its program, the
+  consolidator, consolidator_peer), one info row says which chain it runs and with what (D-116):
+  `info: devloop.agents: <role> runs the shared chain (devloop.agents.default) (model <models>, effort <efforts>)`,
+  `... runs its own chain (...)` for a role given in devloop.agents, or `... runs <full role>'s own chain
+  (it is set to [] or null) (...)` for a simple role set empty (models and efforts are the chain's
+  distinct `--model` / `--effort` values in order, `-` for none). Every command of its chain as devloop
+  starts it (the shared chain shaped for the role, accounts entries expanded) is checked by its program, the
   command's first word. A program with `/` (absolute, or relative to the project root) must be an
   existing file this user may execute; a program without `/` must be on PATH. Each failing program
   is one error row naming it as configured and the roles whose chains hold it:
@@ -406,7 +410,9 @@ PATH: put first the folder of every agent command the project uses (`dirname "$(
 `pool` (default `<agent-control>/pools/<project>`), `max_parallel` 2, `max_rounds` 3,
 `issuer_timeout_seconds` 10800, `agent_timeout_seconds` 3600, `main_branch` "main",
 `remote` "origin" (null = do not push), `worktrees` (default `../<project>-devloop`),
-`agents.<role>` (the command that starts an agent; prompt on stdin),
+`agents.default` (the shared chain every role runs, D-116; see Shared chain and role settings),
+`agents.<role>` (a role's own chain, its override; prompt on stdin), `roles.<role>` (that role's effort,
+and the simple roles' model),
 `memory` (D-088 / D-109: the folder of the memory files; default `<root>/.devloop/memory`, a local git repository of its own; a relative path is against the project root, and a folder inside the project root must have its own `.git`; see Memory).
 The default `pool` is named after the project folder, so two projects whose folders share a name would share it; the first devloop command records the project root in `<pool>/.git/devloop-root` and a command from another root refuses the pool, naming both roots; give one project its own `pool` (`devloop.pool`). The default pool lies inside agent-control's checkout and is gitignored there, so `git clean -x` in agent-control deletes a pool that has no remote, with its tickets and memory; give the pool a remote or a folder outside agent-control (`actl doctor` warns).
 `accounts_dir` (#184: the accounts registry; null = `~/.agent-control/accounts`; an absolute path or one starting with `~/`, outside every repository; see Accounts and keys).
@@ -720,19 +726,28 @@ of cached input (codex counts cached input inside input), `cache_read_tokens` th
 (null) when there is no table or no entry for the model. A claude row keeps the CLI's own
 `total_cost_usd`. A malformed table makes the config fail with a text containing `devloop.prices`.
 
-`devloop.delegate_reading` (default `[]`): role names (consolidator, consolidator_peer, creator,
-fixer, reviewer, verifier, verifier_simple, worker, worker_simple) whose agent runs hand bulk reading to a
-subagent; a run delegates when its role or its chain role is listed, so `worker` covers simple
-tickets' `worker_simple` runs too (and `verifier` their `verifier_simple` runs). `devloop.delegate_model` (default `"haiku"`, a claude model alias: a
-project whose delegating roles run another CLI names that CLI's cheap model there) is the
-subagent's model. A delegating run's prompt to a claude command ends with a blank line and the line `Bulk reading: hand
-broad reading, searching and file sweeps to a subagent on the cheaper model <model> and keep only
-its conclusion; do the judging and the edits yourself.` Each claude command of such a run also gets
-`Agent` in its `--allowedTools` (inserted after the flag, or `--allowedTools Agent` appended when
-the command has none) and `CLAUDE_CODE_SUBAGENT_MODEL=<model>` in its environment; other CLIs, which cannot act on it, get
-neither (their prompt goes as written). A command's own `--tools` or `--disallowedTools` are left as written. Anything else
-(not a list of those names, an empty or non-string model) makes the config fail with a text
-containing the key.
+`devloop.delegate_reading` (default every role: consolidator, consolidator_peer, creator,
+fixer, reviewer, verifier, verifier_simple, worker, worker_simple; `[]` turns delegation off): the roles
+whose agent runs hand bulk simple work to subagents; a run delegates when its role or its chain role
+is listed, so `worker` covers simple tickets' `worker_simple` runs too (and `verifier` their
+`verifier_simple` runs). The subagents' model is resolved per started command from that command's
+`--model`: one tier below it on `devloop.model_tiers` (default `["fable", "opus", "sonnet", "haiku"]`,
+highest first; the lowest stays itself), so a chain that falls
+back to another model gives that command its own lower tier (opus -> sonnet, sonnet -> haiku,
+haiku -> haiku, fable -> opus). `devloop.delegate_model` (default null) set to a model name replaces
+the ladder for every command. A command whose model is not on the ladder (a wrapper's own tier name
+such as `large`, a codex or agy model) with no delegate_model set gets no model named. A delegating
+run's prompt to every command, whatever its CLI (codex and agy run helpers under their own names), ends
+with a blank line and the line `You may run several helper agents (subagents) at once. Hand bulk simple
+work - searching, sweeping files, reading for a fact - to helpers on the model <model> (one tier below
+yours) and keep only their conclusions; do the judging and the edits yourself.`, where for a model
+devloop does not name `the model <model> (one tier below yours)` reads `a cheaper model than yours`.
+Each claude command of such a run also gets `Agent` in its `--allowedTools` (inserted after the flag,
+or `--allowedTools Agent` appended when the command has none) and, when the model is named,
+`CLAUDE_CODE_SUBAGENT_MODEL=<model>` in its environment; other CLIs get no flag and no variable (their
+flags for it are not verified), only the line. A command's own `--tools` or `--disallowedTools` are left
+as written. Anything else (not a list of those names, an empty or non-string model, a model_tiers that
+is not a non-empty list of distinct model names) makes the config fail with a text containing the key.
 
 ## Test interface (`tests.*`)
 
@@ -962,7 +977,54 @@ A project with a browser layer may need more than the defaults: suggested are de
 ## Roles
 
 Every role is an agent started by a script with a prompt on stdin; it hands in one JSON file.
-Defaults come from `DEFAULT_AGENTS` in `devloop/core/config.py` (override per project in `agents.<role>`).
+Every role runs the shared chain `devloop.agents.default` (built-in: `DEFAULT_AGENTS` in
+`devloop/core/config.py`, one claude opus command) with its own effort and, for the simple roles, its
+own model (`devloop.roles`, built-in `ROLE_SETTINGS`); a role given in `devloop.agents.<role>` runs that
+chain instead (D-116, see Shared chain and role settings). The column below is the built-in result.
+
+### Shared chain and role settings (D-116)
+
+- `devloop.agents.default` is one chain, of the same shapes as a role chain (a command, a list of
+  commands, `{"rotate": [...]}` tiers, accounts entries), and it runs every role that has no chain of
+  its own. Built-in: `[["claude", "-p", "--model", "opus", "--effort", "medium", ...]]`. Every
+  command in it names its model (D-113), as in a role chain.
+- `devloop.roles.<role>` holds the role's small settings: `"effort"` (low, medium, high, xhigh, max;
+  built-in: creator xhigh, every other role medium) and, for `worker_simple` and `verifier_simple`
+  only, `"model"` (built-in `"sonnet"`; null = the shared chain's own model). A role given only some
+  keys keeps the built-in value of the others; an unknown role or key, an effort outside the set or
+  an empty model makes the config fail with a text naming `devloop.roles`.
+- How a role shapes the shared chain: every accounts entry runs at the role's effort (the entry's
+  own `"effort"` is replaced), its claude accounts on the simple model for a simple role, and claude
+  without Edit for the read-only roles (creator, reviewer, consolidator, consolidator_peer). A command
+  of exactly the built-in claude shape is built again with the role's tools, effort and model. Any
+  other command keeps its argv as written except: its `--effort` value is replaced by the role's (a
+  `claude` command without one gets `--effort` appended, another program without one gets nothing),
+  and a `claude` command's `--model` is replaced by the simple model for a simple role (a wrapper's
+  `--model` is left alone). Tier members are shaped one by one.
+- `devloop.agents.<role>` given (not the empty value of a simple role) is that role's override: it
+  runs exactly as written, as before D-116, and its `devloop.roles` settings do not apply. The
+  consolidator no longer defaults to fable; a project that wants it writes
+  `"consolidator": [["claude", ..., "--model", "fable", ...], ["claude", ..., "--model", "opus", ...]]`.
+  A simple role given `[]` or null runs its full role's chain: that role's own when it has one, else
+  the shared chain with the full role's settings (no simple model).
+- Example:
+
+  ```json
+  "devloop": {
+    "agents": {"default": [{"accounts": ["claude/*", "codex/c1"], "model": {"claude": "opus"}}]},
+    "roles": {"creator": {"effort": "xhigh"}, "worker": {"effort": "high"},
+              "worker_simple": {"model": "sonnet"}}
+  }
+  ```
+
+  Here every role runs the claude accounts on opus (simple tickets on sonnet) then codex/c1 on its
+  registry model, at its own effort.
+- Porting a project with one chain per role: nothing has to change (each listed role is its own
+  override). To share, move the common chain to `devloop.agents.default`, delete the roles whose
+  chain differed only by model or effort, and put those differences in `devloop.roles` (efforts;
+  sonnet for the simple roles is built in). Keep a role in `devloop.agents` only when it needs other
+  commands or another model than the shared chain (e.g. a fable consolidator). `actl doctor` shows per
+  role which chain it runs, with its models and efforts.
 
 | Role | Script | When | Default models | Writes |
 |---|---|---|---|---|
@@ -973,7 +1035,7 @@ Defaults come from `DEFAULT_AGENTS` in `devloop/core/config.py` (override per pr
 | `verifier_simple` | `ticket_issuer.py` | instead of `verifier` when the ticket has `complexity: simple` (configured `[]` or null: the `verifier` chain) | sonnet medium | the same as `verifier` |
 | `reviewer` | `ticket_issuer.py` | after the worker, for complex tickets | opus medium | hand-in `review` (verdict pass or fail, feedback); edits nothing |
 | `fixer` | `auto_fixer.py` | when the regression on an integration branch is red | opus medium | the fix committed on the integration branch, by the tickets' current content (plus the group's latest user note as the user's ruling, the only thing that lets it go beyond D-089); hand-in `done` (it changes no test and no acceptance case, D-110: a round that changed one refuses: a decision page, the branch back on `fix_start_sha`, the group stops) or `decision` (two tickets contradict: a decision page, the group stops; `blocked` is the same) or `rejected` (it judged a board note an injection and acted on none of it: a decision page, the group stops); a fixer that ends off the integration branch has its commits fast-forwarded or cherry-picked onto it, or else they are kept under `refs/devloop/dropped/<gid>-r<round>` and a decision page stops the group |
-| `consolidator` | `memory_keeper.py`, started by `ticket_controller.py` in `consolidate()` | when a memory file has 5 lessons waiting, or its oldest lesson is 3 days old, at most once per 24 h per file | fable medium, then opus medium | hand-in `memory`: the new text of one memory file and the lessons it dropped; `memory_keeper.py` writes the file |
+| `consolidator` | `memory_keeper.py`, started by `ticket_controller.py` in `consolidate()` | when a memory file has 5 lessons waiting, or its oldest lesson is 3 days old, at most once per 24 h per file | opus medium (no fable by default, D-116) | hand-in `memory`: the new text of one memory file and the lessons it dropped; `memory_keeper.py` writes the file |
 | `consolidator_peer` | `memory_keeper.py` | only when `unlimited_tokens` is on, to review the consolidator's draft | opus medium | hand-in `review` (agree or change, notes) kept in `memory/discussions/` |
 
 ## Accounts and keys
@@ -1002,7 +1064,7 @@ which lies outside every repository so that no key or login file is ever committ
   claude's `.credentials.json` or the `oauthAccount` of its `.claude.json`, codex's `auth.json`,
   any agy file besides `account.json`.
 - Priority: a whole number >= 0, default 10; lower runs first.
-- In a role's chain: `devloop.agents.<role>` may be an accounts entry
+- In a chain: `devloop.agents.default` or `devloop.agents.<role>` may be an accounts entry
   `{"accounts": ["claude/*", "codex/c1"], "model": ..., "effort": "medium"}`, and a chain may hold
   accounts entries among its commands and `{"rotate": ...}` tiers. The patterns (fnmatch, against
   `<cli>/<name>`) select the enabled accounts without a problem; each priority level becomes one
@@ -1017,14 +1079,14 @@ which lies outside every repository so that no key or login file is ever committ
   Chrome program's absolute path). An entry that selects nothing adds nothing; a chain left with
   no command is an error. The registry is read at every chain start, so an account added, disabled
   or given another priority counts from the next chain start.
-- Starting a project (`actl init`): a new project's board/config.json gets a starter devloop.agents:
-  one key per role of devloop's default chains (`DEFAULT_AGENTS` in devloop/core/config.py), each a
-  list of one accounts entry per command of that role's default chain, in chain order, with
-  `"accounts"` = the ids of the registry's enabled accounts without a problem in (priority, id) order,
-  `"model": {"claude": <the default command's --model>}` and `"effort"` = its `--effort`; an account
-  of another CLI is listed only when its registry file gives its `"model"` (D-113). With no such
-  account nothing is written and init says how to add one. `actl init --print-agents` prints the
-  same block for the project's registry and writes nothing; an existing board/config.json is never changed
+- Starting a project (`actl init`): a new project's board/config.json gets a starter devloop.agents
+  holding only the shared chain (D-116): `{"default": [{"accounts": [...], "model": {"claude": "opus"}}]}`,
+  one accounts entry with `"accounts"` = the ids of the registry's enabled accounts without a problem in
+  (priority, id) order and the built-in shared command's claude model (no effort: that is a role
+  setting), plus `devloop.roles` with the built-in role settings (creator xhigh, others medium, the
+  simple roles sonnet); an account of another CLI is listed only when its registry file gives its
+  `"model"` (D-113). With no such account nothing is written and init says how to add one. `actl init
+  --print-agents` prints the devloop.agents block for the project's registry and writes nothing; an existing board/config.json is never changed
   (`actl init` refuses it). The block names explicit ids because the registry is shared by every project
   on the machine; patterns such as `"claude/*"` in place of the ids pick up accounts added later.
 - `actl accounts list` prints `registry: <folder>` and one line per account,
@@ -1143,9 +1205,9 @@ Platform notes:
   integration-branch row shows 額度用完), and every agent of memory_keeper (consolidator and
   consolidator_peer) puts `waiting` (with `path`) in memory/state.json and its `quota` row in the
   run's cost; a SIGTERM during the wait keeps that row once and drops `waiting`. The opener
-  (ticket_creator) does not wait: its run ends as before. Defaults: worker opus medium,
-  `worker_simple` and `verifier_simple` (tickets with `complexity: simple`) sonnet medium, creator opus xhigh,
-  consolidator fable then opus. To try `agy` for workers, put it first in the worker chain, e.g.
+  (ticket_creator) does not wait: its run ends as before. Defaults (the shared chain, D-116): every
+  role opus medium, `worker_simple` and `verifier_simple` (tickets with `complexity: simple`) sonnet
+  medium, creator opus xhigh. To try `agy` for workers, put it first in the worker chain, e.g.
   `"worker": [["agy", "...", "high"], ["claude", "-p", "--model", "opus", "--effort", "medium", ...]]`.
   A chain entry may also be a tier `{"rotate": [command, ...]}` (#180), e.g. `"worker": [{"rotate":
   [["acct1.sh"], ["acct2.sh"]]}, ["claude", ...]]`: its members take turns per chain start. A counter
