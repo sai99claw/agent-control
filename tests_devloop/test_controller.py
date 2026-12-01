@@ -1082,7 +1082,7 @@ class T36Acceptance(LoopCase):
 
 
 class Landing(LoopCase):
-    def test_the_code_map_is_refreshed_on_main_and_the_cost_is_totalled(self):
+    def test_landing_commits_no_code_map_and_the_cost_is_totalled(self):
         with open(os.path.join(self.proj, "app.py"), "w") as fh:
             fh.write('"""The app."""\n\n\ndef hello(name):\n    """Say hello."""\n    return name\n')
         git(self.proj, "add", "app.py")
@@ -1090,19 +1090,63 @@ class Landing(LoopCase):
         self.add(1)
         res = self.controller()
         self.assertEqual(res.returncode, 0, res.stderr)
-        index = git(self.proj, "show", "main:CODE-MAP.md")
-        self.assertIn("## app.py - The app.", index)
-        self.assertIn("`hello(name)` Say hello.", index)
-        self.assertIn("devloop: code map for group g1", git(self.proj, "log", "--format=%s", "main"))
+        self.assertEqual(self.state(1), "landed")
+        self.assertFalse(self.main_has("CODE-MAP.md"))
+        log = git(self.proj, "log", "--format=%s", "main")
+        self.assertNotIn("code map", log)
+        self.assertEqual(log.splitlines()[0], "devloop: release record for group g1")
+        self.assertEqual(git(self.proj, "rev-parse", "main^{tree}"), git(self.proj, "rev-parse", "main^^{tree}"))
         total = self.snap().ticket("1")["cost_total"]
         self.assertEqual(total["runs"], 2)
         self.assertEqual(total["unknown_runs"], 2, "fake agents report no tokens: unknown, not 0")
         self.assertIsNone(total["input_tokens"])
 
+    def test_each_issuer_agent_gets_a_code_map_of_its_tree_in_its_run_dir(self):
+        """D-115: worker, verifier and reviewer each get <run_dir>/code-map.md built from their own
+        tree, named in their prompt; the configured test root is one line."""
+        with open(os.path.join(self.proj, "app.py"), "w") as fh:
+            fh.write('"""The app."""\n\n\ndef hello(name):\n    """Say hello."""\n    return name\n')
+        git(self.proj, "add", "app.py")
+        git(self.proj, "commit", "-q", "-m", "app")
+        self.add(1, complexity="complex")
+        res = self.controller()
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(self.state(1), "landed")
+        runs = os.path.join(self.tmp, "wt", "runs", "1")
+        for role in ("worker", "verifier", "reviewer"):
+            path = os.path.join(runs, "r1-" + role, "code-map.md")
+            self.assertTrue(os.path.isfile(path), (role, sorted(os.listdir(runs))))
+            with open(path) as fh:
+                text = fh.read()
+            self.assertIn("## app.py - The app.\n- `hello(name)` Say hello.", text)
+            with open(os.path.join(runs, "r1-" + role, "prompt.md")) as fh:
+                prompt = fh.read()
+            self.assertIn("Code map (generated from this tree right before this run; read it before "
+                          "searching, never edit it): " + path, prompt)
+            self.assertNotIn("<<devloop:code-map>>", prompt)
+        with open(os.path.join(runs, "r1-reviewer", "code-map.md")) as fh:
+            reviewed = fh.read()
+        self.assertIn("## cases/ - test root: 1 file, not listed", reviewed)   # the verifier's case
+
+    def test_a_failed_code_map_build_still_starts_the_agent(self):
+        from core import agents, codemap
+        from core.config import Config
+        run_dir = os.path.join(self.tmp, "run-nomap")
+        env = {k: v for k, v in self.env.items() if not k.startswith("DEVLOOP_")}
+        with mock.patch.dict(os.environ, env, clear=True), \
+                mock.patch.object(codemap, "build", side_effect=RuntimeError("no tree here")):
+            hand = agents.start(Config(self.proj), "reviewer", "map: " + agents.CODE_MAP_MARK, self.proj,
+                                run_dir, 30).finish()
+        self.assertEqual((hand.kind, (hand.result or {}).get("verdict")), ("review", "pass"))
+        with open(os.path.join(run_dir, "prompt.md")) as fh:
+            prompt = fh.read()
+        self.assertIn("map: unavailable (it could not be built: no tree here); search the tree instead", prompt)
+        self.assertFalse(os.path.exists(os.path.join(run_dir, "code-map.md")))
+
 
 class T172Acceptance(LoopCase):
     """#172: the commit main lands on carries `Release: <UTC YYYYMMDD>-<group>` and `Tickets: <ids>`
-    trailers, whether or not the code map changed."""
+    trailers; since D-115 it is always an empty commit (no code map is committed)."""
 
     def setUp(self):
         super().setUp()
@@ -1170,18 +1214,20 @@ class T172Acceptance(LoopCase):
         self.assertEqual(g1.get("state"), "landed", g1)
         return g1
 
-    def test_item1_code_map_commit_carries_the_record(self):
+    def test_item1_the_landing_commit_carries_the_record_and_no_code_map(self):
         self.add(1)
         dates = self.run_controller()
-        self.assertEqual(git(self.proj, "log", "-1", "--format=%s", "main"), "devloop: code map for group g1")
-        self.assert_body("devloop: code map for group g1", "g1", "1", dates)
-        self.assertEqual(git(self.proj, "diff", "--name-only", "main^", "main"), "CODE-MAP.md")
+        subject = "devloop: release record for group g1"
+        self.assertEqual(git(self.proj, "log", "-1", "--format=%s", "main"), subject)
+        self.assert_body(subject, "g1", "1", dates)
+        self.assertEqual(git(self.proj, "diff", "--name-only", "main^", "main"), "")
+        self.assertNotIn("CODE-MAP.md", git(self.proj, "ls-tree", "--name-only", "main").splitlines())
         head = git(self.proj, "rev-parse", "main")
         snap = self.snap()
         self.assertEqual(snap.groups["g1"].get("landed_sha"), head, snap.groups["g1"])
         self.assertEqual(snap.ticket("1").get("landed_sha"), head, snap.ticket("1"))
 
-    def test_item2_unchanged_code_map_gets_a_release_record_commit(self):
+    def test_item2_every_landing_gets_a_release_record_commit(self):
         self.add(1, needs_verifier=False)
         self.run_controller()
         self.add(2, needs_verifier=False)
@@ -1195,15 +1241,18 @@ class T172Acceptance(LoopCase):
         g2 = self.snap().groups["g2"]
         self.assertEqual(g2.get("landed_sha"), git(self.proj, "rev-parse", "main"), g2)
 
-    def test_item3_no_code_map_configured_still_gets_the_record(self):
-        self.config(index_path=None)
+    def test_item3_an_existing_code_map_file_is_left_as_it_is(self):
+        with open(os.path.join(self.proj, "CODE-MAP.md"), "w") as fh:
+            fh.write("an old map\n")
+        git(self.proj, "add", "CODE-MAP.md")
+        git(self.proj, "commit", "-q", "-m", "old map")
         self.add(1, needs_verifier=False)
         dates = self.run_controller()
         self.assertEqual(git(self.proj, "log", "-1", "--format=%s", "main"), "devloop: release record for group g1")
         self.assertIn(self.release_value(), ["%s-g1" % d for d in sorted(dates)])
         self.assertEqual(self.tickets_value(), "1")
         self.assert_same_tree_as_parent()
-        self.assertNotIn("CODE-MAP.md", git(self.proj, "ls-tree", "--name-only", "main").splitlines())
+        self.assertEqual(git(self.proj, "show", "main:CODE-MAP.md"), "an old map")
 
     def test_item4a_tickets_lists_only_members_landed_in_this_group(self):
         self.verified_g1("g1 work",
@@ -2139,12 +2188,12 @@ class WorktreeSetup(LoopCase):
         self.assertIn("t1", names)                  # the setup did run in devloop's other trees
         self.assertIn("release-g1", names)
         self.assertFalse([n for n in names if n.startswith(("nrv-", "index-"))], names)
-        # the index tree was really made this run (refresh_index ran), so its absence above counts
-        self.assertTrue(self.main_has("CODE-MAP.md"))
+        # D-115: landing makes no index tree at all, set up or not
+        self.assertFalse(glob.glob(os.path.join(self.wt, "index-*")))
 
 
 class ReleaseRecordUnits(LoopCase):
-    """#172 (the implementer's): refresh_index writes the release record on the landing commit."""
+    """#172 (the implementer's): release_record writes the release record on the landing commit."""
 
     def setUp(self):
         super().setUp()
@@ -2176,26 +2225,23 @@ class ReleaseRecordUnits(LoopCase):
         return g, tip
 
     def test_an_empty_ticket_list_is_written_none(self):
-        self.config(index_path=None)
         g, tip = self.group()
-        new = self.ctl().refresh_index(g, tip, [])
+        new = self.ctl().release_record(g, tip, [])
         self.assertNotEqual(new, tip)
         self.assertEqual(git(self.proj, "log", "-1", "--format=%(trailers:key=Tickets,valueonly)", new), "none")
         self.assertEqual(git(self.proj, "rev-parse", "int/g1"), new)
         self.assertEqual(self.snap().groups["g1"]["verified_sha"], new)
 
     def test_a_record_of_another_group_does_not_count(self):
-        self.config(index_path=None)
         g, tip = self.group("g1 work\n\nRelease: 20200101-g11\nTickets: 1")
-        new = self.ctl().refresh_index(g, tip, ["1"])
+        new = self.ctl().release_record(g, tip, ["1"])
         self.assertNotEqual(new, tip)
         self.assertEqual(git(self.proj, "log", "-1", "--format=%s", new), "devloop: release record for group g1")
 
     def test_a_moved_branch_lands_the_verified_sha_without_a_record(self):
-        self.config(index_path=None)
         g, tip = self.group()
         git(self.proj, "branch", "-f", "int/g1", "main")      # the compare-and-swap fails
-        self.assertEqual(self.ctl().refresh_index(g, tip, ["1"]), tip)
+        self.assertEqual(self.ctl().release_record(g, tip, ["1"]), tip)
         self.assertEqual(git(self.proj, "rev-parse", "int/g1"), git(self.proj, "rev-parse", "main"))
 
 class NoReverifyPaths(LoopCase):

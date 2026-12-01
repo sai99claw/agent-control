@@ -20,6 +20,8 @@ DAG entry:
 
 Project memory (design reasons and invariants; read it when the ticket touches them): {project_memory}
 
+Code map (generated from this tree right before this run; read it before searching, never edit it): <<devloop:code-map>>
+
 Decide one of three:
 
 - the ticket is wrong or unclear -> fix it (only the fields that need it). If the verifier's cases

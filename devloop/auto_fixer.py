@@ -155,7 +155,6 @@ def fix(cfg, pool, gid, report, live=None, rnd=None, report_path=None):
         "tickets_json": json.dumps(members, indent=2, ensure_ascii=False),
         "diffstat": g.out("diff", "--stat", "%s...HEAD" % main) or "(none)",
         "result_path": os.path.join(run_dir, "result.json"),
-        "index": os.path.join(tree, cfg.index_path) if cfg.index_path else "(no code index)",
         "test_cmd": "python3 %s <ids>" % os.path.join(LOOP, "run_tests.py"),
         "memory": agents.MEMORY_MARK,
         "project_memory": memory.project_path(cfg),

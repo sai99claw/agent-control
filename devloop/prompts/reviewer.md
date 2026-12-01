@@ -25,6 +25,8 @@ asks, without breaking what it does not mention?
 Project memory (this project's design reasons and invariants; read it when your work touches
 them): {project_memory}
 
+Code map (generated from this tree right before this run; read it before searching, never edit it): <<devloop:code-map>>
+
 ## Hand-in
 
 Write JSON to {result_path}, then stop:

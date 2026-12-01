@@ -1,12 +1,12 @@
 """Tick step 2, landing a verified group: main fast-forwards to its integration branch (merging
-a main that moved only in no-reverify paths), the manual check, the code index and fix tickets."""
+a main that moved only in no-reverify paths), the manual check, the release record and fix tickets."""
 
 import json
 import os
 import sys
 import time
 
-from core import agents, codemap, osx, pages, release, release_pause
+from core import agents, osx, pages, release, release_pause
 from core import dag as dagmod
 from core.gitx import Git
 from core.pool import close_pages, event
@@ -75,7 +75,7 @@ class LandingMixin:
         ids = [i for i in g.get("members") or []
                if (snap.tickets.get(i) or {}).get("state") == "merged"
                and (snap.tickets.get(i) or {}).get("group") == gid]
-        sha = self.refresh_index(g, sha, ids)
+        sha = self.release_record(g, sha, ids)
         where = self.repo.checked_out_at(main)
         if where:
             res = Git(where).run("merge", "--ff-only", sha, check=False)
@@ -360,51 +360,28 @@ class LandingMixin:
             except osx.OSFailure:
                 pass
 
-    def refresh_index(self, g, sha, ids):
-        """Write the landing commit on top of the verified sha: the regenerated code index when it
-        changed (D-084 Q11), else an empty commit, carrying the release record as the trailers
-        `Release: <UTC YYYYMMDD>-<gid>` and `Tickets: <ids>`. The tree is the verified one plus at
-        most the generated code map, so the regression result still holds. A sha that already
-        carries this group's record (an interrupted landing) is returned as it is. Returns the sha
-        to land."""
-        gid, rel = g["id"], self.cfg.index_path
+    def release_record(self, g, sha, ids):
+        """Write the landing commit on top of the verified sha: an empty commit (the verified tree,
+        so the regression result still holds) carrying the release record as the trailers
+        `Release: <UTC YYYYMMDD>-<gid>` and `Tickets: <ids>`. It is made with commit-tree, in no
+        worktree; the code map is not committed (D-115: agents get theirs in their run dir). A sha
+        that already carries this group's record (an interrupted landing) is returned as it is.
+        Returns the sha to land."""
+        gid = g["id"]
         res = self.repo.run("log", "-1", "--format=%(trailers:key=Release,valueonly)", sha, check=False)
         if res.ok and (res.out.strip().splitlines() or [""])[0].strip().endswith("-" + gid):
             return sha
-        tree = os.path.join(self.cfg.worktree_root, "index-" + gid)
-        try:
-            self.repo.detached(tree, sha, root=self.cfg.worktree_root)
-            t = Git(tree)
-            subject, what = "devloop: release record for group %s" % gid, "release record written"
-            if rel:
-                text = codemap.build(tree, skip={rel})
-                path = os.path.join(tree, rel)
-                try:
-                    with open(path, errors="replace") as fh:
-                        same = fh.read() == text
-                except FileNotFoundError:
-                    same = False
-                if not same:
-                    osx.atomic_write(path, text)
-                    t.run("add", "--", rel)
-                    subject = "devloop: code map for group %s" % gid
-                    what = "code map refreshed, release record written"
-            message = "%s\n\nRelease: %s-%s\nTickets: %s" % (
-                subject, time.strftime("%Y%m%d", time.gmtime()), gid, ",".join(ids) or "none")
-            t.run("-c", "user.name=devloop", "-c", "user.email=devloop@localhost", "commit", "-q",
-                  "--allow-empty", "-m", message)
-            new = t.sha("HEAD")
-            if not self.repo.move_ref(g["branch"], new, sha):
-                print("ticket_controller: release record not written: %s moved" % g["branch"],
-                      file=sys.stderr)
-                return sha
-            self.set_group(gid, None, what, verified_sha=new)
-            return new
-        except osx.OSFailure as exc:
-            print("ticket_controller: release record not written: %s" % exc, file=sys.stderr)
+        message = "devloop: release record for group %s\n\nRelease: %s-%s\nTickets: %s" % (
+            gid, time.strftime("%Y%m%d", time.gmtime()), gid, ",".join(ids) or "none")
+        res = self.repo.run("-c", "user.name=devloop", "-c", "user.email=devloop@localhost", "commit-tree",
+                            sha + "^{tree}", "-p", sha, "-m", message, check=False)
+        new = res.out.strip() if res.ok else ""
+        if not new:
+            print("ticket_controller: release record not written: %s" % (res.err or res.out).strip(),
+                  file=sys.stderr)
             return sha
-        finally:
-            try:
-                self.repo.remove_worktree(tree)
-            except osx.OSFailure:
-                pass
+        if not self.repo.move_ref(g["branch"], new, sha):
+            print("ticket_controller: release record not written: %s moved" % g["branch"], file=sys.stderr)
+            return sha
+        self.set_group(gid, None, "release record written", verified_sha=new)
+        return new

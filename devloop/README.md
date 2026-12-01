@@ -654,7 +654,7 @@ command): run with `sh -c` right after devloop creates a worktree for a ticket (
 (`t<id>-cases`), a red check (`red-t<id>`), a regression (`regression-<branch>`), a fixer
 (`fix-<group>`) or a release (`release-<group>`), with cwd = that worktree and `AC_ROOT` = the
 project root. A worktree devloop reuses (it already existed) is not set up again; the controller's
-own throwaway trees (`nrv-<group>`, `index-<group>`, `main-<group>`) are never set up. The output is kept in
+own throwaway trees (`nrv-<group>`, `main-<group>`) are never set up. The output is kept in
 `<worktrees>/runs/setup/<folder name>.log`; a setup still running after 600 s is stopped with its
 process group and counts as failed. A failed setup is an environment problem, never a red: the
 worktree is removed again (a branch it was on stays, so the next run creates and sets it up again),
@@ -679,7 +679,7 @@ is gone or making it fails, the ticket is stuck with reason `env` and a text tha
 
 A leftover folder at one of devloop's throwaway paths under `<worktrees>` (`red-t<id>`,
 `rebase-t<id>-cases`, `regression-<branch>`, `fix-<group>`, `release-<group>`, `main-<group>`,
-`nrv-<group>`, `index-<group>`) is deleted right before devloop adds the worktree there, and the
+`nrv-<group>`) is deleted right before devloop adds the worktree there, and the
 log of the process that adds it gets one line
 `gitx: removed leftover folder <path> (not a git worktree)`; so a folder an earlier run could not
 remove no longer stops a ticket, a regression, a fix round, a merge or a release. Only a folder
@@ -1245,8 +1245,16 @@ Platform notes:
   gate's one second look, not a fix: agents still must not hide a flaky test with sleeps or
   retries in the test. The verifier writes its cases into existing test modules of the layer that covers the
   change, never one new file per ticket.
-- `index_path` (default `CODE-MAP.md`): a code index generated from the code and committed onto
-  the integration branch just before main moves (that commit carries the **Release record**). Agents read it before searching. Test files (`test_*.py`) are listed by path only and private (`_`) functions are not listed.
+- `code_map` (default true; D-115): right before every agent start (worker, verifier, reviewer, fixer,
+  opener and revising opener) devloop builds a code map from the agent's own tree (its worktree, the
+  fixer's tree, the project checkout for the opener) into `<run_dir>/code-map.md`, and the prompt names
+  that path; agents read it before searching. A build that fails leaves the line "unavailable (...)"
+  in the prompt and the agent still starts. The map is never committed (the retired `index_path`
+  wrote `CODE-MAP.md` onto the landing commit; an old `CODE-MAP.md` in a project is left alone and is
+  stale). Python files list their public classes and functions with the first docstring line, other
+  sources their first comment line; each `tests.unittest.roots` folder is one summary line, and test
+  files elsewhere (`test_*.py`, `*_test.*`, `*.test.*`) and harnesses (`*harness*`) are listed by
+  path only. `false` = no map.
 - `required_fields`: extra ticket fields the opener must fill (agent-control requires `vision` and
   `removes`).
 - Cost rows: role, model, effort, round, seconds, tokens (input, output, cache read and write),
@@ -1748,9 +1756,8 @@ The release runs in a checkout of the landing commit and should leave its tracke
   `devloop-stage: deployed`, any failure (rc 1 included) is "deployed": no ticket, no rerun, one decision
   page saying prod has it. `tickets.py release gN`
   always runs once. Whole contract: the Release contract section.
-- **Release record**: devloop writes it for every project on the commit main lands on: the code map
-  commit (subject `devloop: code map for group <gid>`) or, when the code map did not change or no
-  `index_path` is set, a commit with the same tree as the verified sha
+- **Release record**: devloop writes it for every project on the commit main lands on: an empty
+  commit with the same tree as the verified sha, made without a worktree
   (subject `devloop: release record for group <gid>`). Its message ends with two trailer lines, `Release: <UTC YYYYMMDD>-<gid>`
   (the release name) and `Tickets: <ids>` (the tickets this landing writes landed, comma-separated,
   `none` when empty). A verified sha that already carries a `Release:` trailer for this group (an
