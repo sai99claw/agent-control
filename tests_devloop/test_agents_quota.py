@@ -1813,11 +1813,40 @@ class CliErrorUnits(unittest.TestCase):
         """#46: a wrapper restating its cost as codex events but its quota as a plain line."""
         from core import agents
         path = self.log("agy.sh: trying agy:acct1", *self.COST, self.WRAPPER_QUOTA)
-        text, at = agents.cli_error(path)
+        text, at = agents.cli_error(path, 3)
         self.assertIn(self.WRAPPER_QUOTA, text)
         self.assertNotIn("thread.started", text)
-        self.assertTrue(agents._says_quota(path))
+        self.assertTrue(agents._says_quota(path, 3))
         self.assertEqual(agents.reset_of(text, at), 1800000000 + 88 * 3600)
+        # a run that exited 0 never reads plain lines
+        self.assertEqual(agents.cli_error(path, 0), ("", 1800000000))
+        self.assertFalse(agents._says_quota(path, 0))
+
+    def test_rc0_model_output_saying_rate_limit_is_not_quota(self):
+        """The agy adapter's stdout lines (the model's work) never count, and a run that exited 0
+        without a hand-in reads no plain line: the model's words cannot cool the account."""
+        from core import agents
+        out = self.log("agy-out| " + self.AGENT_WORDS, "agy-out| quota exceeded in the fixture",
+                       *self.COST)
+        for rc in (0, 1, None):
+            self.assertFalse(agents._says_quota(out, rc), rc)
+        err = self.log("agy-out| " + self.AGENT_WORDS, *self.COST, "agy-err| " + self.WRAPPER_QUOTA,
+                       {"type": "error", "message": "agy failed"})
+        self.assertFalse(agents._says_quota(err, 0))
+        self.assertTrue(agents._says_quota(err, 1))
+        self.assertNotIn("agy-out|", agents.cli_error(err, 1)[0])
+
+    def test_first_line_is_dropped_only_when_the_window_cuts_the_file(self):
+        from core import agents
+        cost = "".join(json.dumps(x) + "\n" for x in self.COST)
+        head = self.WRAPPER_QUOTA + "\n"
+        pad = 8000 - len(head) - len(cost) - 1
+        exact = self.log(raw=head + "p" * pad + "\n" + cost)
+        with open(exact) as fh:
+            self.assertEqual(len(fh.read()), 8000)
+        self.assertTrue(agents._says_quota(exact, 3), "a file that fits the window keeps its first line")
+        longer = self.log(raw="z" * 10 + head + "p" * pad + "\n" + cost)
+        self.assertFalse(agents._says_quota(longer, 3), "a first line the window cuts is left out")
 
     def test_a_codex_error_event_still_decides(self):
         from core import agents

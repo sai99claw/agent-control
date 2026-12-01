@@ -582,7 +582,7 @@ class Pending:
                 out_of_quota = _says_quota_text(*without_credit(cli_error(self.log)))
                 self._park_credit(blocks=not out_of_quota)
             else:
-                out_of_quota = result is None and not timed_out and not login and _says_quota(self.log)
+                out_of_quota = result is None and not timed_out and not login and _says_quota(self.log, rc)
             parked = "needs login" if login else "no credit" if credit and not out_of_quota else None
             if login:
                 self._park_login()
@@ -914,7 +914,7 @@ def _log_tail(log):
 _CODEX_EVENTS = ("thread.started", "turn.started", "turn.completed", "turn.failed")
 
 
-def cli_error(log):
+def cli_error(log, rc=None):
     """(what the CLI itself said went wrong, the log's mtime as _log_tail gives it).
 
     A claude `--output-format json` log (its last JSON-object line with "type": "result" and an
@@ -923,16 +923,18 @@ def cli_error(log):
     turn.completed or turn.failed) gives, in log order joined by newlines, the message of every
     error event, the error.message of every turn.failed event and the item.message of every
     item.completed event whose item is an error; agent messages never count. When none of those
-    says login, credit or quota (_says_trouble), the non-JSON lines of the log's tail (the window
-    _log_tail reads) are given instead if they do: a wrapper that restates its cost as codex events
-    may print its quota as a plain line (#46). Any other log gives its tail, as _log_tail; a missing
-    log ("", now)."""
+    says login, credit or quota (_says_trouble), the plain lines of the log's tail (the window
+    _log_tail reads; _plain_lines: never the model's own output) are given instead if they do: a
+    wrapper that restates its cost as codex events may print its quota as a plain line (#46). Those
+    plain lines are read only for a run that failed: `rc` 0 leaves them out (rc None, not known,
+    reads them). Any other log gives its tail, as _log_tail; a missing log ("", now)."""
     tail, at = _log_tail(log)
     try:
         with open(log, errors="replace") as fh:
-            lines = fh.read().splitlines()
+            whole = fh.read()
     except OSError:
         return tail, at
+    lines = whole.splitlines()
     events = []
     for line in lines:
         line = line.strip()
@@ -961,17 +963,25 @@ def cli_error(log):
               and e["item"].get("type") == "error"):
             said.append(e["item"].get("message"))
     said = "\n".join(m for m in said if isinstance(m, str))
-    if not _says_trouble(said, at):
-        plain = _plain_lines(tail, len(tail) >= 8000)
+    if rc != 0 and not _says_trouble(said, at):
+        plain = _plain_lines(tail, len(whole) > len(tail))
         if _says_trouble(plain, at):
             return plain, at
     return said, at
 
 
+# A wrapper's lines that restate the model's own output (the agy adapter's stdout): never read for
+# trouble, since the model may well write "rate limit" or "quota" in its work.
+_OUTPUT_PREFIXES = ("agy-out| ", "agy| ")
+
+
 def _plain_lines(tail, cut):
-    """The lines of `tail` that are not JSON objects; with `cut`, the first (partial) line left out."""
+    """The lines of `tail` that are neither JSON objects nor the model's output (_OUTPUT_PREFIXES):
+    a wrapper's stderr (agy-err| ...) and other wrappers' unprefixed lines; with `cut`, the first
+    (partial) line left out."""
     lines = tail.splitlines()[1 if cut else 0:]
-    return "\n".join(l for l in lines if l.strip() and not l.lstrip().startswith("{"))
+    return "\n".join(l for l in lines if l.strip() and not l.lstrip().startswith("{")
+                     and not l.startswith(_OUTPUT_PREFIXES))
 
 
 def _says_trouble(text, at):
@@ -980,8 +990,8 @@ def _says_trouble(text, at):
     return any(sign in low for sign in LOGIN_SIGNS + CREDIT_SIGNS) or _says_quota_text(text, at)
 
 
-def _says_quota(log):
-    return _says_quota_text(*cli_error(log))
+def _says_quota(log, rc=None):
+    return _says_quota_text(*cli_error(log, rc))
 
 
 def _says_quota_text(text, at):
@@ -993,7 +1003,7 @@ def _says_login(log, rc):
     """A run with a non-zero exit code whose CLI error text holds a LOGIN_SIGNS phrase."""
     if not rc:
         return False
-    low = cli_error(log)[0].lower()
+    low = cli_error(log, rc)[0].lower()
     return any(sign in low for sign in LOGIN_SIGNS)
 
 
@@ -1001,7 +1011,7 @@ def _says_credit(log, rc):
     """A run with a non-zero exit code whose CLI error text holds a CREDIT_SIGNS phrase."""
     if not rc:
         return False
-    low = cli_error(log)[0].lower()
+    low = cli_error(log, rc)[0].lower()
     return any(sign in low for sign in CREDIT_SIGNS)
 
 
