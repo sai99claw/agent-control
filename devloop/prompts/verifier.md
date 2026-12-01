@@ -41,6 +41,10 @@ Code index (generated from the code; read it before searching, never edit it): {
    name. This way the cases never collide with the implementer's unit tests.
    Helpers that only this ticket's cases use go inside the {case_mark} class, not at module level: from round 2 on devloop compares the {case_mark} definitions on the implementer's branch with yours.
    Documentation (README and other .md files) is not tested: no case asserts documentation text.
+   Keep the suite lean (D-115): put cases in the existing test module for the behaviour, never in a
+   new `*_units.py` file; test through real entry points, never by building an object with
+   `object.__new__` and mocking its internal calls; aim for at most about 400 net new test lines
+   per ticket, and when you need more, say why in your hand-in.
 2. Run your cases here, on the code before the ticket: each case must fail by its assertion
    (not by an import error or a missing name - assert that a symbol exists first if needed).
    A negative check (hidden, absent, not shown, does not happen) also passes on code that lacks the
