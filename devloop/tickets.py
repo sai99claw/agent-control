@@ -484,7 +484,7 @@ def cmd_approve(pool, args):
         t["approval"] = {"by": by, "at": at, "reason": reason, "page": page, "fingerprint": hb.get("fingerprint"),
                          "paths": hb.get("paths"), "lines": hb.get("lines")}
         event(t, "hard_block approved", by=by, reason=reason, page=page, fingerprint=hb.get("fingerprint"))
-        t["approval_pending"] = True   # consumed by the first round start (ticket_issuer.approval_pending)
+        t["approval_pending"] = True   # ends when the approved change merges or is left (ticket_issuer.approval_pending)
         t["state"] = "ready"
         t["round"], t["stuck"], t["run"] = 0, None, None
         t.pop("parked", None)

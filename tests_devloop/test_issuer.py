@@ -2713,6 +2713,28 @@ class T22Acceptance(LoopCase):
         self.assertEqual((rows[0].get("role"), rows[0].get("outcome"), rows[0].get("round")),
                          ("worker", "interrupted", 1), rows)
 
+    def test_an_approval_survives_a_round_interrupted_before_it_merges(self):
+        """A hard_block approval is consumed when the approved change merges, not at round start:
+        SIGTERM in round 1 leaves it pending, so the next round again runs no worker."""
+        import ticket_issuer
+        self.plan(verifier={"1": ["sleep", "ok"]})
+        approval = {"by": "user", "fingerprint": "ab" * 32, "paths": ["docs/DECISIONS.md"], "lines": []}
+        t = self.issue(["verifier"], signal.SIGTERM, approval=approval, approval_pending=True)
+        self.assertEqual(t["state"], "ready")
+        self.assertIn("round start", [h.get("event") for h in t["history"]])
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "wt", "runs", "1", "r1-worker")))
+        self.assertIs(t.get("approval_pending"), True, t.get("history"))
+        self.assertTrue(ticket_issuer.approval_pending(t))
+        # the next run's round 1 again runs no worker; the approval ends once a round's feedback
+        # sends the work back to the worker (here: the empty change fails the red check)
+        self.pool.update(lambda tx: tx.put_ticket(dict(tx.ticket("1"), state="running", target="int/g1")),
+                         "test: claimed again")
+        res = self.run_py("ticket_issuer.py", "--id", "1", "--target", "int/g1")
+        t = self.snap().ticket("1")
+        self.assertEqual(t["state"], "merged", res.stdout + res.stderr + json.dumps(t.get("feedback")))
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "wt", "runs", "1", "r1-worker")))
+        self.assertIs(t.get("approval_pending"), False)
+
     def test_6_sigterm_while_the_reviewer_runs_keeps_the_handed_in_rows(self):
         self.plan(reviewer={"1": ["sleep"]})
         t = self.issue(["reviewer"], signal.SIGTERM, complexity="complex")

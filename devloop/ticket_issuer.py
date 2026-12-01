@@ -243,9 +243,11 @@ APPROVAL_ENDS = ("hard_block approved", "round start", "revised", "set ready by 
 
 
 def approval_pending(t):
-    """True when `t` carries an approval whose first round has not started yet. The ticket's
-    'approval_pending' flag says so (set by `tickets approve`, cleared by a round start, a revision,
-    a user decision and `tickets ready`); an approval written before the flag existed is read from
+    """True when `t` carries an approval whose approved change has not merged or been left yet. The
+    ticket's 'approval_pending' flag says so (set by `tickets approve`; cleared when the change
+    merges, a round's feedback reruns the worker, the ticket goes stuck or restarts fresh, and by a
+    revision, a user decision and `tickets ready`); a round interrupted before it merges (signal,
+    handoff, LongWait) keeps it. An approval written before the flag existed is read from
     the history: among the events that start or end it ('hard_block approved', 'round start',
     'revised', 'set ready by main', 'user decision...'), the newest is 'hard_block approved'."""
     ok = t.get("approval")
@@ -457,8 +459,7 @@ class Issuer:
                 x["round"] = int(x.get("round") or 0) + 1
                 # round_log: a new run starts empty; an older ticket's log is seeded from its history
                 x["round_log"] = [] if x["round"] == 1 else list(round_log(x))
-                end_approval(x)
-                event(x, "round start", round=x["round"])
+                event(x, "round start", round=x["round"])   # a pending approval lasts until it merges
             t = self.save(start_round, "round start")
             self.check_handoff()
             r = t["round"]
@@ -480,9 +481,12 @@ class Issuer:
         t["state"], t["run"], t["feedback"] = "merged", None, []
         t.pop("handoff", None)
         t.setdefault("cost", []).extend(costs)
+        end_approval(t)
         event(t, "merged", target=self.target)
 
     def _fed_back(self, t, r, feedback, costs):
+        if not self.worker_ok:
+            end_approval(t)   # the worker runs next round: the approved change does not merge as it is
         t.setdefault("feedback", []).append("round %d: %s" % (r, feedback))
         del t["feedback"][:-5]
         t.setdefault("cost", []).extend(costs)
@@ -1330,6 +1334,7 @@ class Issuer:
             t["stuck"] = {"reason": reason, "text": text, "at": osx.now()}
             if detail is not None:
                 t["stuck"]["hard_block"] = detail
+            end_approval(t)
             event(t, "stuck", reason=reason)
         self.save(mutate, "stuck (%s)" % reason)
         if page:   # not when the worker's revise escalated in this round: that page is the page
@@ -1480,6 +1485,7 @@ class Issuer:
             t["state"], t["run"], t["round"], t["cases"] = "ready", None, 0, None
             for key in ("branch_base", "handoff", "waiting"):
                 t.pop(key, None)
+            end_approval(t)   # the approved change's branch is dropped
             t.setdefault("cost", []).extend(rows)
             t["feedback"] = ["restarted fresh from %s: %s dropped in round %d and kept at %s; "
                              "reason: %s" % (self.target, " and ".join(kept), r, refs,
