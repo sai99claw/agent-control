@@ -4,7 +4,10 @@ The controller's release job (devloop/release_job.py) and `tickets.py release` b
 a throwaway detached worktree at the sha under the worktree root, the controller's environment plus the DEVLOOP_* variables,
 and devloop.release_timeout_seconds as the limit. The worktree is removed afterwards, so
 anything the release produces goes to DEVLOOP_RELEASE_DIR (<worktrees>/runs/release/<group>/,
-created before the command, never emptied or deleted by devloop). With devloop.machine_slots set it
+created before the command, never emptied or deleted by devloop). The worktree is made like every
+devloop worktree, so devloop.worktree_setup runs in it before the command (the project's dependency
+install, #56); its output is appended to the release log, and a setup that fails is a failed release
+in which the command never runs. With devloop.machine_slots set it
 first takes what a regression takes (core/slots: one slot, or the whole machine with
 devloop.regression_exclusive), waiting at most devloop.regression_timeout_seconds; the limit counts
 from then and the hold is released when run() returns. The whole output (stdout and
@@ -202,7 +205,12 @@ def _run(cfg, group, sha, cmd):
                 return False, "%s\n%s" % (busy, _read(log).strip()[-2000:])
             if hold.path:
                 run_env[slots.MACHINE_ENV if cfg.regression_exclusive else slots.ENV] = hold.path
-        worktrees.detached_tree(cfg, repo, tree, sha)
+        try:
+            worktrees.detached_tree(cfg, repo, tree, sha)
+        except worktrees.SetupFailed:
+            _copy_setup_log(cfg, tree, log, ok=False)
+            raise
+        _copy_setup_log(cfg, tree, log, ok=True)
         proc = osx.spawn(["sh", "-c", cmd], cwd=tree, env=run_env, log_path=log)
         try:
             inflight.put(cfg, live_name, {
@@ -230,6 +238,29 @@ def _run(cfg, group, sha, cmd):
             pass
         if hold is not None:
             hold.release()
+
+
+SETUP_HEADER = "devloop: devloop.worktree_setup ran in the release checkout (its own log: %s):"
+SETUP_FOOTER = "devloop: devloop.worktree_setup ok; devloop.release starts"
+
+
+def _copy_setup_log(cfg, tree, log, ok):
+    """Append what devloop.worktree_setup printed in the release checkout to the release log (#56):
+    the release-failed page's tail then shows a failed dependency install, and an ok one is on
+    record before the command's own output. Nothing when worktree_setup is null."""
+    if cfg.values.get("worktree_setup") is None:
+        return
+    setup_log = worktrees.log_path(cfg, tree)
+    text = _read(setup_log)
+    try:
+        with open(log, "a") as f:
+            f.write(SETUP_HEADER % setup_log + "\n")
+            if text:
+                f.write(text if text.endswith("\n") else text + "\n")
+            if ok:
+                f.write(SETUP_FOOTER + "\n")
+    except OSError:
+        pass
 
 
 def _take(cfg, gid, sha, log, live_name):

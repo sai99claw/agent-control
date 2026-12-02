@@ -1738,5 +1738,73 @@ class ReleaseFixTicketPieces(LoopCase):
         self.assertFalse(os.path.exists(os.path.join(self.tmp, "wt", "runs", "fixreq")))
 
 
+class ReleaseSetup(LoopCase):
+    """#56: devloop.worktree_setup prepares the release checkout (the project's dependency install)
+    before devloop.release; its output is in the release log and a failed setup is a failed release
+    in which the command never runs."""
+
+    def setUp(self):
+        super().setUp()
+        with open(os.path.join(self.proj, ".gitignore"), "w") as fh:
+            fh.write(".setup-done\n.dep-installed\n")
+        git(self.proj, "add", ".gitignore")
+        git(self.proj, "commit", "-q", "-m", "ignore the setup markers")
+        self.ran = os.path.join(self.tmp, "release-ran")
+
+    def log_text(self):
+        with open(os.path.join(self.tmp, "wt", "runs", "release", "g1.log")) as fh:
+            return fh.read()
+
+    def land(self, **devloop):
+        self.config(**devloop)
+        self.add(1)
+        res = self.controller()
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertEqual(self.state(1), "landed")
+        return self.snap().groups["g1"]
+
+    def test_setup_runs_in_the_release_checkout_before_the_command_and_is_in_the_release_log(self):
+        g = self.land(worktree_setup='touch .setup-done; case "$PWD" in */release-*) '
+                                     'echo "SETUP-MARK $PWD"; echo dep > .dep-installed;; esac',
+                      release='test -f .dep-installed && echo "REL-MARK $PWD"')
+        self.assertEqual(g["release"], "ok", g.get("history"))
+        text = self.log_text()
+        lines = text.splitlines()
+        header = [i for i, ln in enumerate(lines)
+                  if ln.startswith("devloop: devloop.worktree_setup ran in the release checkout (its own log: ")]
+        setup = [i for i, ln in enumerate(lines) if ln.startswith("SETUP-MARK ")]
+        footer = [i for i, ln in enumerate(lines) if ln == "devloop: devloop.worktree_setup ok; devloop.release starts"]
+        rel = [i for i, ln in enumerate(lines) if ln.startswith("REL-MARK ")]
+        self.assertTrue(header and setup and footer and rel, text)
+        self.assertLess(header[0], setup[0], text)
+        self.assertLess(setup[0], footer[0], text)
+        self.assertLess(footer[0], rel[0], text)
+        self.assertEqual(lines[setup[0]].split(" ", 1)[1], lines[rel[0]].split(" ", 1)[1], text)
+        self.assertEqual(os.path.basename(lines[rel[0]].split(" ", 1)[1]), "release-g1", text)
+
+    def test_a_failed_setup_does_not_run_the_command_and_is_one_failed_release_without_a_rerun(self):
+        g = self.land(worktree_setup='touch .setup-done; case "$PWD" in */release-*) '
+                                     'echo DEP-FAIL-MARK; exit 1;; esac',
+                      release='touch %s; exit 0' % self.ran)
+        self.assertEqual(g["release"], "failed", g.get("history"))
+        self.assertFalse(os.path.exists(self.ran), "the release command ran after a failed setup")
+        text = self.log_text()
+        self.assertIn("devloop: devloop.worktree_setup ran in the release checkout", text)
+        self.assertIn("DEP-FAIL-MARK", text)
+        self.assertNotIn("devloop.worktree_setup ok", text)
+        decisions = [r for r in self.snap().inbox.values() if r["kind"] == "decision" and r["ref"] == "g1"]
+        self.assertEqual(len(decisions), 1, decisions)
+        self.assertIn("devloop.worktree_setup failed", decisions[0]["text"])
+        self.assertIn("DEP-FAIL-MARK", decisions[0]["text"])
+        # an exit 1 of the setup is not the release's rc 1: no fix ticket, no run once more
+        self.assertEqual(sorted(self.snap().tickets), ["1"])
+        self.assertFalse([e for e in g.get("history", []) if "run once more" in str(e.get("event"))], g)
+
+    def test_without_worktree_setup_the_release_log_is_the_commands_alone(self):
+        g = self.land(worktree_setup=None, release="echo ONLY-MARK")
+        self.assertEqual(g["release"], "ok")
+        self.assertEqual(self.log_text().strip(), "ONLY-MARK")
+
+
 if __name__ == "__main__":
     unittest.main()

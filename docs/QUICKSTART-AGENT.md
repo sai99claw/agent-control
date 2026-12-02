@@ -118,7 +118,10 @@ approves it.
 **`devloop.release`** — a shell command the controller runs once per landing (contract: A's
 `devloop/README.md`, "Release contract"). It is required. Point it at the project's existing
 release script if there is one; for a project with nothing to ship, use a no-op such as `"true"`.
-Never run the release command yourself to test it.
+Never run the release command yourself to test it. The release runs in a fresh checkout of the
+landed commit, prepared by `devloop.worktree_setup` like every devloop worktree: when the build
+needs installed packages, install them there (keyed on the checkout's own lockfile), not in the
+release script and not from the main checkout.
 
 **`devloop.phase`** (D-114)
 - `explore`: the project is still finding its requirements (prototype, early design). Workers merge
