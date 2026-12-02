@@ -1520,6 +1520,10 @@ change in the wrapper.
   runs `git status` itself to warn about a dirty tree drops that check: devloop runs
   `git status --porcelain --untracked-files=no` in the checkout after the release and names the
   modified tracked files on the release page. There is no `devloop.*` key for it.
+- Release dependencies: a project whose release script installs packages itself (or reads them from
+  the main checkout through `$AC_ROOT`) moves the install into `devloop.worktree_setup`, keyed on the
+  checkout's own lockfile; devloop runs it in the release checkout before the release, keeps its output
+  at the top of the release log and fails the release without running the command when it fails (#56).
 - Vacuous negative checks: a project that keeps such a rule in its own verifier memory or prompt rules
   (for example an entry in its memory/role/verifier.md that a negative check must be anchored on a
   positive one, or that every engine variant needs an assertion that fails before the change) can drop
@@ -1876,6 +1880,10 @@ in CLAUDE.md / AGENTS.md, and a file that must never change goes in `hard_block.
 ## Release contract
 
 Every project sets `devloop.release` (`actl run` refuses to start without it; `actl doctor` reports it missing). devloop runs it with `sh -c` once per landed group, after main moved to the group's landing commit, with the working directory a throwaway detached checkout of that commit, which devloop removes afterwards. The landing commit carries the `Release:` and `Tickets:` trailers.
+
+### Dependencies (#56)
+
+The release checkout is new for every run, so nothing a build needs that git does not track (installed packages, generated files) is in it, and nothing is taken from the main checkout. devloop prepares it the way it prepares every worktree it makes: `devloop.worktree_setup` runs in it (cwd = the checkout, `AC_ROOT` = the project root) after it is created and before the release command; there is no separate release key. A setup that installs dependencies therefore decides from the checkout's own lockfile (for example: copy the main checkout's installed folder only when its lockfile is the same, else run the package manager's clean install), so a landing that changed a lockfile gets the new packages in its regression worktree and in its release checkout alike. The release log `<worktrees>/runs/release/<group>.log` starts with a line `devloop: devloop.worktree_setup ran in the release checkout (its own log: <path>):`, the setup's output and, when it succeeded, `devloop: devloop.worktree_setup ok; devloop.release starts`. A setup that fails (or runs past 600 s) means the release command does not run: the release failed with one decision page whose first line is devloop's `devloop.worktree_setup failed in ...` text and whose log tail ends with the setup's output and that text; it is not run again and opens no fix ticket (only an exit 1 of the release command does that, see **Release exit codes**). With `worktree_setup` null the log has none of these lines.
 
 ### Environment
 
