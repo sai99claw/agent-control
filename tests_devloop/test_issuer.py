@@ -4175,10 +4175,6 @@ class BlockedCheckUnits(unittest.TestCase):
         self.assertEqual(firsts, [0, 1, 0])
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class CaseNamedExactly(unittest.TestCase):
     """Review item 21: a declared case names a definition exactly (alone, as Class.method, a dotted
     id or path::Class), never by a substring."""
@@ -4499,3 +4495,31 @@ class WorkerUnitTests(LoopCase):
         self.assertEqual(notes[0]["paths"], ["cases/extra_check.txt"])
         self.assertIn("select maps them to no id", notes[0]["why"])
         self.assertEqual(self.unit_runs(), [])
+
+
+class UnitTestClasses(unittest.TestCase):
+    """#57: a shared file's split loads only classes that can be test classes."""
+
+    def test_plain_private_and_mixin_classes_are_not_test_ids(self):
+        import ast
+        sys.path.insert(0, LOOP)
+        import ticket_issuer
+        src = (
+            "import unittest\n"
+            "from harness import LoopCase\n"
+            "class _RetiredT285:\n    x = 1\n"
+            "class Namespace:\n    y = 2\n"
+            "class Plain(object):\n    pass\n"
+            "class _MigrationCase:\n    pass\n"
+            "class Mixin(_MigrationCase):\n    pass\n"
+            "class _Base(unittest.TestCase):\n    pass\n"
+            "class Real(unittest.TestCase):\n    pass\n"
+            "class Mixed(_MigrationCase, unittest.TestCase):\n    pass\n"
+            "class ViaBase(_Base):\n    pass\n"
+            "class Imported(LoopCase):\n    pass\n"
+        )
+        self.assertEqual(ticket_issuer.test_classes(ast.parse(src)), ["Real", "Mixed", "ViaBase", "Imported"])
+
+
+if __name__ == "__main__":
+    unittest.main()

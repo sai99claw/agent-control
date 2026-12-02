@@ -363,6 +363,34 @@ def same_red_streak(t, r, red):
 ISSUER_LEFT = "the issuer's time left under devloop.issuer_timeout_seconds"   # a limit name
 
 
+def test_classes(tree):
+    """The top-level classes of a parsed test module that can be loaded as test ids (#57): not
+    private (`_Name`), and deriving from something other than `object`, where a base defined in the
+    same module counts only when it can itself be a test class (a plain mixin or namespace cannot).
+    A base imported from elsewhere is taken to be a TestCase; that cannot be told without importing."""
+    defs = [n for n in tree.body if isinstance(n, ast.ClassDef)]
+    local = {n.name: n for n in defs}
+    memo = {}
+
+    def able(node, seen=()):
+        if node.name in memo:
+            return memo[node.name]
+        ok = False
+        for base in node.bases:
+            name = base.id if isinstance(base, ast.Name) else None
+            if name == "object":
+                continue
+            if name in local and name not in seen and local[name] is not node:
+                if able(local[name], seen + (node.name,)):
+                    ok = True
+            elif name not in local:
+                ok = True     # unittest.TestCase, an imported base class, ...
+        memo[node.name] = ok
+        return ok
+
+    return [n.name for n in defs if not n.name.startswith("_") and able(n)]
+
+
 class Issuer:
     # Every Pending this issuer started (never cleared, unlike self.pending) and the seconds its
     # own test runs waited for a machine slot: neither counts against issuer_timeout_seconds.
@@ -1116,7 +1144,7 @@ class Issuer:
                 tree = ast.parse(fh.read())
         except (OSError, SyntaxError, ValueError):
             return None
-        return [n.name for n in tree.body if isinstance(n, ast.ClassDef) and not CASE_RE.search(n.name)]
+        return [name for name in test_classes(tree) if not CASE_RE.search(name)]
 
     def unit_ids(self, case_ids=()):
         """The ids of the worker's unit tests as the project's `select` maps unit_paths; [] when

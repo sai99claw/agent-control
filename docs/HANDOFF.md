@@ -859,3 +859,8 @@ Source: `sai99claw/tabby_pool` default branch, commit 7a5c0cfb (read 2026-10-21 
 - #56 診斷錯：發版本來就在新 worktree 跑、先跑 worktree_setup;只加了 setup 輸出進發版 log。該專案要改自己的 worktree_setup(依 lockfile 安裝)。
 - 全套:2590 過;紅的 3 個裡，ApproveHardBlock 那個是 #55 改行為後的舊期待(已改);pool_git 兩個是負載 flake(#47),單獨重跑都過。main 在 bfb2716 之後。
 - 三個 issue 都已留言並關閉。
+
+## 2026-12-02 issue #57
+- 我上一批 B5 的 `_split_shared` 把共用測試檔的每個頂層類別都當測試 id(含 `_Retired…` 命名空間、`_MigrationCase` mixin),unittest 載入丟 TypeError。
+- 改成 `ticket_issuer.test_classes`:只取不以 `_` 開頭、且有非 `object` 父類別的類別;同檔的父類別要本身也能當測試才算(mixin 不算),外部匯入的父類別當作 TestCase。
+- test_issuer 238 個只有 T11 v2 紅(#47 已知 flake,單獨重跑三次都過)。順手拿掉 test_issuer.py 中段一個多餘的 `if __name__ == "__main__"`。
