@@ -851,3 +851,11 @@ Source: `sai99claw/tabby_pool` default branch, commit 7a5c0cfb (read 2026-10-21 
 - **沒做成**:repo 改名 `keepdag`、About 說明與 topics。實測：這個雲端 session 的 GitHub proxy 擋 repo 設定寫入(HTTP 403),要使用者在 GitHub 網頁上自己改。改名後本機 `git remote set-url origin https://github.com/sai99claw/keepdag`。
 - 還沒做：看板截圖 `docs/assets/board.png`(README 裡的圖先註解掉)。
 - devloop 仍停著(D-107);開著的 issue:#3、#47、#48。
+
+## 2026-12-02 issue #54–#56(D-122)
+- repo 已由使用者改名 `sai99claw/keepdag`;本機 origin 已改新網址，issue API 要用 `repos/sai99claw/keepdag/...`。
+- #54 agy adapter 在 macOS 先解鎖帳號 keychain(空密碼、失敗忽略)。
+- #55 放回 ready 的票若組已關，自動開新組(改了 D-097 第 3 點的一部分);組序成環時留無組並在 list 標出。
+- #56 診斷錯：發版本來就在新 worktree 跑、先跑 worktree_setup;只加了 setup 輸出進發版 log。該專案要改自己的 worktree_setup(依 lockfile 安裝)。
+- 全套:2590 過;紅的 3 個裡，ApproveHardBlock 那個是 #55 改行為後的舊期待(已改);pool_git 兩個是負載 flake(#47),單獨重跑都過。main 在 bfb2716 之後。
+- 三個 issue 都已留言並關閉。
