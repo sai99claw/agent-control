@@ -906,7 +906,8 @@ class T86Acceptance(LoopCase):
         snap = self.snap()
         t2, g1 = snap.ticket("2"), snap.groups["g1"]
         self.assertEqual(t2.get("state"), "ready", t2)
-        self.assertIsNone(t2.get("group"), t2)
+        self.assertEqual(t2.get("group"), "g2", t2)       # issue #55: a new group of its own
+        self.assertEqual(snap.groups["g2"].get("members"), ["2"], snap.groups["g2"])
         self.assertEqual(g1.get("members"), ["1"], g1)
         self.assertTrue(g1.get("history"), g1)
         self.assertEqual(g1["history"][-1].get("event"), "member #2 left: back to ready", g1["history"])

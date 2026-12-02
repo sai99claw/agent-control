@@ -636,7 +636,10 @@ def user_reset(pool, ident, state, note, changes=None, cases_wrong=False, by=Non
         if state == "ready":
             row["round"], row["stuck"], row["run"] = 0, None, None
             row.pop("parked", None)    # the user's decision: the controller does not hold it back
-            leave_group(tx, row)
+            if isinstance(dag, dict) and dag.get("group"):
+                leave_group(tx, row)             # the opener's 'dag' part places it below
+            else:
+                dagedit.back_to_ready(tx, row, note)   # issue #55: a group, or the 'place it' event
         if "approval_pending" in row:
             row["approval_pending"] = False   # a user decision ends a pending approval
         event(row, "user decision: %s" % state, note=note[:500], fields=sorted(changes or {}),
@@ -667,6 +670,7 @@ def decide(cfg, pool, ident, decision, text, via, page, by=None):
         user_reset(pool, ident, "ready", text or "try again unchanged", by=by)
         ack(pool, page, by, ident, before)
         print("READY AGAIN #%s" % ident)
+        dagedit.print_place_hint(pool.snapshot(), ident)
         return 0
     rc = revise(cfg, pool, ident, "user", text, via=via, by=by)
     if rc in (0, 3):
@@ -860,6 +864,7 @@ def _revise(cfg, pool, ident, source, reason, via, by, cur, outcome):
             drop_cases(cfg, ident)
         outcome.update(kind="ready", note=res.get("note") or "")
         print("READY AGAIN after your decision: %s" % (res.get("note") or ""))
+        dagedit.print_place_hint(pool.snapshot(), ident)
         return 0
     if res.get("kind") == "question":
         name = pool.report("decision", ident, "#%s needs your decision (raised by the %s): %s" % (

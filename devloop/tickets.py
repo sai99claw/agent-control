@@ -31,12 +31,12 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from core import chain, memory  # noqa: E402
+from core import chain, dagedit, memory  # noqa: E402
 from core import dag as dagmod  # noqa: E402
 from core import accounts, cooldown, osx, pages, release  # noqa: E402
 from core.gitx import Git, GitError  # noqa: E402
 from core.config import Config, pool_for  # noqa: E402
-from core.pool import close_pages, event, frozen_reason, leave_group, shown_state  # noqa: E402
+from core.pool import close_pages, event, frozen_reason, shown_state  # noqa: E402
 
 
 def cmd_list(pool, args):
@@ -46,8 +46,12 @@ def cmd_list(pool, args):
         if not t or (not args.all and t.get("state") in ("landed", "cancelled")):
             continue
         extra = t.get("stuck", {}).get("reason") if t.get("state") == "stuck" else (t.get("target") or "")
+        title = t.get("title", "")
+        if dagedit.no_group(snap, ident):     # issue #55: nothing starts it, say so
+            extra = "no group"
+            title += "  (waits for: actl dag move %s --to gK|new)" % ident
         print("#%-5s %-9s r%-2s %-12s %s" % (ident, shown_state(t.get("state")), t.get("round", 0), extra or "",
-                                             t.get("title", "")))
+                                             title))
     for g in [snap.groups[gid] for gid in chain.sequence(snap)]:
         if args.all or g.get("state") not in ("landed", "cancelled"):
             print("%-6s %-9s %-10s fix %s  #%s" % (g["id"], g.get("state"), g.get("branch"),
@@ -97,14 +101,17 @@ def _set(pool, ident, state, why, by=None, page=None):
             t.pop("parked", None)    # the user readied it: the controller does not hold it back
             if "approval_pending" in t:
                 t["approval_pending"] = False   # 'set ready by main' ends a pending approval
-            leave_group(tx, t)
+            dagedit.back_to_ready(tx, t, why)
         event(t, "set %s by main" % state, why=why, **({"by": by} if by else {}))
         tx.put_ticket(t)
         ack_in(tx, page, by)
         close_pages(tx, ident, "tickets ready" if state == "ready" else "tickets cancel")
     pool.update(change, "#%s: %s (main)" % (ident, state))
     print("#%s is %s" % (ident, state))
+    if state == "ready":
+        dagedit.print_place_hint(pool.snapshot(), ident)
     return 0
+
 
 
 def cmd_ready_group(pool, cfg, gid, why, note=None, by=None, page=None, via=None):
@@ -483,20 +490,19 @@ def cmd_approve(pool, args):
         at = osx.now()
         t["approval"] = {"by": by, "at": at, "reason": reason, "page": page, "fingerprint": hb.get("fingerprint"),
                          "paths": hb.get("paths"), "lines": hb.get("lines")}
-        event(t, "hard_block approved", by=by, reason=reason, page=page, fingerprint=hb.get("fingerprint"))
         t["approval_pending"] = True   # ends when the approved change merges or is left (ticket_issuer.approval_pending)
         t["state"] = "ready"
         t["round"], t["stuck"], t["run"] = 0, None, None
         t.pop("parked", None)
-        leave_group(tx, t)
+        dagedit.back_to_ready(tx, t, reason)
+        event(t, "hard_block approved", by=by, reason=reason, page=page, fingerprint=hb.get("fingerprint"))
         tx.put_ticket(t)
         ack_in(tx, page, by)
         close_pages(tx, ident, "tickets approve")
         return t
     t = pool.update(change, "#%s: hard_block approved (main)" % ident)
     print("#%s approved: its change as page %s listed it may merge; it is ready" % (ident, page))
-    if not t.get("group"):
-        print("#%s has no group: place it with actl dag move %s --to gK|new" % (ident, ident))
+    dagedit.print_place_hint(pool.snapshot(), ident)
     return 0
 
 
