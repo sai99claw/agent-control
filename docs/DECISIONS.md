@@ -512,3 +512,12 @@ agy/API key 轉接器與 D-102 第 3 點「多 CLI 轉接器與多帳號這一�
    之後同一輪起的子程序繼承 SIG_IGN,bash 無法 trap 啟動時已被忽略的訊號，所以 T207 的 trap 不跑、`TimeoutGraceUnits` 也紅。
 2. 只改測試:`run_go` 先記下兩個訊號的處理方式，測試結束還原。`ticket_issuer.py` 不改(真的 issuer 接著就結束，忽略是對的)。
 3. 依使用者原話，這次不開票、不經 controller(一次性例外)。實測：修正 commit `dab6dcc` 在主線推之前已經由 merge `9f06122` 進了 main;主線只推這則記錄。
+
+## D-121(2026-12-02)開源：對外名稱 KeepDAG,repo 改名 keepdag
+使用者原話(貼上的開源計畫):「GitHub Repo Settings → Rename `agent-control` → `keepdag`」;「保留 `bin/actl` 與內部模組名，不做破壞相容的改名」。
+1. 對外名稱 KeepDAG,GitHub repo 改名 `keepdag`;CLI 仍是 `bin/actl`,內部模組名、`~/.agent-control/` 帳號庫路徑、`AC_*` 環境變數都不改。
+2. README 分兩份:`README.md`(英文)與 `README.zh-TW.md`(中文，原內容),互相連結;stable 期還沒做的五項標「規劃中」(#48)。
+3. 授權 MIT(`LICENSE`,2026 sai99claw)。
+4. 看板截圖之後補:`docs/assets/board.png`,README 裡的圖先註解掉。
+5. A 自己的 `board/config.json` 拿掉 `delegate_reading`、`delegate_model`,改用 D-117 的預設(全部角色、低一階)。
+6. 推論：舊網址 `github.com/sai99claw/agent-control` 由 GitHub 轉址;T 的 `../agent-control` 資料夾與 launchd 路徑不受影響。
