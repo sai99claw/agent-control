@@ -842,3 +842,12 @@ Source: `sai99claw/tabby_pool` default branch, commit 7a5c0cfb (read 2026-10-21 
 - 使用者說「直接改 你合進去八」,主線沒開票。修正 commit `dab6dcc` 已經由 merge `9f06122` 進了 main(不是主線推的)。
 - 實測:`test_issuer test_regression_fixer.T207Acceptance`(235 個)與七個模組全跑(1021 個)都綠。
 - 觀察到一次 `FreeRounds.test_only_free_rounds_stop_at_twice_max_rounds` 紅(`stuck/error` 而非 `stuck/rounds`),當時兩組測試同時跑;單獨重跑都綠。推論是負載下的偶發，未證實。
+
+## 2026-12-02 開源準備(KeepDAG,D-121)
+- 已做：英文 `README.md`、中文 `README.zh-TW.md`、`LICENSE`(MIT)、D-121;A 的 `board/config.json` 拿掉 `delegate_reading`/`delegate_model`。
+- 已做(B5):`unit_paths()` 不再因為檔案帶 case 標記就跳過;worker 與驗證者共用的檔案，只跑 worker 自己的類別(`_split_shared`,目前沒有測試覆蓋這段拆分)。
+- 已做(B7):`availability.refresh()` 快取命中且 `cooldown.json` 沒變時，不再拿 cooldown 鎖。
+- 全套:2584 過、1 紅(T54 item4,#47 已知負載 flake,單獨重跑三次都過)。main 在 f04e471。
+- **沒做成**:repo 改名 `keepdag`、About 說明與 topics。實測：這個雲端 session 的 GitHub proxy 擋 repo 設定寫入(HTTP 403),要使用者在 GitHub 網頁上自己改。改名後本機 `git remote set-url origin https://github.com/sai99claw/keepdag`。
+- 還沒做：看板截圖 `docs/assets/board.png`(README 裡的圖先註解掉)。
+- devloop 仍停著(D-107);開著的 issue:#3、#47、#48。
