@@ -1131,7 +1131,10 @@ which lies outside every repository so that no key or login file is ever committ
   --max-effort T` runs model `M-<lower of E and T>`; without `--max-effort` the model is passed as
   written). `--chrome-shim P` writes `<account folder>/.agent-control-chrome-shim`, which runs P
   with `--use-mock-keychain`, and sets `CHROME_BIN` to it (the swapped HOME has no login keychain,
-  so headless Chrome would hang). agy's output is printed as it comes, its stdout lines behind
+  so headless Chrome would hang). On macOS, when `<account folder>/Library/Keychains/login.keychain-db`
+  exists, the adapter first runs `security unlock-keychain -p "" <that file>` with HOME set to the
+  account folder (agy keeps its OAuth token there, and the keychain starts locked after a reboot);
+  only the empty password is tried, and any failure is silent and does not stop the run. agy's output is printed as it comes, its stdout lines behind
   `agy-out| ` and its stderr lines behind `agy-err| `, and agy's usage and
   errors are restated as codex events: `thread.started`, `turn.completed` with cache reads
   counted in the input tokens, and an `error` event with agy's own text (the last 2000

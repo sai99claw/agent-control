@@ -3,6 +3,8 @@
 [--chrome-shim PATH] <agy arguments>` reads the prompt from stdin and runs the agy CLI found on
 PATH (not this adapter) on that account: the account's folder as HOME, an api_key account's key
 in its key_env (else GEMINI_API_KEY), the prompt as the -p argument, the terminal sandbox off.
+On darwin it first tries to unlock the account's own login keychain with the empty password (agy
+keeps its OAuth token there, and the keychain starts locked after a reboot); a failure is ignored.
 With both --effort and --max-effort the lower of the two is folded into the model id
 (M-<effort>). agy's output is printed as it comes, its stdout lines behind 'agy-out| ' and its
 stderr lines behind 'agy-err| ', and its usage and errors are restated as codex events
@@ -27,6 +29,8 @@ OWN = ("--model", "--effort", "--max-effort", "--chrome-shim")
 SHIM = ".agent-control-chrome-shim"
 PROMPT_LIMIT = 120 * 1024     # bytes; Linux refuses one argument over 128 KiB (MAX_ARG_STRLEN)
 OUT, ERR = "agy-out| ", "agy-err| "
+KEYCHAIN = os.path.join("Library", "Keychains", "login.keychain-db")
+KEYCHAIN_TIMEOUT = 30         # seconds; `security` must never hold up the run
 KEEP = 2000                   # characters of each of stderr and stdout kept in the error event
 
 
@@ -86,6 +90,23 @@ def write_shim(folder, chrome):
             pass
         raise
     return path
+
+
+def unlock_keychain(home):
+    """On darwin, unlock `home`'s login keychain with the empty password (HOME=home), so agy can read
+    its OAuth token headless. A no-op when the keychain is missing or already unlocked; a keychain
+    with a real password stays locked. Any failure is ignored and nothing is printed."""
+    if sys.platform != "darwin":
+        return
+    keychain = os.path.join(home, KEYCHAIN)
+    if not os.path.exists(keychain):
+        return
+    try:
+        subprocess.run(["security", "unlock-keychain", "-p", "", keychain], env=dict(os.environ, HOME=home),
+                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       timeout=KEYCHAIN_TIMEOUT)
+    except (OSError, subprocess.SubprocessError):
+        pass
 
 
 def _count(v):
@@ -184,6 +205,7 @@ def main(argv):
         sys.stdout.flush()
         return 1
     env["HOME"] = account["dir"]
+    unlock_keychain(account["dir"])
     if "--chrome-shim" in own:
         try:
             env["CHROME_BIN"] = write_shim(account["dir"], own["--chrome-shim"])

@@ -2075,6 +2075,80 @@ class AgyAdapterUnits(unittest.TestCase):
         with open(shim) as fh:
             self.assertEqual(fh.read(), "#!/bin/sh\nexec '/opt/c d/chrome' --use-mock-keychain \"$@\"\n")
 
+    def test_unlocks_the_account_keychain_on_darwin(self):
+        """#54: on darwin, before agy starts, `security unlock-keychain -p "" <account>/Library/Keychains/
+        login.keychain-db` runs with HOME=<account>; not when that file is missing, not off darwin, and a
+        failing or missing `security` does not stop agy."""
+        import contextlib
+        import io
+        import shutil
+        import tempfile
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        acct = os.path.join(tmp, "reg", "agy", "a1")
+        os.makedirs(acct)
+        with open(os.path.join(acct, "account.json"), "w") as fh:
+            json.dump({"cli": "agy", "kind": "login"}, fh)
+        with open(os.path.join(acct, "oauth.json"), "w") as fh:
+            fh.write("{}")
+        keychain = os.path.join(acct, "Library", "Keychains", "login.keychain-db")
+        fakebin = os.path.join(tmp, "fakebin")
+        os.makedirs(fakebin)
+        sec_log, agy_log = os.path.join(tmp, "security.jsonl"), os.path.join(tmp, "agy.jsonl")
+        record = ("#!%s\nimport json, os, sys\n"
+                  "open(%r, 'a').write(json.dumps({'argv': sys.argv[1:], 'home': os.environ.get('HOME')}) + '\\n')\n")
+        with open(os.path.join(fakebin, "agy"), "w") as fh:
+            fh.write(record % (sys.executable, agy_log) + "print('{\"status\": \"SUCCESS\"}')\n")
+        os.chmod(os.path.join(fakebin, "agy"), 0o755)
+
+        def fake_security(rc):
+            with open(os.path.join(fakebin, "security"), "w") as fh:
+                fh.write(record % (sys.executable, sec_log) + "sys.stderr.write('security: boom\\n')\nsys.exit(%d)\n" % rc)
+            os.chmod(os.path.join(fakebin, "security"), 0o755)
+
+        def lines(path):
+            if not os.path.exists(path):
+                return []
+            with open(path) as fh:
+                out = [json.loads(x) for x in fh]
+            os.unlink(path)
+            return out
+
+        mod = self.load()
+        env = {"PATH": fakebin + os.pathsep + os.environ.get("PATH", ""), "AC_ACCOUNTS_DIR": os.path.join(tmp, "reg"),
+               "GIT_CONFIG_GLOBAL": os.devnull, "HOME": os.path.join(tmp, "parent-home")}
+
+        def run(platform, path=None):
+            out, err = io.StringIO(), io.StringIO()
+            use = dict(env, PATH=path) if path else env
+            with mock.patch.dict(os.environ, use, clear=True), mock.patch.object(mod.sys, "platform", platform), \
+                    mock.patch.object(mod.sys, "stdin", io.StringIO("hi")), \
+                    contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = mod.main(["agy", "--account", "agy/a1"])
+            ran = lines(agy_log)
+            self.assertEqual(code, 0, out.getvalue() + err.getvalue())
+            self.assertEqual(len(ran), 1, "agy ran once")
+            self.assertEqual(ran[0]["home"], acct)
+            self.assertNotIn("boom", out.getvalue() + err.getvalue(), "security's stderr is silenced")
+            return lines(sec_log)
+
+        fake_security(0)
+        # no keychain file: security is not called
+        self.assertEqual(run("darwin"), [])
+        os.makedirs(os.path.dirname(keychain))
+        with open(keychain, "w") as fh:
+            fh.write("")
+        want = [{"argv": ["unlock-keychain", "-p", "", keychain], "home": acct}]
+        self.assertEqual(run("darwin"), want)
+        # not on Linux
+        self.assertEqual(run("linux"), [])
+        # a failing security does not stop agy
+        fake_security(51)
+        self.assertEqual(run("darwin"), want)
+        # no security program on PATH does not stop agy either
+        os.unlink(os.path.join(fakebin, "security"))
+        self.assertEqual(run("darwin", path=fakebin), [])
+
 
 # ---- per-account parks: acceptance ----
 
