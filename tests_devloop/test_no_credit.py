@@ -365,6 +365,21 @@ class Wrapper(LoopCase):
             gone = availability.refresh(Config(self.proj))
         self.assertEqual([k for k, _ in gone], ["claude/a1"])
 
+    def test_53_a_cached_result_already_applied_skips_the_cooldown_lock_until_the_file_changes(self):
+        from core import availability
+        self.park("claude/a2 opus")
+        self.config(availability=self.probe([{"account": "claude/a1", "usable": True}]))
+        cfg = Config(self.proj)
+        with mock.patch.object(cooldown, "drop", wraps=cooldown.drop) as drop, \
+                contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(availability.refresh(cfg), [])
+            self.assertEqual(availability.refresh(cfg), [])
+            self.assertEqual(drop.call_count, 1)                 # same cached result, same file: no lock
+            self.park("claude/a1 opus")                          # a new record: the file changed
+            self.assertEqual([k for k, _ in availability.refresh(cfg)], ["claude/a1 opus"])
+            self.assertEqual(drop.call_count, 2)
+        self.assertEqual(sorted(self.records()), ["claude/a2 opus"])
+
     def test_53_no_credit_and_login_records_stay_without_state_ok(self):
         w = self.exe("acct1", ["echo '{\"kind\": \"done\"}' > \"$DEVLOOP_RESULT\""])
         key = "%s --model m" % w

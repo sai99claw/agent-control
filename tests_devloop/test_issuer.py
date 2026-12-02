@@ -4466,6 +4466,28 @@ class WorkerUnitTests(LoopCase):
         self.assertTrue(self.main_has("cases/test_more_1.py"))
         self.assertEqual(self.unit_runs(), [])
 
+    def test_a_red_unit_test_in_the_verifiers_case_file_sends_the_worker_back(self):
+        # the worker adds its own (red) unit test to the file the verifier's case lives in: the
+        # file carries the case mark but changed beyond the case classes, so it is run
+        path = os.path.join(self.proj, "board", "config.json")
+        with open(path) as fh:
+            cfg = json.load(fh)
+        cfg["tests"]["unittest"] = {"roots": ["cases", "tests"]}
+        with open(path, "w") as fh:
+            json.dump(cfg, fh)
+        git(self.proj, "commit", "-qam", "unittest roots")
+        self.config(max_rounds=2)
+        both = ("import unittest\n\n\nclass T1Acceptance(unittest.TestCase):\n"
+                "    def test_it(self):\n        self.assertTrue(True)\n\n\n"
+                "class UnitTests(unittest.TestCase):\n    def test_it(self):\n        pass  # FAIL\n")
+        # round 2 writes it on top of the merged cases branch (round 1 is a plain red case)
+        t = self.run_one({"cases/test_case_1.py": both},
+                         verifier={"1": ["py_cases"]}, worker={"1": ["wrong", "write_files"]})
+        self.assertEqual((t["state"], t["stuck"]["reason"]), ("stuck", "rounds"), t.get("feedback"))
+        self.assertEqual(self.unit_runs(), [["test_case_1"]], t.get("feedback"))
+        self.assertIn("unit tests (test_case_1)", t["feedback"][-1])
+        self.assertFalse(self.main_has("impl_1.txt"))
+
     def test_files_select_cannot_map_are_noted_and_not_run(self):
         t = self.run_one({"cases/extra_check.txt": "x\n"}, worker={"1": ["write_files"]})
         self.assertEqual((t["state"], t["round"]), ("landed", 1), t["history"])

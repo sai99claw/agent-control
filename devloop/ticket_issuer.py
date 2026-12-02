@@ -109,7 +109,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from core import agents, chain, cooldown, inflight, logtail, memory, osx, pages, phase, sandbox, slots, testrun, ticketlock, worktrees  # noqa: E402
-from core.cases import blob, case_definitions, case_mark, changed_definitions, is_test_path, test_roots  # noqa: E402,F401
+from core.cases import CASE_RE, blob, case_definitions, case_mark, changed_beyond_cases, changed_definitions, is_test_path, test_roots  # noqa: E402,F401
 from core.config import SIMPLE_CHAINS, Config, pool_for  # noqa: E402
 from core.gitx import Git, GitError, TreeInUse  # noqa: E402
 from core.pool import event  # noqa: E402
@@ -1081,7 +1081,9 @@ class Issuer:
     def unit_paths(self):
         """The worker's unit test files (D-118): the test paths (is_test_path with the project's
         rules) the ticket branch added or changed since it left the target and still has, without
-        the verifier's: a file that carries the case mark, or one exactly as the cases branch has it."""
+        the verifier's: a file exactly as the cases branch has it, or one that carries the case mark
+        and differs from the cases branch's only in its case classes (or that branch lacks it). A
+        file both changed is the worker's too when it changed more than the case classes."""
         g = Git(self.wt)
         mark = case_mark(self.id)
         roots = test_roots(self.cfg)
@@ -1097,12 +1099,24 @@ class Issuer:
                 continue
             try:
                 with open(full, encoding="utf-8", errors="replace") as fh:
-                    if mark in fh.read():
-                        continue
+                    marked = mark in fh.read()
             except OSError:
+                continue
+            if marked and not (theirs and blob(g, theirs, path)
+                               and changed_beyond_cases(g, theirs, "HEAD", path)):
                 continue
             out.append(path)
         return out
+
+    def _unit_classes(self, path):
+        """The top-level class names of the worker's test file `path` that are no case, or None
+        when it does not parse."""
+        try:
+            with open(os.path.join(self.wt, path), encoding="utf-8", errors="replace") as fh:
+                tree = ast.parse(fh.read())
+        except (OSError, SyntaxError, ValueError):
+            return None
+        return [n.name for n in tree.body if isinstance(n, ast.ClassDef) and not CASE_RE.search(n.name)]
 
     def unit_ids(self, case_ids=()):
         """The ids of the worker's unit tests as the project's `select` maps unit_paths; [] when
@@ -1113,11 +1127,36 @@ class Issuer:
         self.check_time()
         ids, unmapped, why = testrun.select(self.cfg, self.wt, paths, timeout=self.left())
         ids = [i for i in ids if i not in case_ids]
+        if not why:
+            ids = self._split_shared(paths, ids, case_ids)
         skipped = paths if why else unmapped
         if skipped:
             why = why or "the test interface's select maps them to no id"
             self.save(lambda x: event(x, "unit tests not run before merging", paths=skipped[:10], why=why),
                       "unit tests not run")
+        return ids
+
+    def _split_shared(self, paths, ids, case_ids):
+        """A file the worker and the verifier both changed selects one id that would run the
+        verifier's cases again: an id some case id is nested under (`<id>.<...>`) becomes one id
+        per class of that file that is no case. The id stays whole when the file does not parse."""
+        mark = case_mark(self.id)
+        shared = []
+        for path in paths:
+            try:
+                with open(os.path.join(self.wt, path), encoding="utf-8", errors="replace") as fh:
+                    if mark in fh.read():
+                        shared.append(path)
+            except OSError:
+                pass
+        for path in shared:
+            mine, _, why = testrun.select(self.cfg, self.wt, [path], timeout=self.left())
+            classes = None if why else self._unit_classes(path)
+            if classes is None:
+                continue
+            for ident in [i for i in mine if i in ids and any(c.startswith(i + ".") for c in case_ids)]:
+                at = ids.index(ident)
+                ids[at:at + 1] = [x for x in ("%s.%s" % (ident, c) for c in classes) if x not in ids]
         return ids
 
     def unit_run(self, ids):
