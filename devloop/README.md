@@ -555,7 +555,13 @@ ticket written before this change has no group and gets a group of its own at th
 one group each, in ticket order, once its dependencies allow (each is landed, running, merged, or
 ready in an open group; first event `opened for #N, which had no open group`), so nothing is lost;
 only those are adopted: a ticket that left its group, or whose group is not open, waits for
-`actl dag move N --to gK|new` (D-097 3; the idle page says so). The group-size setting and the DAG's `verify` are
+`actl dag move N --to gK|new` (D-097 3; the idle page says so). Putting a ticket back to ready is
+the main session's decision on it (`--decision retry`, a user revise ending ready, `tickets ready N`,
+`tickets approve`, issue #55): a ticket whose group is not open leaves it and, with no group then,
+becomes the only member of a new group at the end of the chain (event `opened for #N, back to ready
+with no open group`), under the check `actl dag move N --to new` makes; when that check refuses (the
+group order would be a cycle) it stays without a group, the command prints `#N has no open group:
+place it with actl dag move N --to gK|new`, and `tickets list` shows it as `no group` with that hint. The group-size setting and the DAG's `verify` are
 gone; a config or `dag.json` that still has them is accepted.
 
 Groups form one chain (issue #6), ordered by the DAG (issue #13), so a group id is only a name.

@@ -2,6 +2,7 @@
 scheduling, not ticket content, so these changes never touch a ticket's text.
 
     apply(tx, ident, by, why, add=M | drop=M | to=G|"new")
+    back_to_ready(tx, ticket, why)                  issue #55: a ticket put back to ready gets a group
     after_apply(tx, a, by, why, add=B | drop=B)    D-099: group a comes after group b, or no longer
 
 runs inside one pool write (Pool.update). Every check runs on the data `tx` read, on an in-memory
@@ -17,7 +18,7 @@ import re
 from . import chain
 from . import dag as dagmod
 from . import osx
-from .pool import Snapshot, close_pages, event, frozen_reason, new_group
+from .pool import Snapshot, close_pages, event, frozen_reason, leave_group, new_group
 
 DONE = ("landed", "cancelled")
 TEXT_FIELDS = ("objective", "acceptance", "test_plan", "outline", "notes")
@@ -230,6 +231,42 @@ def apply(tx, n, by, why, add=None, drop=None, to=None, mentions=True):
     event(t, "dag: moved from %s to %s" % (old_name, gid), by=by, why=why)
     tx.put_ticket(t)
     return None
+
+
+def back_to_ready(tx, t, why):
+    """`t` (tx.ticket's row, already set to ready) is put back to ready by a user or main decision
+    (retry, tickets ready, approve): it leaves a group that is not open (pool.leave_group) and, with
+    no group then, becomes the only member of a new group at the end of the chain - the group the
+    opener makes for a new ticket with no open group (pool.new_group) - after the check `actl dag
+    move N --to new` makes (issue #55; the decision to put it back is the main session's, D-097 3).
+    Returns None, or the refusal line when that check refuses; the ticket then stays without a
+    group, waiting for `actl dag move`, and gets one event saying so."""
+    leave_group(tx, t)
+    if t.get("group"):
+        return None
+    n = str(t["id"])
+    bad = check(tx.data, n, why or "back to ready", to="new")
+    if bad:
+        event(t, "no group: %s; place it with actl dag move %s --to gK|new" % (bad, n))
+        return bad
+    gid = new_group(tx, [n], "opened for #%s, back to ready with no open group" % n)
+    t["group"], t["target"] = gid, None
+    event(t, "group: %s, back to ready with no open group" % gid)
+    return None
+
+
+def no_group(snap, ident):
+    """True when #ident is ready and in no open group: nothing starts it until `actl dag move`
+    (a ticket written before groups, with no "group" field, is adopted by the controller instead)."""
+    t = snap.tickets.get(str(ident)) or {}
+    return (t.get("state") == "ready" and "group" in t
+            and (snap.groups.get(t.get("group") or "") or {}).get("state") != "open")
+
+
+def print_place_hint(snap, ident):
+    """After a CLI put #ident back to ready: the 'place it' line when it is left with no open group."""
+    if no_group(snap, ident):
+        print("#%s has no open group: place it with actl dag move %s --to gK|new" % (ident, ident))
 
 
 def after_check(data, a, b, why, add):
