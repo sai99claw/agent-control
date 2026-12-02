@@ -3018,7 +3018,8 @@ class ApproveHardBlock(LoopCase):
                                                    "at": "2026-11-28T00:00:00Z", "hard_block": self.HB}, **extra)
         return self.pool.report("decision", "1", "#1 is stuck (hard_block): x", hard_block=self.HB)
 
-    def test_ready_transition_leaves_a_closed_group_and_says_how_to_place_it(self):
+    def test_ready_transition_leaves_a_closed_group_for_a_new_one(self):
+        # #55 (D-122): back to ready out of a closed group opens a new group, as `dag move --to new` would
         self.pool.update(lambda tx: tx.put_group({"id": "g1", "state": "cancelled", "members": ["1"],
                                                   "branch": "int/g1", "job": None}), "test: g1")
         page = self.stuck_one(group="g1", target="int/g1")
@@ -3026,9 +3027,11 @@ class ApproveHardBlock(LoopCase):
         self.assertEqual(res.returncode, 0, res.stderr)
         lines = res.stdout.splitlines()
         self.assertTrue(lines[0].startswith("#1 approved"), res.stdout)
-        self.assertIn("actl dag move 1 --to gK|new", lines[1])
+        self.assertNotIn("actl dag move", res.stdout)
         t = self.snap().ticket("1")
-        self.assertEqual((t["state"], t["group"], t["target"]), ("ready", None, None))
+        self.assertEqual(t["state"], "ready")
+        self.assertNotIn(t["group"], (None, "g1"))
+        self.assertEqual(self.snap().groups[t["group"]]["members"], ["1"])
         self.assertEqual(self.snap().groups["g1"]["members"], [])
         self.assertEqual([h["event"] for h in t["history"]][-1:], ["hard_block approved"])
         self.assertNotIn("set ready by main", [h["event"] for h in t["history"]])
