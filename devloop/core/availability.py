@@ -169,11 +169,29 @@ def describe(row):
     return "%s %s" % (kind, row[kind])
 
 
+# (project root, probe run time, usable rows) last applied by this process, with the cooldown
+# file's state then: a refresh on the same cached result skips the cooldown lock until the file changes
+_applied = None
+
+
+def _cooldown_state():
+    """(inode, mtime_ns, size) of the cooldown file, ("missing",) when there is none, None when
+    it cannot be read (then nothing is skipped)."""
+    try:
+        st = os.stat(cooldown.path())
+    except FileNotFoundError:
+        return ("missing",)
+    except OSError:
+        return None
+    return (st.st_ino, st.st_mtime_ns, st.st_size)
+
+
 def refresh(cfg):
     """Before a chain is picked: probe (cached) and drop the records its usable rows clear. One
     line per dropped record, and one line for a probe that failed when it ran, go to stderr (the
     run's log). Returns the dropped [(key, record)]; [] when devloop.availability is not
     set, the probe failed or nothing matched. Never raises for the probe's sake."""
+    global _applied
     values = getattr(cfg, "values", None)
     if not isinstance(values, dict) or not values.get("availability"):
         return []
@@ -189,6 +207,10 @@ def refresh(cfg):
     usable = [r for r in rows or [] if r.get("usable") is True]
     if not usable:
         return []
+    seen = (cfg.root, at, tuple(sorted(describe(r) for r in usable)))
+    state = _cooldown_state()
+    if not ran and state is not None and _applied == (seen, state):
+        return []        # this cached result was already applied and no record was written since
     why = {}
 
     def match(key, rec):
@@ -198,6 +220,9 @@ def refresh(cfg):
                 return True
         return False
     gone = cooldown.drop(match, "availability")
+    # the state from before the drop: a drop that removed records rewrote the file, so the next
+    # refresh looks once more (and finds nothing); a record written meanwhile is never skipped
+    _applied = (seen, state) if state is not None else None
     for key, rec in gone:
         print("availability: %s is usable: dropped the %s record of %s%s" % (
             describe(why[key]), rec.get("state"), key, " (until %s)" % rec["until"] if rec.get("until") else ""),
