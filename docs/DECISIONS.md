@@ -521,3 +521,17 @@ agy/API key 轉接器與 D-102 第 3 點「多 CLI 轉接器與多帳號這一�
 4. 看板截圖之後補:`docs/assets/board.png`,README 裡的圖先註解掉。
 5. A 自己的 `board/config.json` 拿掉 `delegate_reading`、`delegate_model`,改用 D-117 的預設(全部角色、低一階)。
 6. 推論：舊網址 `github.com/sai99claw/agent-control` 由 GitHub 轉址;T 的 `../agent-control` 資料夾與 launchd 路徑不受影響。
+
+## D-122(2026-12-02)issue #54–#56:agy 解鎖 keychain、回到 ready 的票自動開組、發版依賴走 worktree_setup
+使用者原話:「看新issue 解他」
+1. #54(實測：舊 wrapper 有、A 的 agy adapter 沒有):macOS 上啟動 agy 前，若帳號資料夾有 `Library/Keychains/login.keychain-db`,
+   以 HOME=帳號資料夾跑 `security unlock-keychain -p ""`;只試空密碼，失敗一律忽略、不印。
+2. #55(實測：單一成員的組關掉後 retry,票變成 ready 但 `group: null`,controller 永遠不派):
+   retry、使用者 revise 後回到 ready、`tickets ready`、`tickets approve` 這幾條把票放回 ready 的路，若票已沒有開著的組，
+   就用開題者同一個函式(`pool.new_group`)開一個只有它的新組，排在鏈尾(等同自動做 `actl dag move N --to new`)。
+   這改了 D-097 第 3 點的一部分:controller 仍不自己重新分組;但「放回 ready」這個主線/使用者的動作，現在連帶給它一個組。
+   組序會成環時不開組，票留在無組狀態，`tickets list` 標「waits for: actl dag move」。
+3. #56(推論，由程式碼核對):發版不是在 main checkout 跑，而是在新建的 `release-<group>` worktree,
+   跑發版指令前已先跑 `devloop.worktree_setup`;所以缺套件是專案的 worktree_setup 沒依該 checkout 的 lockfile 安裝。
+   不加新設定;改成把 worktree_setup 的輸出寫進發版 log(失敗時頁上看得到),文件寫明依賴安裝放在 worktree_setup。
+   發版失敗後的自動重跑不改:setup 失敗本來就不重跑;發版指令 rc 1 才開修正票並重跑一次。
