@@ -864,3 +864,11 @@ Source: `sai99claw/tabby_pool` default branch, commit 7a5c0cfb (read 2026-10-21 
 - 我上一批 B5 的 `_split_shared` 把共用測試檔的每個頂層類別都當測試 id(含 `_Retired…` 命名空間、`_MigrationCase` mixin),unittest 載入丟 TypeError。
 - 改成 `ticket_issuer.test_classes`:只取不以 `_` 開頭、且有非 `object` 父類別的類別;同檔的父類別要本身也能當測試才算(mixin 不算),外部匯入的父類別當作 TestCase。
 - test_issuer 238 個只有 T11 v2 紅(#47 已知 flake,單獨重跑三次都過)。順手拿掉 test_issuer.py 中段一個多餘的 `if __name__ == "__main__"`。
+
+## 2026-12-03 issue #58(D-123)
+- 開題者：票新增 `updates_tests`(path、acceptance、old),只有開題者寫;worker 看得到、可直接改。
+- 修正者:`auto_fixer.audit_round` 允許改同組成員票 `updates_tests` 列的測試，或交件 `test_updates` 聲明(票須在組內、驗收條件須存在);
+  驗收案例檔、刪測試、加 skip、減少測試數一律退回。允許的改動記組事件，落地頁列出。D-110 因此修改。
+- worker 交件後:`core/affected.py` 從非測試檔的 diff 抓函式名與被刪的舊字串,issuer 對引用它們的其他測試檔跑快速層
+  (`devloop.affected_tests`,預設 30,0 關),base 上也紅的不算;紅了退回 worker。
+- 全套 2617 過，只有 test_pool_git backoff 紅(#47 負載 flake,單獨重跑過)。
