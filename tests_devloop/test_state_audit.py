@@ -139,5 +139,35 @@ class F2StoppedAfterIntegrate(LoopCase):
         self.assertEqual(self.state(1), "ready")
 
 
+class F6ClaimAfterMove(LoopCase):
+    """dispatch reads a snapshot, then claims: an `actl dag move` in between must not leave the
+    ticket running in its old group while its new group lists it too."""
+
+    def test_a_move_between_snapshot_and_claim_is_not_claimed(self):
+        import ticket_controller
+        from controller import dispatch
+        from core.config import Config
+        self.add(1)
+        self.add(2)          # g1 keeps a member after the move, so it stays open
+        put(self.pool, dict(self.snap().ticket("2"), group="g1", state="merged", target="int/g1"))
+        put(self.pool, dict(self.snap().ticket("1"), group="g1"),
+            {"id": "g1", "branch": "int/g1", "state": "open", "members": ["1", "2"], "fix_round": 0, "job": None})
+        put(self.pool, None, {"id": "g2", "branch": "int/g2", "state": "open", "members": [], "fix_round": 0,
+                              "job": None}, why="g2")
+        before = self.snap()                       # what dispatch decided on
+        res = self.run_py("dag_edit.py", "move", "1", "--to", "g2", "--reason", "race")
+        self.assertEqual(res.returncode, 0, res.stderr)
+        c = ticket_controller.Controller(Config(self.proj), self.pool)
+        spawned = []
+        with mock.patch.object(dispatch.osx, "spawn", lambda argv, **kw: spawned.append(argv) or mock.Mock()):
+            c.dispatch(before)
+        t = self.snap().ticket("1")
+        groups = self.snap().groups
+        holders = sorted(gid for gid, g in groups.items() if "1" in (g.get("members") or []))
+        self.assertEqual(holders, ["g2"], groups)
+        self.assertEqual((t["state"], t["group"]), ("ready", "g2"))
+        self.assertEqual(spawned, [])
+
+
 if __name__ == "__main__":
     unittest.main()

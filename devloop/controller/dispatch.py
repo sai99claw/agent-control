@@ -231,7 +231,8 @@ class DispatchMixin:
 
         def change(tx):
             t = tx.ticket(ident)
-            if t.get("state") != "ready" or tx.data.groups[gid].get("state") != "open":
+            if (t.get("state") != "ready" or t.get("group") != gid   # moved since the snapshot (audit F6)
+                    or tx.data.groups[gid].get("state") != "open"):
                 return False
             t["state"], t["group"], t["target"], t["run"] = "running", gid, branch, None
             t["claimed_at"] = osx.now()
