@@ -86,8 +86,10 @@ KEYS = [
                                                 # stops as env (one env page naming the red-check log)
     ("max_same_red_checks", "int", 2),          # the red check rejecting the same case for the same reason in this many
                                                 # rounds in a row sends the ticket to the opener (source "red check")
-    ("affected_tests", "int", 30),              # #58: before merging, the issuer also runs at most this many existing test
+    ("affected_tests", "int", 10),              # #58: before merging, the issuer also runs at most this many existing test
                                                 # files that name a function or an old string the ticket changed; 0 = off
+    ("affected_tests_seconds", "int", 300),     # #59: the time limit of that run (and of its rerun on the base); a run
+                                                # that does not finish in it does not count against the worker
     ("regression_timeout_seconds", "number", 3 * 3600),
     ("poll_seconds", "number", 10),
     ("release", "string", None),                # required: shell command run at the landed sha
@@ -254,6 +256,10 @@ class Config:
         if isinstance(affected, bool) or not isinstance(affected, int) or affected < 0:
             raise osx.OSFailure("board/config.json devloop.affected_tests must be a whole number "
                                 ">= 0, not %r" % (affected,))
+        affected_s = self.values.get("affected_tests_seconds")
+        if isinstance(affected_s, bool) or not isinstance(affected_s, int) or affected_s < 1:
+            raise osx.OSFailure("board/config.json devloop.affected_tests_seconds must be a whole number "
+                                "of seconds >= 1, not %r" % (affected_s,))
         poll = self.values.get("poll_seconds")
         if type_ok(poll, "number") and not poll > 0:      # a wrong type is the generic check's
             raise osx.OSFailure("board/config.json devloop.poll_seconds must be a number of seconds "

@@ -4573,6 +4573,45 @@ class AffectedTokens(unittest.TestCase):
         text = self.diff("q.sql", ("", ["--- old comment 'gone value'", "+-- new"]))
         self.assertEqual(self.tokens(text, keep=lambda p: p == "q.sql"), ([], ["gone value"]))
 
+    def test_matches_counts_per_token_and_file(self):
+        from core import affected
+        out = "t/a.py\0Total\nt/a.py\0Total\nt/b.py\0Total\nt/b.py\0keypad_rows\n\n"
+        self.assertEqual(affected.matches(out), {"Total": {"t/a.py": 2, "t/b.py": 1},
+                                                 "keypad_rows": {"t/b.py": 1}})
+
+    def test_narrow_drops_a_token_too_many_kept_files_name(self):
+        from core import affected
+        per = {"common": {"t/%d.py" % k: 1 for k in range(4)}, "rare": {"t/0.py": 2, "src/x.py": 5}}
+        per["common"]["src/y.py"] = 1         # a file keep leaves out does not count toward generic
+        keep = lambda p: p.startswith("t/")   # noqa: E731
+        self.assertEqual(affected.narrow(per, keep=keep, generic=4),
+                         ({"t/0.py": 3, "t/1.py": 1, "t/2.py": 1, "t/3.py": 1}, []))
+        self.assertEqual(affected.narrow(per, keep=keep, generic=3), ({"t/0.py": 2}, ["common"]))
+
+    def test_cap_ids_keeps_whole_files_in_order_within_the_cap(self):
+        from core import affected
+        per_file = [("a", ["x", "y"]), ("b", ["y", "z"]), ("c", ["p", "q"]), ("d", ["r"])]
+        self.assertEqual(affected.cap_ids(per_file, most=3), (["x", "y", "z"], ["a", "b"], ["c", "d"]))
+        self.assertEqual(affected.cap_ids(per_file, most=6), (["x", "y", "z", "p", "q", "r"],
+                                                              ["a", "b", "c", "d"], []))
+        self.assertEqual(affected.cap_ids([("big", ["1", "2", "3"])], most=2), ([], [], ["big"]))
+        self.assertEqual(affected.MAX_IDS, 200)
+
+
+class AffectedRowsNotFinished(unittest.TestCase):
+    """#59: the affected run's failing rows that only say the test did not run or finish."""
+
+    def test_rows(self):
+        from ticket_issuer import not_finished
+        for row in ({"message": "did not run: no test answered this id"}, {"message": "did not finish"},
+                    {"message": "  Timed out after 30s"}, {"message": "stalled: x did not grow for 60s"},
+                    {"message": "killed at the deadline"}, {"exception": "subprocess.TimeoutExpired"},
+                    {"exception": "TimeoutError", "message": ""}):
+            self.assertTrue(not_finished(dict(row, id="a", status="error")), row)
+        for row in ({"message": "AssertionError: 'Total' != 'Sum'"}, {"message": "unknown id"},
+                    {"exception": "AssertionError"}, {"message": "Traceback\nTimeoutError"}):
+            self.assertFalse(not_finished(dict(row, id="a", status="fail")), row)
+
 
 class AffectedTestsBeforeMerge(LoopCase):
     """#58: before merging, the issuer also runs the existing test files that name a function or an
@@ -4657,6 +4696,70 @@ class AffectedTestsBeforeMerge(LoopCase):
         self.assertEqual(self.runs()[0], ["test_old_pad"])
         skipped = [h for h in t["history"] if h["event"] == "affected tests skipped"]
         self.assertEqual((skipped[0]["count"], skipped[0]["paths"]), (1, ["tests/test_also_pad.py"]))
+
+    def test_config_defaults_and_bad_seconds(self):
+        from core import config, osx
+        cfg = config.Config(self.proj)
+        self.assertEqual((cfg.affected_tests, cfg.affected_tests_seconds), (10, 300))
+        for v in (0, -1, True, "300", 1.5, None):
+            with self.subTest(v=v):
+                self.config(affected_tests_seconds=v)
+                with self.assertRaises(osx.OSFailure) as ctx:
+                    config.Config(self.proj)
+                self.assertIn("devloop.affected_tests_seconds must be a whole number of seconds >= 1, "
+                              "not %r" % (v,), str(ctx.exception))
+
+    def not_counted(self, t):
+        return [h for h in t["history"] if h["event"] == "affected tests not counted"]
+
+    def test_an_affected_run_past_its_seconds_does_not_count(self):
+        # #59: the run outlasts devloop.affected_tests_seconds: stopped, not counted, the ticket merges
+        self.existing('# about "Total amount"\n# sleeps 60\n')
+        self.config(affected_tests_seconds=2)
+        began = time.time()
+        t = self.run_one(rounds=1)
+        self.assertLess(time.time() - began, 55)
+        self.assertEqual((t["state"], t["round"]), ("landed", 1), t["history"])
+        self.assertTrue(git(self.proj, "show", "main:src/pad.py").startswith('LABEL = "Sum"'))
+        ev = self.not_counted(t)
+        self.assertEqual((len(ev), ev[0]["count"], ev[0]["ids"]), (1, 1, ["test_old_pad"]), t["history"])
+        self.assertIn("timeout", ev[0]["why"])
+        self.assertIn("devloop.affected_tests_seconds", ev[0]["why"])
+        self.assertIn("left to the group regression", ev[0]["why"])
+        self.assertEqual(self.runs(), [["test_old_pad"]])   # no base run
+
+    def test_an_unmeasured_affected_run_does_not_cost_a_round(self):
+        self.existing('# about "Total amount"\n# unmeasured\n')
+        t = self.run_one(rounds=1)
+        self.assertEqual((t["state"], t["round"]), ("landed", 1), t["history"])
+        ev = self.not_counted(t)
+        self.assertEqual((len(ev), ev[0]["ids"]), (1, ["test_old_pad"]), t["history"])
+        self.assertIn("could not measure", ev[0]["why"])
+
+    def test_ids_that_did_not_run_do_not_count(self):
+        # the old test gives no answer on the ticket branch (it would on the base): not the worker's red
+        self.existing('# about "Total amount"\n# did not run while ["src/pad.py", "Sum"]\n')
+        t = self.run_one(rounds=1)
+        self.assertEqual((t["state"], t["round"]), ("landed", 1), t["history"])
+        ev = self.not_counted(t)
+        self.assertEqual((len(ev), ev[0]["count"], ev[0]["ids"]), (1, 1, ["test_old_pad"]), t["history"])
+        self.assertIn("did not run or did not finish", ev[0]["why"])
+        self.assertEqual(self.runs(), [["test_old_pad"]])   # nothing to run on the base
+
+    def test_a_token_too_many_test_files_name_is_dropped(self):
+        from core import affected
+        self.existing('# expects ["src/pad.py", "Total amount"]\n')
+        for k in range(affected.GENERIC_FILES):
+            with open(os.path.join(self.proj, "tests", "test_more_%02d.py" % k), "w") as fh:
+                fh.write('# mentions "Total amount"\n')
+        git(self.proj, "add", "-A")
+        git(self.proj, "commit", "-qm", "many tests naming the label")
+        t = self.run_one(rounds=1)
+        self.assertEqual((t["state"], t["round"]), ("landed", 1), t["history"])
+        self.assertEqual(self.runs(), [])
+        ev = [h for h in t["history"] if h["event"] == "affected tokens too generic"]
+        self.assertEqual((ev[0]["count"], ev[0]["tokens"], ev[0]["files"]),
+                         (1, ["Total amount"], affected.GENERIC_FILES), t["history"])
 
 
 if __name__ == "__main__":

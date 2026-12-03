@@ -3,6 +3,7 @@
 case_<n> passes when impl_<n>.txt says ok; `full` also fails while red.txt exists.
 preflight reports an unusable environment while $AC_ROOT/.env-bad exists.
 #58: suite.label (in `full` while tests/expect_label.txt exists) passes when label.txt says what it expects.
+#59: a unit module's `# sleeps N`, `# unmeasured` and `# did not run while [path, text]` lines (see rerun_row).
 $FAKE_INTERVALS: append "tests <command> <start> <end>" there on exit."""
 
 import atexit
@@ -121,6 +122,15 @@ if cmd == "run" and not any(i.startswith("case_") for i in ids):   # #109: a reg
             unit = os.path.join(folder, i.replace(".", "/") + ".py")
             if os.path.isfile(unit):   # D-118: a worker's unit test module, red while its file says FAIL
                 text = open(unit).read()
+                for line in text.splitlines():
+                    if line.startswith("# sleeps "):   # #59: a slow test (the affected run's time limit stops it)
+                        time.sleep(float(line[len("# sleeps "):]))
+                    if line.startswith("# unmeasured"):   # #59: the run cannot measure (rc 2)
+                        sys.exit(2)
+                    if line.startswith("# did not run while "):   # #59: `["<path>", "<text>"]`: no answer while <path> has <text>
+                        path, want = json.loads(line[len("# did not run while "):])
+                        if os.path.isfile(path) and want in open(path).read():
+                            return {"id": i, "status": "error", "message": "did not run: no test answered this id"}
                 for line in text.splitlines():   # #58: `# expects ["<path>", "<text>"]`: red while <path> lacks <text>
                     if line.startswith("# expects "):
                         path, want = json.loads(line[len("# expects "):])

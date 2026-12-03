@@ -362,6 +362,20 @@ def same_red_streak(t, r, red):
 
 
 ISSUER_LEFT = "the issuer's time left under devloop.issuer_timeout_seconds"   # a limit name
+AFFECTED_LIMIT = "devloop.affected_tests_seconds"                               # a limit name
+AFFECTED_MARGIN = 180     # #59: seconds the affected run leaves the issuer for the merge (at most a quarter of its time)
+AFFECTED_MIN = 5          # #59: a budget shorter than this runs nothing
+# #59: a failing row of the affected run that only says the test never ran or was stopped (a deadline,
+# a kill, a stall, a timeout): not a red the worker caused, left to the group regression
+NOT_FINISHED_RE = re.compile(r"\s*(did not (run|finish|complete|start)|not run|never ran|timed out|timeout|"
+                             r"killed|stalled|stopped|interrupted)\b", re.I)
+NOT_FINISHED_EXC = re.compile(r"(^|\.)(Timeout|TimeoutError|TimeoutExpired|Killed|DidNotRun|NotRun)$")
+
+
+def not_finished(row):
+    """True when an affected run's failing row only says the test did not run or did not finish."""
+    return bool(NOT_FINISHED_RE.match(str(row.get("message") or row.get("excerpt") or ""))
+                or NOT_FINISHED_EXC.search(str(row.get("exception") or "")))
 
 
 def test_classes(tree):
@@ -1217,10 +1231,12 @@ class Issuer:
         return affected_mod.tokens(res.out, keep=lambda path: not is_test_path(path, roots))
 
     def affected_paths(self, g, roots, names, texts):
-        """{test path: hits}: the test files of the worktree (is_test_path) that name a token,
-        hits = their lines naming one (a name as a whole word, a text anywhere), without the files
-        the ticket branch changed (the worker's unit tests and the verifier's cases run anyway)."""
-        hits = {}
+        """({test path: hits}, generic tokens): the test files of the worktree (is_test_path) that
+        name a token, hits = how often (a name as a whole word, a text anywhere), without the files
+        the ticket branch changed (the worker's unit tests and the verifier's cases run anyway); a
+        token more than core.affected.GENERIC_FILES of those files name is dropped (#59)."""
+        changed = set(g.changed_files(self.target))
+        per_token = {}
         for words, toks in ((True, names), (False, texts)):
             if not toks:
                 continue
@@ -1228,20 +1244,20 @@ class Issuer:
                                 "affected-%s.txt" % ("names" if words else "texts"))
             with open(pats, "w", encoding="utf-8") as fh:
                 fh.write("".join(x + "\n" for x in toks))
-            res = g.run("grep", "-c", "-z", "-I", "-F", *(["-w"] if words else []), "-f", pats,
-                        check=False)
-            for line in res.out.splitlines() if res.rc == 0 else []:
-                path, _, count = line.partition("\0")
-                if path and count.strip().isdigit():
-                    hits[path] = hits.get(path, 0) + int(count)
-        changed = set(g.changed_files(self.target))
-        return {p: n for p, n in hits.items() if is_test_path(p, roots) and p not in changed}
+            res = g.run("-c", "core.quotePath=false", "grep", "-o", "-z", "-I", "-F",
+                        *(["-w"] if words else []), "-f", pats, check=False)
+            for tok, per in affected_mod.matches(res.out if res.rc == 0 else "").items():
+                mine = per_token.setdefault(tok, {})
+                for path, n in per.items():
+                    mine[path] = mine.get(path, 0) + n
+        return affected_mod.narrow(per_token, keep=lambda p: is_test_path(p, roots) and p not in changed)
 
     def affected_ids(self, case_ids=(), unit_ids=()):
         """The ids of the existing test files that name a function or an old string the ticket
         changed (#58), as the project's `select` maps them, without the case and unit ids; at most
-        devloop.affected_tests files, most hits first (one history event counts the rest); [] when
-        off (0), nothing matches or select cannot map them (one history event)."""
+        devloop.affected_tests files, most hits first, and of those only as many (in that order)
+        as keep the ids within core.affected.MAX_IDS (#59; one history event counts the rest); []
+        when off (0), nothing matches or select cannot map them (one history event)."""
         most = self.cfg.affected_tests
         if not most or not self.repo.sha(self.target):
             return []
@@ -1251,7 +1267,11 @@ class Issuer:
         names, texts = self.affected_tokens(g, roots)
         if not names and not texts:
             return []
-        hits = self.affected_paths(g, roots, names, texts)
+        hits, generic = self.affected_paths(g, roots, names, texts)
+        if generic:
+            self.save(lambda x: event(x, "affected tokens too generic", count=len(generic),
+                                      tokens=generic[:10], files=affected_mod.GENERIC_FILES),
+                      "affected tokens too generic")
         paths = sorted(hits, key=lambda p: (-hits[p], p))
         if len(paths) > most:
             rest, paths = paths[most:], paths[:most]
@@ -1259,36 +1279,94 @@ class Issuer:
                                       limit=most), "affected tests skipped")
         if not paths:
             return []
-        self.check_time()
-        ids, unmapped, why = testrun.select(self.cfg, self.wt, paths, timeout=self.left())
-        if why or unmapped:
-            skipped = paths if why else unmapped
+        drop = set(case_ids) | set(unit_ids)
+
+        def mapped(ps):
+            self.check_time()
+            ids, unmapped, why = testrun.select(self.cfg, self.wt, ps, timeout=self.left())
+            ids = [i for i in ids if i not in drop
+                   and not any(c.startswith(i + ".") or i.startswith(c + ".") for c in drop)]
+            return ids, (ps if why else unmapped), why
+        ids, skipped, why = mapped(paths)
+        if not why and len(ids) > affected_mod.MAX_IDS:
+            per_file, skipped = [], []
+            for path in paths:
+                mine, lost, why = mapped([path])
+                skipped += lost
+                per_file.append((path, mine))
+            ids, paths, rest = affected_mod.cap_ids(per_file)
+            if rest:
+                self.save(lambda x: event(x, "affected tests skipped", count=len(rest), paths=rest[:10],
+                                          ids=affected_mod.MAX_IDS), "affected tests skipped")
+        if skipped:
             why = why or "the test interface's select maps them to no id"
             self.save(lambda x: event(x, "affected tests not run before merging", paths=skipped[:10],
                                       why=why), "affected tests not run")
-        drop = set(case_ids) | set(unit_ids)
-        ids = [i for i in ids if i not in drop
-               and not any(c.startswith(i + ".") or i.startswith(c + ".") for c in drop)]
         if ids:
             self.save(lambda x: event(x, "affected tests", ids=ids[:20], paths=paths[:10],
-                                      tokens=(names + texts)[:20]), "affected tests")
+                                      tokens=[t for t in names + texts if t not in generic][:20]),
+                      "affected tests")
         return ids
 
+    def affected_budget(self):
+        """(seconds, limit name) the affected run may take (#59): devloop.affected_tests_seconds,
+        or less when the issuer has less time left than that plus AFFECTED_MARGIN (at most a quarter
+        of devloop.issuer_timeout_seconds) for the merge; seconds None when that is under AFFECTED_MIN."""
+        margin = min(AFFECTED_MARGIN, self.cfg.issuer_timeout_seconds / 4.0)
+        room = self.deadline - time.time() - margin
+        own = self.cfg.affected_tests_seconds
+        if own <= room:
+            return own, AFFECTED_LIMIT
+        return (int(room) if room >= AFFECTED_MIN else None), ISSUER_LEFT
+
+    def affected_not_counted(self, ids, why):
+        """One history event: these affected ids gave no answer the worker can be held to (#59)."""
+        self.save(lambda x: event(x, "affected tests not counted", count=len(ids), ids=list(ids)[:20],
+                                  why=why + "; left to the group regression"),
+                  "affected tests not counted")
+
     def affected_run(self, ids):
-        """Run the affected ids on the ticket branch (inside run_cases' test slot). A failing id
-        counts only when it does not fail on the base too (base_failures); the counted ones are the
-        round's feedback, else None."""
-        out = testrun.run(self.cfg, self.wt, "run", ids, timeout=self.left(), limit=ISSUER_LEFT,
+        """Run the affected ids on the ticket branch (inside run_cases' test slot), within
+        affected_budget. It is advisory (#59): only an id that ran and failed, and does not fail on
+        the base too (base_failures, in what is left of the same budget), is the round's feedback.
+        Ids that did not run or finish, a run that timed out, could not measure or found the
+        environment unusable, and failures with no time left for the base run are not counted (one
+        `affected tests not counted` event); the result is then None."""
+        budget, limit = self.affected_budget()
+        if budget is None:
+            self.affected_not_counted(ids, "no time left for the affected run (%s)" % limit)
+            return None
+        began = time.time()
+        out = testrun.run(self.cfg, self.wt, "run", ids, timeout=budget, limit=limit,
                           keep_dir=os.path.join(self.cfg.runs_dir(self.id), "affected"))
         if out.status == testrun.GREEN:
             return None
-        if out.status == testrun.ENV:
-            raise Stuck("env", out.summary())
+        if out.status != testrun.RED:
+            self.affected_not_counted(ids, "the affected run (limit %d s, %s): %s"
+                                      % (budget, limit, out.summary()))
+            return None
         failing = [r for r in out.failures if r.get("id")]
-        if out.status == testrun.UNMEASURED or not failing:
-            return "existing tests that reference what this ticket changed (%s): %s" % (
-                " ".join(ids[:10]), out.summary())
-        old, why = self.base_failures([str(r["id"]) for r in failing])
+        unfinished = [str(r["id"]) for r in failing if not_finished(r)]
+        failing = [r for r in failing if not not_finished(r)]
+        if unfinished:
+            self.affected_not_counted(unfinished, "they did not run or did not finish (limit %d s, %s)"
+                                      % (budget, limit))
+        if not failing:
+            if not unfinished:
+                self.affected_not_counted(ids, "red with no failing row: %s" % out.summary())
+            return None
+        red = [str(r["id"]) for r in failing]
+        rest, limit = self.affected_budget()
+        left = int(budget - (time.time() - began))
+        if rest is not None and left < rest:
+            rest, limit = left, AFFECTED_LIMIT
+        if rest is None or rest < 1:
+            self.affected_not_counted(red, "no time left to run them on the base (%s)" % limit)
+            return None
+        old, why = self.base_failures(red, rest, limit)
+        if old is None:
+            self.affected_not_counted(red, why)
+            return None
 
         def on_base(ident):
             return any(ident == b or ident.startswith(b + ".") or b.startswith(ident + ".") for b in old)
@@ -1310,10 +1388,12 @@ class Issuer:
                      "tests_changed; otherwise fix the code")
         return "\n".join(lines)
 
-    def base_failures(self, ids):
+    def base_failures(self, ids, timeout, limit):
         """(ids that fail on the base, None): `ids` run on the commit the ticket branch left the
-        target at (their merge base), in a throwaway worktree base-t<N>; ([], why) when that run
-        cannot be done (then every failure counts)."""
+        target at (their merge base), in a throwaway worktree base-t<N>, within `timeout` seconds;
+        ([], why) when there is no base to run them on (then every failure counts); (None, why) when
+        that run gave no answer - it timed out, could not measure, or found the environment
+        unusable (then none counts, #59)."""
         res = self.repo.run("merge-base", self.target, Git(self.wt).sha("HEAD") or "HEAD", check=False)
         base = res.out.strip() if res.ok else ""
         if not base:
@@ -1325,7 +1405,7 @@ class Issuer:
         except worktrees.SetupFailed as exc:
             return [], "the base worktree could not be made: %s" % exc
         try:
-            out = testrun.run(self.cfg, tree, "run", ids, timeout=self.left(), limit=ISSUER_LEFT,
+            out = testrun.run(self.cfg, tree, "run", ids, timeout=timeout, limit=limit,
                               keep_dir=os.path.join(self.cfg.runs_dir(self.id), "affected-base"))
         finally:
             self.repo.remove_worktree(tree)
@@ -1333,7 +1413,7 @@ class Issuer:
             return [], None
         if out.status == testrun.RED and out.rows:
             return [str(r.get("id")) for r in out.rows if r.get("status") != "pass"], None
-        return [], "the run on the base %s: %s" % (base[:12], out.summary())
+        return None, "the run on the base %s (limit %d s, %s): %s" % (base[:12], timeout, limit, out.summary())
 
     def red_check(self, ids):
         """The verifier's cases must fail on the code before the ticket - by their assertions,

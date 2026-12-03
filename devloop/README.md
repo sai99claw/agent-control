@@ -498,10 +498,18 @@ cases back again, with the outcomes of a revise hand-in: the ticket revised; the
 the opener's note as the verifier's next feedback; or a question to the user. Rounds whose only
 problem was the red check do not count toward `devloop.max_rounds`.
 
-`devloop.affected_tests` (default `30`, a whole number >= 0; `0` = off; #58): before merging, the
-issuer also runs at most this many existing test files that name a function or an old string the
-ticket changed (see "Before merging" under Agents, models and tests); when more match, the files
-with the most matching lines run and one `affected tests skipped` event counts the rest.
+`devloop.affected_tests` (default `10`, a whole number >= 0; `0` = off; #58, #59): before merging,
+the issuer also runs at most this many existing test files that name a function or an old string
+the ticket changed (see "Before merging" under Agents, models and tests); when more match, the files
+with the most matches run and one `affected tests skipped` event counts the rest. Of those files,
+only as many (most matches first, whole files) run as keep the ids `select` maps them to at 200 or
+fewer (`core/affected.py` `MAX_IDS`; the rest counted by another `affected tests skipped` event).
+
+`devloop.affected_tests_seconds` (default `300`, a whole number of seconds >= 1; #59): the time
+limit of that run. It gets less when the issuer has less time left than that plus a margin for
+the merge (180 s, at most a quarter of `devloop.issuer_timeout_seconds`); the rerun of its failing
+ids on the base gets what is left of the same limit. A run that does not finish in it is not
+counted against the worker (one `affected tests not counted` event).
 
 `devloop.notify_remind_hours` (default `2`, a number of hours > 0; `null` = no reminders) and
 `devloop.notify_remind_max` (default `3`): while a controller runs, every unread `decision` or `env`
@@ -1416,15 +1424,26 @@ Platform notes:
   changed lines or named in the hunk headers (git's diff drivers per extension; best effort beyond
   Python) and the string literals of removed lines (at least 4 characters, not only punctuation,
   not also on an added line of that file); `git grep -F` finds the test files (`is_test_path`) that
-  name one (a name as a whole word), without the files the branch changed, at most
-  `devloop.affected_tests` of them, mapped and run as the unit tests are (one `affected tests`
-  event). An id that fails is run once on the base (the merge base with the target, in a
-  throwaway worktree `base-t<N>`); one that fails there too does not count (`affected tests red
-  on the base too`), and when the base run cannot be done every failure counts and the feedback
-  says so. A counted red sends the round back to the worker as a red unit run does, naming the
-  ids and their last error lines: if the ticket deliberately changes that behaviour the worker
-  updates the test and declares it in `tests_changed`, otherwise it fixes the code. Like the unit
-  run, it runs in every phase.
+  name one (a name as a whole word), without the files the branch changed. A token that more than
+  20 of those test files name (`core/affected.py` `GENERIC_FILES`) is too generic to point at a
+  test and is dropped (one `affected tokens too generic` event: count, tokens, #59). Of the files
+  left, most matches first, at most `devloop.affected_tests`, and of those only as many as keep
+  the selected ids at 200 or fewer, are mapped and run as the unit tests are (one `affected tests`
+  event), within `devloop.affected_tests_seconds`. The run is advisory (#59): only an id that ran
+  and failed can count. Ids whose failing row only says the test did not run or did not finish (a
+  message starting `did not run`, `did not finish`, `timed out`, `timeout`, `killed`, `stalled`,
+  `stopped`, ..., or a timeout exception), and every id of a run that timed out, could not measure
+  or found the environment unusable, are not counted: one `affected tests not counted` event
+  (count, ids, why) leaves them to the group regression, and the ticket goes on to merge when
+  nothing else is red - no worker round, no Stuck env. An id that failed is run once on the base
+  (the merge base with the target, in a throwaway worktree `base-t<N>`, in what is left of the same
+  time limit); one that fails there too does not count (`affected tests red on the base too`).
+  When no time is left for that, or the base run gives no answer (timed out, unmeasured, env),
+  none counts (`affected tests not counted`); when there is no base to run on (no merge base, the
+  worktree cannot be made) every failure counts and the feedback says so. A counted red sends the
+  round back to the worker as a red unit run does, naming the ids and their last error lines: if
+  the ticket deliberately changes that behaviour the worker updates the test and declares it in
+  `tests_changed`, otherwise it fixes the code. Like the unit run, it runs in every phase.
 - devloop calls only `tests.preflight`, the optional `tests.quick`, `tests.run`, `tests.full` and,
   for the worker's unit tests before merging, `tests.select` (it does not use `regression`). `full` is the regression and must run every layer the
   project has (unit tests, a separate verification layer, every browser engine). `tests.quick`, when
