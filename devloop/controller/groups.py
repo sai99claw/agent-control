@@ -6,7 +6,7 @@ import sys
 
 from core import chain, osx, pages
 from core.gitx import Git
-from core.pool import close_pages, event, page_in
+from core.pool import GROUP_STATES, close_pages, event, page_in
 
 from .common import LOST
 from .idle import ready_waits
@@ -284,6 +284,9 @@ class GroupsMixin:
         """`superseded` (or state cancelled) also acks every page of gid as 'superseded'.
         `before` is one more event written ahead of `why`. `page(tx)` writes the page that tells of
         this change in the same pool commit (core.pool.page_in; audit F3)."""
+        if state is not None and state not in GROUP_STATES:
+            raise ValueError("group %s: unknown state %r" % (gid, state))
+
         def change(tx):
             g = tx.data.groups[gid]
             if state is not None:

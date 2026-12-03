@@ -439,5 +439,32 @@ class F3PageWithState(LoopCase):
         self.assertEqual([r["kind"] for r in self.unread("g1")], ["decision"])
 
 
+class F8GroupStates(LoopCase):
+    """GROUP_STATES names every state a group is written with; set_group refuses any other."""
+
+    def test_every_state_the_controller_writes_is_listed(self):
+        import glob
+        import re
+        from loop_harness import LOOP
+        found = set()
+        for path in glob.glob(os.path.join(LOOP, "**", "*.py"), recursive=True):
+            with open(path) as fh:
+                text = fh.read()
+            found |= set(re.findall(r'set_group\([^,()]+, "([a-z]+)"', text))
+            found |= set(re.findall(r'_start_job\([^)]*state="([a-z]+)"', text, re.S))
+        self.assertTrue({"pr", "stuck", "verified", "cancelled", "fixing"} <= found, found)
+        self.assertLessEqual(found | {"open", "landed"}, set(pool_mod.GROUP_STATES))
+
+    def test_set_group_refuses_an_unknown_state(self):
+        import ticket_controller
+        from core.config import Config
+        put(self.pool, None, {"id": "g1", "branch": "int/g1", "state": "pr", "members": [], "fix_round": 0,
+                              "job": None})
+        c = ticket_controller.Controller(Config(self.proj), self.pool)
+        with self.assertRaises(ValueError):
+            c.set_group("g1", "verfied", "a typo")
+        self.assertEqual(self.snap().groups["g1"]["state"], "pr")
+
+
 if __name__ == "__main__":
     unittest.main()

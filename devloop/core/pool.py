@@ -35,7 +35,7 @@ from .gitx import Git, GitError
 
 TICKET_STATES = ("ready", "running", "merged", "landed", "stuck", "cancelled")
 STATE_SHOWN = {"merged": "功能完成", "landed": "驗證完成"}
-GROUP_STATES = ("open", "pr", "fixing", "landed", "stuck")
+GROUP_STATES = ("open", "pr", "fixing", "verified", "landed", "stuck", "cancelled")
 
 
 def shown_state(state):
