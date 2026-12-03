@@ -281,5 +281,163 @@ class F4DirtyMainCheckout(LoopCase):
             c.dispatch(self.snap())
 
 
+class Crash(BaseException):
+    """The process died: raised right after the pool write named by the test."""
+
+
+class F3PageWithState(LoopCase):
+    """A state change that needs the user and its page are one pool commit: a crash right after the
+    write that puts the subject in that state must find the page written too (else the subject is
+    stuck with nothing to tell anyone, and a --forever controller stays silent)."""
+
+    def ctl(self):
+        import ticket_controller
+        from core.config import Config
+        c = ticket_controller.Controller(Config(self.proj), self.pool)
+        c.start_release = lambda *a, **kw: None
+        c.start_fixer = lambda *a, **kw: self.fail("no fixer here")
+        return c
+
+    def crash_once(self, reached):
+        """Raise Crash right after the first pool write after which reached(snapshot) holds."""
+        real = self.pool.update
+
+        def update(change, message):
+            out = real(change, message)
+            if reached(self.pool.snapshot()):
+                raise Crash(message)
+            return out
+        return mock.patch.object(self.pool, "update", update)
+
+    def run_crashing(self, reached, fn):
+        with self.crash_once(reached), contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(Crash, msg="the state was never reached"):
+                fn()
+
+    def unread(self, ref):
+        return [p for p in self.snap().inbox.values() if str(p.get("ref")) == str(ref) and not p.get("acked")]
+
+    def group(self, branch=True, **fields):
+        self.add(1)
+        if branch:
+            git(self.proj, "branch", "int/g1", "main")
+        put(self.pool, dict(self.snap().ticket("1"), state="merged", group="g1", target="int/g1"),
+            dict({"id": "g1", "branch": "int/g1", "state": "pr", "members": ["1"], "fix_round": 0,
+                  "job": None}, **fields))
+
+    def gstate(self, snap, key="state"):
+        return snap.groups["g1"].get(key)
+
+    def test_issuer_stuck(self):
+        import ticket_issuer
+        from core.config import Config
+        self.add(1)
+        put(self.pool, dict(self.snap().ticket("1"), state="running", target="int/g1", claimed_at=osx.now()))
+        issuer = ticket_issuer.Issuer(Config(self.proj), self.pool, "1", "int/g1")
+        issuer.claim()
+        self.run_crashing(lambda s: s.ticket("1")["state"] == "stuck",
+                          lambda: issuer.stuck("rounds", "three red rounds"))
+        rows = self.unread("1")
+        self.assertEqual([r["kind"] for r in rows], ["decision"], rows)
+        self.assertIn("three red rounds", rows[0]["text"])
+
+    def test_branch_missing(self):
+        self.group(branch=False)
+        c = self.ctl()
+        self.run_crashing(lambda s: self.gstate(s) == "stuck", lambda: c.branch_missing(self.snap().groups["g1"]))
+        self.assertEqual(len(self.unread("g1")), 1)
+
+    def test_main_kept_moving(self):
+        self.group(fix_round=3)
+        c = self.ctl()
+        self.run_crashing(lambda s: self.gstate(s) == "stuck", lambda: c.fix_main_moved(self.snap().groups["g1"]))
+        self.assertEqual(len(self.unread("g1")), 1)
+
+    def test_main_conflict_without_a_fixer(self):
+        from core import phase
+        self.group()
+        c = self.ctl()
+        c.rules = phase.EXPLORE
+        self.run_crashing(lambda s: self.gstate(s) == "stuck", lambda: c.fix_main_moved(self.snap().groups["g1"]))
+        self.assertEqual(len(self.unread("g1")), 1)
+
+    def regression_out(self, status):
+        out = os.path.join(self.tmp, "regression.json")
+        osx.write_json(out, {"status": status, "summary": "1 failing", "failures": ["a"],
+                             "sha": git(self.proj, "rev-parse", "int/g1")})
+        return {"kind": "regression", "out": out}
+
+    def test_red_after_the_last_fix_round(self):
+        self.group(fix_round=3)
+        c = self.ctl()
+        job = self.regression_out("red")
+        self.run_crashing(lambda s: self.gstate(s) == "stuck", lambda: c.after_regression("g1", job, 1))
+        self.assertEqual(len(self.unread("g1")), 1)
+
+    def test_red_without_a_fixer(self):
+        from core import phase
+        self.group()
+        c = self.ctl()
+        c.rules = phase.EXPLORE
+        job = self.regression_out("red")
+        self.run_crashing(lambda s: self.gstate(s) == "stuck", lambda: c.after_regression("g1", job, 1))
+        self.assertEqual(len(self.unread("g1")), 1)
+
+    def test_not_landed_without_a_regression(self):
+        from core import phase
+        self.group(fix_retry=True)
+        c = self.ctl()
+        c.rules = phase.EXPLORE
+        self.run_crashing(lambda s: self.gstate(s) == "stuck",
+                          lambda: c.verify_without_regression(self.snap().groups["g1"], False))
+        self.assertEqual(len(self.unread("g1")), 1)
+
+    def test_manual_wait(self):
+        self.group(state="verified", verified_sha=git(self.proj, "rev-parse", "main"))
+        put(self.pool, dict(self.snap().ticket("1"), verify="manual"))
+        c = self.ctl()
+        self.run_crashing(lambda s: self.gstate(s) == "stuck", lambda: c.land(self.snap().groups["g1"]))
+        self.assertEqual(len(self.unread("g1")), 1)
+
+    def test_ready_member_leaves_a_closed_open_group(self):
+        self.add(1)
+        self.add(2, deps=[3])        # waits for a ticket that does not exist: it cannot start in g1
+        git(self.proj, "branch", "int/g1", "main")
+        put(self.pool, dict(self.snap().ticket("1"), state="merged", group="g1", target="int/g1"))
+        put(self.pool, dict(self.snap().ticket("2"), group="g1"),
+            {"id": "g1", "branch": "int/g1", "state": "open", "members": ["1", "2"], "fix_round": 0, "job": None})
+        c = self.ctl()
+        self.run_crashing(lambda s: s.ticket("2").get("group") is None, lambda: c.close_open("g1"))
+        self.assertEqual(len(self.unread("2")), 1)
+
+    def landed(self):
+        self.group(state="landed", landed_sha=git(self.proj, "rev-parse", "main"), release="pending")
+        put(self.pool, dict(self.snap().ticket("1"), state="landed"))
+
+    def test_landed_page_after_the_release(self):
+        self.landed()
+        out = os.path.join(self.tmp, "release.json")
+        osx.write_json(out, {"ok": True, "text": "released"})
+        c = self.ctl()
+        self.run_crashing(lambda s: self.gstate(s, "release") == "ok",
+                          lambda: c.after_release("g1", {"kind": "release", "out": out}, 0))
+        self.assertEqual([r["kind"] for r in self.unread("g1")], ["landed"])
+
+    def test_failed_release_page(self):
+        self.landed()
+        out = os.path.join(self.tmp, "release.json")
+        osx.write_json(out, {"ok": False, "text": "rc 2: deploy failed"})
+        c = self.ctl()
+        self.run_crashing(lambda s: self.gstate(s, "release") == "failed",
+                          lambda: c.after_release("g1", {"kind": "release", "out": out, "rerun": False}, 2))
+        self.assertEqual([r["kind"] for r in self.unread("g1")], ["decision"])
+
+    def test_release_lost(self):
+        self.landed()
+        c = self.ctl()
+        self.run_crashing(lambda s: self.gstate(s, "release") == "failed", lambda: c.release_lost("g1"))
+        self.assertEqual([r["kind"] for r in self.unread("g1")], ["decision"])
+
+
 if __name__ == "__main__":
     unittest.main()

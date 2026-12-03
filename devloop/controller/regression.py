@@ -6,7 +6,7 @@ import signal
 import time
 
 from core import cases, chain, osx, pages
-from core.pool import event
+from core.pool import event, page_in
 
 from .common import GIB, LOOP, Stop, _first_line
 
@@ -97,11 +97,11 @@ class RegressionMixin:
             self.drop_child(key)
             raise
 
-    def pause(self, gid, reason, text):
+    def pause(self, gid, reason, text, page=None):
         """Mark a group whose environment broke; a --forever controller leaves it alone until
-        `tickets.py rerun gN` removes the mark."""
+        `tickets.py rerun gN` removes the mark. `page(tx)`: its page, in the same commit (audit F3)."""
         mark = {"reason": reason, "at": osx.now(), "text": str(text or "")[:2000]}
-        return self.set_group(gid, None, "paused: %s" % reason, paused=mark)
+        return self.set_group(gid, None, "paused: %s" % reason, paused=mark, page=page)
 
     def _env_page_text(self, gid):
         rows = [(name, row) for name, row in self.pool.snapshot().inbox.items()
@@ -162,32 +162,33 @@ class RegressionMixin:
             return
         if status in ("env", "unmeasured"):
             kind = "env" if status == "env" else "decision"
-            self.pool.report(kind, gid, "group %s: regression %s - %s. Fix the environment, then run "
-                             "`actl tickets rerun %s` (on the board: 環境修好了,重跑); a controller "
-                             "without --forever: run it again." % (gid, status, report.get("summary"), gid),
-                             **pages.ask(
-                                 "%s: the regression did not run (%s): verify it again once the environment is fixed?" % (gid, status),
-                                 [pages.option("rerun", "the controller verifies %s again (a --forever controller at its next tick); fix the environment first" % gid),
-                                  pages.option("ack", "the page goes away; %s stays paused until `actl tickets rerun %s`" % (gid, gid))],
-                                 "the regression measured nothing, so nothing is known to be wrong with %s's tickets" % gid))
-            self.pause(gid, status, report.get("summary"))
+            self.pause(gid, status, report.get("summary"), page=lambda tx: page_in(
+                tx, kind, gid, "group %s: regression %s - %s. Fix the environment, then run "
+                "`actl tickets rerun %s` (on the board: 環境修好了,重跑); a controller "
+                "without --forever: run it again." % (gid, status, report.get("summary"), gid),
+                **pages.ask(
+                    "%s: the regression did not run (%s): verify it again once the environment is fixed?" % (gid, status),
+                    [pages.option("rerun", "the controller verifies %s again (a --forever controller at its next tick); fix the environment first" % gid),
+                     pages.option("ack", "the page goes away; %s stays paused until `actl tickets rerun %s`" % (gid, gid))],
+                    "the regression measured nothing, so nothing is known to be wrong with %s's tickets" % gid)))
             if not self.forever:
                 raise Stop(3, "regression %s" % status)
             return
         rnd = int(g.get("fix_round") or 0)
         if not self.rules.fixer:                # D-114: a regression started before the switch to explore
-            self.set_group(gid, "stuck", "red; no fixer in phase %s" % self.rules.phase)
-            self.pool.report("decision", gid, chain.with_behind(with_flaky(
-                "group %s is red and phase %s runs no fixer:\n%s" % (gid, self.rules.phase, report.get("summary")),
-                g, None), self.pool.snapshot(), gid), **self.red_ask(gid, rnd))
+            name = self.rules.phase
+            self.set_group(gid, "stuck", "red; no fixer in phase %s" % name, page=lambda tx: page_in(
+                tx, "decision", gid, chain.with_behind(with_flaky(
+                    "group %s is red and phase %s runs no fixer:\n%s" % (gid, name, report.get("summary")),
+                    g, None), tx.data, gid), **self.red_ask(gid, rnd)))
             return
         if self.drop_redder_round(g, report):
             return
         if rnd >= self.cfg.max_rounds:
-            self.set_group(gid, "stuck", "red after %d fix rounds" % rnd)
-            fix = self.flaky_fix(g, self.repo.sha(g["branch"]))
-            self.pool.report("decision", gid, chain.with_behind(with_flaky("group %s is still red after %d fix rounds:\n%s" % (
-                gid, rnd, report.get("summary")), g, fix), self.pool.snapshot(), gid), **self.red_ask(gid, rnd))
+            fix = self.flaky_fix(g, self.repo.sha(g["branch"]))   # before: the stuck write carries its page (F3)
+            self.set_group(gid, "stuck", "red after %d fix rounds" % rnd, page=lambda tx: page_in(
+                tx, "decision", gid, chain.with_behind(with_flaky("group %s is still red after %d fix rounds:\n%s" % (
+                    gid, rnd, report.get("summary")), g, fix), tx.data, gid), **self.red_ask(gid, rnd)))
             return
         self.start_fixer(gid, job["out"], rnd + 1)
 
@@ -244,12 +245,12 @@ class RegressionMixin:
         if rnd < self.cfg.max_rounds:
             self.start_fixer(gid, base_path, rnd + 1)
             return True
-        self.set_group(gid, "stuck", "red after %d fix rounds" % rnd)
-        fix = self.flaky_fix(g, self.repo.sha(g["branch"]))
-        self.pool.report("decision", gid, chain.with_behind(with_flaky("group %s is still red after %d fix rounds; the last round made it "
-                         "redder (%d -> %d failing) and was dropped (%s):\n%s" % (
-                             gid, rnd, before, after, ref, base.get("summary")), g, fix), self.pool.snapshot(), gid),
-                         **self.red_ask(gid, rnd))
+        fix = self.flaky_fix(g, self.repo.sha(g["branch"]))   # before: the stuck write carries its page (F3)
+        self.set_group(gid, "stuck", "red after %d fix rounds" % rnd, page=lambda tx: page_in(
+            tx, "decision", gid, chain.with_behind(with_flaky("group %s is still red after %d fix rounds; the last round made it "
+                                                              "redder (%d -> %d failing) and was dropped (%s):\n%s" % (
+                                                                  gid, rnd, before, after, ref, base.get("summary")), g, fix),
+                                                   tx.data, gid), **self.red_ask(gid, rnd)))
         return True
 
     def after_fixer(self, gid, rc):
@@ -279,8 +280,7 @@ class RegressionMixin:
                    "then `actl tickets rerun %s` (on the board: 環境修好了,重跑); a controller without "
                    "--forever: run it again." % (gid, rnd, "unknown" if rc is None else rc,
                                                  self._fixer_log_tail(gid), gid))
-            self.pool.report("env", gid, why)
-            self.pause(gid, "fixer", why)
+            self.pause(gid, "fixer", why, page=lambda tx: page_in(tx, "env", gid, why))
         if not self.forever:
             raise Stop(3, "fix round %d of %s did not run" % (rnd, gid))
 

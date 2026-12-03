@@ -113,7 +113,7 @@ from core import agents, chain, cooldown, inflight, logtail, memory, merged, osx
 from core.cases import CASE_RE, blob, case_definitions, case_mark, changed_beyond_cases, changed_definitions, is_test_path, test_roots  # noqa: E402,F401
 from core.config import SIMPLE_CHAINS, Config, pool_for  # noqa: E402
 from core.gitx import Git, GitError, TreeInUse  # noqa: E402
-from core.pool import event  # noqa: E402
+from core.pool import event, page_in  # noqa: E402
 import ticket_creator  # noqa: E402
 
 LOOP = os.path.dirname(os.path.abspath(__file__))
@@ -1679,18 +1679,25 @@ class Issuer:
                 t["stuck"]["hard_block"] = detail
             end_approval(t)
             event(t, "stuck", reason=reason)
-        self.save(mutate, "stuck (%s)" % reason)
-        if page:   # not when the worker's revise escalated in this round: that page is the page
-            page_text = page_text or "#%s is stuck (%s): %s" % (self.id, reason, text)
-            snap = self.pool.snapshot()
-            gid = (snap.ticket(self.id) or {}).get("group")
+
+        def change(tx):            # the stuck write and its page are one commit (audit F3)
+            t = tx.ticket(self.id)
+            self.owned(t)
+            mutate(t)
+            tx.put_ticket(t)
+            if not page:   # the worker's revise escalated in this round: that page is the page
+                return
+            text_ = page_text or "#%s is stuck (%s): %s" % (self.id, reason, text)
+            snap = tx.data
+            gid = t.get("group")
             if gid in snap.groups and snap.groups[gid].get("state") == "open" and chain.stuck_holds(snap, self.id, gid):
-                page_text += "\n%s waits for this decision; groups after it in the chain: %s" % (
+                text_ += "\n%s waits for this decision; groups after it in the chain: %s" % (
                     gid, ", ".join(chain.behind(snap, gid)) or "none")
-            extra = self.stuck_ask(reason, snap.ticket(self.id))
+            extra = self.stuck_ask(reason, t)
             if detail is not None:
                 extra["hard_block"] = detail
-            self.pool.report("env" if reason == "env" else "decision", self.id, page_text, **extra)
+            page_in(tx, "env" if reason == "env" else "decision", self.id, text_, **extra)
+        self.pool.update(change, "#%s: stuck (%s)" % (self.id, reason))
 
     def stuck_ask(self, reason, t=None):
         i = self.id

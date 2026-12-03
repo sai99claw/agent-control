@@ -2013,6 +2013,12 @@ The release runs in a checkout of the landing commit and should leave its tracke
 
 - **Pool**: every write is pull → change → commit → push; a rejected push re-reads and applies the
   change again. The pool is the only state; logs under `<worktrees>/runs/` are only logs.
+- **A state change and its page are one commit** (`core.pool.page_in`): a ticket or group that
+  becomes stuck (issuer stuck, branch missing, main kept moving or conflicting without a fixer, red
+  after the last fix round or without a fixer, not landed without a regression, the manual check), a
+  group paused for its environment, a ready ticket leaving a closed open group, a landing held by the
+  phase, and a release's outcome (ok, failed, lost) write their page in the same pool write, so no
+  crash leaves the state without the page that tells of it. `devloop.notify` runs after that commit.
 - **Pool reads are cached per HEAD** (#40): `Pool.snapshot()` takes the pool lock, syncs (with a remote: `git fetch` and `git reset --hard`) and returns a copy of the last parse while the pool repo's local HEAD sha has not moved; any commit (this process, another process on the same clone, or a fetched remote one) moves HEAD and the next read parses again. The controller calls `Pool.begin_tick()` at the start of each tick, so its read-only snapshots sync with the remote once per tick; writes (`Pool.update`) sync every time, and readers that never call `begin_tick()` (board, CLI) sync on every read as before. Measured 2026-11-29 on 4 cores with a synthetic pool of 550 tickets, 160 groups and 300 pages (10.5 MB of JSON): 0.059 s per cached call against 0.120 s uncached, 0.060 s of it reading the files. Rerun: `python3 -m unittest tests_devloop.test_pool_git.SnapshotCost` from the repo root (the numbers are printed on stderr).
 - **Agents** get a prompt on stdin and write their hand-in to `$DEVLOOP_RESULT`; nothing else is read.
 - **Exit codes**: 0 done · 1 stuck/red (recorded) · 2 refused or could not start · 3 needs the user

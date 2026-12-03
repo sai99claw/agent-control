@@ -92,6 +92,7 @@
             "test_sandbox",
             "test_slot_wait",
             "test_spawn_stdin",
+            "test_state_audit",
             "test_tree_in_use",
             "test_unmeasured_env",
             "test_unmeasured_red"
@@ -154,6 +155,7 @@
             "test_sandbox",
             "test_slot_wait",
             "test_spawn_stdin",
+            "test_state_audit",
             "test_tree_in_use",
             "test_unmeasured_env",
             "test_unmeasured_red"

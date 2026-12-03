@@ -222,10 +222,12 @@ class Pool:
                 self.git.run("commit", "-q", "-m", message)
                 self._count_commit()
                 if not self.remote:
+                    self._notify_paged(tx)
                     return result
                 res = self.git.run("push", "-q", self.remote_name,
                                    "HEAD:refs/heads/" + self.branch, check=False)
                 if res.ok:
+                    self._notify_paged(tx)
                     return result
                 last = (res.err or res.out).strip()
                 if "rejected" not in last and "fetch first" not in last and "non-fast-forward" not in last:
@@ -267,42 +269,18 @@ class Pool:
         question, options and recommendation (core/pages.py, built with pages.ask); a set that
         fails pages.problems() is dropped and the text gets '(options dropped: <problem>)'.
         With `once`, nothing is written (and nothing pushed) while an unread page of the same kind
-        and ref is in the inbox; its name is returned instead (#49)."""
-        extra = dict(extra)
-        if any(k in extra for k in pages.KEYS):
-            bad = pages.problems(ref, extra)
-            if bad:
-                for k in pages.KEYS:
-                    extra.pop(k, None)
-                text = "%s%s(options dropped: %s)" % (text, "" if str(text).endswith("\n") else "\n", bad[0])
-            else:
-                extra["options"] = [{"action": o["action"], "note": o.get("note", ""),
-                                     "consequence": o["consequence"]} for o in extra["options"]]
-        # the file name has '_' for every '/' of the ref (an account id, #188); the row keeps the ref
-        base = "%s-%s-%s" % (osx.now().replace(":", "").replace("-", ""), kind, str(ref).replace("/", "_"))
-        names = [base]
-        wrote = [True]
+        and ref is in the inbox; its name is returned instead (#49). A page that belongs to a state
+        change is written with page_in() inside that change instead (one commit for both)."""
+        return self.update(lambda tx: page_in(tx, kind, ref, text, once=once, **extra),
+                           "inbox: %s %s" % (kind, ref))
 
-        def change(tx):
-            if once:
-                for name, row in sorted(tx.data.inbox.items()):
-                    if row.get("kind") == kind and str(row.get("ref")) == str(ref) and not row.get("acked"):
-                        names[0], wrote[0] = name, False
-                        return
-            wrote[0] = True
-            # two pages of one kind and ref in the same second must not overwrite each other
-            name, n = base, 1
-            while name in tx.data.inbox:
-                n += 1
-                name = "%s-%d" % (base, n)
-            names[0] = name
-            row = {"kind": kind, "ref": ref, "text": text, "at": osx.now(), "acked": False}
-            row.update(extra)
-            tx.write("inbox/%s.json" % name, row)
-        self.update(change, "inbox: %s %s" % (kind, ref))
-        if wrote[0] and self.notify and kind in ("decision", "env", "idle"):
-            self._notify(kind, ref, text, names[0])
-        return names[0]
+    def _notify_paged(self, tx):
+        """After the commit (and push) of `tx`: notify for each decision, env or idle page it wrote."""
+        if not self.notify:
+            return
+        for kind, ref, text, name in tx.paged:
+            if kind in ("decision", "env", "idle"):
+                self._notify(kind, ref, text, name)
 
     def _notify(self, kind, ref, text, name):
         command, cwd, log_path = self.notify
@@ -371,14 +349,49 @@ def _due_reminders(data, hours, most, clock):
     return due
 
 
+def page_in(tx, kind, ref, text, once=False, **extra):
+    """Write one page (Pool.report's rules: options checked, `once`) inside the caller's change(tx),
+    so a state change and the page that tells of it are one commit: no crash can leave the one
+    without the other (audit F3). The notify command runs after that commit. Returns the page's
+    name (with `once` and an unread page of the same kind and ref: that page's name, nothing written)."""
+    extra = dict(extra)
+    if any(k in extra for k in pages.KEYS):
+        bad = pages.problems(ref, extra)
+        if bad:
+            for k in pages.KEYS:
+                extra.pop(k, None)
+            text = "%s%s(options dropped: %s)" % (text, "" if str(text).endswith("\n") else "\n", bad[0])
+        else:
+            extra["options"] = [{"action": o["action"], "note": o.get("note", ""),
+                                 "consequence": o["consequence"]} for o in extra["options"]]
+    if once:
+        for name, row in sorted(tx.data.inbox.items()):
+            if row.get("kind") == kind and str(row.get("ref")) == str(ref) and not row.get("acked"):
+                return name
+    # the file name has '_' for every '/' of the ref (an account id, #188); the row keeps the ref
+    base = "%s-%s-%s" % (osx.now().replace(":", "").replace("-", ""), kind, str(ref).replace("/", "_"))
+    # two pages of one kind and ref in the same second must not overwrite each other
+    name, n = base, 1
+    while name in tx.data.inbox:
+        n += 1
+        name = "%s-%d" % (base, n)
+    row = {"kind": kind, "ref": ref, "text": text, "at": osx.now(), "acked": False}
+    row.update(extra)
+    tx.write("inbox/%s.json" % name, row)
+    tx.paged.append((kind, ref, text, name))
+    return name
+
+
 class Tx:
     """What a change function may do: read and write pool files, nothing else. `touched` says
-    whether it wrote or deleted anything (a change that touched nothing commits nothing)."""
+    whether it wrote or deleted anything (a change that touched nothing commits nothing).
+    `paged` lists the pages page_in() wrote in it, for the notify after the commit."""
 
     def __init__(self, pool):
         self.pool = pool
         self.data = Snapshot(pool._read_cached())
         self.touched = False
+        self.paged = []
 
     def write(self, rel, obj):
         self.touched = True
