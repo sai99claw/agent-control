@@ -37,6 +37,7 @@ when it runs and changes nothing: dispatch goes on with the stored records.
 import fcntl
 import hashlib
 import json
+import math
 import os
 import sys
 import time
@@ -186,19 +187,73 @@ def _cooldown_state():
     return (st.st_ino, st.st_mtime_ns, st.st_size)
 
 
-def refresh(cfg):
-    """Before a chain is picked: probe (cached) and drop the records its usable rows clear. One
-    line per dropped record, and one line for a probe that failed when it ran, go to stderr (the
-    run's log). Returns the dropped [(key, record)]; [] when devloop.availability is not
-    set, the probe failed or nothing matched. Never raises for the probe's sake."""
-    global _applied
+def lookup(cfg):
+    """probe(cfg) (cached), or None when devloop.availability is not set; a broken cache or lock
+    is a failed probe (rows None, its error, at None, ran True). Never raises."""
     values = getattr(cfg, "values", None)
     if not isinstance(values, dict) or not values.get("availability"):
-        return []
+        return None
     try:
-        rows, error, at, ran = probe(cfg)
+        return probe(cfg)
     except Exception as exc:     # a broken cache or lock must not block a dispatch
-        rows, error, at, ran = None, str(exc), None, True
+        return None, str(exc), None, True
+
+
+def rows_of(probed):
+    """The rows of a lookup() result; None when there is none or the probe failed."""
+    if probed is None or probed[1] is not None or not isinstance(probed[0], list):
+        return None
+    return probed[0]
+
+
+def score_of(row):
+    """A row's "score" as a float, or None when it has none or it is not a finite number."""
+    value = row.get("score") if isinstance(row, dict) else None
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        return None
+    return float(value)
+
+
+def score(rows, argv):
+    """The highest score among `rows` naming command `argv` (see the module text), else None."""
+    from .accounts import account_of
+    best = None
+    for row in rows or []:
+        s = score_of(row)
+        if s is None:
+            continue
+        if isinstance(row.get("account"), str) and row["account"]:
+            hit = account_of(argv) == row["account"]
+        elif isinstance(row.get("command"), str) and row["command"]:
+            hit = cooldown.key(argv) == row["command"]
+        else:
+            hit = row.get("member") in (cooldown.key(argv), cooldown.login_key(argv))
+        if hit and (best is None or s > best):
+            best = s
+    return best
+
+
+def by_score(members, rows):
+    """Positions 0..len(members)-1 in the order to try them: the scored members by score, highest
+    first, then the unscored, each part keeping the given order (a stable sort)."""
+    scores = [score(rows, argv) for argv in members]
+    scored = sorted((i for i, s in enumerate(scores) if s is not None), key=lambda i: -scores[i])
+    return scored + [i for i, s in enumerate(scores) if s is None], scores
+
+
+def refresh(cfg, probed=None):
+    """Before a chain is picked: probe (cached) and drop the records its usable rows clear. One
+    line per dropped record, and one line for a probe that failed when it ran, go to stderr (the
+    run's log). `probed`: a lookup() result the caller already has for this start (so a TTL of 0
+    still runs the probe once per start). Returns the dropped [(key, record)]; [] when
+    devloop.availability is not set, the probe failed or nothing matched. Never raises for the
+    probe's sake."""
+    global _applied
+    if probed is None:
+        probed = lookup(cfg)
+    if probed is None:
+        return []
+    rows, error, at, ran = probed
     if error is not None:
         if ran:
             print("availability: devloop.availability failed, going on with the stored cooldown records (%s)"

@@ -451,3 +451,91 @@ class Wrapper(LoopCase):
         self.config(availability=self.probe([{"command": "rotate.sh m", "usable": True}]))
         with contextlib.redirect_stderr(io.StringIO()):
             self.assertIsNone(DispatchMixin.held(ticket, Config(self.proj), time.time()))
+
+    # ---------------------------------------------------------------- #60 probe scores order an entry
+
+    def scored(self, rows, *names, ttl=300):
+        """Worker chain [solo, {"rotate": names}, tail] with devloop.availability printing `rows`
+        (None = no probe); returns the command scripts by name."""
+        cmds = {n: self.exe(n, ["echo '{\"kind\": \"done\"}' > \"$DEVLOOP_RESULT\""])
+                for n in ("solo",) + names + ("tail",)}
+        probe = None if rows is None else self.probe(rows, name="probe%d.sh" % len(os.listdir(self.tmp)))
+        self.config(agents=dict(self.agents_now(), worker=[
+            [cmds["solo"]] + M, {"rotate": [[cmds[n]] + M for n in names]}, [cmds["tail"]] + M]),
+            availability=probe, availability_ttl_seconds=ttl)
+        return cmds
+
+    def agents_now(self):
+        with open(os.path.join(self.proj, "board", "config.json")) as fh:
+            return json.load(fh)["devloop"]["agents"]
+
+    def order(self, fresh=True):
+        """Basenames of one chain start's order (rotation counter reset first when `fresh`), stderr."""
+        from core import availability, rotation
+        cfg = Config(self.proj)
+        if fresh:
+            try:
+                os.unlink(rotation.path(cfg))
+            except FileNotFoundError:
+                pass
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            order = agents.chain_order(cfg, "worker", None, rows=availability.rows_of(availability.lookup(cfg)))
+        return [os.path.basename(argv[0]) for _, argv in order], err.getvalue()
+
+    def test_60_scores_order_an_entrys_members_scored_first_ties_stable_steps_kept(self):
+        rows = [{"command": "a m", "usable": True, "score": 0.5},
+                {"command": "c m", "usable": True, "score": 0.9},
+                {"command": "d m", "usable": False, "score": 0.5},     # usable plays no part in the order
+                {"command": "x m", "usable": True, "score": 1.0}]      # not in the chain
+        self.scored(rows, "a", "b", "c", "d")
+        got, err = self.order()
+        # the steps keep their chain order; inside the tier c (0.9), then the tie a, d in the
+        # rotated order, then unscored b
+        self.assertEqual(got, ["solo", "c", "a", "d", "b", "tail"])
+        self.assertEqual(err.count("availability: scores order the worker chain's entry 2 as "
+                                   "c m (0.9), a m (0.5), d m (0.5), b m (no score) (was a m, b m, c m, d m)"), 1, err)
+        got, _ = self.order(fresh=False)   # the next start steps the tier: b c d a, so d before a
+        self.assertEqual(got, ["solo", "c", "d", "a", "b", "tail"])
+
+    def test_60_a_chain_start_runs_the_highest_scored_member_and_probes_once(self):
+        cmds = self.scored([{"command": "b m", "usable": True, "score": 3},
+                            {"command": "a m", "usable": True, "score": 1}], "a", "b", ttl=0)
+        self.config(agents=dict(self.agents_now(), worker=[{"rotate": [[cmds["a"]] + M, [cmds["b"]] + M]}]))
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            hand = agents.start(Config(self.proj), "worker", "go", self.proj, os.path.join(self.tmp, "run"), 30).finish()
+        self.assertEqual(hand.kind, "done")
+        self.assertEqual((self.runs(cmds["a"]), self.runs(cmds["b"])), (0, 1))
+        self.assertIn("as b m (3), a m (1) (was a m, b m)", err.getvalue())
+        probe = Config(self.proj).values["availability"]
+        self.assertEqual(self.runs(probe), 1, "TTL 0: the order and the launch share one probe run")
+
+    def test_60_no_probe_failed_probe_or_no_scores_keep_todays_order(self):
+        from core import availability
+        cases = [("no probe", None), ("no scores", [{"command": "c m", "usable": True}]),
+                 ("bad scores", [{"command": "c m", "usable": True, "score": "0.9"},
+                                 {"command": "b m", "usable": True, "score": True},
+                                 {"command": "a m", "usable": True, "score": None},
+                                 {"command": "d m", "usable": True, "score": float("nan")},
+                                 {"command": "b m", "usable": True, "score": [1]}]),
+                 ("failed", '{"no rows": 1}')]
+        for label, rows in cases:
+            with self.subTest(case=label):
+                self.scored(rows, "a", "b", "c", "d")
+                got, err = self.order()
+                self.assertEqual(got, ["solo", "a", "b", "c", "d", "tail"])
+                self.assertNotIn("scores order", err)
+        self.assertIsNone(availability.score_of({"score": True}))
+        self.assertEqual(availability.score_of({"score": 2}), 2.0)
+
+    def test_60_an_account_row_scores_that_adapter_account(self):
+        from core import accounts, availability
+        agy = os.path.join(accounts.adapters_dir(), "agy")
+        a, b = [agy, "--account", "agy/a", "--model", "m"], [agy, "--account", "agy/b", "--model", "m"]
+        rows = [{"account": "agy/b", "usable": True, "score": 0.7},
+                {"account": "agy/b", "usable": True, "score": 0.2},
+                {"member": "agy/a", "usable": True, "score": 0.1}]   # a member row by its login key
+        self.assertEqual(availability.score(rows, b), 0.7)
+        self.assertEqual(availability.score(rows, a), 0.1)
+        self.assertEqual(availability.by_score([a, b], rows)[0], [1, 0])

@@ -1345,9 +1345,9 @@ Platform notes:
 
   Each row names exactly one of `account` (an adapter account id), `member` (a wrapper member as its
   `<member>: ...` lines name it) or `command` (a cooldown record key, as `actl tickets` lists it),
-  and `usable` (true or false); `resets_at` and any other field are informational. Rows that do not
-  fit are skipped. devloop knows no service: the command turns whatever the project reads (a local
-  quota endpoint, a CLI's status) into these rows.
+  and `usable` (true or false); `score` orders an entry's members (below); `resets_at` and any
+  other field are informational. Rows that do not fit are skipped. devloop knows no service: the
+  command turns whatever the project reads (a local quota endpoint, a CLI's status) into these rows.
   - A row with `usable` true drops the matching quota records, one stderr line each (`availability:
     <kind> <name> is usable: dropped the quota record of <key> (until ...)`, in the run's log), and
     the command is tried again: `account` → that account's records (`<id>` and `<id> <model>`);
@@ -1358,6 +1358,22 @@ Platform notes:
     record needs a human (seeing quota proves neither credit nor a login), so it is dropped only when
     the row also says `"state": "ok"`. A record written after the probe ran is newer evidence and
     stays. Rows with `usable` false change nothing.
+  - Order within an entry (#60): a row may carry `"score"`, a number (higher = more headroom; a
+    bool, string or anything else is ignored, never a failure), e.g. `{"account": "agy/a",
+    "usable": true, "score": 0.8}`. The chain still decides which entry is tried first; within one
+    entry of two or more members (a `rotate` tier, or one priority level of an `accounts` entry such
+    as `["codex/plus", "agy/a", "agy/b"]`) the members some row scores are tried first, highest score
+    first, then the unscored ones, both parts in the order the start would use without scores (after
+    the rotation step, so ties and unscored members still take turns). Scored first because a score
+    is evidence of headroom and no score is none. A member takes the highest score among the rows
+    naming it (`account` its account id, `command` its cooldown key, `member` its cooldown or login
+    key); `usable` plays no part here, the cooldown records still decide what is skipped. When the
+    order changes, one stderr line: `availability: scores order the <role> chain's entry <n> as
+    <key> (<score>), ... (was <key>, ...)`. Only a chain start that steps the tiers (first command
+    0, and each restart after a wait) uses scores; one probe result (the cached one) orders the chain
+    and drops the records of that start. No probe, a failed probe or no scores: today's order. One
+    per-row field is enough: the provider's recommended order is the score order, so there is no
+    top-level list to read.
   - Cache: the result is kept machine-wide in `<machine folder>/availability.json` under the project
     root and the command string for `devloop.availability_ttl_seconds` (default 300; 0 = every
     start); a lock held while the cache is read and the probe runs makes a burst of dispatches run it
