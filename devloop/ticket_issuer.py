@@ -188,6 +188,8 @@ RED_CHECK_TAIL_LINES = 15     # as on the release-failed page (core/release.py F
 
 # the pre-merge runs whose answer is advisory (#59): only a test that ran and failed counts there
 ADVISORY_RUNS = ("affected", "affected-base")
+# the pre-merge runs that must run (their gate decides the merge): no time for one is Stuck timeout
+MUST_RUN = ("cases", "unit")
 
 
 class Stuck(Exception):
@@ -1162,8 +1164,15 @@ class Issuer:
     def gate_run(self, kind, ids, cap=None, limit=None, tree=None, least=RUN_MIN):
         """Run `ids` in `tree` (the ticket's worktree) within budget(cap, limit, least), the run kept
         under runs/<id>/<kind>; its testrun.classify Verdict, with `.budget` = (seconds, limit name).
-        No time for it: a NOT_FINISHED verdict and no run."""
+        No time for it: a NOT_FINISHED verdict and no run - except for a gate that must run (the
+        cases and the unit tests, MUST_RUN): Stuck timeout, since a free round would only time out
+        too (D-126 re-review item 4)."""
         seconds, limit = self.budget(cap, limit, least)
+        if kind in MUST_RUN and (seconds is None or seconds <= least):
+            raise Stuck("timeout", "no time left for the %s run before merging: under %d s of "
+                        "devloop.issuer_timeout_seconds (%d s) is left after the %d s kept for the merge"
+                        % (kind, least + 1, self.cfg.issuer_timeout_seconds,
+                           min(MERGE_MARGIN, self.cfg.issuer_timeout_seconds / 4.0)))
         if seconds is None:
             out = testrun.Outcome(testrun.UNMEASURED, timed_out=True,
                                   detail="no time left for the run (%s)" % limit)

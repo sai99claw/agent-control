@@ -1464,7 +1464,9 @@ Platform notes:
   take such a message as not finished. A case or unit run whose failing rows all did not run or finish, or that its limit cut,
   sends the round back free (`unfinished`, counted apart in the `rounds` text): nothing was
   judged red, but the cases are unverified, so the ticket does not merge; a counted red names the
-  unfinished rows apart, not as failing. Could not measure (other than a timeout) costs a round as
+  unfinished rows apart, not as failing. A case or unit run that gets no time at all (at most 1 s
+  left after the merge margin) is Stuck timeout at once, not a free round that would only time
+  out too (D-126 re-review item 4). Could not measure (other than a timeout) costs a round as
   before; env is Stuck env as before. The affected ids are worked out only after the cases and
   unit tests passed; changed files, select answers and file texts are read once per check. Files
   select cannot map (`unmapped`, or select itself fails) are not run and leave one `unit tests not

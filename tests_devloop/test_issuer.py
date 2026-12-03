@@ -4954,6 +4954,37 @@ class NoTestsIsRed(LoopCase):
         self.assertEqual(v.kind, testrun.NOT_FINISHED)
 
 
+class NoBudgetForAGate(LoopCase):
+    """D-126 re-review item 4: when the issuer has no time left for the cases or the unit tests
+    (under a second after the merge margin), the ticket is stuck (timeout) at once; no free round
+    starts only to time out."""
+
+    def issuer(self, left):
+        import ticket_issuer
+        from core.config import Config
+        self.config(issuer_timeout_seconds=8)          # merge margin: a quarter, 2 s
+        iss = ticket_issuer.Issuer.__new__(ticket_issuer.Issuer)
+        iss.cfg, iss.wt, iss.id, iss._free = Config(self.proj), self.proj, "1", None
+        iss.started_agents, iss.test_waited = [], 0.0
+        iss.deadline = time.time() + 2 + left
+        return ticket_issuer, iss
+
+    def test_cases_and_unit_tests_with_no_time_left_are_a_timeout_stop(self):
+        for gate in ("case_run", "unit_run"):
+            with self.subTest(gate=gate):
+                ti, iss = self.issuer(0.5)
+                with self.assertRaises(ti.Stuck) as ctx:
+                    getattr(iss, gate)(["test_x.T1Acceptance"])
+                self.assertEqual(ctx.exception.reason, "timeout")
+                self.assertIn("devloop.issuer_timeout_seconds", ctx.exception.text)
+                self.assertIsNone(iss._free)
+
+    def test_the_affected_run_with_no_time_left_is_still_only_not_counted(self):
+        ti, iss = self.issuer(0.5)
+        v = iss.gate_run("affected", ["test_x"], 60, ti.AFFECTED_LIMIT)
+        self.assertEqual((v.kind, v.budget[0]), ("not_finished", None))
+
+
 class GateBudgetsAndUnfinished(LoopCase):
     """Every pre-merge run (cases, unit tests, affected tests, the base rerun) gets min(its own cap,
     the issuer's time left minus a margin for the merge); rows that did not run or finish, and a run
