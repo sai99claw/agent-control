@@ -355,19 +355,11 @@ class T136Acceptance(LoopCase):
         self.assertEqual(sorted(snap.groups), ["g1"])
         self.assertEqual(snap.ticket("2")["state"], "ready")
 
-        calls = []
-        real = self.pool
-
-        class StandInPool:
-            def __getattr__(self, name):
-                return getattr(real, name)
-
-            def report(self, kind, ref, text, **kw):
-                calls.append((kind, str(ref), text))
-
-        issuer = ticket_issuer.Issuer(Config(self.proj), StandInPool(), "1", "int/g1")
+        issuer = ticket_issuer.Issuer(Config(self.proj), self.pool, "1", "int/g1")
         issuer.stuck("decision", "need the user")
         self.assertEqual(self.snap().ticket("1")["state"], "stuck")
+        # the page is written in the stuck write itself (audit F3)
+        calls = [(p["kind"], str(p["ref"]), p["text"]) for _, p in sorted(self.snap().inbox.items())]
         self.assertEqual([c[:2] for c in calls], [("decision", "1")], calls)
         lines = [ln.strip() for ln in calls[0][2].splitlines()]
         self.assertIn("g1 waits for this decision; groups after it in the chain: none", lines)
@@ -542,10 +534,11 @@ class StuckPageGroupLine(LoopCase):
 
     def page_text(self):
         import ticket_issuer
-        me = mock.Mock(id="1", pool=mock.Mock(snapshot=self.snap), stuck_ask=lambda reason, t=None: {})
-        me.pool.report = mock.Mock()
+        me = mock.Mock(id="1", pool=self.pool, stuck_ask=lambda reason, t=None: {})
         ticket_issuer.Issuer.stuck(me, "decision", "need the user")
-        return me.pool.report.call_args[0][2]
+        rows = [p for p in self.snap().inbox.values() if str(p.get("ref")) == "1"]   # written with the state (F3)
+        self.assertEqual(len(rows), 1, rows)
+        return rows[0]["text"]
 
     def test_no_line_when_the_ticket_does_not_hold_its_group(self):
         self.add(1, state="stuck", group="g1")
