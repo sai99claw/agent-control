@@ -192,6 +192,16 @@ ADVISORY_RUNS = ("affected", "affected-base")
 MUST_RUN = ("cases", "unit")
 
 
+def group_wait_line(snap, ident, t, text):
+    """The stuck page's `text` plus, when ticket `ident` holds its open group in the chain
+    (D-097), the line saying what waits for the decision."""
+    gid = t.get("group")
+    if gid in snap.groups and snap.groups[gid].get("state") == "open" and chain.stuck_holds(snap, ident, gid):
+        text += "\n%s waits for this decision; groups after it in the chain: %s" % (
+            gid, ", ".join(chain.behind(snap, gid)) or "none")
+    return text
+
+
 class Stuck(Exception):
     def __init__(self, reason, text, page=True, detail=None):
         super().__init__(text)
@@ -1790,7 +1800,7 @@ class Issuer:
                 return
             plain = page_text or "#%s is stuck (%s): %s" % (self.id, reason, text)
             try:
-                text_, extra = self.stuck_page(tx.data, t, reason, plain)
+                text_, extra = group_wait_line(tx.data, self.id, t, plain), self.stuck_ask(reason, t)
             except Exception as exc:   # the decoration never costs the stuck write (D-126 re-review item 3)
                 print("ticket_issuer: #%s: the stuck page's options could not be made (%s); "
                       "a plain page instead" % (self.id, exc), file=sys.stderr)
@@ -1801,15 +1811,6 @@ class Issuer:
         self.pool.update(change, "#%s: stuck (%s)" % (self.id, reason))
         if found:
             self.cleanup()
-
-    def stuck_page(self, snap, t, reason, text):
-        """(page text, page fields) of the stuck page: `text` plus, when the ticket holds its open
-        group in the chain, the line saying what waits; the question and options (stuck_ask)."""
-        gid = t.get("group")
-        if gid in snap.groups and snap.groups[gid].get("state") == "open" and chain.stuck_holds(snap, self.id, gid):
-            text += "\n%s waits for this decision; groups after it in the chain: %s" % (
-                gid, ", ".join(chain.behind(snap, gid)) or "none")
-        return text, self.stuck_ask(reason, t)
 
     def stuck_ask(self, reason, t=None):
         i = self.id
