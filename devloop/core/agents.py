@@ -265,16 +265,30 @@ _model = model_of   # older name, still imported in places
 
 # ---------------------------------------------------------------- running
 
-def chain_order(cfg, role, effort, first=0):
+def chain_order(cfg, role, effort, first=0, rows=None):
     """One chain start's commands: [(index in cfg.agent_chain(role), argv with `effort`)] in the order
     to try them. With first 0 every tier of two or more members takes one step (core/rotation.py) and
-    its members come from the stepped one on, wrapping around; with first > 0 the configured
-    commands from that index, no step."""
+    its members come from the stepped one on, wrapping around; then, when the availability probe's
+    `rows` (availability.rows_of) score some of them (#60), the scored members go first, highest
+    score first, and the rest follow, each part in that rotated order (availability.by_score; one
+    stderr line when this changes the order). The entries keep their chain order. With first > 0 the
+    configured commands from that index, no step and no scores."""
     out, base = [], 0
     for e, members in enumerate(cfg.agent_entries(role)):
         n = len(members)
         s = rotation.step(cfg, json.dumps([cooldown.key(m) for m in members]), n) if first == 0 and n >= 2 else 0
-        out.extend((base + j, with_effort(members[j], effort)) for j in list(range(s, n)) + list(range(s)))
+        turn = list(range(s, n)) + list(range(s))
+        if first == 0 and n >= 2 and rows:
+            picked, scores = availability.by_score([members[j] for j in turn], rows)
+            if picked != list(range(n)):
+                print("availability: scores order the %s chain's entry %d as %s (was %s)" % (
+                    role, e + 1,
+                    ", ".join("%s (%s)" % (cooldown.key(members[turn[i]]),
+                                           "%g" % scores[i] if scores[i] is not None else "no score")
+                              for i in picked),
+                    ", ".join(cooldown.key(members[j]) for j in turn)), file=sys.stderr)
+            turn = [turn[i] for i in picked]
+        out.extend((base + j, with_effort(members[j], effort)) for j in turn)
         base += n
     return out[first:]
 
@@ -326,13 +340,15 @@ def start(cfg, role, prompt, cwd, run_dir, timeout, extra_env=None, effort=None,
         delegate = cfg.subagent_model
     env = cfg.env(DEVLOOP_ROLE=role, DEVLOOP_RUN_DIR=run_dir, DEVLOOP_RESULT=result_path,
                   **(extra_env or {}))
-    order = chain_order(cfg, chain_role or role, effort, first)
+    probed = availability.lookup(cfg)    # one probe (cached) serves the order and the launch
+    order = chain_order(cfg, chain_role or role, effort, first, rows=availability.rows_of(probed))
     extra = extra_env or {}
     p = Pending(role, [argv for _, argv in order], prompt, cwd, env, run_dir, result_path, timeout, round_no, cfg,
                 on_quota=on_quota, chain_role=chain_role, ticket=extra.get("DEVLOOP_TICKET"),
                 group=extra.get("DEVLOOP_GROUP"), first=first, before_spawn=before_spawn, effort=effort,
                 wait_check=wait_check, handoff_after=handoff_after, indexes=[i for i, _ in order],
                 delegate=delegate, limit_name=limit_name, quota_waits_only=quota_waits_only)
+    p.probed = probed
     osx.atomic_write(os.path.join(run_dir, "prompt.md"), p.prompt_for(order[0][1] if order else None))
     p.launch()
     return p
@@ -398,6 +414,7 @@ class Pending:
         # seconds spent waiting for a machine slot (every launch adds) or for a quota reset
         self.waited = 0.0
         self.slot_waited = 0.0   # the machine-slot part of self.waited
+        self.probed = None       # an availability.lookup() result the next launch() applies instead of probing
         self.slot_why = None     # set when no slot came free within devloop.slot_wait_seconds (#35)
         self.waited_before = 0.0  # self.waited when this run's own clock (self.started) last started
         self.logs = 0            # agent-<n>.log files used so far (they keep counting across quota waits)
@@ -438,7 +455,8 @@ class Pending:
         the command's process exits. First, with devloop.availability set, the probe (cached) drops
         the cooldown records its usable rows clear (#53), before any slot is held."""
         self._release()
-        availability.refresh(self.cfg)
+        probed, self.probed = getattr(self, "probed", None), None   # the probe the chain was just ordered by, if any
+        availability.refresh(self.cfg, probed)
         self.slot_why = None
         if self.cfg is not None and self.role not in NO_SLOT_ROLES:
             if slots.needed(self.cfg):
@@ -927,7 +945,10 @@ class Pending:
             if not step:
                 chain = [with_effort(argv, self.effort) for argv in cfg.agent_chain(role)]
                 return list(enumerate(chain))[first:]
-            return chain_order(cfg, role, self.effort, first)
+            probed = availability.lookup(cfg)
+            order = chain_order(cfg, role, self.effort, first, rows=availability.rows_of(probed))
+            self.probed = probed     # the launch() that follows a restart applies this probe
+            return order
         except osx.OSFailure as exc:
             if say:
                 print("agents: cannot re-read the %s chain, keeping the one this run has (%s)" % (role, exc),
