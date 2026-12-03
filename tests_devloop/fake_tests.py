@@ -3,7 +3,9 @@
 case_<n> passes when impl_<n>.txt says ok; `full` also fails while red.txt exists.
 preflight reports an unusable environment while $AC_ROOT/.env-bad exists.
 #58: suite.label (in `full` while tests/expect_label.txt exists) passes when label.txt says what it expects.
-#59: a unit module's `# sleeps N`, `# unmeasured` and `# did not run while [path, text]` lines (see rerun_row).
+#59: a unit module's `# sleeps N`, `# unmeasured`, `# did not run while [path, text]` and
+`# raises timeout while [path, text]` lines (see rerun_row); $FAKE_CASE_SLEEP (seconds) slows the case
+run outside the red check. $FAKE_RUN_TIMEOUTS: append "<red|cases|ids> <AC_TEST_TIMEOUT>" per run.
 $FAKE_INTERVALS: append "tests <command> <start> <end>" there on exit."""
 
 import atexit
@@ -97,6 +99,11 @@ def case_row(i):
     return row
 
 
+if cmd == "run" and os.environ.get("FAKE_RUN_TIMEOUTS"):
+    with open(os.environ["FAKE_RUN_TIMEOUTS"], "a") as fh:
+        fh.write("%s %s\n" % ("red" if os.path.basename(os.getcwd()).startswith("red-t") else
+                               "cases" if any(i.startswith("case_") for i in ids) else "ids",
+                               os.environ.get("AC_TEST_TIMEOUT")))
 if cmd == "run" and not any(i.startswith("case_") for i in ids):   # #109: a regression's rerun of failed ids
     if os.environ.get("FAKE_RUN_IDS"):
         with open(os.environ["FAKE_RUN_IDS"], "a") as fh:
@@ -131,6 +138,11 @@ if cmd == "run" and not any(i.startswith("case_") for i in ids):   # #109: a reg
                         path, want = json.loads(line[len("# did not run while "):])
                         if os.path.isfile(path) and want in open(path).read():
                             return {"id": i, "status": "error", "message": "did not run: no test answered this id"}
+                    if line.startswith("# raises timeout while "):   # a test that itself raises TimeoutError, in time
+                        path, want = json.loads(line[len("# raises timeout while "):])
+                        if os.path.isfile(path) and want in open(path).read():
+                            return {"id": i, "status": "error", "exception": "TimeoutError",
+                                    "message": "TimeoutError: the pad did not answer in 1s"}
                 for line in text.splitlines():   # #58: `# expects ["<path>", "<text>"]`: red while <path> lacks <text>
                     if line.startswith("# expects "):
                         path, want = json.loads(line[len("# expects "):])
@@ -156,6 +168,8 @@ if cmd == "run" and os.path.basename(os.getcwd()).startswith("red-t") and os.pat
         print("fake: the red check cannot run here")
         sys.exit(2)
 if cmd == "run":
+    if os.environ.get("FAKE_CASE_SLEEP") and not os.path.basename(os.getcwd()).startswith("red-t"):
+        time.sleep(float(os.environ["FAKE_CASE_SLEEP"]))   # a slow case run (not the red check)
     rows = [case_row(i) for i in ids]
     json.dump({"schema": 1, "ids": rows, "environment_suspect": []}, open(os.path.join(out, "result.json"), "w"))
     sys.exit(1 if any(r["status"] in ("fail", "error") for r in rows) else 0)

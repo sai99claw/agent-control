@@ -365,6 +365,53 @@ class RunWritesSchemaOne(Fixture):
         self.assertFalse(self.has_result())
 
 
+class Loadable(Fixture):
+    """#57 `loadable`: the class ids unittest loads from each test file, so a caller splitting a
+    file never hands back an exception, an Enum or a mixin as a test id; the ids it gives run."""
+
+    SHARED = ("import unittest\nfrom enum import Enum\n\n\n"
+              "class FakeError(Exception):\n    pass\n\n\n"
+              "class Mode(Enum):\n    ON = 1\n\n\n"
+              "class _Mixin:\n    def helper(self):\n        return 2\n\n\n"
+              "class _NoTests(unittest.TestCase):\n    pass\n\n\n"
+              "class T7Acceptance(unittest.TestCase):\n    def test_case(self):\n        pass\n\n\n"
+              "class Worker(_Mixin, unittest.TestCase):\n    def test_unit(self):\n"
+              "        print('imported and ran')\n        self.assertEqual(self.helper(), 2)\n")
+
+    def test_loadable_ids_per_file_and_they_run(self):
+        self.put("test_shared.py", self.SHARED)
+        self.put("test_broken.py", "import nowhere_to_be_found\n")
+        done = adapter("loadable", env=self.env(), cwd=self.code,
+                       stdin="tests/test_shared.py\ntests/test_broken.py\nsrc/x.py\n")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        answer = json.loads(done.stdout)
+        self.assertEqual(answer, {"tests/test_shared.py": ["test_shared.T7Acceptance", "test_shared.Worker"]})
+        done = self.run_adapter("run", *answer["tests/test_shared.py"])
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        rows = [(r["id"], r["status"], r["exception"]) for r in self.result()["ids"]]
+        self.assertEqual(rows, [("test_shared.T7Acceptance.test_case", "pass", None),
+                                ("test_shared.Worker.test_unit", "pass", None)])
+
+    def test_the_ast_guess_would_load_an_exception_and_an_enum_as_test_ids(self):
+        # what #57 saw: loading such an id as a test is a TypeError, a red no test caused
+        self.put("test_shared.py", self.SHARED)
+        done = self.run_adapter("run", "test_shared.FakeError", "test_shared.Mode")
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertEqual({r["exception"] for r in self.result()["ids"]}, {"TypeError"})
+
+    def test_no_files_is_rc_3(self):
+        done = adapter("loadable", env=self.env(), cwd=self.code, stdin="")
+        self.assertEqual(done.returncode, 3, done.stdout + done.stderr)
+
+    def test_an_id_nothing_ran_for_is_marked_not_finished(self):
+        self.put("test_empty.py", "import unittest\n\n\nclass E(unittest.TestCase):\n    pass\n")
+        done = self.run_adapter("run", "test_empty")
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        rows = self.result()["ids"]
+        self.assertEqual([(r["id"], r["status"], r["message"], r["finished"]) for r in rows],
+                         [("test_empty", "error", "did not run", False)])
+
+
 class T166Acceptance(Fixture):
     """#166 A1: an expectedFailure whose body fails is recorded as `xfail`, not `pass`."""
 

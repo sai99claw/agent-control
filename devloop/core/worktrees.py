@@ -42,8 +42,10 @@ def _tail(log, n=5):
     return " | ".join(lines[-n:])
 
 
-def setup(cfg, path):
-    """Run devloop.worktree_setup in `path` (nothing when it is null). Raises SetupFailed."""
+def setup(cfg, path, timeout=None):
+    """Run devloop.worktree_setup in `path` (nothing when it is null), stopped after `timeout`
+    seconds (default SETUP_TIMEOUT). Raises SetupFailed."""
+    timeout = timeout or SETUP_TIMEOUT
     cmd = cfg.values.get("worktree_setup")
     if cmd is None:
         return
@@ -53,11 +55,11 @@ def setup(cfg, path):
     except OSError:
         pass
     proc = osx.spawn(["sh", "-c", cmd], cwd=path, env=cfg.env(), log_path=log)
-    rc, timed_out = osx.wait(proc, SETUP_TIMEOUT)
+    rc, timed_out = osx.wait(proc, timeout)
     if rc == 0 and not timed_out:
         return
     raise SetupFailed("devloop.worktree_setup failed in %s (rc %s%s): %s" % (
-        path, rc, ", timeout after %d s" % SETUP_TIMEOUT if timed_out else "",
+        path, rc, ", timeout after %d s" % timeout if timed_out else "",
         _tail(log) or "no output; log %s" % log))
 
 
@@ -65,9 +67,9 @@ def _exists(path):
     return os.path.exists(os.path.join(path, ".git"))
 
 
-def _set_up_or_remove(cfg, repo, path):
+def _set_up_or_remove(cfg, repo, path, timeout=None):
     try:
-        setup(cfg, path)
+        setup(cfg, path, timeout)
     except BaseException:           # a failed setup, or a signal / OS failure that ended it
         try:
             repo.remove_worktree(path)
@@ -89,10 +91,11 @@ def branch_tree(cfg, repo, path, branch, start=None, clear_leftover=False):
     return path
 
 
-def detached_tree(cfg, repo, path, ref):
-    """Git.detached (always a fresh worktree), then the setup (removed again if it fails)."""
+def detached_tree(cfg, repo, path, ref, setup_timeout=None):
+    """Git.detached (always a fresh worktree), then the setup within `setup_timeout` seconds
+    (default SETUP_TIMEOUT; removed again if it fails)."""
     repo.detached(path, ref, root=cfg.worktree_root)
-    _set_up_or_remove(cfg, repo, path)
+    _set_up_or_remove(cfg, repo, path, setup_timeout)
     return path
 
 

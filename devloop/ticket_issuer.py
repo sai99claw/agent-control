@@ -6,7 +6,8 @@ free - a round that ended on a merge conflict with the group (at step 6, or repl
 ticket's own commits at round start in step 0), on a revision that changed the round's work (the
 ticket's brief or its cases, made while the round ran), or on a blocked worker whose failing ids
 passed when devloop ran them, or on a red check that ended unmeasured (the test interface could
-not run the cases), or whose only problem was the red check rejecting the verifier's cases is free - and at most 2 x max_rounds rounds in all; whole run at most
+not run the cases), or on a case or unit run whose failing rows only did not run or finish (or
+that its time limit cut: 'unfinished'), or whose only problem was the red check rejecting the verifier's cases is free - and at most 2 x max_rounds rounds in all; whole run at most
 devloop.issuer_timeout_seconds (time waiting for a machine slot or for a usage limit to reset
 not counted)):
 
@@ -34,7 +35,8 @@ not counted)):
      refs/devloop/dropped/t<N>-review-r<R>) and the round ends with that feedback
      (the project phase, core/phase.rules read at each round start, can turn the verifier and
      its red check (step 1, 5) and the reviewer off: explore runs neither, D-114)
-  5. the verifier's cases run on the ticket branch
+  5. the verifier's cases run on the ticket branch, then the worker's unit tests, then the existing
+     tests that name what the ticket changed (run_cases; each within budget(), keeping time for 6)
   6. the ticket branch takes in the latest target and moves the target forward (compare-and-swap;
      if another ticket moved it first, take it in again)
 
@@ -325,11 +327,16 @@ def _newest_per_round(t, key):
     return newest
 
 
-def free_rounds(t):
+# every kind of free round; free_rounds' default leaves out the newest, 'unfinished' (a case or unit
+# run whose failing rows only did not run or finish), which the round count and rounds_text ask for
+FREE_KINDS = ("merge", "revision", "agent_env", "unmeasured", "red_check", "unfinished")
+
+
+def free_rounds(t, kinds=FREE_KINDS[:-1]):
     """{"merge": M, "revision": V, "agent_env": A, "unmeasured": U, "red_check": R}: the free fed-back
-    rounds of the ticket's current run (round_log) whose round is <= t['round']."""
+    rounds of the ticket's current run (round_log) whose round is <= t['round'], per kind in `kinds`."""
     r = int(t.get("round") or 0)
-    out = {"merge": 0, "revision": 0, "agent_env": 0, "unmeasured": 0, "red_check": 0}
+    out = dict.fromkeys(kinds, 0)
     for e in round_log(t):
         if e.get("free") in out and int(e.get("round") or 0) <= r:
             out[e["free"]] += 1
@@ -363,23 +370,13 @@ def same_red_streak(t, r, red):
 
 ISSUER_LEFT = "the issuer's time left under devloop.issuer_timeout_seconds"   # a limit name
 AFFECTED_LIMIT = "devloop.affected_tests_seconds"                               # a limit name
-AFFECTED_MARGIN = 180     # #59: seconds the affected run leaves the issuer for the merge (at most a quarter of its time)
-AFFECTED_MIN = 5          # #59: a budget shorter than this runs nothing
-# #59: a failing row of the affected run that only says the test never ran or was stopped (a deadline,
-# a kill, a stall, a timeout): not a red the worker caused, left to the group regression
-NOT_FINISHED_RE = re.compile(r"\s*(did not (run|finish|complete|start)|not run|never ran|timed out|timeout|"
-                             r"killed|stalled|stopped|interrupted)\b", re.I)
-NOT_FINISHED_EXC = re.compile(r"(^|\.)(Timeout|TimeoutError|TimeoutExpired|Killed|DidNotRun|NotRun)$")
-
-
-def not_finished(row):
-    """True when an affected run's failing row only says the test did not run or did not finish."""
-    return bool(NOT_FINISHED_RE.match(str(row.get("message") or row.get("excerpt") or ""))
-                or NOT_FINISHED_EXC.search(str(row.get("exception") or "")))
+MERGE_MARGIN = 180     # #59: seconds every pre-merge test run leaves the issuer for the merge (at most a quarter of its time)
+RUN_MIN = 5            # #59: a budget shorter than this runs nothing
 
 
 def test_classes(tree):
-    """The top-level classes of a parsed test module that can be loaded as test ids (#57): not
+    """The fallback guess (#57) when the test interface does not answer `loadable` for a file:
+    the top-level classes of a parsed test module that can be loaded as test ids: not
     private (`_Name`), and deriving from something other than `object`, where a base defined in the
     same module counts only when it can itself be a test class (a plain mixin or namespace cannot).
     A base imported from elsewhere is taken to be a TestCase; that cannot be told without importing."""
@@ -488,7 +485,7 @@ class Issuer:
             raise Stuck("env", str(exc))
         rounds = self.cfg.max_rounds
         while True:
-            free = free_rounds(t)
+            free = free_rounds(t, FREE_KINDS)
             used = int(t.get("round") or 0)
             if not (used - sum(free.values()) < rounds and used < 2 * rounds):
                 break
@@ -1081,45 +1078,129 @@ class Issuer:
         return None
 
     def run_cases(self, t):
-        """The tests that must pass before the merge, in one test slot: the verifier's acceptance
-        cases (cases.run), then the worker's own unit tests (unit_ids, D-118), then the existing
-        tests that name what the ticket changed (affected_ids, #58). Returns the round's feedback
-        when one is not green (Stuck env when the environment is not usable), else None."""
+        """The tests that must pass before the merge, in one test slot taken when the first of them
+        runs, each gate only after the one before it passed: the verifier's acceptance cases
+        (cases.run), then the worker's own unit tests (unit_ids, D-118), then the existing tests that
+        name what the ticket changed (affected_ids, #58; worked out only once the others passed).
+        Each run gets budget(): its own cap, keeping MERGE_MARGIN for the merge. Returns the round's
+        feedback when one is not green (Stuck env when the environment is not usable), else None."""
         ids = (t.get("cases") or {}).get("run") or []
         if not ids and has_verifier(t) and self.verifies(t):
             return ("the ticket needs a verifier and has no acceptance cases; it is not "
                     "merged untested")
-        units = self.unit_ids(ids)
-        touched = self.affected_ids(ids, units)
-        if not ids and not units and not touched:
-            return None
-        self.check_time()
-        slot = self.test_slot()
+        self._memo = {}           # changed files, select answers, file texts: once per run_cases
+        held = []
+
+        def take():
+            if not held:
+                self.check_time()
+                held.append(self.test_slot())
         try:
-            failed = self.case_run(ids) if ids else None
-            if not failed and units:
+            if ids:
+                take()
+                failed = self.case_run(ids)
+                if failed:
+                    return failed
+            units = self.unit_ids(ids)
+            if units:
+                take()
                 failed = self.unit_run(units)
-            if not failed and touched:
-                failed = self.affected_run(touched)
+                if failed:
+                    return failed
+            touched = self.affected_ids(ids, units)
+            if touched:
+                take()
+                return self.affected_run(touched)
+            return None
         finally:
-            slot.release()
-        return failed
+            for slot in held:
+                slot.release()
+
+    def memo(self, key, make):
+        """make() once per key within one run_cases (the ticket branch does not move meanwhile)."""
+        cache = self.__dict__.setdefault("_memo", {})
+        if key not in cache:
+            cache[key] = make()
+        return cache[key]
+
+    def changed_files(self):
+        return self.memo("changed", lambda: Git(self.wt).changed_files(self.target))
+
+    def select(self, paths):
+        """testrun.select of `paths` on the ticket branch, (ids, unmapped, why), asked once."""
+        def ask():
+            self.check_time()
+            return testrun.select(self.cfg, self.wt, paths, timeout=self.left())
+        ids, unmapped, why = self.memo(("select", tuple(paths)), ask)
+        return list(ids), list(unmapped), why
+
+    def text(self, path):
+        """The text of `path` in the ticket's worktree, None when it cannot be read; read once."""
+        def read():
+            try:
+                with open(os.path.join(self.wt, path), encoding="utf-8", errors="replace") as fh:
+                    return fh.read()
+            except OSError:
+                return None
+        return self.memo(("text", path), read)
+
+    def budget(self, cap=None, limit=None, least=RUN_MIN):
+        """(seconds, limit name) a pre-merge test run may take (#59): `cap` (named `limit`; none =
+        no cap of its own), or less when the issuer has less time left than that plus MERGE_MARGIN
+        (at most a quarter of devloop.issuer_timeout_seconds) for the merge; seconds None when that
+        is under `least` (RUN_MIN; the cases and unit tests, which must run, take 1)."""
+        margin = min(MERGE_MARGIN, self.cfg.issuer_timeout_seconds / 4.0)
+        room = self.deadline - time.time() - margin
+        if cap is not None and cap <= room:
+            return int(cap), limit
+        return (int(room) if room >= least else None), ISSUER_LEFT
+
+    def gate_run(self, kind, ids, cap=None, limit=None, tree=None, least=RUN_MIN):
+        """Run `ids` in `tree` (the ticket's worktree) within budget(cap, limit, least), the run kept
+        under runs/<id>/<kind>; its testrun.classify Verdict, with `.budget` = (seconds, limit name).
+        No time for it: a NOT_FINISHED verdict and no run."""
+        seconds, limit = self.budget(cap, limit, least)
+        if seconds is None:
+            out = testrun.Outcome(testrun.UNMEASURED, timed_out=True,
+                                  detail="no time left for the run (%s)" % limit)
+        else:
+            out = testrun.run(self.cfg, tree or self.wt, "run", ids, timeout=seconds, limit=limit,
+                              keep_dir=os.path.join(self.cfg.runs_dir(self.id), kind))
+        verdict = testrun.classify(out)
+        verdict.budget = (seconds, limit)
+        return verdict
+
+    def strict(self, label, v):
+        """The feedback of a case or unit run that is not green. Environment not usable: Stuck env.
+        A counted red: its failing rows (rows that only did not run or finish named apart, not as
+        failing). Only rows that did not run or finish, or a run its own limit cut: the round goes
+        back free ('unfinished': nothing was judged red; the cases are still unverified, so nothing
+        merges). Could not measure: the round goes back, as ever."""
+        if v.kind == testrun.ENV:
+            raise Stuck("env", v.out.summary())
+        later = ("did not run or did not finish (not counted as red): %s"
+                 % " ".join(v.ids(v.unfinished)[:10])) if v.unfinished else ""
+        if v.kind == testrun.RED:
+            text = "%s: %s" % (label, testrun.Outcome(testrun.RED, failures=v.red).summary())
+            return text + ("\n" + later if later else "")
+        if v.kind == testrun.NOT_FINISHED:
+            self._free = "unfinished"
+            seconds, limit = v.budget
+            return "%s: %s" % (label, later or "did not finish within %s (%s): %s; not counted as red" % (
+                "%d s" % seconds if seconds else "the time left", limit, v.out.detail))
+        return "%s: %s" % (label, v.out.summary())
 
     def case_run(self, ids):
-        out = testrun.run(self.cfg, self.wt, "run", ids, timeout=self.left(), limit=ISSUER_LEFT,
-                          keep_dir=os.path.join(self.cfg.runs_dir(self.id), "cases"))
-        if out.status == testrun.GREEN:
-            mark = case_mark(self.id)
-            mine = [r for r in out.rows if mark in str(r.get("id"))]
-            if not mine:
-                return "verifier cases: no acceptance case named %s ran" % mark
-            bad = ["%s (%s)" % (r.get("id"), r.get("status")) for r in mine if r.get("status") != "pass"]
-            if bad:
-                return "verifier cases: these cases did not pass: %s" % ", ".join(bad[:10])
-            return None
-        if out.status == testrun.ENV:
-            raise Stuck("env", out.summary())
-        return "verifier cases: " + out.summary()
+        v = self.gate_run("cases", ids, least=1)
+        if v.kind != testrun.GREEN:
+            return self.strict("verifier cases", v)
+        mine = [r for r in v.out.rows if testrun.is_case_id(r.get("id"), self.id)]
+        if not mine:
+            return "verifier cases: no acceptance case named %s ran" % case_mark(self.id)
+        bad = ["%s (%s)" % (r.get("id"), r.get("status")) for r in mine if r.get("status") != "pass"]
+        if bad:
+            return "verifier cases: these cases did not pass: %s" % ", ".join(bad[:10])
+        return None
 
     def unit_paths(self):
         """The worker's unit test files (D-118): the test paths (is_test_path with the project's
@@ -1134,32 +1215,31 @@ class Issuer:
         out = []
         if not self.repo.sha(self.target):
             return out                      # no target to compare with: no unit run (the cases still gate)
-        for path in g.changed_files(self.target):
-            full = os.path.join(self.wt, path)
-            if not is_test_path(path, roots) or not os.path.isfile(full):
+        for path in self.changed_files():
+            if not is_test_path(path, roots) or not os.path.isfile(os.path.join(self.wt, path)):
                 continue
             if theirs and blob(g, theirs, path) == blob(g, "HEAD", path):
                 continue
-            try:
-                with open(full, encoding="utf-8", errors="replace") as fh:
-                    marked = mark in fh.read()
-            except OSError:
+            text = self.text(path)
+            if text is None:
                 continue
-            if marked and not (theirs and blob(g, theirs, path)
-                               and changed_beyond_cases(g, theirs, "HEAD", path)):
+            if mark in text and not (theirs and blob(g, theirs, path)
+                                     and changed_beyond_cases(g, theirs, "HEAD", path)):
                 continue
             out.append(path)
         return out
 
     def _unit_classes(self, path):
-        """The top-level class names of the worker's test file `path` that are no case, or None
-        when it does not parse."""
-        try:
-            with open(os.path.join(self.wt, path), encoding="utf-8", errors="replace") as fh:
-                tree = ast.parse(fh.read())
-        except (OSError, SyntaxError, ValueError):
+        """The AST guess (test_classes) of the classes of the worker's test file `path` that are no
+        case, or None when it does not parse: used only when `loadable` gives no answer for it."""
+        text = self.text(path)
+        if text is None:
             return None
-        return [name for name in test_classes(tree) if not CASE_RE.search(name)]
+        try:
+            tree = ast.parse(text)
+        except (SyntaxError, ValueError):
+            return None
+        return [name for name in test_classes(tree) if not testrun.is_case_id(name)]
 
     def unit_ids(self, case_ids=()):
         """The ids of the worker's unit tests as the project's `select` maps unit_paths; [] when
@@ -1167,8 +1247,7 @@ class Issuer:
         paths = self.unit_paths()
         if not paths:
             return []
-        self.check_time()
-        ids, unmapped, why = testrun.select(self.cfg, self.wt, paths, timeout=self.left())
+        ids, unmapped, why = self.select(paths)
         ids = [i for i in ids if i not in case_ids]
         if not why:
             ids = self._split_shared(paths, ids, case_ids)
@@ -1181,35 +1260,36 @@ class Issuer:
 
     def _split_shared(self, paths, ids, case_ids):
         """A file the worker and the verifier both changed selects one id that would run the
-        verifier's cases again: an id some case id is nested under (`<id>.<...>`) becomes one id
-        per class of that file that is no case. The id stays whole when the file does not parse."""
-        mark = case_mark(self.id)
-        shared = []
-        for path in paths:
-            try:
-                with open(os.path.join(self.wt, path), encoding="utf-8", errors="replace") as fh:
-                    if mark in fh.read():
-                        shared.append(path)
-            except OSError:
-                pass
+        verifier's cases again: an id some case id is nested under becomes the ids of that file
+        that load and are no case, as the test interface's `loadable` answers (#57), or, when it
+        gives no answer for the file, one id per class the AST guess finds (_unit_classes). The id
+        stays whole when neither answers."""
+        shared = [p for p in paths if case_mark(self.id) in (self.text(p) or "")]
+        if not shared:
+            return ids
+        loads = testrun.loadable(self.cfg, self.wt, shared, timeout=self.left())
         for path in shared:
-            mine, _, why = testrun.select(self.cfg, self.wt, [path], timeout=self.left())
-            classes = None if why else self._unit_classes(path)
-            if classes is None:
+            mine, _, why = self.select([path])
+            if why:
                 continue
-            for ident in [i for i in mine if i in ids and any(c.startswith(i + ".") for c in case_ids)]:
+            for ident in [i for i in mine if i in ids
+                          and any(c != i and testrun.nested(c, i) for c in case_ids)]:
+                if path in loads:
+                    split = [x for x in loads[path] if not testrun.is_case_id(x)]
+                else:
+                    classes = self._unit_classes(path)
+                    if classes is None:
+                        continue
+                    split = ["%s.%s" % (ident, c) for c in classes]
                 at = ids.index(ident)
-                ids[at:at + 1] = [x for x in ("%s.%s" % (ident, c) for c in classes) if x not in ids]
+                ids[at:at + 1] = [x for x in split if x not in ids]
         return ids
 
     def unit_run(self, ids):
-        out = testrun.run(self.cfg, self.wt, "run", ids, timeout=self.left(), limit=ISSUER_LEFT,
-                          keep_dir=os.path.join(self.cfg.runs_dir(self.id), "unit"))
-        if out.status == testrun.GREEN:
+        v = self.gate_run("unit", ids, least=1)
+        if v.kind == testrun.GREEN:
             return None
-        if out.status == testrun.ENV:
-            raise Stuck("env", out.summary())
-        return "unit tests (%s): %s" % (" ".join(ids[:10]), out.summary())
+        return self.strict("unit tests (%s)" % " ".join(ids[:10]), v)
 
     def affected_tokens(self, g, roots):
         """(names, texts) the ticket branch changed since it left the target, in files that are
@@ -1231,7 +1311,7 @@ class Issuer:
         name a token, hits = how often (a name as a whole word, a text anywhere), without the files
         the ticket branch changed (the worker's unit tests and the verifier's cases run anyway); a
         token more than core.affected.GENERIC_FILES of those files name is dropped (#59)."""
-        changed = set(g.changed_files(self.target))
+        changed = set(self.changed_files())
         per_token = {}
         for words, toks in ((True, names), (False, texts)):
             if not toks:
@@ -1250,10 +1330,11 @@ class Issuer:
 
     def affected_ids(self, case_ids=(), unit_ids=()):
         """The ids of the existing test files that name a function or an old string the ticket
-        changed (#58), as the project's `select` maps them, without the case and unit ids; at most
-        devloop.affected_tests files, most hits first, and of those only as many (in that order)
-        as keep the ids within core.affected.MAX_IDS (#59; one history event counts the rest); []
-        when off (0), nothing matches or select cannot map them (one history event)."""
+        changed (#58), as the project's `select` maps them, without the case and unit ids (nor an id
+        either is nested in or under); at most devloop.affected_tests files, most hits first, and of
+        those only as many (in that order) as keep the ids within core.affected.MAX_IDS (#59; one
+        history event counts the rest); [] when off (0), nothing matches or select cannot map them
+        (one history event)."""
         most = self.cfg.affected_tests
         if not most or not self.repo.sha(self.target):
             return []
@@ -1275,13 +1356,11 @@ class Issuer:
                                       limit=most), "affected tests skipped")
         if not paths:
             return []
-        drop = set(case_ids) | set(unit_ids)
+        drop = list(case_ids) + list(unit_ids)
 
         def mapped(ps):
-            self.check_time()
-            ids, unmapped, why = testrun.select(self.cfg, self.wt, ps, timeout=self.left())
-            ids = [i for i in ids if i not in drop
-                   and not any(c.startswith(i + ".") or i.startswith(c + ".") for c in drop)]
+            ids, unmapped, why = self.select(ps)
+            ids = [i for i in ids if not any(testrun.ids_overlap(i, c) for c in drop)]
             return ids, (ps if why else unmapped), why
         ids, skipped, why = mapped(paths)
         if not why and len(ids) > affected_mod.MAX_IDS:
@@ -1304,17 +1383,6 @@ class Issuer:
                       "affected tests")
         return ids
 
-    def affected_budget(self):
-        """(seconds, limit name) the affected run may take (#59): devloop.affected_tests_seconds,
-        or less when the issuer has less time left than that plus AFFECTED_MARGIN (at most a quarter
-        of devloop.issuer_timeout_seconds) for the merge; seconds None when that is under AFFECTED_MIN."""
-        margin = min(AFFECTED_MARGIN, self.cfg.issuer_timeout_seconds / 4.0)
-        room = self.deadline - time.time() - margin
-        own = self.cfg.affected_tests_seconds
-        if own <= room:
-            return own, AFFECTED_LIMIT
-        return (int(room) if room >= AFFECTED_MIN else None), ISSUER_LEFT
-
     def affected_not_counted(self, ids, why):
         """One history event: these affected ids gave no answer the worker can be held to (#59)."""
         self.save(lambda x: event(x, "affected tests not counted", count=len(ids), ids=list(ids)[:20],
@@ -1322,60 +1390,42 @@ class Issuer:
                   "affected tests not counted")
 
     def affected_run(self, ids):
-        """Run the affected ids on the ticket branch (inside run_cases' test slot), within
-        affected_budget. It is advisory (#59): only an id that ran and failed, and does not fail on
-        the base too (base_failures, in what is left of the same budget), is the round's feedback.
-        Ids that did not run or finish, a run that timed out, could not measure or found the
-        environment unusable, and failures with no time left for the base run are not counted (one
-        `affected tests not counted` event); the result is then None."""
-        budget, limit = self.affected_budget()
+        """Run the affected ids on the ticket branch (inside run_cases' test slot) within
+        budget(devloop.affected_tests_seconds). It is advisory (#59): only a counted red of
+        testrun.classify that does not fail on the base too (base_failures, in what is left of the
+        same limit) is the round's feedback. Ids that did not run or finish, a run that its limit
+        cut, could not measure or found the environment unusable, and failures the base run gives
+        no answer for are not counted (one `affected tests not counted` event); the result is then
+        None."""
+        began = time.time()
+        v = self.gate_run("affected", ids, self.cfg.affected_tests_seconds, AFFECTED_LIMIT)
+        if v.kind == testrun.GREEN:
+            return None
+        budget, limit = v.budget
         if budget is None:
             self.affected_not_counted(ids, "no time left for the affected run (%s)" % limit)
             return None
-        began = time.time()
-        out = testrun.run(self.cfg, self.wt, "run", ids, timeout=budget, limit=limit,
-                          keep_dir=os.path.join(self.cfg.runs_dir(self.id), "affected"))
-        if out.status == testrun.GREEN:
+        if v.unfinished:
+            self.affected_not_counted(v.ids(v.unfinished), "they did not run or did not finish "
+                                      "(limit %d s, %s)" % (budget, limit))
+        if v.kind != testrun.RED:
+            if not v.unfinished:
+                self.affected_not_counted(ids, "the affected run (limit %d s, %s): %s"
+                                          % (budget, limit, v.out.summary()))
             return None
-        if out.status != testrun.RED:
-            self.affected_not_counted(ids, "the affected run (limit %d s, %s): %s"
-                                      % (budget, limit, out.summary()))
-            return None
-        failing = [r for r in out.failures if r.get("id")]
-        unfinished = [str(r["id"]) for r in failing if not_finished(r)]
-        failing = [r for r in failing if not not_finished(r)]
-        if unfinished:
-            self.affected_not_counted(unfinished, "they did not run or did not finish (limit %d s, %s)"
-                                      % (budget, limit))
-        if not failing:
-            if not unfinished:
-                self.affected_not_counted(ids, "red with no failing row: %s" % out.summary())
-            return None
-        red = [str(r["id"]) for r in failing]
-        rest, limit = self.affected_budget()
-        left = int(budget - (time.time() - began))
-        if rest is not None and left < rest:
-            rest, limit = left, AFFECTED_LIMIT
-        if rest is None or rest < 1:
-            self.affected_not_counted(red, "no time left to run them on the base (%s)" % limit)
-            return None
-        old, why = self.base_failures(red, rest, limit)
+        red = v.ids(v.red)
+        old, why = self.base_failures(red, budget - (time.time() - began), limit)
         if old is None:
             self.affected_not_counted(red, why)
             return None
-
-        def on_base(ident):
-            return any(ident == b or ident.startswith(b + ".") or b.startswith(ident + ".") for b in old)
-        counted = [r for r in failing if not on_base(str(r["id"]))]
-        before = [str(r["id"]) for r in failing if on_base(str(r["id"]))]
+        counted = [r for r in v.red if not any(testrun.ids_overlap(str(r["id"]), b) for b in old)]
+        before = [str(r["id"]) for r in v.red if r not in counted]
         if before:
             self.save(lambda x: event(x, "affected tests red on the base too", ids=before[:20]),
                       "affected tests red on the base")
         if not counted:
             return None
-        lines = ["existing tests (%s) fail on %s%s:" % (
-            " ".join(ids[:10]), self.branch,
-            "" if why is None else "; they could not be run on the base, so every failure counts (%s)" % why)]
+        lines = ["existing tests (%s) fail on %s:" % (" ".join(ids[:10]), self.branch)]
         for r in counted[:20]:
             lines.append("- %s: %s" % (r.get("id"), _last_line(
                 r.get("message") or r.get("excerpt") or r.get("exception"))))
@@ -1384,32 +1434,38 @@ class Issuer:
                      "tests_changed; otherwise fix the code")
         return "\n".join(lines)
 
-    def base_failures(self, ids, timeout, limit):
-        """(ids that fail on the base, None): `ids` run on the commit the ticket branch left the
-        target at (their merge base), in a throwaway worktree base-t<N>, within `timeout` seconds;
-        ([], why) when there is no base to run them on (then every failure counts); (None, why) when
-        that run gave no answer - it timed out, could not measure, or found the environment
-        unusable (then none counts, #59)."""
+    def base_failures(self, ids, cap, limit):
+        """(ids that fail on the base, None) or (None, why): `ids` run on the commit the ticket
+        branch left the target at (their merge base), in a throwaway worktree base-t<N>. Making it
+        (devloop.worktree_setup) and the run share budget(cap, limit), `cap` being what is left of
+        the affected run's limit. Every way of getting no answer - no merge base, no time, a base
+        worktree that cannot be made, a run that timed out, could not measure or found the
+        environment unusable - is (None, why): then no failure counts (#59)."""
         res = self.repo.run("merge-base", self.target, Git(self.wt).sha("HEAD") or "HEAD", check=False)
         base = res.out.strip() if res.ok else ""
         if not base:
-            return [], "no merge base with %s" % self.target
+            return None, "no merge base with %s to run them on" % self.target
+        seconds, limit = self.budget(cap, limit)
+        if seconds is None or seconds < 1:
+            return None, "no time left to run them on the base (%s)" % limit
+        began = time.time()
         tree = os.path.join(self.cfg.worktree_root, "base-t%s" % self.id)
         self.check_time()
         try:
-            worktrees.detached_tree(self.cfg, self.repo, tree, base)
+            worktrees.detached_tree(self.cfg, self.repo, tree, base, setup_timeout=seconds)
         except worktrees.SetupFailed as exc:
-            return [], "the base worktree could not be made: %s" % exc
+            return None, "the base worktree could not be made: %s" % exc
         try:
-            out = testrun.run(self.cfg, tree, "run", ids, timeout=timeout, limit=limit,
-                              keep_dir=os.path.join(self.cfg.runs_dir(self.id), "affected-base"))
+            v = self.gate_run("affected-base", ids, seconds - (time.time() - began), limit, tree=tree)
         finally:
             self.repo.remove_worktree(tree)
-        if out.status == testrun.GREEN:
+        if v.kind == testrun.GREEN:
             return [], None
-        if out.status == testrun.RED and out.rows:
-            return [str(r.get("id")) for r in out.rows if r.get("status") != "pass"], None
-        return None, "the run on the base %s (limit %d s, %s): %s" % (base[:12], timeout, limit, out.summary())
+        if v.out.status == testrun.RED and v.out.rows:
+            return [str(r.get("id")) for r in v.out.rows if r.get("status") != "pass"], None
+        seconds, limit = v.budget
+        return None, "the run on the base %s (limit %s s, %s): %s" % (
+            base[:12], seconds, limit, v.out.detail or v.out.summary())
 
     def red_check(self, ids):
         """The verifier's cases must fail on the code before the ticket - by their assertions,
@@ -1447,7 +1503,7 @@ class Issuer:
                     logtail.tail(log, RED_CHECK_TAIL_LINES) or "(the log is missing or empty)"]))
             self._free = "unmeasured"
             return "the cases could not be run on the code before the change (%s)" % out.detail
-        mine = [r for r in out.rows if mark in str(r.get("id"))]
+        mine = [r for r in out.rows if testrun.is_case_id(r.get("id"), self.id)]
         if not mine:
             broken = [r for r in out.rows if r.get("status") == "error"]
             if broken:
@@ -1891,15 +1947,17 @@ class Issuer:
 
 def rounds_text(t):
     """The 'rounds' stuck text: rounds used, split into real reds and free rounds, last feedback."""
-    r, free = int(t.get("round") or 0), free_rounds(t)
-    m, v, a, u, c = (free["merge"], free["revision"], free["agent_env"], free["unmeasured"],
-                     free["red_check"])
+    r = int(t.get("round") or 0)
+    free = free_rounds(t, FREE_KINDS)
+    m, v, a, u, c, f = (free["merge"], free["revision"], free["agent_env"], free["unmeasured"],
+                        free["red_check"], free["unfinished"])
     return ("%d rounds used and still not passing (%d real red, %d free: %d merge conflict, "
-            "%d revision%s%s%s); last feedback:\n%s" % (
-                r, r - m - v - a - u - c, m + v + a + u + c, m, v,
+            "%d revision%s%s%s%s); last feedback:\n%s" % (
+                r, r - m - v - a - u - c - f, m + v + a + u + c + f, m, v,
                 ", %d agent environment" % a if a else "",
                 ", %d unmeasured red check" % u if u else "",
                 ", %d red check rejection" % c if c else "",
+                ", %d unfinished test run" % f if f else "",
                 "\n".join((t.get("feedback") or [])[-1:])))
 
 

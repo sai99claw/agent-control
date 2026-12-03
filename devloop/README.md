@@ -18,7 +18,8 @@ ticket_issuer.py
   start), on a revision that changed the round's work (the brief or the cases, made while the
   round ran: the round's agents are stopped and the round ends), or on a blocked worker
   whose failing ids passed when devloop ran them (agent environment), or on a red check that ended unmeasured (the test interface could not run
-  the cases), or whose only problem was the red check rejecting the verifier's cases
+  the cases), or whose only problem was the red check rejecting the verifier's cases, or on a
+  case or unit run whose failing rows only did not run or finish (or that its time limit cut)
   does not count, at most
   2 x max_rounds rounds in all)
   worker or verifier thinks the ticket is wrong -> it hands in kind revise with its reason; the
@@ -507,9 +508,11 @@ fewer (`core/affected.py` `MAX_IDS`; the rest counted by another `affected tests
 
 `devloop.affected_tests_seconds` (default `300`, a whole number of seconds >= 1; #59): the time
 limit of that run. It gets less when the issuer has less time left than that plus a margin for
-the merge (180 s, at most a quarter of `devloop.issuer_timeout_seconds`); the rerun of its failing
-ids on the base gets what is left of the same limit. A run that does not finish in it is not
-counted against the worker (one `affected tests not counted` event).
+the merge (180 s, at most a quarter of `devloop.issuer_timeout_seconds`); making the base worktree
+(its `worktree_setup`) and the rerun of its failing ids on the base get what is left of the same
+limit. A run that does not finish in it is not counted against the worker (one `affected tests
+not counted` event). The same margin is kept by the case and unit runs before merging, whose own
+limit is the issuer's time left.
 
 `devloop.notify_remind_hours` (default `2`, a number of hours > 0; `null` = no reminders) and
 `devloop.notify_remind_max` (default `3`): while a controller runs, every unread `decision` or `env`
@@ -1446,7 +1449,22 @@ Platform notes:
   tests (D-118): the test files (`is_test_path`) the ticket branch added or changed since it left
   the target, except a file carrying the case mark or one exactly as the cases branch has it, mapped
   to ids by `tests.select --mode branch` and run with `tests.run`. A red unit run sends the round
-  back to the worker naming the failing ids; env / unmeasured are handled as for the cases. Files
+  back to the worker naming the failing ids; env / unmeasured are handled as for the cases.
+  A file the worker and the verifier both changed selects one id that would run the cases again:
+  it is split into the ids of that file that load and are no case, as the optional `tests.loadable`
+  answers (built in for the unittest adapter: the TestCase classes with a test method; #57), or,
+  for a file it gives no answer for, the top-level classes an AST guess finds.
+  Every run before merging (cases, unit tests, affected tests, their rerun on the base) is read
+  the same way (`core/testrun.py` `classify`) and leaves the merge margin above: a failing row
+  counts as red unless it only says the test did not run or finish (marked `finished: false` by
+  the adapter, or a message saying so with no exception, or a timeout exception in a run that
+  reached its own limit); a test that raised a TimeoutError itself in a run that finished in time
+  is red. A case or unit run whose failing rows all did not run or finish, or that its limit cut,
+  sends the round back free (`unfinished`, counted apart in the `rounds` text): nothing was
+  judged red, but the cases are unverified, so the ticket does not merge; a counted red names the
+  unfinished rows apart, not as failing. Could not measure (other than a timeout) costs a round as
+  before; env is Stuck env as before. The affected ids are worked out only after the cases and
+  unit tests passed; changed files, select answers and file texts are read once per check. Files
   select cannot map (`unmapped`, or select itself fails) are not run and leave one `unit tests not
   run before merging` event (paths, why). The worker keeps its unit tests in files apart from the verifier's.
 - Before merging, after the unit tests and in the same slot, the issuer also runs the existing tests
@@ -1461,22 +1479,22 @@ Platform notes:
   left, most matches first, at most `devloop.affected_tests`, and of those only as many as keep
   the selected ids at 200 or fewer, are mapped and run as the unit tests are (one `affected tests`
   event), within `devloop.affected_tests_seconds`. The run is advisory (#59): only an id that ran
-  and failed can count. Ids whose failing row only says the test did not run or did not finish (a
-  message starting `did not run`, `did not finish`, `timed out`, `timeout`, `killed`, `stalled`,
-  `stopped`, ..., or a timeout exception), and every id of a run that timed out, could not measure
+  and failed can count. Ids whose failing row only says the test did not run or did not finish
+  (as `classify` above: `finished: false`, or with no exception a message starting `did not run`,
+  `did not finish`, `timed out`, `timeout`, `killed`, `stalled`, `stopped`, ...), and every id of a
+  run that timed out, could not measure
   or found the environment unusable, are not counted: one `affected tests not counted` event
   (count, ids, why) leaves them to the group regression, and the ticket goes on to merge when
   nothing else is red - no worker round, no Stuck env. An id that failed is run once on the base
   (the merge base with the target, in a throwaway worktree `base-t<N>`, in what is left of the same
   time limit); one that fails there too does not count (`affected tests red on the base too`).
-  When no time is left for that, or the base run gives no answer (timed out, unmeasured, env),
-  none counts (`affected tests not counted`); when there is no base to run on (no merge base, the
-  worktree cannot be made) every failure counts and the feedback says so. A counted red sends the
+  When no time is left for that, or the base run gives no answer (no merge base, the base
+  worktree cannot be made, timed out, unmeasured, env), none counts (`affected tests not counted`). A counted red sends the
   round back to the worker as a red unit run does, naming the ids and their last error lines: if
   the ticket deliberately changes that behaviour the worker updates the test and declares it in
   `tests_changed`, otherwise it fixes the code. Like the unit run, it runs in every phase.
 - devloop calls only `tests.preflight`, the optional `tests.quick`, `tests.run`, `tests.full` and,
-  for the worker's unit tests before merging, `tests.select` (it does not use `regression`). `full` is the regression and must run every layer the
+  for the worker's unit tests before merging, `tests.select` and the optional `tests.loadable` (it does not use `regression`). `full` is the regression and must run every layer the
   project has (unit tests, a separate verification layer, every browser engine). `tests.quick`, when
   declared, is a fast subset the regression runs between preflight and full: a red (or env /
   unmeasured) quick ends the regression with a summary starting `quick: ` and full does not run;
