@@ -2903,12 +2903,14 @@ class T27Acceptance(LoopCase):
         self.assert_refused(res, "landed", "ticket_creator: ")
 
     # acceptance 4
-    def test_tickets_ready_refuses_a_merged_ticket_and_cancel_still_works(self):
+    def test_tickets_ready_refuses_a_merged_ticket_and_cancel_points_to_its_group(self):
         self.frozen("merged")
         self.assert_refused(self.run_py("tickets.py", "ready", "1"), "merged", "tickets: ")
+        # audit F1: its commits are on int/g1; cancelling the ticket alone would land them anyway
         res = self.run_py("tickets.py", "cancel", "1")
-        self.assertEqual(res.returncode, 0, res.stderr)
-        self.assertEqual(self.state(1), "cancelled")
+        self.assertEqual(res.returncode, 2, res.stdout + res.stderr)
+        self.assertIn("actl tickets cancel g1", res.stderr)
+        self.assertEqual(self.state(1), "merged")
 
     # acceptance 5
     def test_the_board_shows_no_answer_form_for_a_merged_ticket(self):

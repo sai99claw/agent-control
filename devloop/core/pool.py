@@ -491,6 +491,20 @@ def frozen_reason(ident, state):
             "open a new ticket: actl new --request \"...\" (the new ticket may revert #%s)." % (ident, state, ident))
 
 
+def frozen_cancel_reason(ident, state, gid=None):
+    """The sentence that refuses to cancel a merged or landed ticket alone, or None. A merged
+    ticket's commits are on its group's branch: cancelling only the ticket would leave them to land
+    under a cancelled ticket, so the way out is cancelling its group (a stuck or open one)."""
+    frozen = frozen_reason(ident, state)
+    if frozen is None or state != "merged":
+        return frozen
+    group = gid or "gN"
+    return ("#%s is feature complete (merged) and frozen: its commits are on %s's branch, so cancelling the "
+            "ticket alone would not take them out. To drop them, cancel the group: actl tickets cancel %s "
+            "--why \"...\" (a stuck or open group); to overturn it later, open a new ticket: "
+            "actl new --request \"...\"." % (ident, group, group))
+
+
 def event(obj, what, **detail):
     """Append one line to an object's short history (kept on the object itself)."""
     row = {"at": osx.now(), "event": what}
