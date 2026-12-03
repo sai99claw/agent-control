@@ -4599,18 +4599,24 @@ class AffectedTokens(unittest.TestCase):
 
 
 class AffectedRowsNotFinished(unittest.TestCase):
-    """#59: the affected run's failing rows that only say the test did not run or finish."""
+    """#59: the failing rows that only say the test did not run or finish (core.testrun.row_unfinished):
+    marked `finished: false`, or with no exception a message saying so; a timeout exception only
+    when the run reached its own limit (`cut`)."""
 
     def test_rows(self):
-        from ticket_issuer import not_finished
+        from core.testrun import row_unfinished
         for row in ({"message": "did not run: no test answered this id"}, {"message": "did not finish"},
                     {"message": "  Timed out after 30s"}, {"message": "stalled: x did not grow for 60s"},
-                    {"message": "killed at the deadline"}, {"exception": "subprocess.TimeoutExpired"},
-                    {"exception": "TimeoutError", "message": ""}):
-            self.assertTrue(not_finished(dict(row, id="a", status="error")), row)
+                    {"message": "killed at the deadline"}, {"message": "did not run", "finished": False},
+                    {"exception": "AssertionError", "message": "x", "finished": False}):
+            self.assertTrue(row_unfinished(dict(row, id="a", status="error")), row)
+        for row in ({"exception": "subprocess.TimeoutExpired"}, {"exception": "TimeoutError", "message": ""}):
+            self.assertTrue(row_unfinished(dict(row, id="a", status="error"), cut=True), row)
+            self.assertFalse(row_unfinished(dict(row, id="a", status="error")), row)
         for row in ({"message": "AssertionError: 'Total' != 'Sum'"}, {"message": "unknown id"},
-                    {"exception": "AssertionError"}, {"message": "Traceback\nTimeoutError"}):
-            self.assertFalse(not_finished(dict(row, id="a", status="fail")), row)
+                    {"exception": "AssertionError"}, {"message": "Traceback\nTimeoutError"},
+                    {"exception": "TimeoutError", "message": "did not finish in time"}):
+            self.assertFalse(row_unfinished(dict(row, id="a", status="fail")), row)
 
 
 class AffectedTestsBeforeMerge(LoopCase):
@@ -4760,6 +4766,252 @@ class AffectedTestsBeforeMerge(LoopCase):
         ev = [h for h in t["history"] if h["event"] == "affected tokens too generic"]
         self.assertEqual((ev[0]["count"], ev[0]["tokens"], ev[0]["files"]),
                          (1, ["Total amount"], affected.GENERIC_FILES), t["history"])
+
+
+class TestRunVerdicts(unittest.TestCase):
+    """One outcome classifier for every pre-merge run (core.testrun.classify) and one id-overlap rule
+    (core.testrun.ids_overlap) for dotted and pytest `::` ids."""
+
+    def setUp(self):
+        sys.path.insert(0, LOOP)
+        from core import testrun
+        self.tr = testrun
+
+    def test_ids_overlap_dotted_and_pytest_ids(self):
+        yes = [("a", "a"), ("test_x", "test_x.C"), ("test_x.C.test_m", "test_x"),
+               ("tests/test_x.py", "tests/test_x.py::C::test_m"), ("tests/test_x.py::C", "tests/test_x.py::C::t"),
+               ("tests/test_x.py::C::t", "tests/test_x.py::C::t[2]")]
+        no = [("test_x", "test_xy"), ("test_x.C", "test_x.D"), ("tests/test_x.py::C", "tests/test_x.py::CD"),
+              ("tests/test_x.py", "tests/test_x.pyc"), ("a.b", "a.c")]
+        for a, b in yes:
+            self.assertTrue(self.tr.ids_overlap(a, b), (a, b))
+            self.assertTrue(self.tr.ids_overlap(b, a), (b, a))
+        for a, b in no:
+            self.assertFalse(self.tr.ids_overlap(a, b), (a, b))
+
+    def test_case_id_predicate(self):
+        self.assertTrue(self.tr.is_case_id("test_c.T7Acceptance.test_it"))
+        self.assertTrue(self.tr.is_case_id("cases/test_c.py::T7Acceptance::test_it", "7"))
+        self.assertFalse(self.tr.is_case_id("test_c.T7Acceptance.test_it", "17"))
+        self.assertFalse(self.tr.is_case_id("test_c.T17Acceptance.test_it", "7"))
+        self.assertFalse(self.tr.is_case_id("test_c.Worker.test_it"))
+
+    def out(self, status, rows=(), **kw):
+        rows = list(rows)
+        return self.tr.Outcome(status, failures=[r for r in rows if r["status"] in ("fail", "error")],
+                               rows=rows, **kw)
+
+    def test_a_timeout_error_a_test_raised_in_time_is_red(self):
+        row = {"id": "t.C.test_wait", "status": "error", "exception": "TimeoutError",
+               "message": "TimeoutError: the pad did not answer in 1s"}
+        v = self.tr.classify(self.out(self.tr.RED, [row], elapsed=2.0, timeout=100))
+        self.assertEqual((v.kind, [r["id"] for r in v.red], v.unfinished), (self.tr.RED, ["t.C.test_wait"], []))
+
+    def test_rows_that_did_not_run_or_finish_are_not_red(self):
+        rows = [{"id": "a", "status": "error", "message": "did not run", "finished": False},
+                {"id": "b", "status": "error", "message": "did not run: no test answered this id"},
+                {"id": "c", "status": "error", "message": "stalled: x did not grow for 60s", "finished": False}]
+        v = self.tr.classify(self.out(self.tr.RED, rows, elapsed=1.0, timeout=100))
+        self.assertEqual((v.kind, v.red, [r["id"] for r in v.unfinished]), (self.tr.NOT_FINISHED, [], ["a", "b", "c"]))
+        v = self.tr.classify(self.out(self.tr.RED, rows + [{"id": "d", "status": "fail", "message": "x"}]))
+        self.assertEqual((v.kind, [r["id"] for r in v.red], len(v.unfinished)), (self.tr.RED, ["d"], 3))
+
+    def test_a_run_cut_by_its_own_limit_did_not_finish(self):
+        v = self.tr.classify(self.tr.Outcome(self.tr.UNMEASURED, detail="run timed out", timed_out=True))
+        self.assertEqual(v.kind, self.tr.NOT_FINISHED)
+        v = self.tr.classify(self.tr.Outcome(self.tr.UNMEASURED, detail="result.json missing"))
+        self.assertEqual(v.kind, self.tr.UNMEASURED)
+        row = {"id": "t", "status": "error", "exception": "TimeoutError", "message": "TimeoutError: x"}
+        v = self.tr.classify(self.out(self.tr.RED, [row], elapsed=30.5, timeout=30))
+        self.assertEqual((v.kind, [r["id"] for r in v.unfinished]), (self.tr.NOT_FINISHED, ["t"]))
+
+    def test_the_rounds_text_counts_unfinished_runs_as_free(self):
+        import ticket_issuer
+        t = {"round": 3, "feedback": ["round 3: last"],
+             "round_log": [{"round": 1, "free": "unfinished"}, {"round": 2, "free": "merge"}, {"round": 3}]}
+        self.assertEqual(ticket_issuer.rounds_text(t),
+                         "3 rounds used and still not passing (1 real red, 2 free: 1 merge conflict, "
+                         "0 revision, 1 unfinished test run); last feedback:\nround 3: last")
+
+    def test_green_and_env(self):
+        self.assertEqual(self.tr.classify(self.tr.Outcome(self.tr.GREEN)).kind, self.tr.GREEN)
+        self.assertEqual(self.tr.classify(self.tr.Outcome(self.tr.ENV)).kind, self.tr.ENV)
+
+
+class SplitSharedLoadsReal(LoopCase):
+    """#57: a file the worker and the verifier both changed is split into ids the real unittest
+    adapter can load (asked through the test interface's `loadable`), not into every class whose
+    base is imported (an exception or an Enum is no test class)."""
+
+    SHARED = (
+        "import unittest\n"
+        "from enum import Enum\n\n\n"
+        "class FakeError(Exception):\n    pass\n\n\n"
+        "class Mode(Enum):\n    ON = 1\n\n\n"
+        "class _Mixin:\n    def helper(self):\n        return 2\n\n\n"
+        "class T7Acceptance(unittest.TestCase):\n    def test_case(self):\n        self.assertTrue(True)\n\n\n"
+        "class Worker(_Mixin, unittest.TestCase):\n"
+        "    def test_unit(self):\n        self.assertEqual(self.helper(), 2)\n"
+        "        self.assertIs(Mode.ON, Mode(1))\n"
+        "        with self.assertRaises(FakeError):\n            raise FakeError()\n"
+    )
+
+    def setUp(self):
+        super().setUp()
+        path = os.path.join(self.proj, "board", "config.json")
+        with open(path) as fh:
+            cfg = json.load(fh)
+        cfg["tests"] = {"unittest": {"roots": ["tests"]}}   # the built-in adapter: select / run / loadable
+        with open(path, "w") as fh:
+            json.dump(cfg, fh)
+        os.makedirs(os.path.join(self.proj, "tests"))
+        with open(os.path.join(self.proj, "tests", "test_shared.py"), "w") as fh:
+            fh.write(self.SHARED)
+        import ticket_issuer
+        from core.config import Config
+        self.ti = ticket_issuer
+        self.cfg = Config(self.proj)
+
+    def issuer(self):
+        iss = self.ti.Issuer.__new__(self.ti.Issuer)
+        iss.cfg, iss.wt, iss.id = self.cfg, self.proj, "7"
+        iss.started_agents, iss.test_waited = [], 0.0
+        iss.deadline = time.time() + 600
+        return iss
+
+    def test_the_split_ids_load_and_run_with_no_type_error(self):
+        from core import testrun
+        ids = self.issuer()._split_shared(["tests/test_shared.py"], ["test_shared"],
+                                          ["test_shared.T7Acceptance"])
+        self.assertEqual(ids, ["test_shared.Worker"])
+        out = testrun.run(self.cfg, self.proj, "run", ids, timeout=120)
+        rows = [(r["id"], r["status"], r.get("exception")) for r in out.rows]
+        self.assertEqual((out.status, rows), (testrun.GREEN, [("test_shared.Worker.test_unit", "pass", None)]))
+
+    def test_the_interface_answers_loadable_ids_per_file(self):
+        from core import testrun
+        self.assertEqual(testrun.loadable(self.cfg, self.proj, ["tests/test_shared.py", "tests/none.py"]),
+                         {"tests/test_shared.py": ["test_shared.T7Acceptance", "test_shared.Worker"]})
+
+
+class GateBudgetsAndUnfinished(LoopCase):
+    """Every pre-merge run (cases, unit tests, affected tests, the base rerun) gets min(its own cap,
+    the issuer's time left minus a margin for the merge); rows that did not run or finish, and a run
+    its own limit cut, are never called red against the worker."""
+
+    def setUp(self):
+        super().setUp()
+        for k in [k for k in self.env if k.startswith("DEVLOOP_")]:
+            del self.env[k]
+        self.timeouts = os.path.join(self.tmp, "run-timeouts.txt")
+        self.env["FAKE_RUN_TIMEOUTS"] = self.timeouts
+        self.run_ids = os.path.join(self.tmp, "run-ids.txt")
+        self.env["FAKE_RUN_IDS"] = self.run_ids
+
+    def limits(self, kind):   # the AC_TEST_TIMEOUT of each run of `kind` (cases | ids; not the red check)
+        with open(self.timeouts) as fh:
+            return [int(x.split()[1]) for x in fh.read().splitlines() if x.split()[0] == kind]
+
+    def runs(self):
+        with open(self.run_ids) as fh:
+            return [line.split() for line in fh.read().splitlines()]
+
+    def first_feedback(self):
+        log = git(self.pool_path, "log", "--reverse", "--format=%H", "--grep", "#1: round 1 feedback")
+        self.assertTrue(log.split(), "no round 1 feedback")
+        return json.loads(git(self.pool_path, "show", "%s:tickets/1.json" % log.split()[0]))
+
+    def test_a_slow_case_run_keeps_the_merge_margin_and_is_not_red(self):
+        self.config(issuer_timeout_seconds=24)
+        self.env["FAKE_CASE_SLEEP"] = "60"
+        self.add(1)
+        began = time.time()
+        res = self.controller()
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertLess(time.time() - began, 80)
+        old = self.first_feedback()
+        fb = old["feedback"][-1]
+        self.assertIn("did not finish", fb)
+        self.assertNotIn("failing", fb)
+        self.assertEqual(old["round_log"][-1]["free"], "unfinished", old["round_log"])
+        self.assertLessEqual(self.limits("cases")[0], 24 - 6)
+
+    def test_a_slow_unit_run_keeps_the_merge_margin_and_is_not_red(self):
+        self.config(issuer_timeout_seconds=24)
+        self.add(1, needs_verifier=False)
+        self.env["FAKE_WORKER_FILES"] = json.dumps({"tests/test_unit_1.py": "# sleeps 60\n"})
+        self.plan(worker={"1": ["write_files"] * 3})
+        res = self.controller()
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        old = self.first_feedback()
+        fb = old["feedback"][-1]
+        self.assertIn("unit tests (test_unit_1)", fb)
+        self.assertIn("did not finish", fb)
+        self.assertNotIn("failing", fb)
+        self.assertEqual(old["round_log"][-1]["free"], "unfinished", old["round_log"])
+        self.assertLessEqual(self.limits("ids")[0], 24 - 6)
+
+    def test_a_unit_test_that_did_not_run_costs_no_round(self):
+        self.config(max_rounds=1)
+        self.add(1, needs_verifier=False)
+        self.env["FAKE_WORKER_FILES"] = json.dumps(
+            {"tests/test_unit_1.py": '# did not run while ["tests/test_unit_1.py", "FA\\u0049L"]\n# FAIL\n'})
+        self.plan(worker={"1": ["write_files", "fix_unit"]})
+        res = self.controller()
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        t = self.snap().ticket("1")
+        self.assertEqual((t["state"], t["round"]), ("landed", 2), t["history"])
+        old = self.first_feedback()
+        self.assertIn("did not run or did not finish", old["feedback"][-1])
+        self.assertNotIn("failing", old["feedback"][-1])
+        self.assertEqual(old["round_log"][-1]["free"], "unfinished")
+
+    PAD = 'LABEL = "Total amount"\n'
+
+    def existing(self, test_text):
+        os.makedirs(os.path.join(self.proj, "src"))
+        os.makedirs(os.path.join(self.proj, "tests"))
+        with open(os.path.join(self.proj, "src", "pad.py"), "w") as fh:
+            fh.write(self.PAD)
+        with open(os.path.join(self.proj, "tests", "test_old_pad.py"), "w") as fh:
+            fh.write(test_text)
+        git(self.proj, "add", "-A")
+        git(self.proj, "commit", "-qm", "pad and its old test")
+
+    def run_pad(self, rounds=1):
+        self.config(max_rounds=rounds)
+        self.add(1)
+        self.env["FAKE_WORKER_FILES"] = json.dumps({"src/pad.py": 'LABEL = "Sum"\n'})
+        self.plan(worker={"1": ["write_files"] * rounds})
+        res = self.controller()
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        return self.snap().ticket("1")
+
+    def test_a_slow_affected_run_keeps_the_merge_margin_and_the_ticket_merges(self):
+        self.existing('# about "Total amount"\n# sleeps 60\n')
+        self.config(issuer_timeout_seconds=30)
+        t = self.run_pad()
+        self.assertEqual((t["state"], t["round"]), ("landed", 1), t["history"])
+        self.assertLessEqual(self.limits("ids")[0], 30 - 7)
+        ev = [h for h in t["history"] if h["event"] == "affected tests not counted"]
+        self.assertEqual(ev[0]["ids"], ["test_old_pad"], t["history"])
+
+    def test_a_timeout_error_raised_by_a_test_that_ran_in_time_is_red(self):
+        self.existing('# about "Total amount"\n# raises timeout while ["src/pad.py", "Sum"]\n')
+        t = self.run_pad()
+        self.assertEqual((t["state"], t["stuck"]["reason"]), ("stuck", "rounds"), t["history"])
+        self.assertIn("- test_old_pad: TimeoutError: the pad did not answer in 1s", t["feedback"][-1])
+        self.assertEqual(self.runs(), [["test_old_pad"], ["test_old_pad"]])   # the branch, then the base
+
+    def test_a_base_worktree_that_cannot_be_set_up_counts_nothing(self):
+        self.existing('# expects ["src/pad.py", "Total amount"]\n')
+        self.config(worktree_setup='case "$PWD" in */base-t1) exit 1;; esac')
+        git(self.proj, "commit", "-qam", "setup fails in the base worktree")
+        t = self.run_pad()
+        self.assertEqual((t["state"], t["round"]), ("landed", 1), t.get("feedback"))
+        ev = [h for h in t["history"] if h["event"] == "affected tests not counted"]
+        self.assertEqual(ev[0]["ids"], ["test_old_pad"], t["history"])
+        self.assertIn("base worktree", ev[0]["why"])
 
 
 if __name__ == "__main__":

@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""The project test interface: six commands, one result file (D-071 C6, `docs/design/
+"""The project test interface: seven commands, one result file (D-071 C6, `docs/design/
 project-runnable-entries.md` §4 "How A invokes a command").
 
     python3 scripts/testiface.py [--suspect-file F] preflight
     python3 scripts/testiface.py quick
     printf '%s\\n' scripts/event.py | python3 scripts/testiface.py select --mode branch
     python3 scripts/testiface.py select --mode base
+    printf '%s\\n' tests/test_event.py | python3 scripts/testiface.py loadable
     python3 scripts/testiface.py run test_event browser:safari:test_login
     python3 scripts/testiface.py full
     python3 scripts/testiface.py regression --tag example
@@ -20,6 +21,9 @@ and nothing else; A knows *when* to test and *what to do with the result*, the p
     quick       rc 0 (nothing to check; optional: a fast subset regression runs between
                 preflight and full, so a red ends the regression before the full suite)
     select      python3 "$AC_HOME/scripts/adapter-unittest.py" select
+    loadable    optional: the test files on stdin -> one JSON object {path: [test ids that load]}
+                on stdout (a path left out = no answer for it); built-in for the unittest
+                adapter (`adapter-unittest.py loadable`), none for others (rc 3, not provided)
     run / full  follow `tests.adapter` (unittest or junit): absent, null or "unittest" gives
                 python3 "$AC_HOME/scripts/adapter-unittest.py" run / full; "junit" gives
                 python3 "$AC_HOME/scripts/adapter-junit.py" run / full (config `tests.junit`);
@@ -41,7 +45,8 @@ stderr (the caller shows it). A reads decisions only from exit codes, `select`'s
 ## Exit codes (after validation; one meaning each)
 0 green (result validated) · 1 red (result validated, ≥1 fail/error row) · 86 environment suspect
 (rows copied to `--suspect-file` and `$AC_TEST_OUT/environment_suspect.json`) · 2 unmeasured, the
-reason on stderr · 3 `select` / `regression` had nothing to select (the command's own rc 3).
+reason on stderr · 3 `select` / `regression` had nothing to select (the command's own rc 3),
+or `loadable` is not provided.
 
 **Every "could not answer" is rc 2, never 0 and never 1** (§5.5): a timeout
 (`tests.timeout_seconds.<command>`, defaults 60/600/60/1800/3600/2700; a caller's `AC_TEST_TIMEOUT`
@@ -70,15 +75,18 @@ from datetime import datetime
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import status  # noqa: E402  reports_dir, the D-019 row shape, ENV_SUSPECT_RC
+import testids  # noqa: E402  the one "id covers id" rule (dotted and pytest `::` ids)
 
 event = status.event
 
-COMMANDS = ("preflight", "quick", "select", "run", "full", "regression")
-DEFAULT_TIMEOUTS = {"preflight": 60, "quick": 600, "select": 60, "run": 1800, "full": 3600, "regression": 2700}
+COMMANDS = ("preflight", "quick", "select", "run", "full", "regression", "loadable")
+DEFAULT_TIMEOUTS = {"preflight": 60, "quick": 600, "select": 60, "run": 1800, "full": 3600, "regression": 2700,
+                    "loadable": 60}
 BUILTIN = {
     "preflight": None,
     "quick": None,
     "select": 'python3 "$AC_HOME/scripts/adapter-unittest.py" select',
+    "loadable": 'python3 "$AC_HOME/scripts/adapter-unittest.py" loadable',
     "run": 'python3 "$AC_HOME/scripts/adapter-unittest.py" run',
     "full": 'python3 "$AC_HOME/scripts/adapter-unittest.py" full',
     "regression": 'python3 "$AC_HOME/scripts/verify.py" --result "$AC_TEST_OUT/result.json"',
@@ -113,6 +121,8 @@ def command_string(conf, command):
     value = conf.get(command)
     if isinstance(value, str) and value.strip():
         return value, True
+    if command == "loadable" and adapter_of(conf) != "unittest":
+        return None, False            # only the unittest adapter answers it built in
     table = ADAPTERS.get(adapter_of(conf)) if command in ("run", "full") else None
     return (table or BUILTIN)[command], False
 
@@ -313,7 +323,7 @@ def launch(cmd, args, env, cwd, out, command, timeout, stdin_text, split, grace)
 
 
 def covers(passed, got):
-    return got == passed or got.startswith(passed + ".") or passed.startswith(got + ".")
+    return testids.ids_overlap(passed, got)
 
 
 def check_result(command, out, rc, passed):
@@ -447,14 +457,17 @@ def main(argv):
         "AC_RUN_ID": os.environ.get("AC_RUN_ID") or "",
         "AC_TEST_TIMEOUT": str(timeout),
     })
+    if cmd is None and command == "loadable":
+        say("loadable: not provided by this project's tests (declare tests.loadable)")
+        return NOTHING
     if cmd is None:
         with open(os.path.join(out, "%s.log" % command), "w", encoding="utf-8") as handle:
             handle.write("built-in %s: nothing to check\n" % command)
         return GREEN
-    stdin_text = sys.stdin.read() if command == "select" else ""
+    stdin_text = sys.stdin.read() if command in ("select", "loadable") else ""
     started = time.monotonic()
     rc, stdout, stderr = launch(cmd, args, env, code, out, command, timeout, stdin_text,
-                                split=command in ("select", "preflight"), grace=timeout_grace(conf))
+                                split=command in ("select", "preflight", "loadable"), grace=timeout_grace(conf))
     if stderr:
         sys.stderr.write(stderr)
         sys.stderr.flush()
@@ -487,6 +500,19 @@ def main(argv):
             return rc
         say("select failed (%s rc %d)" % (source, rc))
         return UNMEASURED
+    if command == "loadable":
+        try:
+            answer = json.loads(stdout) if rc == GREEN else None
+        except ValueError:
+            answer = None
+        if rc == NOTHING:
+            return NOTHING
+        if not (isinstance(answer, dict) and all(
+                isinstance(v, list) and all(isinstance(i, str) for i in v) for v in answer.values())):
+            say("loadable: %s rc %d without one JSON object {path: [ids]} on stdout" % (source, rc))
+            return UNMEASURED
+        sys.stdout.write(json.dumps(answer) + "\n")
+        return GREEN
     if command == "regression" and rc == NOTHING:
         return NOTHING
     if command == "regression" and "--list" in args:

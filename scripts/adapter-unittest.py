@@ -2,6 +2,7 @@
 """A's built-in unittest adapter (D-071 C6/C7, `docs/design/project-runnable-entries.md` §4).
 
     printf '%s\\n' scripts/event.py | python3 scripts/adapter-unittest.py select --mode branch
+    printf '%s\\n' tests/test_event.py | python3 scripts/adapter-unittest.py loadable
     python3 scripts/adapter-unittest.py select --mode base
     AC_TEST_OUT=<dir> python3 scripts/adapter-unittest.py run test_event test_land.RefuseTest
     AC_TEST_OUT=<dir> python3 scripts/adapter-unittest.py full
@@ -28,11 +29,19 @@ nothing to select (stderr says why).
 One row per unittest id (`module.Class.method`, rerunnable via `run <id>`). **An id that was passed
 always comes back**: a name that does not load, loads zero tests, or never ran (setUpClass broke,
 fail-fast stopped the run) becomes an `error` row for that id — a missing row and a green row look
-the same to a reader that only counts reds (§5.5). A skip without a reason is an `error` with message
+the same to a reader that only counts reds (§5.5); a row for an id that never ran
+carries `finished: false`, so a caller does not take it for a red the test caused. A skip without a reason is an `error` with message
 `skip without reason` for the same reason. A `@unittest.expectedFailure` method whose body fails is
 `xfail` (message `expected failure`), not `pass`; one whose body passes is `fail` (`unexpected success`). `file` / `line` are the innermost traceback frame inside a
 test file under the roots (`tests.unittest.pattern`), relative to `AC_CODE_ROOT` — what verify-case
 classifies on (C7); a helper module's frame is never the answer.
+
+## `loadable`
+The test files on stdin (paths relative to the code root, as `select` takes them) → one JSON object
+on stdout, `{path: [module.Class, ...]}`: the classes `unittest` loads tests from when the module is
+imported (TestCase subclasses with a test method), so an exception, an Enum or a mixin is never
+handed back as a test id (#57). A file that is not a test module under the roots, or does not
+import, is left out; the caller guesses for it as before.
 
 ## `full` in parallel (#169, D-073 / D-074)
 `full` runs one shard per discovered module — `adapter-unittest.py run <module>` with its own
@@ -76,6 +85,7 @@ from datetime import datetime
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from hostinfo import available_bytes, read_text, run_tool, vm_stat_bytes  # noqa: E402,F401
 import status  # noqa: E402  D-019 row shape, the declared-row parser, event (config / roots)
+import testids  # noqa: E402  the one "id covers id" rule (dotted and pytest `::` ids)
 
 event = status.event
 
@@ -360,16 +370,17 @@ class RecordingResult(EnvironmentResult):
         self.record(test, "fail" if failed else "error", err)
 
     def finished_rows(self, wanted=()):
-        """Rows in run order, plus an `error` row for every wanted id nothing ran for."""
+        """Rows in run order, plus an `error` row for every wanted id nothing ran for (marked
+        `finished: false`: the test did not run, which is no red of its own)."""
         rows = [self.rows[key] for key in self.order]
         for name in wanted:
-            if any(row["id"] == name or row["id"].startswith(name + ".")
-                   or name.startswith(row["id"] + ".") for row in rows):
+            if any(testids.ids_overlap(row["id"], name) for row in rows):
                 continue
             why = ("did not run: the run stopped early (environment suspect)"
                    if self.shouldStop else "did not run")
             rows.append({"id": name, "status": "error", "message": why, "exception": None,
-                         "file": None, "line": None, "seconds": None, "traceback": None})
+                         "file": None, "line": None, "seconds": None, "traceback": None,
+                         "finished": False})
         return rows
 
 
@@ -918,6 +929,56 @@ def cmd_select(args):
     return 0
 
 
+def loadable_ids(module):
+    """The class ids (`module.Class`) of imported `module` that unittest loads tests from: classes
+    `loadTestsFromModule` finds (TestCase subclasses with at least one test method), in its order;
+    an exception, an Enum or a plain mixin is none."""
+    out = []
+    for test in walk(unittest.defaultTestLoader.loadTestsFromModule(module)):
+        cls = type(test)
+        if isinstance(test, unittest.loader._FailedTest) or not issubclass(cls, unittest.TestCase):
+            continue
+        if getattr(module, cls.__name__, None) is not cls:
+            continue
+        ident = "%s.%s" % (module.__name__, cls.__name__)
+        if ident not in out:
+            out.append(ident)
+    return out
+
+
+def cmd_loadable(args):
+    """`loadable`: for the test files on stdin, one JSON object {path: [class ids unittest loads]}
+    on stdout; a file that is no test module under the roots, or does not import, is left out
+    (the caller then guesses as it did before). rc 3 when no file was given."""
+    import importlib
+    root = code_root()
+    if not root:
+        return fail(2, "no code root: set AC_CODE_ROOT or run inside the tree under test")
+    files = [line.strip() for line in sys.stdin.read().splitlines() if line.strip()]
+    if not files:
+        return fail(3, "loadable: no files on stdin")
+    conf = settings()
+    dirs = [os.path.join(root, r) for r in conf["roots"]]
+    for where in reversed(dirs):
+        sys.path.insert(0, where)
+    first = next((where for where in dirs if os.path.isdir(where)), root)
+    os.chdir(first)                   # where `run` imports them from
+    out = {}
+    with contextlib.redirect_stdout(sys.stderr):   # a module's prints must not reach the JSON
+        for path in files:
+            ident = test_id(path, conf)
+            if ident is None or not os.path.isfile(os.path.join(root, path)):
+                continue
+            try:
+                module = importlib.import_module(ident)
+            except Exception as error:                     # noqa: BLE001
+                sys.stderr.write("adapter-unittest: loadable: %s does not import: %s\n" % (path, error))
+                continue
+            out[path] = loadable_ids(module)
+    print(json.dumps(out))
+    return 0
+
+
 def cmd_run(args):
     out_dir = os.environ.get("AC_TEST_OUT")
     if not out_dir:
@@ -1045,6 +1106,7 @@ def main(argv):
     select = subs.add_parser("select")
     select.add_argument("--mode", choices=("branch", "base"), required=True)
     select.set_defaults(run=cmd_select)
+    subs.add_parser("loadable").set_defaults(run=cmd_loadable)
     run = subs.add_parser("run")
     run.add_argument("ids", nargs="*")
     # Internal: one shard of a parallel `full` (a flag, not an env var — tests inherit env).
