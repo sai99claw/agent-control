@@ -18,7 +18,7 @@ import re
 from . import chain
 from . import dag as dagmod
 from . import osx
-from .pool import Snapshot, close_pages, event, frozen_reason, leave_group, new_group
+from .pool import Snapshot, close_pages, event, frozen_reason, leave_group, new_group, set_group_state
 
 DONE = ("landed", "cancelled")
 TEXT_FIELDS = ("objective", "acceptance", "test_plan", "outline", "notes")
@@ -47,7 +47,8 @@ def takes_fix_ticket(g):
 def reopen(g, n, by=None, why=None):
     """Open the takes_fix_ticket group `g` for #n (in place, one event): fix rounds back to 0 and
     the old round's report dropped, as `tickets ready gN` does."""
-    g["state"], g["fix_round"], g["job"] = "open", 0, None
+    set_group_state(g, "open")
+    g["fix_round"], g["job"] = 0, None
     for key in ("fixer_decision", "fix_end_sha", "fix_retry", "fix_report", "paused"):
         g.pop(key, None)
     detail = {k: v for k, v in (("by", by), ("why", why)) if v}
@@ -149,12 +150,12 @@ def _changed(data, n, add, drop, to):
     if to == "new":
         snap.groups[gid] = {"id": gid, "state": "open", "members": [], "created": osx.now()}
     elif takes_fix_ticket(snap.groups[gid]):
-        snap.groups[gid]["state"] = "open"
+        set_group_state(snap.groups[gid], "open")
     if old in snap.groups:
         g = snap.groups[old]
         g["members"] = [x for x in g.get("members") or [] if x != n]
         if not g["members"]:
-            g["state"] = "cancelled"
+            set_group_state(g, "cancelled")
     snap.groups[gid]["members"] = list(snap.groups[gid].get("members") or []) + [n]
     snap.tickets[n]["group"] = gid
     snap.tickets[n]["target"] = None
@@ -222,7 +223,7 @@ def apply(tx, n, by, why, add=None, drop=None, to=None, mentions=True):
         og["members"] = [x for x in og.get("members") or [] if x != n]
         event(og, "dag: member #%s moved to %s" % (n, gid), by=by, why=why)
         if not og["members"]:
-            og["state"] = "cancelled"
+            set_group_state(og, "cancelled")
             event(og, "cancelled: its last member #%s moved to %s" % (n, gid), by=by, why=why)
             close_pages(tx, old, "superseded")
         tx.put_group(og)

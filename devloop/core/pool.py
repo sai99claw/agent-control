@@ -496,6 +496,15 @@ class Snapshot:
 FROZEN_STATES = ("merged", "landed")
 
 
+def set_group_state(g, state):
+    """The one write of group `g`'s state (F8): refuses (ValueError) a state GROUP_STATES does not
+    name, so a typo never puts a group in a state nothing handles. Returns g."""
+    if state not in GROUP_STATES:
+        raise ValueError("group %s: unknown state %r" % (g.get("id"), state))
+    g["state"] = state
+    return g
+
+
 def frozen_reason(ident, state):
     """The one sentence that refuses to revise or reopen a merged or landed ticket (D-089), or None."""
     if state not in FROZEN_STATES:

@@ -9,7 +9,7 @@ import time
 from core import agents, cases, osx, pages, release, release_pause
 from core import dag as dagmod
 from core.gitx import Git
-from core.pool import close_pages, event, page_in
+from core.pool import close_pages, event, page_in, set_group_state
 
 from .common import FIX_GROUP_LINE, LOOP, LOST, Stop, memory_folder_in
 from .regression import flaky_entries
@@ -118,7 +118,8 @@ class LandingMixin:
                 tx.put_ticket(t)
                 close_pages(tx, i, "superseded", before)
             grp = tx.data.groups[gid]
-            grp["state"], grp["landed_sha"], grp["release"] = "landed", sha, "pending"
+            set_group_state(grp, "landed")
+            grp["landed_sha"], grp["release"] = sha, "pending"
             grp["release_log"] = rel_log
             event(grp, "landed")
             if not rules.release_auto:          # D-114: the phase holds it; no pause takes part

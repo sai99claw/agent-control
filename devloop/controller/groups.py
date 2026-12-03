@@ -6,7 +6,7 @@ import sys
 
 from core import chain, osx, pages
 from core.gitx import Git
-from core.pool import GROUP_STATES, close_pages, event, page_in
+from core.pool import GROUP_STATES, close_pages, event, page_in, set_group_state
 
 from .common import LOST
 from .idle import ready_waits
@@ -251,11 +251,14 @@ class GroupsMixin:
                 event(g, "member #%s left: it cannot start in %s" % (i, gid))
             states = [(tx.data.tickets.get(i) or {}).get("state") for i in g["members"]]
             if "merged" in states:
-                g["state"], why = "pr", "all tickets merged or stuck: PR ready"
+                set_group_state(g, "pr")
+                why = "all tickets merged or stuck: PR ready"
             elif states:
-                g["state"], why = "stuck", "no ticket of the group got merged"
+                set_group_state(g, "stuck")
+                why = "no ticket of the group got merged"
             else:
-                g["state"], why = "cancelled", "no tickets left: group closed"
+                set_group_state(g, "cancelled")
+                why = "no tickets left: group closed"
                 close_pages(tx, gid, "superseded")
             event(g, why)
             tx.put_group(g)
@@ -290,7 +293,7 @@ class GroupsMixin:
         def change(tx):
             g = tx.data.groups[gid]
             if state is not None:
-                g["state"] = state
+                set_group_state(g, state)
             g.update(fields)
             for key in drop:
                 g.pop(key, None)

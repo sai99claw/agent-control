@@ -54,7 +54,8 @@ from core import dag as dagmod  # noqa: E402
 from core import dagedit  # noqa: E402
 from core import merged as mergedmod  # noqa: E402
 from core.config import Config, pool_for  # noqa: E402
-from core.pool import Snapshot, close_pages, event, frozen_reason, leave_group, new_group  # noqa: E402
+from core.pool import (Snapshot, close_pages, event, frozen_reason, leave_group, new_group,  # noqa: E402
+                       set_group_state)
 
 PROMPTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "prompts")
 TEXT_FIELDS = ("title", "objective", "outline", "test_plan", "notes")
@@ -348,7 +349,7 @@ def group_problems(result, snap):
         trial.groups[g] = {"id": g, "state": "open", "created": "~%06d" % k}
     for g in set(valid.values()) - set(news):
         if dagedit.takes_fix_ticket(trial.groups[g]):
-            trial.groups[g]["state"] = "open"
+            set_group_state(trial.groups[g], "open")
     for t in result["tickets"]:
         key = str(t["key"])
         trial.dag[key] = {"depends_on": [str(d) for d in (dag.get(key) or {}).get("depends_on") or []]}

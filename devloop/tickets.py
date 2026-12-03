@@ -36,7 +36,7 @@ from core import dag as dagmod  # noqa: E402
 from core import accounts, cooldown, osx, pages, release  # noqa: E402
 from core.gitx import Git, GitError  # noqa: E402
 from core.config import Config, pool_for  # noqa: E402
-from core.pool import close_pages, event, shown_state  # noqa: E402
+from core.pool import close_pages, event, set_group_state, shown_state  # noqa: E402
 
 
 def cmd_list(pool, args):
@@ -125,7 +125,8 @@ def cmd_ready_group(pool, cfg, gid, why, note=None, by=None, page=None, via=None
             raise osx.OSFailure("group %s is %s, not stuck; only a stuck group goes back to the regression"
                                 % (gid, g.get("state")))
         if g.get("manual_wait"):         # #45: the user looked at a manual group: it lands as verified
-            g["state"], g["manual_ok"] = "verified", g.pop("manual_wait")
+            set_group_state(g, "verified")
+            g["manual_ok"] = g.pop("manual_wait")
             detail = {"why": why, "sha": g["manual_ok"]}
             if note is not None:
                 detail["note"] = note
@@ -138,7 +139,8 @@ def cmd_ready_group(pool, cfg, gid, why, note=None, by=None, page=None, via=None
             raise osx.OSFailure("group %s has no merged ticket; ready its tickets one by one instead" % gid)
         if not Git(cfg.root).sha("refs/heads/" + g["branch"]):
             raise osx.OSFailure("group %s: its integration branch %s no longer exists" % (gid, g["branch"]))
-        g["state"], g["fix_round"], g["job"] = "pr", 0, None
+        set_group_state(g, "pr")
+        g["fix_round"], g["job"] = 0, None
         g.pop("fix_end_sha", None)   # the user's re-verify is not the regression after a fix round
         for key in ("fix_retry", "fix_report", "paused", "fixer_decision"):   # no fixer with the old report: verify first
             g.pop(key, None)
@@ -183,7 +185,7 @@ def cmd_cancel_group(pool, gid, why, by=None, page=None, cfg=None):
                 event(t, "cancelled with group %s" % gid, by=by or "user", why=why)
                 tx.put_ticket(t)
                 done.append("#%s" % t["id"])
-        g["state"] = "cancelled"
+        set_group_state(g, "cancelled")
         event(g, "cancelled by the user", by=by or "user", why=why)
         tx.put_group(g)
         ack_in(tx, page, by)

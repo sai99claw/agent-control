@@ -558,6 +558,53 @@ class F8GroupStates(LoopCase):
         self.assertTrue({"pr", "stuck", "verified", "cancelled", "fixing"} <= found, found)
         self.assertLessEqual(found | {"open", "landed"}, set(pool_mod.GROUP_STATES))
 
+    def test_no_group_state_is_written_past_the_check(self):
+        """D-126 re-review: every write of a group's state goes through pool.set_group_state (the
+        GROUP_STATES check); a direct `g["state"] = ...` (also in a tuple assignment) on a group
+        (a name g / grp / og / group, or `<x>.groups[...]`) anywhere else is a finding."""
+        import ast
+        import glob
+        from loop_harness import LOOP
+        names = {"g", "grp", "og", "group", "gr"}
+
+        def is_group(node):
+            if isinstance(node, ast.Name):
+                return node.id in names
+            if isinstance(node, ast.Subscript):
+                inner = node.value
+                return (isinstance(inner, ast.Attribute) and inner.attr == "groups") or \
+                    (isinstance(inner, ast.Name) and inner.id == "groups")
+            return False
+
+        def state_writes(target):
+            if isinstance(target, (ast.Tuple, ast.List)):
+                for elt in target.elts:
+                    yield from state_writes(elt)
+            elif isinstance(target, ast.Subscript) and isinstance(target.slice, ast.Constant) \
+                    and target.slice.value == "state" and is_group(target.value):
+                yield target
+        found = []
+        for path in glob.glob(os.path.join(LOOP, "**", "*.py"), recursive=True):
+            with open(path) as fh:
+                tree = ast.parse(fh.read())
+            allowed = set()
+            for fn in ast.walk(tree):
+                if isinstance(fn, ast.FunctionDef) and fn.name == "set_group_state":
+                    allowed |= {id(n) for n in ast.walk(fn)}
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Assign):
+                    for target in node.targets:
+                        for hit in state_writes(target):
+                            if id(hit) not in allowed:
+                                found.append("%s:%d" % (os.path.relpath(path, LOOP), node.lineno))
+        self.assertEqual(found, [])
+
+    def test_set_group_state_refuses_an_unknown_state(self):
+        g = {"id": "g1", "state": "pr"}
+        with self.assertRaises(ValueError):
+            pool_mod.set_group_state(g, "verfied")
+        self.assertEqual(pool_mod.set_group_state(g, "verified")["state"], "verified")
+
     def test_set_group_refuses_an_unknown_state(self):
         import ticket_controller
         from core.config import Config
