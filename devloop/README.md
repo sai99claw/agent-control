@@ -1453,7 +1453,10 @@ Platform notes:
   A file the worker and the verifier both changed selects one id that would run the cases again:
   it is split into the ids of that file that load and are no case, as the optional `tests.loadable`
   answers (built in for the unittest adapter: the TestCase classes with a test method; #57), or,
-  for a file it gives no answer for, the top-level classes an AST guess finds.
+  for a file it gives no answer for, the top-level classes an AST guess finds. `loadable` imports
+  the worker's modules, so it is asked in the test slot and within the unit gate's budget; an
+  answer the interface could not give (other than not provided) or one that is no list of ids
+  is no answer for its file, with one `loadable answer ignored` event (D-126 re-review item 5).
   Every run before merging (cases, unit tests, affected tests, their rerun on the base) is read
   the same way (`core/testrun.py` `classify`) and leaves the merge margin above: a failing row
   counts as red unless it only says the test did not run or finish because of the run's limit

@@ -1101,6 +1101,7 @@ class Issuer:
             if not held:
                 self.check_time()
                 held.append(self.test_slot())
+        self._take = take         # loadable (unit_ids) imports the worker's modules: in the slot too
         try:
             if ids:
                 take()
@@ -1119,6 +1120,7 @@ class Issuer:
                 return self.affected_run(touched)
             return None
         finally:
+            self._take = None
             for slot in held:
                 slot.release()
 
@@ -1271,6 +1273,26 @@ class Issuer:
                       "unit tests not run")
         return ids
 
+    def loadable(self, paths):
+        """testrun.loadable of `paths`, asked in the test slot (it imports the worker's modules) and
+        within the unit gate's budget; {} when no time is left. An answer that is no list of ids is
+        no answer for its file (the AST guess is used); an answer refused (testrun.loadable's
+        problems) leaves one `loadable answer ignored` event."""
+        take = getattr(self, "_take", None)
+        if take is not None:
+            take()
+        self.check_time()
+        seconds, _ = self.budget(least=1)
+        if seconds is None:
+            return {}
+        problems = []
+        loads = testrun.loadable(self.cfg, self.wt, paths, timeout=seconds, problems=problems)
+        if problems:
+            self.save(lambda x: event(x, "loadable answer ignored", paths=list(paths)[:10],
+                                      why="; ".join(problems)[:500] + "; the AST guess is used"),
+                      "loadable answer ignored")
+        return loads
+
     def _split_shared(self, paths, ids, case_ids):
         """A file the worker and the verifier both changed selects one id that would run the
         verifier's cases again: an id some case id is nested under becomes the ids of that file
@@ -1280,7 +1302,7 @@ class Issuer:
         shared = [p for p in paths if case_mark(self.id) in (self.text(p) or "")]
         if not shared:
             return ids
-        loads = testrun.loadable(self.cfg, self.wt, shared, timeout=self.left())
+        loads = self.loadable(shared)
         for path in shared:
             mine, _, why = self.select([path])
             if why:

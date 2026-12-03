@@ -185,9 +185,12 @@ def select(cfg, code_root, paths, timeout=None):
     return ids, unmapped, None
 
 
-def loadable(cfg, code_root, paths, timeout=None):
+def loadable(cfg, code_root, paths, timeout=None, problems=None):
     """{path: [test ids that load]} the project's `loadable` gives for the test files `paths` on
-    `code_root` (#57); {} when it is not provided or gives no answer (a path left out: no answer)."""
+    `code_root` (#57); {} when it is not provided or gives no answer (a path left out: no answer).
+    A path whose answer is not a list of non-empty strings is no answer either. `problems` (a
+    list, when given) gets one line per answer that was refused: the interface could not answer
+    (other than rc 3, not provided), or a path's answer is no list of ids."""
     out = tempfile.mkdtemp(prefix="devloop-loadable-")
     try:
         iface = os.path.join(cfg.home, "scripts", "testiface.py")
@@ -198,11 +201,27 @@ def loadable(cfg, code_root, paths, timeout=None):
                       timeout=(timeout + 120) if timeout else None, what="tests loadable")
     finally:
         shutil.rmtree(out, ignore_errors=True)
+    problems = [] if problems is None else problems
+    if res.timed_out or res.rc not in (0, 3):
+        problems.append("loadable %s" % ("timed out" if res.timed_out else
+                                         "rc %s: %s" % (res.rc, _tail(res) or "no output")))
+        return {}
     try:
-        answer = json.loads(res.out) if res.rc == 0 and not res.timed_out else {}
+        answer = json.loads(res.out) if res.rc == 0 else {}
     except ValueError:
-        answer = {}
-    return {p: list(v) for p, v in answer.items() if p in paths} if isinstance(answer, dict) else {}
+        answer = None
+    if not isinstance(answer, dict):
+        problems.append("loadable gave no JSON object")
+        return {}
+    found = {}
+    for p, v in answer.items():
+        if p not in paths:
+            continue
+        if isinstance(v, list) and all(isinstance(x, str) and x.strip() for x in v):
+            found[p] = list(v)
+        else:
+            problems.append("%s: the answer is no list of test ids" % p)
+    return found
 
 
 def _tail(res):

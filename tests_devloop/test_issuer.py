@@ -4794,6 +4794,16 @@ class TestRunVerdicts(unittest.TestCase):
         for a, b in no:
             self.assertFalse(self.tr.ids_overlap(a, b), (a, b))
 
+    def test_loadable_takes_only_lists_of_ids(self):
+        # D-126 re-review item 5: behind an interface that passed it on, {path: "mod.Cls"} is no answer
+        done = self.tr.osx.Result(0, json.dumps({"a.py": "mod.Cls", "b.py": ["mod.B"], "c.py": [1]}), "")
+        cfg = mock.Mock(home=os.path.dirname(LOOP), env=lambda **kw: {})
+        problems = []
+        with mock.patch.object(self.tr.osx, "run", lambda *a, **kw: done):
+            got = self.tr.loadable(cfg, "/nowhere", ["a.py", "b.py", "c.py"], problems=problems)
+        self.assertEqual(got, {"b.py": ["mod.B"]})
+        self.assertEqual(len(problems), 2, problems)
+
     def test_case_id_predicate(self):
         self.assertTrue(self.tr.is_case_id("test_c.T7Acceptance.test_it"))
         self.assertTrue(self.tr.is_case_id("cases/test_c.py::T7Acceptance::test_it", "7"))
@@ -4902,6 +4912,53 @@ class SplitSharedLoadsReal(LoopCase):
         from core import testrun
         self.assertEqual(testrun.loadable(self.cfg, self.proj, ["tests/test_shared.py", "tests/none.py"]),
                          {"tests/test_shared.py": ["test_shared.T7Acceptance", "test_shared.Worker"]})
+
+
+    def test_a_loadable_answer_that_is_no_list_of_ids_is_no_answer(self):
+        # D-126 re-review item 5: {path: "mod.Cls"} must not become one id per character
+        from core import testrun
+        script = os.path.join(self.tmp, "loadable.py")
+        with open(script, "w") as fh:
+            fh.write("import json\nprint(json.dumps({'tests/test_shared.py': 'test_shared.Worker'}))\n")
+        path = os.path.join(self.proj, "board", "config.json")
+        with open(path) as fh:
+            cfg = json.load(fh)
+        cfg["tests"]["loadable"] = "python3 %s" % script
+        with open(path, "w") as fh:
+            json.dump(cfg, fh)
+        from core.config import Config
+        self.cfg = Config(self.proj)
+        # the real interface refuses the whole answer (rc 2); the caller hears why
+        problems = []
+        self.assertEqual(testrun.loadable(self.cfg, self.proj, ["tests/test_shared.py"], problems=problems), {})
+        self.assertEqual(len(problems), 1, problems)
+        self.assertIn("without one JSON object {path: [ids]}", problems[0])
+        iss = self.issuer()
+        saved = []
+        iss.save = lambda mutate, message: saved.append(mutate({"history": []}))
+        ids = iss._split_shared(["tests/test_shared.py"], ["test_shared"], ["test_shared.T7Acceptance"])
+        self.assertFalse([i for i in ids if len(i.split(".")[-1]) <= 1], ids)
+        self.assertNotIn("test_shared.T7Acceptance", ids)
+        ev = [h for t in saved for h in t["history"]]
+        self.assertEqual([h["event"] for h in ev], ["loadable answer ignored"])
+        self.assertIn("the AST guess is used", ev[0]["why"])
+
+    def test_loadable_is_asked_in_the_test_slot_within_the_gate_budget(self):
+        from core import testrun
+        iss = self.issuer()
+        seen = []
+        iss._take = lambda: seen.append("slot")
+        real = testrun.loadable
+
+        def loadable(*a, **kw):
+            seen.append(("loadable", kw.get("timeout")))
+            return real(*a, **kw)
+        with mock.patch.object(testrun, "loadable", loadable):
+            ids = iss._split_shared(["tests/test_shared.py"], ["test_shared"], ["test_shared.T7Acceptance"])
+        self.assertEqual(ids, ["test_shared.Worker"])
+        self.assertEqual(seen[0], "slot", seen)
+        self.assertEqual(seen[1][0], "loadable")
+        self.assertLessEqual(seen[1][1], iss.budget(least=1)[0] + 1)
 
 
 class NoTestsIsRed(LoopCase):
