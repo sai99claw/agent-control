@@ -37,8 +37,9 @@ def _mentions(t, ident):
 def takes_fix_ticket(g):
     """#51: a stuck group whose fixer handed its red regression to the user (`fixer_decision`, set
     when auto_fixer ends a round with rc 3: a decision, blocked or rejected hand-in, or a round
-    refused for changing a case or test) takes a ready ticket. The fixer changes no test (D-110),
-    so a test a member added that is wrong is fixed by a ticket whose worker works on the group
+    refused for changing a case or test) takes a ready ticket. The fixer changes no test (D-110;
+    #58 only lets it update an old test a member's acceptance redefines), so a test a member
+    added that is wrong is fixed by a ticket whose worker works on the group
     branch; the group opens again and goes back to the regression once that ticket merged."""
     return g.get("state") == "stuck" and g.get("fixer_decision") is not None and not g.get("job")
 

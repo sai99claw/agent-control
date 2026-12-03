@@ -2,6 +2,7 @@
 """Stand-in project tests for the loop tests, behind the real test interface.
 case_<n> passes when impl_<n>.txt says ok; `full` also fails while red.txt exists.
 preflight reports an unusable environment while $AC_ROOT/.env-bad exists.
+#58: suite.label (in `full` while tests/expect_label.txt exists) passes when label.txt says what it expects.
 $FAKE_INTERVALS: append "tests <command> <start> <end>" there on exit."""
 
 import atexit
@@ -33,6 +34,14 @@ def write(rows):
 def ok(n):
     path = "impl_%s.txt" % n
     return os.path.exists(path) and open(path).read() == "ok"
+
+
+def label_row():   # #58: an old test asserting a label a ticket may redefine
+    want = open("tests/expect_label.txt").read().strip()
+    have = open("label.txt").read().strip() if os.path.exists("label.txt") else ""
+    if want == have:
+        return {"id": "suite.label", "status": "pass"}
+    return {"id": "suite.label", "status": "fail", "message": "label %r != expected %r" % (have, want)}
 
 
 def flaky_row(i):   # #109: fails on its first run in this folder, passes on every later run
@@ -99,6 +108,8 @@ if cmd == "run" and not any(i.startswith("case_") for i in ids):   # #109: a reg
             return {"id": i, "status": "pass"}
         if i == "suite.red":
             return {"id": i, "status": "fail" if os.path.exists("red.txt") else "pass"}
+        if i == "suite.label":
+            return label_row()
         if i == "quick.red":
             return {"id": i, "status": "fail" if os.path.exists("quick-red.txt") else "pass"}
         if i.startswith("impl."):
@@ -150,6 +161,8 @@ if cmd == "full":
              for p in sorted(glob.glob("impl_*.txt"))]
     if os.path.exists("red.txt"):
         rows.append({"id": "suite.red", "status": "fail"})
+    if os.path.exists("tests/expect_label.txt"):
+        rows.append(label_row())
     rows += flaky_rows("flaky")   # #109
     write(rows)
 sys.exit(2)

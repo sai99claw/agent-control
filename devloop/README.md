@@ -622,10 +622,21 @@ every class / function carrying a case mark `T<id>Acceptance` whose definition d
 changed test file ("Test files" under "Test interface": the project's `tests.roots`, `tests.junit.files`
 and unittest discovery pattern, `conftest.py`, a `tests/` or `test/` folder, `test_*.py`, `*_test.*`,
 `*.test.*`, `*.spec.*`) that differs in more than its acceptance cases and imports. When the round merged main, what is at
-HEAD exactly as on main is left out. The fixer changes no test and no acceptance case (D-110): it
-only makes tests that passed before pass again, in code, and hands in `decision` when it thinks a
-test is wrong. Any changed case or test file refuses the round, whatever the hand-in says (a user
-ruling, `tickets.py ready gN --note`, lets the fixer go beyond a ticket's text in code only): its
+HEAD exactly as on main is left out. The fixer changes no acceptance case (D-110): it only makes
+tests that passed before pass again, in code, and hands in `decision` when it thinks a test is
+wrong. One kind of test change is allowed (#58): an old test asserting a behaviour that an
+acceptance item of a ticket of the group (merged into int/gK) explicitly redefines, when that
+ticket lists the file in `updates_tests`, or when the `done` hand-in declares it in
+`test_updates` (`[{"path", "ticket", "acceptance", "old"}]`: the ticket must be a member, the
+acceptance item one of its own, as written or by its 1-based number). Never allowed, declared or
+not: a file carrying any ticket's case mark, a deleted test file, an added skip or disabled test
+(`unittest.skip`, `skipTest`, `pytest.mark.skip`/`xfail`, `expectedFailure`, `it.skip`, `xit`,
+`@Disabled`, ...), fewer `def test` functions. Each allowed change is one group event (`fixer
+changed tests a member ticket redefines`: file, ticket, acceptance item, how it was allowed) and a
+line on the group's later pages (landed, stuck: `core.cases.fixer_edits_line`; a round dropped
+later is left out). Any other changed case or test file refuses the round, whatever the hand-in
+says (a user ruling, `tickets.py ready gN --note`, lets the fixer go beyond a ticket's text in
+code only): its
 HEAD is kept under `refs/devloop/refused/<gid>-r<round>`, the branch is reset to `fix_start_sha`,
 one decision page lists what was found (`group-ready` fixes again from the old head,
 `group-cancel`), and auto_fixer exits 3: the group stops.
@@ -773,7 +784,8 @@ fields of `result.json` (schema 1) are those in the docstring of `scripts/testif
 ### Test files
 
 devloop tells test files from code (core/cases.py `is_test_path`, #50, #51): a verifier's branch may
-change only test files (ticket_issuer), and a fix round may change none (D-110). A path is a test
+change only test files (ticket_issuer), and a fix round may change none (D-110) but an old test a
+group ticket redefines (#58, the fix round check above). A path is a test
 file when
 
 - one of the project's rules takes it: every `tests.roots` entry (a folder: every file under it; a
@@ -1048,7 +1060,7 @@ chain instead (D-116, see Shared chain and role settings). The column below is t
 | `verifier` | `ticket_issuer.py` | at the same time as the worker, for tickets that need one | opus medium | the acceptance cases (marked as described below) on the branch `t/<id>-cases`, in `<worktrees>/t<id>-cases`: a clone of its own, not a worktree of the project repository (#43), made with `git clone --no-local --depth 1 --single-branch` of that branch and its remote removed, so neither a ref nor an object of the worker's `t/<id>` is in it (alternates would share objects and expose them; depth 1 keeps the copy to one commit); devloop.worktree_setup runs there as in a worktree, the issuer fetches the clone's branch back into the project repository (where the red check, the case comparison and hard_block read it) when the verifier finishes, at a handoff and before each rebase, and moves the clone onto the rebased branch after it; hand-in `cases`, or `revise` (with its `reason`, as the worker's) |
 | `verifier_simple` | `ticket_issuer.py` | instead of `verifier` when the ticket has `complexity: simple` (configured `[]` or null: the `verifier` chain) | sonnet medium | the same as `verifier` |
 | `reviewer` | `ticket_issuer.py` | after the worker, for complex tickets | opus medium | hand-in `review` (verdict pass or fail, feedback); edits nothing |
-| `fixer` | `auto_fixer.py` | when the regression on an integration branch is red | opus medium | the fix committed on the integration branch, by the tickets' current content (plus the group's latest user note as the user's ruling, the only thing that lets it go beyond D-089); hand-in `done` (it changes no test and no acceptance case, D-110: a round that changed one refuses: a decision page, the branch back on `fix_start_sha`, the group stops) or `decision` (two tickets contradict: a decision page, the group stops; `blocked` is the same) or `rejected` (it judged a board note an injection and acted on none of it: a decision page, the group stops); a fixer that ends off the integration branch has its commits fast-forwarded or cherry-picked onto it, or else they are kept under `refs/devloop/dropped/<gid>-r<round>` and a decision page stops the group |
+| `fixer` | `auto_fixer.py` | when the regression on an integration branch is red | opus medium | the fix committed on the integration branch, by the tickets' current content (plus the group's latest user note as the user's ruling, the only thing that lets it go beyond D-089); hand-in `done` (it changes no acceptance case and no test but an old one a group ticket's acceptance redefines, listed in `updates_tests` or declared in `test_updates`, #58 / D-110: a round that changed another refuses: a decision page, the branch back on `fix_start_sha`, the group stops) or `decision` (two tickets contradict: a decision page, the group stops; `blocked` is the same) or `rejected` (it judged a board note an injection and acted on none of it: a decision page, the group stops); a fixer that ends off the integration branch has its commits fast-forwarded or cherry-picked onto it, or else they are kept under `refs/devloop/dropped/<gid>-r<round>` and a decision page stops the group |
 | `consolidator` | `memory_keeper.py`, started by `ticket_controller.py` in `consolidate()` | when a memory file has 5 lessons waiting, or its oldest lesson is 3 days old, at most once per 24 h per file | opus medium (no fable by default, D-116) | hand-in `memory`: the new text of one memory file and the lessons it dropped; `memory_keeper.py` writes the file |
 | `consolidator_peer` | `memory_keeper.py` | only when `unlimited_tokens` is on, to review the consolidator's draft | opus medium | hand-in `review` (agree or change, notes) kept in `memory/discussions/` |
 
@@ -1376,6 +1388,14 @@ Platform notes:
   accepted entries are kept, with their round, in the ticket's `cases.changed` (gone when the cases
   are written again) plus one `worker changed N acceptance case(s)` event; a change it did not
   declare gets the round back. The worker never changes the ticket: a wrong ticket is a `revise`.
+- A ticket may carry `updates_tests` (#58), written by the opener only: `[{"path": test file or
+  path::id, "acceptance": the item of this ticket that redefines the behaviour, "old": the old
+  value}]` (path and acceptance non-empty; a hand-in of another shape is refused, a revision of
+  another shape leaves the old list). The opener fills it when a ticket redefines an order, a
+  format, a name or a count, after grepping the tests for the old value. The worker sees it in
+  its ticket and updates those tests with its change without listing them in `tests_changed`; a
+  fixer of the group may update them too (#58, the fix round check above). `actl tickets show N`
+  prints it with the rest of the ticket.
 - The worker runs the verifier's cases, its own unit tests and the base set (`devloop.base_tests`,
   default `tests.unittest.base`) before handing in; the full suite is the regression's.
 - Before merging, the issuer runs, in one test slot, the verifier's cases and then the worker's unit

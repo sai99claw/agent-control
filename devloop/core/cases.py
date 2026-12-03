@@ -1,6 +1,7 @@
 """Acceptance cases and test files as git sees them: what a branch changed in them between two
 revisions. Shared by ticket_issuer (a ticket branch changes the verifier's cases only where the
-worker declared it, D-110) and auto_fixer (a fix round changes no case and no test, issue #36)."""
+worker declared it, D-110) and auto_fixer (a fix round changes no case and no test, issue #36,
+except an old test a member ticket redefines, issue #58: fixer_edits lists those for the pages)."""
 
 import ast
 import re
@@ -201,3 +202,33 @@ def changed_beyond_cases(git, old, new, path):
         return True
     x, y = _without_cases(a.out), _without_cases(b.out)
     return x is None or y is None or x != y
+
+
+# issue #58: the group event of a fix round's allowed test changes (auto_fixer.record_test_edits)
+TEST_EDIT_EVENT = "fixer changed tests a member ticket redefines"
+
+
+def fixer_edits(g):
+    """The test changes of the group's kept fix rounds (TEST_EDIT_EVENT, a round dropped later
+    left out), in order: [{"path", "ticket", "acceptance", "by", "round"}]."""
+    rows = []
+    for h in g.get("history") or []:
+        text = str(h.get("event") or "")
+        m = re.match(r"fix round (\d+) dropped", text)
+        if m:
+            rows = [r for r in rows if r.get("round") != int(m.group(1))]
+        elif text == TEST_EDIT_EVENT:
+            rows += [dict(t, round=h.get("round")) for t in h.get("tests") or [] if isinstance(t, dict)]
+    return rows
+
+
+def fixer_edits_line(g):
+    """The page line listing fixer_edits, or "" without any."""
+    rows = fixer_edits(g)
+    if not rows:
+        return ""
+    return "tests the fixer changed because a ticket of this group redefines what they asserted: " + "; ".join(
+        '%s (#%s: "%s", %s, fix round %s)' % (r.get("path"), r.get("ticket"), r.get("acceptance"),
+                                              "listed in its updates_tests" if r.get("by") == "updates_tests"
+                                              else "declared by the fixer", r.get("round"))
+        for r in rows)

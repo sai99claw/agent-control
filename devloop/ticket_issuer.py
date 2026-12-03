@@ -1750,7 +1750,7 @@ def _case_source(git, rev, branch, mark, ident):
 
 
 BRIEF_KEYS = ("id", "title", "objective", "acceptance", "outline", "test_plan", "needs_verifier",
-              "verify", "complexity", "effort", "notes")
+              "verify", "complexity", "effort", "notes", "updates_tests")
 
 
 def _brief(t):

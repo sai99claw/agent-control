@@ -10,10 +10,15 @@ regression afterwards). Two kinds of red:
   * tests red: a fixer agent gets the red list, the group's tickets and what each changed, and
     commits fixes on the integration branch. It fixes by the tickets' current content: a merged
     ticket is frozen and cannot be revised. It only makes tests that passed before and fail now
-    pass again, in code: it changes no test and no acceptance case (D-110), and a fixer that thinks
-    a test is wrong hands in kind `decision`. Every round's real diff is checked, whatever the
-    hand-in (issue #36): a `done` round that changed an acceptance case or a test file (any change,
-    imports too; test files by convention, conftest.py and the configured test roots) is refused
+    pass again, in code: it changes no acceptance case (D-110) and no test, except an old test
+    that asserts a behaviour a member ticket's acceptance item redefines (issue #58, audit_round):
+    a test file listed in a member's `updates_tests`, or one the fixer's hand-in names in
+    `test_updates` with that member and acceptance item - never a file carrying a case mark,
+    never a deletion, a skip or a removed test; each such change is a group event and a line on
+    the pages that follow (core.cases.fixer_edits_line). A fixer that thinks any other test is
+    wrong hands in kind `decision`. Every round's real diff is checked, whatever the hand-in (issue #36): a `done`
+    round that changed an acceptance case or a test file (any change, imports too; test files by
+    convention, conftest.py and the configured test roots) the rule above does not allow is refused
     (refuse_test_changes) - HEAD kept under refs/devloop/refused/<gid>-r<round>, the branch reset
     to the round's start, a decision page, exit 3; a round with any other hand-in keeps no commit
     (drop_round) - HEAD kept under refs/devloop/dropped/<gid>-r<round>, the branch reset to the
@@ -42,6 +47,7 @@ running fixer is stopped and its cost recorded with outcome "interrupted").
 import argparse
 import json
 import os
+import re
 import signal
 import sys
 import time
@@ -144,7 +150,8 @@ def fix(cfg, pool, gid, report, live=None, rnd=None, report_path=None):
         t = snap.tickets.get(ident) or {}
         if t.get("state") in ("merged", "landed"):
             members.append({"id": ident, "title": t.get("title"), "objective": t.get("objective"),
-                            "acceptance": t.get("acceptance"), "case_mark": case_mark(ident)})
+                            "acceptance": t.get("acceptance"), "case_mark": case_mark(ident),
+                            "updates_tests": t.get("updates_tests") or []})
     values = {
         "group": gid, "branch": branch, "worktree": tree, "main": main,
         "main_moved": "yes - merge %s into this branch and resolve the conflicts" % main
@@ -172,11 +179,13 @@ def fix(cfg, pool, gid, report, live=None, rnd=None, report_path=None):
     if g.current_branch() != branch and bring_back(pool, repo, g, gid, branch, rnd, start, known):
         return 3
     # Every round's real diff is audited, whatever the hand-in (D-110): a done round that changed a
-    # case or a test is refused; any other hand-in keeps no commit at all.
+    # case, or a test the rule for redefined behaviour (#58) does not allow, is refused; any other
+    # hand-in keeps no commit at all.
     dropped = None
     if g.sha("HEAD") != start:
         if hand.kind == "done":
-            if refuse_test_changes(pool, g, gid, branch, rnd, start, main, cfg):
+            if refuse_test_changes(pool, g, gid, branch, rnd, start, main, cfg, members,
+                                   (hand.result or {}).get("test_updates")):
                 return 3
         else:
             dropped = drop_round(pool, g, gid, branch, rnd, start, main, hand.kind, cfg)
@@ -289,6 +298,118 @@ def test_changes(g, start, main, cfg=None):
     return out
 
 
+# issue #58: what an allowed test change may never add (a skip or a disabled test, any test stack)
+SKIP_RE = re.compile(r"@(unittest\.)?skip|\.skipTest\(|unittest\.skip|pytest\.(mark\.)?(skip|xfail)|expectedFailure"
+                     r"|\b(it|test|describe|context)\.(skip|todo)\(|\bx(it|test|describe|context)\(|@Disabled|@Ignore"
+                     r"|\bt\.Skip(Now|f)?\(")
+TEST_DEF_RE = re.compile(r"^\s*(?:async\s+)?def\s+test", re.M)
+
+
+def _file_path(entry):
+    """The file part of a test reference: "path" or "path::id", `/`-separated, no leading ./."""
+    path = str(entry or "").split("::", 1)[0].strip().replace("\\", "/")
+    return path[2:] if path.startswith("./") else path
+
+
+def acceptance_item(ticket, ref):
+    """The item of the ticket's acceptance list that `ref` names - its text as written (whitespace
+    aside) or its 1-based number - or None."""
+    items = [a for a in (ticket.get("acceptance") or []) if isinstance(a, str)]
+    if isinstance(ref, int) and not isinstance(ref, bool) or (isinstance(ref, str) and ref.strip().isdigit()):
+        k = int(ref)
+        return items[k - 1] if 1 <= k <= len(items) else None
+    want = " ".join(str(ref or "").split())
+    return next((a for a in items if want and " ".join(a.split()) == want), None)
+
+
+def edit_grant(path, members, declared):
+    """Issue #58: why the fixer may change test file `path`, as {"path", "ticket", "acceptance",
+    "by"}, or None. A member (a ticket merged into this group) that lists the file in its
+    `updates_tests` grants it ("updates_tests"); else a `test_updates` entry of the hand-in naming
+    the file, a member and an item of that member's acceptance list ("declared")."""
+    for m in members or []:
+        for entry in m.get("updates_tests") or []:
+            if isinstance(entry, dict) and _file_path(entry.get("path")) == path:
+                return {"path": path, "ticket": str(m.get("id")), "acceptance": str(entry.get("acceptance") or ""),
+                        "by": "updates_tests"}
+    by_id = {str(m.get("id")): m for m in members or []}
+    for entry in declared if isinstance(declared, list) else []:
+        if not isinstance(entry, dict) or _file_path(entry.get("path")) != path:
+            continue
+        m = by_id.get(str(entry.get("ticket") or "").lstrip("#").strip())
+        item = acceptance_item(m, entry.get("acceptance")) if m else None
+        if item is not None:
+            return {"path": path, "ticket": str(m.get("id")), "acceptance": item, "by": "declared"}
+    return None
+
+
+def never_allowed(g, start, head, path):
+    """Issue #58: why a change to test file `path` between start and head is never the fixer's,
+    whatever grants it, or None: a deleted file, a file carrying any ticket's case mark (the
+    verifier's acceptance case files), an added skip or disabled test, a removed test function."""
+    new = g.run("show", "%s:%s" % (head, path), check=False)
+    if not new.ok:
+        return "test file deleted, which the fixer may never do"
+    old = g.run("show", "%s:%s" % (start, path), check=False)
+    before = old.out if old.ok else ""
+    if casediff.CASE_RE.search(before) or casediff.CASE_RE.search(new.out):
+        return "a verifier's acceptance case file (it carries a case mark), which the fixer may never change"
+    added = [l[1:] for l in g.out("diff", start, head, "--", path).splitlines()
+             if l.startswith("+") and not l.startswith("+++")]
+    hit = next((l.strip() for l in added if SKIP_RE.search(l)), None)
+    if hit:
+        return "skips or disables a test (%s), which the fixer may never do" % hit[:80]
+    if len(TEST_DEF_RE.findall(new.out)) < len(TEST_DEF_RE.findall(before)):
+        return "removes a test, which the fixer may never do"
+    return None
+
+
+def audit_round(g, start, main, cfg=None, members=(), declared=None):
+    """A done round's commits (start..HEAD) checked against D-110 and issue #58: (refused, allowed).
+    refused: lines naming each changed acceptance case and each changed test file the fixer may not
+    change; allowed: edit_grant of each changed test file the rule allows (never_allowed is
+    None and a member or the declaration grants it). What came from main is left out (round_changes)."""
+    head = g.sha("HEAD")
+    if not head or head == start:
+        return [], []
+    merged = main if main and g.sha(main) and not g.is_ancestor(main, start) else None
+    changed_cases, changed_tests = casediff.round_changes(
+        g, start, head, also=merged, roots=casediff.test_roots(cfg) if cfg is not None else ())
+    refused, allowed = [], []
+    for path, name, ident in changed_cases:
+        if name is None:
+            refused.append("%s: a case file that does not parse" % path)
+        else:
+            refused.append("%s %s: an acceptance case of #%s changed" % (path, name, ident))
+    for path in changed_tests:
+        why = never_allowed(g, start, head, path)
+        grant = None if why else edit_grant(path, members, declared)
+        if why:
+            refused.append("%s: %s" % (path, why))
+        elif grant is None:
+            refused.append("%s: test file changed, and no member ticket lists it in updates_tests or is "
+                           "named for it in test_updates with one of its acceptance items" % path)
+        else:
+            allowed.append(grant)
+    return refused, allowed
+
+
+TEST_EDIT_EVENT = casediff.TEST_EDIT_EVENT
+
+
+def record_test_edits(pool, gid, rnd, allowed):
+    """One group event naming every test file a fix round changed under issue #58."""
+    def change(tx):
+        group = tx.data.groups.get(gid)
+        if group is not None:
+            event(group, TEST_EDIT_EVENT, round=rnd, tests=allowed)
+            tx.put_group(group)
+    try:
+        pool.update(change, "group %s: fix round %d changed %d test file(s) under #58" % (gid, rnd, len(allowed)))
+    except osx.OSFailure as exc:
+        print("auto_fixer: could not record the fixer's test changes: %s" % exc, file=sys.stderr)
+
+
 def drop_round(pool, g, gid, branch, rnd, start, main, kind, cfg=None):
     """A round whose hand-in is not `done` (decision, blocked, rejected, none) but whose branch moved
     past `start`: none of its commits stay. HEAD is kept under refs/devloop/dropped/<gid>-r<rnd>,
@@ -318,12 +439,15 @@ def drop_round(pool, g, gid, branch, rnd, start, main, kind, cfg=None):
                 ("; they also changed cases or tests: " + "; ".join(found[:10])) if found else ""))
 
 
-def refuse_test_changes(pool, g, gid, branch, rnd, start, main, cfg=None):
-    """Issue #36 / D-110: check a `done` round against its real diff (test_changes). When it changed
-    a case or a test, keep the round's HEAD under refs/devloop/refused/<gid>-r<rnd>, put `branch`
-    back on `start`, write one decision page and return True (the group stops)."""
-    found = test_changes(g, start, main, cfg)
+def refuse_test_changes(pool, g, gid, branch, rnd, start, main, cfg=None, members=(), declared=None):
+    """Issue #36 / D-110 / #58: check a `done` round against its real diff (audit_round). When it
+    changed a case, or a test the rule for redefined behaviour does not allow, keep the round's HEAD
+    under refs/devloop/refused/<gid>-r<rnd>, put `branch` back on `start`, write one decision page
+    and return True (the group stops). Test changes the rule allows are recorded (record_test_edits)."""
+    found, allowed = audit_round(g, start, main, cfg, members, declared)
     if not found:
+        if allowed:
+            record_test_edits(pool, gid, rnd, allowed)
         return False
     head = g.sha("HEAD")
     ref = "refs/devloop/refused/%s-r%d" % (gid, rnd)
@@ -331,12 +455,15 @@ def refuse_test_changes(pool, g, gid, branch, rnd, start, main, cfg=None):
     g.run("reset", "-q", "--hard", start)
     pool.report("decision", gid, chain.with_behind(
         "group %s: fix round %d refused: its commits change acceptance cases or tests, which the fixer may "
-        "not change: %s; %s is back on %s, the round's HEAD %s is kept under %s"
+        "not change (only an old test a member ticket's acceptance item redefines, listed in that ticket's "
+        "updates_tests or declared in test_updates): %s; %s is back on %s, the round's HEAD %s is kept under %s"
         % (gid, rnd, "; ".join(found[:10]), branch, start[:12], head[:12], ref), pool.snapshot(), gid),
         **pages.ask("%s: the fixer changed cases or tests, which it may not do: run the fix again?" % gid,
                     [pages.option("group-ready", "the next fixer starts from the branch before this round",
-                                  "Fix again in code only. Change no test and no acceptance case; if one is "
-                                  "wrong, hand in a decision."),
+                                  "Fix again in code. Change no acceptance case, and a test only where a "
+                                  "member ticket's acceptance item redefines what it asserts (listed in "
+                                  "updates_tests or declared in test_updates); if another test is wrong, hand "
+                                  "in a decision."),
                      pages.option("group-cancel", "the group's tickets are cancelled")],
                     "a fixer's change to a case or test is never landed"))
     return True

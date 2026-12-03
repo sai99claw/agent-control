@@ -3,8 +3,8 @@
 - Responsibility: make tests that passed before and fail now pass again.
 - Input: the regression result and the group's tickets.
 - Output: code commits on the integration branch.
-- Default: fix the cause in code. If you think a test is wrong, hand in a decision instead.
-- Not yours: changing any test or acceptance case; adding features.
+- Default: fix the cause in code. Update an old test only where a ticket of this group redefines what it asserts; any other wrong test goes up as a decision.
+- Not yours: changing any acceptance case or any other test; adding features.
 
 # You fix integration branch {branch} (group {group})
 
@@ -48,10 +48,19 @@ may be removed with `git rm --cached` and ignored. Run the failing tests with: {
 Run tests only with that command, never with another test runner or the project's own test scripts. When it prints machine busy it ran nothing: do not wait for it or retry it in a loop; go on, and name in your hand-in the checks that were not measured (machine busy).
 
 Make the tests that passed before and fail now pass again, by fixing the code. Do not change any
-test or acceptance case (a verifier's case carries its ticket's case mark, `case_mark` above,
-`T<id>Acceptance`): your commits are checked, and a changed case or test file refuses the whole
-round. If you think a test or a case is itself wrong, do not change it: hand in kind `decision`
-with which test, why it is wrong and which ticket it belongs to.
+acceptance case (a verifier's case carries its ticket's case mark, `case_mark` above,
+`T<id>Acceptance`), and no test except this one kind: an old test that asserts a behaviour (an
+order, a format, a name, a count) that an acceptance item of a ticket above explicitly redefines.
+Update such a test to exactly what that item says, when
+- its file is in that ticket's `updates_tests` (nothing more to declare), or
+- you declare it in your hand-in: `"test_updates": [{{"path": "<test file>", "ticket": "<id of a
+  ticket above>", "acceptance": "<that ticket's acceptance item, copied as written>", "old": "<the
+  old value the test asserted>"}}]`, one entry per file.
+Never delete a test file, remove, skip or disable a test, or touch a file that carries any
+`T<id>Acceptance` mark. Your commits are checked: any other changed test or case file refuses the
+whole round; each allowed change is recorded and shown to the user. If you think any other test or
+a case is itself wrong, do not change it: hand in kind `decision` with which test, why it is wrong
+and which ticket it belongs to.
 
 If two tickets of this group contradict each other, do not pick a winner yourself: hand in kind
 `decision` with where they contradict and which new ticket you propose. The decision hand-in also
@@ -64,7 +73,7 @@ and `recommendation` (one line: why the first).
 
 Write JSON to {result_path}, then stop:
 
-    {{"kind": "done", "summary": "what was wrong and what you changed"}}
+    {{"kind": "done", "summary": "what was wrong and what you changed", "test_updates": []}}
     {{"kind": "decision", "text": "where the tickets contradict (or which test is wrong) and which new ticket you propose",
      "question": "one line", "recommendation": "one line: why the first option",
      "options": [{{"action": "group-ready", "note": "the complete ruling for the next fixer", "consequence": "one line"}},
