@@ -38,6 +38,8 @@ Start from the files and symbols the ticket's `outline` names: open those direct
    Keep your unit tests in files of their own, never in the verifier's acceptance case files:
    before merging, the issuer runs every test file your branch adds or changes (other than the
    verifier's) besides the verifier's cases, and a failing one sends the round back to you.
+   Before handing in, grep the existing tests for the functions and old strings you changed and
+   run the ones that reference them; the issuer runs them too.
 2. If the verifier's branch `{cases_branch}` exists, merge it into your branch
    (`git merge {cases_branch}`) and make its cases pass. Cases to run: {cases_run}
    Run them with: {test_cmd}

@@ -4521,5 +4521,143 @@ class UnitTestClasses(unittest.TestCase):
         self.assertEqual(ticket_issuer.test_classes(ast.parse(src)), ["Real", "Mixed", "ViaBase", "Imported"])
 
 
+class AffectedTokens(unittest.TestCase):
+    """#58: the names and old strings a `git diff -U0` touched (core.affected.tokens)."""
+
+    @staticmethod
+    def diff(path, *hunks):
+        out = ["diff --git a/%s b/%s" % (path, path), "index 1..2 100644", "--- a/%s" % path, "+++ b/%s" % path]
+        for header, lines in hunks:
+            out.append("@@ -1 +1 @@%s" % ((" " + header) if header else ""))
+            out += lines
+        return "\n".join(out) + "\n"
+
+    def tokens(self, text, keep=None):
+        from core import affected
+        return affected.tokens(text, keep=keep)
+
+    def test_python_definitions_on_changed_lines(self):
+        names, _ = self.tokens(self.diff("pad.py", ("", [
+            "-def keypad_rows(n):", "+def keypad_rows(n, extra):",
+            "+class AmountFormat:", "+    def render_total(self):", "+    async def fetch_levels(self):"])))
+        self.assertEqual(names, ["AmountFormat", "fetch_levels", "keypad_rows", "render_total"])
+
+    def test_the_hunk_header_names_the_enclosing_function(self):
+        names, _ = self.tokens(self.diff("pad.py", ("    def level_names(self):", ["-        x = 1", "+        x = 2"]),
+                                         ("class LevelTable:", ["-    y = 1", "+    y = 2"])))
+        self.assertEqual(names, ["LevelTable", "level_names"])
+
+    def test_js_and_go_definitions(self):
+        names, _ = self.tokens(self.diff("a.js", ("export function formatAmount(v) {", ["-  return 1", "+  return 2"]))
+                               + self.diff("b.go", ("", ["+func (p *Pad) KeyCount() int {"])))
+        self.assertEqual(names, ["KeyCount", "formatAmount"])
+
+    def test_removed_string_literals_are_the_old_values(self):
+        _, texts = self.tokens(self.diff("fmt.py", ("", [
+            "-    return '90000' + \"  Total due  \" + `level one`",
+            "+    return '90,000'"])))
+        self.assertEqual(texts, ["90000", "Total due", "level one"])
+
+    def test_short_punctuation_and_kept_strings_are_no_tokens(self):
+        names, texts = self.tokens(self.diff("fmt.py", ("", [
+            "-    x = 'abc' + ' , ' + '----' + '    ' + 'still here' + \"\"",
+            "+    x = 'still here'", "-def run(): pass", "-    def __init__(self): pass"])))
+        self.assertEqual((names, texts), ([], []))
+
+    def test_only_the_kept_files_count(self):
+        text = (self.diff("src/pad.py", ("", ["-LABEL = 'Total amount'"]))
+                + self.diff("tests/test_pad.py", ("", ["-    self.assertEqual(x, 'Other string')"])))
+        self.assertEqual(self.tokens(text, keep=lambda p: not p.startswith("tests/")), ([], ["Total amount"]))
+
+    def test_a_removed_line_starting_with_dashes_is_no_file_header(self):
+        text = self.diff("q.sql", ("", ["--- old comment 'gone value'", "+-- new"]))
+        self.assertEqual(self.tokens(text, keep=lambda p: p == "q.sql"), ([], ["gone value"]))
+
+
+class AffectedTestsBeforeMerge(LoopCase):
+    """#58: before merging, the issuer also runs the existing test files that name a function or an
+    old string the ticket changed; a red there that passed on the base sends the worker back."""
+
+    PAD = 'LABEL = "Total amount"\n'
+
+    def setUp(self):
+        super().setUp()
+        for k in [k for k in self.env if k.startswith("DEVLOOP_")]:
+            del self.env[k]
+        self.run_ids = os.path.join(self.tmp, "run-ids.txt")
+        self.env["FAKE_RUN_IDS"] = self.run_ids
+
+    def existing(self, test_text):
+        os.makedirs(os.path.join(self.proj, "src"))
+        os.makedirs(os.path.join(self.proj, "tests"))
+        with open(os.path.join(self.proj, "src", "pad.py"), "w") as fh:
+            fh.write(self.PAD)
+        with open(os.path.join(self.proj, "tests", "test_old_pad.py"), "w") as fh:
+            fh.write(test_text)
+        git(self.proj, "add", "-A")
+        git(self.proj, "commit", "-qm", "pad and its old test")
+
+    def run_one(self, rounds=2):
+        self.config(max_rounds=rounds)
+        self.add(1)
+        self.env["FAKE_WORKER_FILES"] = json.dumps({"src/pad.py": 'LABEL = "Sum"\n'})
+        self.plan(worker={"1": ["write_files"] * rounds})
+        res = self.controller()
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        return self.snap().ticket("1")
+
+    def runs(self):
+        if not os.path.exists(self.run_ids):
+            return []
+        with open(self.run_ids) as fh:
+            return [line.split() for line in fh.read().splitlines()]
+
+    def test_an_old_test_asserting_the_changed_string_sends_the_worker_back(self):
+        self.existing('# expects ["src/pad.py", "Total amount"]\n')
+        t = self.run_one()
+        self.assertEqual((t["state"], t["stuck"]["reason"]), ("stuck", "rounds"), t["history"])
+        self.assertFalse(git(self.proj, "show", "main:src/pad.py").startswith('LABEL = "Sum"'))
+        with open(os.path.join(self.tmp, "wt", "runs", "1", "r2-worker", "prompt.md")) as fh:
+            prompt = fh.read()
+        self.assertIn("existing tests (test_old_pad) fail on", prompt)
+        self.assertIn("- test_old_pad: AssertionError: 'Total amount' not in src/pad.py", prompt)
+        self.assertIn("update the test and declare it in tests_changed", prompt)
+        # run on the ticket branch, then once on the base (where it passed)
+        self.assertEqual(self.runs()[:2], [["test_old_pad"], ["test_old_pad"]])
+        events = [h for h in t["history"] if h["event"] == "affected tests"]
+        self.assertEqual(events[0]["ids"], ["test_old_pad"], t["history"])
+        self.assertIn("Total amount", events[0]["tokens"])
+
+    def test_an_old_test_already_red_on_the_base_does_not_send_the_worker_back(self):
+        self.existing('# about "Total amount"\n# expects ["src/pad.py", "never there"]\n')
+        t = self.run_one(rounds=1)
+        self.assertEqual((t["state"], t["round"]), ("landed", 1), t["history"])
+        self.assertTrue(git(self.proj, "show", "main:src/pad.py").startswith('LABEL = "Sum"'))
+        self.assertEqual(self.runs(), [["test_old_pad"], ["test_old_pad"]])
+        self.assertTrue([h for h in t["history"] if h["event"] == "affected tests red on the base too"],
+                        t["history"])
+
+    def test_affected_tests_zero_runs_none(self):
+        self.existing('# expects ["src/pad.py", "Total amount"]\n')
+        self.config(affected_tests=0)
+        t = self.run_one(rounds=1)
+        self.assertEqual((t["state"], t["round"]), ("landed", 1), t["history"])
+        self.assertEqual(self.runs(), [])
+        self.assertFalse([h for h in t["history"] if h["event"].startswith("affected tests")])
+
+    def test_more_files_than_the_limit_run_the_most_hits_first(self):
+        self.existing('# expects ["src/pad.py", "Total amount"]\n# "Total amount" again\n')
+        with open(os.path.join(self.proj, "tests", "test_also_pad.py"), "w") as fh:
+            fh.write('# mentions "Total amount" once\n')
+        git(self.proj, "add", "-A")
+        git(self.proj, "commit", "-qm", "another old test")
+        self.config(affected_tests=1)
+        t = self.run_one(rounds=1)
+        self.assertEqual((t["state"], t["stuck"]["reason"]), ("stuck", "rounds"), t["history"])
+        self.assertEqual(self.runs()[0], ["test_old_pad"])
+        skipped = [h for h in t["history"] if h["event"] == "affected tests skipped"]
+        self.assertEqual((skipped[0]["count"], skipped[0]["paths"]), (1, ["tests/test_also_pad.py"]))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -109,7 +109,14 @@ if cmd == "run" and not any(i.startswith("case_") for i in ids):   # #109: a reg
         for folder in ("tests", "cases"):
             unit = os.path.join(folder, i.replace(".", "/") + ".py")
             if os.path.isfile(unit):   # D-118: a worker's unit test module, red while its file says FAIL
-                return {"id": i, "status": "fail" if "FAIL" in open(unit).read() else "pass"}
+                text = open(unit).read()
+                for line in text.splitlines():   # #58: `# expects ["<path>", "<text>"]`: red while <path> lacks <text>
+                    if line.startswith("# expects "):
+                        path, want = json.loads(line[len("# expects "):])
+                        if not (os.path.isfile(path) and want in open(path).read()):
+                            return {"id": i, "status": "fail",
+                                    "message": "Traceback\nAssertionError: %r not in %s" % (want, path)}
+                return {"id": i, "status": "fail" if "FAIL" in text else "pass"}
         return {"id": i, "status": "error", "message": "unknown id"}
 
     rows = [rerun_row(i) for i in ids]

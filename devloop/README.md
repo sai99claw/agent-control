@@ -498,6 +498,11 @@ cases back again, with the outcomes of a revise hand-in: the ticket revised; the
 the opener's note as the verifier's next feedback; or a question to the user. Rounds whose only
 problem was the red check do not count toward `devloop.max_rounds`.
 
+`devloop.affected_tests` (default `30`, a whole number >= 0; `0` = off; #58): before merging, the
+issuer also runs at most this many existing test files that name a function or an old string the
+ticket changed (see "Before merging" under Agents, models and tests); when more match, the files
+with the most matching lines run and one `affected tests skipped` event counts the rest.
+
 `devloop.notify_remind_hours` (default `2`, a number of hours > 0; `null` = no reminders) and
 `devloop.notify_remind_max` (default `3`): while a controller runs, every unread `decision` or `env`
 page is pushed again through `devloop.notify` once that many hours have passed since its last push
@@ -1385,6 +1390,21 @@ Platform notes:
   back to the worker naming the failing ids; env / unmeasured are handled as for the cases. Files
   select cannot map (`unmapped`, or select itself fails) are not run and leave one `unit tests not
   run before merging` event (paths, why). The worker keeps its unit tests in files apart from the verifier's.
+- Before merging, after the unit tests and in the same slot, the issuer also runs the existing tests
+  that reference what the ticket changed (#58): from the ticket branch's `git diff -U0` against the
+  target over files that are not test paths it takes the functions, classes and methods defined on
+  changed lines or named in the hunk headers (git's diff drivers per extension; best effort beyond
+  Python) and the string literals of removed lines (at least 4 characters, not only punctuation,
+  not also on an added line of that file); `git grep -F` finds the test files (`is_test_path`) that
+  name one (a name as a whole word), without the files the branch changed, at most
+  `devloop.affected_tests` of them, mapped and run as the unit tests are (one `affected tests`
+  event). An id that fails is run once on the base (the merge base with the target, in a
+  throwaway worktree `base-t<N>`); one that fails there too does not count (`affected tests red
+  on the base too`), and when the base run cannot be done every failure counts and the feedback
+  says so. A counted red sends the round back to the worker as a red unit run does, naming the
+  ids and their last error lines: if the ticket deliberately changes that behaviour the worker
+  updates the test and declares it in `tests_changed`, otherwise it fixes the code. Like the unit
+  run, it runs in every phase.
 - devloop calls only `tests.preflight`, the optional `tests.quick`, `tests.run`, `tests.full` and,
   for the worker's unit tests before merging, `tests.select` (it does not use `regression`). `full` is the regression and must run every layer the
   project has (unit tests, a separate verification layer, every browser engine). `tests.quick`, when

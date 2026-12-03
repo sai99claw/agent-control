@@ -108,6 +108,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+from core import affected as affected_mod  # noqa: E402
 from core import agents, chain, cooldown, inflight, logtail, memory, osx, pages, phase, sandbox, slots, testrun, ticketlock, worktrees  # noqa: E402
 from core.cases import CASE_RE, blob, case_definitions, case_mark, changed_beyond_cases, changed_definitions, is_test_path, test_roots  # noqa: E402,F401
 from core.config import SIMPLE_CHAINS, Config, pool_for  # noqa: E402
@@ -1071,14 +1072,16 @@ class Issuer:
 
     def run_cases(self, t):
         """The tests that must pass before the merge, in one test slot: the verifier's acceptance
-        cases (cases.run), then the worker's own unit tests (unit_ids, D-118). Returns the round's
-        feedback when one is not green (Stuck env when the environment is not usable), else None."""
+        cases (cases.run), then the worker's own unit tests (unit_ids, D-118), then the existing
+        tests that name what the ticket changed (affected_ids, #58). Returns the round's feedback
+        when one is not green (Stuck env when the environment is not usable), else None."""
         ids = (t.get("cases") or {}).get("run") or []
         if not ids and has_verifier(t) and self.verifies(t):
             return ("the ticket needs a verifier and has no acceptance cases; it is not "
                     "merged untested")
         units = self.unit_ids(ids)
-        if not ids and not units:
+        touched = self.affected_ids(ids, units)
+        if not ids and not units and not touched:
             return None
         self.check_time()
         slot = self.test_slot()
@@ -1086,6 +1089,8 @@ class Issuer:
             failed = self.case_run(ids) if ids else None
             if not failed and units:
                 failed = self.unit_run(units)
+            if not failed and touched:
+                failed = self.affected_run(touched)
         finally:
             slot.release()
         return failed
@@ -1195,6 +1200,140 @@ class Issuer:
         if out.status == testrun.ENV:
             raise Stuck("env", out.summary())
         return "unit tests (%s): %s" % (" ".join(ids[:10]), out.summary())
+
+    def affected_tokens(self, g, roots):
+        """(names, texts) the ticket branch changed since it left the target, in files that are
+        not test paths (core.affected.tokens over `git diff -U0`; git's diff drivers, set through a
+        temporary attributes file, name the enclosing function in the hunk headers)."""
+        attrs = os.path.join(self.cfg.runs_dir(self.id), "affected.gitattributes")
+        osx.makedirs(os.path.dirname(attrs))
+        with open(attrs, "w") as fh:
+            fh.write(affected_mod.attributes())
+        res = g.run("-c", "core.attributesFile=" + attrs, "-c", "core.quotePath=false", "diff",
+                    "--unified=0", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/",
+                    "%s...HEAD" % self.target, check=False)
+        if not res.ok:
+            return [], []
+        return affected_mod.tokens(res.out, keep=lambda path: not is_test_path(path, roots))
+
+    def affected_paths(self, g, roots, names, texts):
+        """{test path: hits}: the test files of the worktree (is_test_path) that name a token,
+        hits = their lines naming one (a name as a whole word, a text anywhere), without the files
+        the ticket branch changed (the worker's unit tests and the verifier's cases run anyway)."""
+        hits = {}
+        for words, toks in ((True, names), (False, texts)):
+            if not toks:
+                continue
+            pats = os.path.join(self.cfg.runs_dir(self.id),
+                                "affected-%s.txt" % ("names" if words else "texts"))
+            with open(pats, "w", encoding="utf-8") as fh:
+                fh.write("".join(x + "\n" for x in toks))
+            res = g.run("grep", "-c", "-z", "-I", "-F", *(["-w"] if words else []), "-f", pats,
+                        check=False)
+            for line in res.out.splitlines() if res.rc == 0 else []:
+                path, _, count = line.partition("\0")
+                if path and count.strip().isdigit():
+                    hits[path] = hits.get(path, 0) + int(count)
+        changed = set(g.changed_files(self.target))
+        return {p: n for p, n in hits.items() if is_test_path(p, roots) and p not in changed}
+
+    def affected_ids(self, case_ids=(), unit_ids=()):
+        """The ids of the existing test files that name a function or an old string the ticket
+        changed (#58), as the project's `select` maps them, without the case and unit ids; at most
+        devloop.affected_tests files, most hits first (one history event counts the rest); [] when
+        off (0), nothing matches or select cannot map them (one history event)."""
+        most = self.cfg.affected_tests
+        if not most or not self.repo.sha(self.target):
+            return []
+        self.check_time()
+        g = Git(self.wt)
+        roots = test_roots(self.cfg)
+        names, texts = self.affected_tokens(g, roots)
+        if not names and not texts:
+            return []
+        hits = self.affected_paths(g, roots, names, texts)
+        paths = sorted(hits, key=lambda p: (-hits[p], p))
+        if len(paths) > most:
+            rest, paths = paths[most:], paths[:most]
+            self.save(lambda x: event(x, "affected tests skipped", count=len(rest), paths=rest[:10],
+                                      limit=most), "affected tests skipped")
+        if not paths:
+            return []
+        self.check_time()
+        ids, unmapped, why = testrun.select(self.cfg, self.wt, paths, timeout=self.left())
+        if why or unmapped:
+            skipped = paths if why else unmapped
+            why = why or "the test interface's select maps them to no id"
+            self.save(lambda x: event(x, "affected tests not run before merging", paths=skipped[:10],
+                                      why=why), "affected tests not run")
+        drop = set(case_ids) | set(unit_ids)
+        ids = [i for i in ids if i not in drop
+               and not any(c.startswith(i + ".") or i.startswith(c + ".") for c in drop)]
+        if ids:
+            self.save(lambda x: event(x, "affected tests", ids=ids[:20], paths=paths[:10],
+                                      tokens=(names + texts)[:20]), "affected tests")
+        return ids
+
+    def affected_run(self, ids):
+        """Run the affected ids on the ticket branch (inside run_cases' test slot). A failing id
+        counts only when it does not fail on the base too (base_failures); the counted ones are the
+        round's feedback, else None."""
+        out = testrun.run(self.cfg, self.wt, "run", ids, timeout=self.left(), limit=ISSUER_LEFT,
+                          keep_dir=os.path.join(self.cfg.runs_dir(self.id), "affected"))
+        if out.status == testrun.GREEN:
+            return None
+        if out.status == testrun.ENV:
+            raise Stuck("env", out.summary())
+        failing = [r for r in out.failures if r.get("id")]
+        if out.status == testrun.UNMEASURED or not failing:
+            return "existing tests that reference what this ticket changed (%s): %s" % (
+                " ".join(ids[:10]), out.summary())
+        old, why = self.base_failures([str(r["id"]) for r in failing])
+
+        def on_base(ident):
+            return any(ident == b or ident.startswith(b + ".") or b.startswith(ident + ".") for b in old)
+        counted = [r for r in failing if not on_base(str(r["id"]))]
+        before = [str(r["id"]) for r in failing if on_base(str(r["id"]))]
+        if before:
+            self.save(lambda x: event(x, "affected tests red on the base too", ids=before[:20]),
+                      "affected tests red on the base")
+        if not counted:
+            return None
+        lines = ["existing tests (%s) fail on %s%s:" % (
+            " ".join(ids[:10]), self.branch,
+            "" if why is None else "; they could not be run on the base, so every failure counts (%s)" % why)]
+        for r in counted[:20]:
+            lines.append("- %s: %s" % (r.get("id"), _last_line(
+                r.get("message") or r.get("excerpt") or r.get("exception"))))
+        lines.append("these existing tests reference what this ticket changed; if the ticket "
+                     "deliberately changes that behaviour, update the test and declare it in "
+                     "tests_changed; otherwise fix the code")
+        return "\n".join(lines)
+
+    def base_failures(self, ids):
+        """(ids that fail on the base, None): `ids` run on the commit the ticket branch left the
+        target at (their merge base), in a throwaway worktree base-t<N>; ([], why) when that run
+        cannot be done (then every failure counts)."""
+        res = self.repo.run("merge-base", self.target, Git(self.wt).sha("HEAD") or "HEAD", check=False)
+        base = res.out.strip() if res.ok else ""
+        if not base:
+            return [], "no merge base with %s" % self.target
+        tree = os.path.join(self.cfg.worktree_root, "base-t%s" % self.id)
+        self.check_time()
+        try:
+            worktrees.detached_tree(self.cfg, self.repo, tree, base)
+        except worktrees.SetupFailed as exc:
+            return [], "the base worktree could not be made: %s" % exc
+        try:
+            out = testrun.run(self.cfg, tree, "run", ids, timeout=self.left(), limit=ISSUER_LEFT,
+                              keep_dir=os.path.join(self.cfg.runs_dir(self.id), "affected-base"))
+        finally:
+            self.repo.remove_worktree(tree)
+        if out.status == testrun.GREEN:
+            return [], None
+        if out.status == testrun.RED and out.rows:
+            return [str(r.get("id")) for r in out.rows if r.get("status") != "pass"], None
+        return [], "the run on the base %s: %s" % (base[:12], out.summary())
 
     def red_check(self, ids):
         """The verifier's cases must fail on the code before the ticket - by their assertions,
@@ -1578,7 +1717,7 @@ class Issuer:
         branches = (self.branch, self.cases_branch)
         root = self.cfg.worktree_root
         paths = (self.wt, self.cwt, os.path.join(root, "red-t%s" % self.id),
-                 os.path.join(root, "rebase-t%s-cases" % self.id))
+                 os.path.join(root, "rebase-t%s-cases" % self.id), os.path.join(root, "base-t%s" % self.id))
         kept, left = {}, []
         try:
             for path in (self.wt, self.cwt):
