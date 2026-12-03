@@ -9,7 +9,7 @@ import time
 from core import agents, cases, osx, pages, release, release_pause
 from core import dag as dagmod
 from core.gitx import Git
-from core.pool import close_pages, event
+from core.pool import close_pages, event, page_in
 
 from .common import FIX_GROUP_LINE, LOOP, LOST, Stop, memory_folder_in
 from .regression import flaky_entries
@@ -80,12 +80,20 @@ class LandingMixin:
         if where:
             res = Git(where).run("merge", "--ff-only", sha, check=False)
             if not res.ok:
+                # once: a --forever controller tries again every tick, and a service manager restarts
+                # a one-shot one; one unread page says it (audit F4)
+                again = ("a --forever controller lands it at its first tick after that" if self.forever
+                         else "then run `actl run`")
                 self.pool.report("decision", gid, "group %s is verified but %s at %s will not "
                                  "fast-forward (local changes?): %s" % (gid, main, where, res.err.strip()),
-                                 **pages.ask(
-                                     "%s is verified but %s at %s will not fast-forward: clean that checkout and run the controller again?" % (gid, main, where),
-                                     [pages.option("ack", "nothing is run: commit or stash the changes at %s, then run `actl run`; %s stays verified" % (where, gid))],
+                                 once=True, **pages.ask(
+                                     "%s is verified but %s at %s will not fast-forward: clean that checkout?" % (gid, main, where),
+                                     [pages.option("ack", "nothing is run: commit or stash the changes at %s; %s; %s stays verified" % (where, again, gid))],
                                      "only the checkout at %s stands between %s and landing" % (where, gid)))
+                if self.forever:
+                    print("ticket_controller: group %s waits: %s at %s will not fast-forward"
+                          % (gid, main, where), file=sys.stderr)
+                    return                      # stays verified; other groups go on
                 raise Stop(3, "main checkout blocks fast-forward")
         elif not self.repo.move_ref(main, sha, old):
             return                              # main moved under us; next tick handles it
@@ -118,6 +126,12 @@ class LandingMixin:
                 event(grp, "release held", phase=rules.phase)
                 tx.put_group(grp)
                 close_pages(tx, gid, "superseded", before)
+                head = "group %s landed%s: #%s (%s); its release is held" % (
+                    gid, " without a regression (phase %s)" % rules.phase if g.get("no_regression") else "",
+                    ", #".join(ids), sha[:12])
+                edits = cases.fixer_edits_line(grp)
+                page_in(tx, "landed", gid, "\n".join([head] + release_pause.phase_page_lines(rules.phase, gid)
+                                                     + ([edits] if edits else [])))   # same commit (F3)
                 return "phase", False
             mark = release_pause.paused(tx.data)
             first = mark is not None and release_pause.hold(tx, grp, mark)
@@ -134,13 +148,7 @@ class LandingMixin:
         self.repo.remove_worktree(os.path.join(self.cfg.worktree_root, "fix-" + gid))
         self.repo.remove_worktree(os.path.join(self.cfg.worktree_root, "preview-" + gid))
         if mark == "phase":
-            head = "group %s landed%s: #%s (%s); its release is held" % (
-                gid, " without a regression (phase %s)" % rules.phase if g.get("no_regression") else "",
-                ", #".join(ids), sha[:12])
-            edits = cases.fixer_edits_line(self.pool.snapshot().groups.get(gid) or {})
-            self.pool.report("landed", gid, "\n".join([head] + release_pause.phase_page_lines(rules.phase, gid)
-                                                      + ([edits] if edits else [])))
-            return
+            return                              # its landed page is in the landing write
         if mark is not None:
             self.release_held(gid, sha, ids, mark, first, "group %s landed: #%s (%s); its release is held "
                               "because releases are paused" % (gid, ", #".join(ids), sha[:12]))
@@ -183,12 +191,11 @@ class LandingMixin:
                 % (gid, titles, self.cfg.main_branch, main_sha[:12], sha[:12], stat or "  (no changes)",
                    self.preview(gid, sha), gid, gid))
         self.set_group(gid, "stuck", "waits for the user's manual check of #%s" % ", #".join(manual),
-                       manual_wait=sha)
-        self.pool.report("decision", gid, text, **pages.ask(
-            "%s is green and needs your look (verify: manual): land it, or cancel it?" % gid,
-            [pages.option("group-ready", "%s lands at %s and is released; nothing is verified again" % (gid, sha[:12])),
-             pages.option("group-cancel", self.cancel_consequence(gid))],
-            "land it when the change looks right; the regression is green, so only your look is left"))
+                       manual_wait=sha, page=lambda tx: page_in(tx, "decision", gid, text, **pages.ask(
+                           "%s is green and needs your look (verify: manual): land it, or cancel it?" % gid,
+                           [pages.option("group-ready", "%s lands at %s and is released; nothing is verified again" % (gid, sha[:12])),
+                            pages.option("group-cancel", self.cancel_consequence(gid))],
+                           "land it when the change looks right; the regression is green, so only your look is left")))
         return True
 
     def preview(self, gid, sha):

@@ -77,7 +77,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from core import chain, home_version, host, inflight, osx, pages, phase, release_pause, ticketlock  # noqa: E402
+from core import chain, home_version, host, inflight, merged, osx, pages, phase, release_pause, ticketlock  # noqa: E402
 # memory: only the moved code uses it; tests patch ticket_controller.memory.due
 from core import memory  # noqa: E402,F401
 from core.config import Config, pool_for  # noqa: E402
@@ -326,15 +326,23 @@ class Controller(GroupsMixin, RegressionMixin, LandingMixin, ReleaseMixin, Dispa
                 self.children.pop(key, None)
 
     def _release_orphan(self, ident):
+        """An issuer gone without an outcome: back to ready, unless it had already moved its target
+        to t/<N> (gone between integrate() and the merged write): then merged (audit F2)."""
         def change(tx):
             t = tx.ticket(ident)
+            if t.get("state") == "running" and merged.in_target(self.repo, t):
+                t.pop("waiting", None)
+                merged.record(t, t.get("target"), found="t/%s already in %s; the issuer ended without "
+                              "its merged write" % (ident, t.get("target")))
+                tx.put_ticket(t)
+                return
             if t.get("state") == "running":
                 t["state"], t["run"] = "ready", None
                 t.pop("waiting", None)
                 t.pop("handoff", None)
                 event(t, "issuer ended without an outcome; dispatch again")
                 tx.put_ticket(t)
-        self.pool.update(change, "#%s: issuer gone, back to ready" % ident)
+        self.pool.update(change, "#%s: issuer gone without an outcome" % ident)
 
 
 def main(argv=None):
@@ -379,6 +387,8 @@ def main(argv=None):
         rc = ctl.run(forever=args.forever)
     except Stop as exc:
         print("ticket_controller: stopped: %s" % exc, file=sys.stderr)
+        if exc.code == 2:                       # exit 3 wrote its own page before it stopped
+            stopped_page(pool, exc)
         return exc.code
     except osx.OSFailure as exc:
         print("ticket_controller: %s" % exc, file=sys.stderr)
@@ -402,9 +412,11 @@ def main(argv=None):
 
 
 def stopped_page(pool, why):
-    """The controller-stopped decision page (ref `controller`); a failed pool write is ignored."""
+    """The controller-stopped decision page (ref `controller`), written only while no such page is
+    unread (a service manager restarts a stopped controller every few minutes); a failed pool
+    write is ignored."""
     try:
-        pool.report("decision", "controller", "the controller stopped: %s" % why, **pages.ask(
+        pool.report("decision", "controller", "the controller stopped: %s" % why, once=True, **pages.ask(
             "the controller stopped on an error: start it again once the cause is fixed?",
             [pages.option("ack", "nothing runs until `actl run` is started again")],
             "the error is outside every ticket and group"))

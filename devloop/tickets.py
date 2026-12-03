@@ -7,7 +7,7 @@
     python3 devloop/tickets.py ready 203            # after you decided on a stuck ticket: try again
     python3 devloop/tickets.py ready g7             # a stuck group: verify it again (merged tickets kept);
                                                     # one waiting for your manual check (verify: manual): land it
-    python3 devloop/tickets.py cancel 203 --why "no longer needed"
+    python3 devloop/tickets.py cancel 203 --why "no longer needed"   # not a merged or landed ticket: cancel its group
     python3 devloop/tickets.py cancel g7 --why "..."   # a stuck or open group: cancel its ready and merged tickets
     python3 devloop/tickets.py rerun g7 --why "disk freed"   # environment fixed: verify a paused group again
     python3 devloop/tickets.py inbox [--all]        # pages for the main session
@@ -36,7 +36,7 @@ from core import dag as dagmod  # noqa: E402
 from core import accounts, cooldown, osx, pages, release  # noqa: E402
 from core.gitx import Git, GitError  # noqa: E402
 from core.config import Config, pool_for  # noqa: E402
-from core.pool import close_pages, event, frozen_reason, shown_state  # noqa: E402
+from core.pool import close_pages, event, frozen_cancel_reason, frozen_reason, shown_state  # noqa: E402
 
 
 def cmd_list(pool, args):
@@ -90,10 +90,11 @@ def _is_ticket_id(ident):
 def _set(pool, ident, state, why, by=None, page=None):
     def change(tx):
         t = tx.ticket(ident)
-        frozen = frozen_reason(ident, t.get("state"))
-        if state == "ready" and frozen:
+        frozen = (frozen_reason(ident, t.get("state")) if state == "ready"
+                  else frozen_cancel_reason(ident, t.get("state"), t.get("group")))
+        if frozen:      # every target state: a merged ticket's commits stay on its group branch
             raise osx.OSFailure(frozen)
-        if t.get("state") in ("running", "landed"):
+        if t.get("state") == "running":
             raise osx.OSFailure("#%s is %s; leave it alone" % (ident, t.get("state")))
         t["state"] = state
         if state == "ready":

@@ -5,7 +5,7 @@ import os
 
 from core import chain, osx, pages, release, release_pause
 from core import dag as dagmod
-from core.pool import event
+from core.pool import event, page_in
 
 from .common import FIX_GROUP_LINE, LOOP
 from .regression import with_flaky
@@ -144,12 +144,16 @@ class ReleaseMixin:
     def release_lost(self, gid):
         """A landed group whose release job ended without a result, or that has release pending and
         no job: release failed and one decision page; the release is not run again (D-080)."""
-        g = self.set_group(gid, None, "release job ended without a result", drop=("release_rerun", "release_held"),
-                           job=None, release="failed")
-        main, sha12 = self.cfg.main_branch, (g.get("landed_sha") or "")[:12]
-        self.pool.report("decision", gid, "group %s is in %s (%s) but its release job ended without a result - "
-                         "the release is not run again (D-080); release log: %s" % (
-                             gid, main, sha12, g.get("release_log")), **release_ask(gid, main, sha12))
+        main = self.cfg.main_branch
+
+        def page(tx):                           # in the same commit as release failed (audit F3)
+            g = tx.data.groups[gid]
+            sha12 = (g.get("landed_sha") or "")[:12]
+            page_in(tx, "decision", gid, "group %s is in %s (%s) but its release job ended without a result - "
+                    "the release is not run again (D-080); release log: %s" % (
+                        gid, main, sha12, g.get("release_log")), **release_ask(gid, main, sha12))
+        self.set_group(gid, None, "release job ended without a result", drop=("release_rerun", "release_held"),
+                       job=None, release="failed", page=page)
 
     def after_release(self, gid, job, rc):
         """Collect a release job (rc None when adopted): its --out decides the release and the page.
@@ -196,6 +200,28 @@ class ReleaseMixin:
         # its own tickets count as open, as at landing before #142; a held group's fix ran when it was held
         fix = None if g.get("release_held") else self.flaky_fix(g, sha, landing=ids)
 
+        # the page's text is read from the logs before the write; the page goes in it (audit F3)
+        if released:
+            text = "group %s landed and released: #%s (%s); release log: %s" % (
+                gid, ", #".join(ids), sha[:12], rel_log)
+            if rerun is not None:
+                text += "\nthe first release run failed with rc 1 and passed when run once more\n" + rerun["line"]
+            kind, text, ask = "landed", release.with_checkout(text, self.cfg, gid, sha), {}
+        elif rerun is not None:
+            kind, ask = "decision", release_ask(gid, main, sha[:12])
+            text = release.with_checkout("group %s is in %s (%s) but the release failed "
+                                         "twice (rc 1, then %s when run once more) - not rolled back (release log: %s):\n%s\n%s" % (
+                                             gid, main, sha[:12], rel_text.split("\n")[0], rel_log,
+                                             release.failure_text(rel_log, rel_text), rerun["line"]), self.cfg, gid, sha)
+        else:
+            head = ("and was deployed, but the release failed after deploying - not run again" if deployed
+                    else "but the release failed - not retried")
+            kind, ask = "decision", release_ask(gid, main, sha[:12])
+            text = release.with_checkout("group %s is in %s (%s) %s, not rolled back "
+                                         "(release log: %s):\n%s" % (
+                                             gid, main, sha[:12], head, rel_log, release.failure_text(rel_log, rel_text)),
+                                         self.cfg, gid, sha)
+
         def change(tx):
             grp = tx.data.groups[gid]
             grp["release"], grp["job"] = "ok" if released else "failed", None
@@ -206,27 +232,8 @@ class ReleaseMixin:
                 event(grp, "release rc 1, run once more", fix_tickets=rerun["fix_tickets"],
                       fix_open=rerun["fix_open"], rerun="ok" if released else "failed")
             tx.put_group(grp)
+            page_in(tx, kind, gid, with_flaky(text, grp, fix), **ask)
         self.pool.update(change, "group %s: release %s" % (gid, "ok" if released else "failed"))
-        g = self.pool.snapshot().groups.get(gid) or g
-        if released:
-            text = "group %s landed and released: #%s (%s); release log: %s" % (
-                gid, ", #".join(ids), sha[:12], rel_log)
-            if rerun is not None:
-                text += "\nthe first release run failed with rc 1 and passed when run once more\n" + rerun["line"]
-            self.pool.report("landed", gid, with_flaky(release.with_checkout(text, self.cfg, gid, sha), g, fix))
-        elif rerun is not None:
-            self.pool.report("decision", gid, with_flaky(release.with_checkout("group %s is in %s (%s) but the release failed "
-                             "twice (rc 1, then %s when run once more) - not rolled back (release log: %s):\n%s\n%s" % (
-                                 gid, main, sha[:12], rel_text.split("\n")[0], rel_log,
-                                 release.failure_text(rel_log, rel_text), rerun["line"]), self.cfg, gid, sha),
-                             g, fix), **release_ask(gid, main, sha[:12]))
-        else:
-            head = ("and was deployed, but the release failed after deploying - not run again" if deployed
-                    else "but the release failed - not retried")
-            self.pool.report("decision", gid, with_flaky(release.with_checkout("group %s is in %s (%s) %s, not rolled back "
-                             "(release log: %s):\n%s" % (
-                                 gid, main, sha[:12], head, rel_log, release.failure_text(rel_log, rel_text)),
-                                 self.cfg, gid, sha), g, fix), **release_ask(gid, main, sha[:12]))
 
     def release_fix(self, g, sha, rel_log, rel_text):
         """Issue #1: the release exited 1 (the product failed a check). Unless a fix ticket for a

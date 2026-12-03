@@ -109,11 +109,11 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from core import affected as affected_mod  # noqa: E402
-from core import agents, chain, cooldown, inflight, logtail, memory, osx, pages, phase, sandbox, slots, testrun, ticketlock, worktrees  # noqa: E402
+from core import agents, chain, cooldown, inflight, logtail, memory, merged, osx, pages, phase, sandbox, slots, testrun, ticketlock, worktrees  # noqa: E402
 from core.cases import CASE_RE, blob, case_definitions, case_mark, changed_beyond_cases, changed_definitions, is_test_path, test_roots  # noqa: E402,F401
 from core.config import SIMPLE_CHAINS, Config, pool_for  # noqa: E402
 from core.gitx import Git, GitError, TreeInUse  # noqa: E402
-from core.pool import event  # noqa: E402
+from core.pool import event, page_in  # noqa: E402
 import ticket_creator  # noqa: E402
 
 LOOP = os.path.dirname(os.path.abspath(__file__))
@@ -520,12 +520,8 @@ class Issuer:
             t = self.ticket()
         raise Stuck("rounds", rounds_text(t))
 
-    def _merged(self, t, costs):
-        t["state"], t["run"], t["feedback"] = "merged", None, []
-        t.pop("handoff", None)
-        t.setdefault("cost", []).extend(costs)
-        end_approval(t)
-        event(t, "merged", target=self.target)
+    def _merged(self, t, costs, **detail):
+        merged.record(t, self.target, costs, **detail)
 
     def _fed_back(self, t, r, feedback, costs):
         if not self.worker_ok:
@@ -1683,18 +1679,25 @@ class Issuer:
                 t["stuck"]["hard_block"] = detail
             end_approval(t)
             event(t, "stuck", reason=reason)
-        self.save(mutate, "stuck (%s)" % reason)
-        if page:   # not when the worker's revise escalated in this round: that page is the page
-            page_text = page_text or "#%s is stuck (%s): %s" % (self.id, reason, text)
-            snap = self.pool.snapshot()
-            gid = (snap.ticket(self.id) or {}).get("group")
+
+        def change(tx):            # the stuck write and its page are one commit (audit F3)
+            t = tx.ticket(self.id)
+            self.owned(t)
+            mutate(t)
+            tx.put_ticket(t)
+            if not page:   # the worker's revise escalated in this round: that page is the page
+                return
+            text_ = page_text or "#%s is stuck (%s): %s" % (self.id, reason, text)
+            snap = tx.data
+            gid = t.get("group")
             if gid in snap.groups and snap.groups[gid].get("state") == "open" and chain.stuck_holds(snap, self.id, gid):
-                page_text += "\n%s waits for this decision; groups after it in the chain: %s" % (
+                text_ += "\n%s waits for this decision; groups after it in the chain: %s" % (
                     gid, ", ".join(chain.behind(snap, gid)) or "none")
-            extra = self.stuck_ask(reason, snap.ticket(self.id))
+            extra = self.stuck_ask(reason, t)
             if detail is not None:
                 extra["hard_block"] = detail
-            self.pool.report("env" if reason == "env" else "decision", self.id, page_text, **extra)
+            page_in(tx, "env" if reason == "env" else "decision", self.id, text_, **extra)
+        self.pool.update(change, "#%s: stuck (%s)" % (self.id, reason))
 
     def stuck_ask(self, reason, t=None):
         i = self.id
@@ -1727,16 +1730,28 @@ class Issuer:
             why)
 
     def release(self, why, costs=None):
+        """Interrupted: back to ready with the round not counted, unless the round already moved
+        the target to t/<N> (stopped between integrate() and the merged write): then the merged
+        write itself (audit F2), since the code is in the target."""
+        done = []
+
         def mutate(t):
+            t.pop("waiting", None)
+            if t.get("state") == "running" and merged.in_target(self.repo, t):
+                self._merged(t, costs or [], found="t/%s already in %s when interrupted (%s)"
+                             % (self.id, self.target, why))
+                done.append(True)
+                return
             if costs:
                 t.setdefault("cost", []).extend(costs)
-            t.pop("waiting", None)
             t.pop("handoff", None)
             if t.get("state") == "running":
                 t["state"], t["run"] = "ready", None
                 t["round"] = max(0, int(t.get("round") or 0) - 1)
                 event(t, "interrupted", why=why)
         self.save(mutate, "interrupted")
+        if done:
+            self.cleanup()
 
     def hand_off(self, request, rows, parked=None):
         """After interrupted_costs() stopped the round's agents (their rows in `rows`): WIP commits

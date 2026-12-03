@@ -6,7 +6,7 @@ import sys
 
 from core import chain, osx, pages
 from core.gitx import Git
-from core.pool import close_pages, event
+from core.pool import GROUP_STATES, close_pages, event, page_in
 
 from .common import LOST
 from .idle import ready_waits
@@ -72,19 +72,20 @@ class GroupsMixin:
         why = ("a fix round still waits to run" if g.get("fix_retry")
                else "its last regression was red at %s" % head[:12] if g.get("red_sha") == head else None)
         if why is not None:
+            def page(tx):
+                page_in(tx, "decision", gid, chain.with_behind(with_flaky(
+                    "group %s is not landed without a regression in phase %s: %s (%s)\nlast regression: %s" % (
+                        gid, self.rules.phase, why, head[:12], g.get("last_regression") or "-"), g),
+                    tx.data, gid), **pages.ask(
+                    "%s: %s, and phase %s runs no regression or fixer: land it as it is, or cancel it?" % (
+                        gid, why, self.rules.phase),
+                    [pages.option("group-ready", "%s lands at its head %s without a regression and without the fix "
+                                                 "round" % (gid, head[:12])),
+                     pages.option("group-cancel", self.cancel_consequence(gid), note="")],
+                    "explore lands without a regression by design; cancel it, or switch to iterate so the fixer "
+                    "works on it, when what is red must not reach main"))
             self.set_group(gid, "stuck", "phase %s: not landed without a regression: %s" % (self.rules.phase, why),
-                           drop=("fix_retry", "red_sha"))
-            self.pool.report("decision", gid, chain.with_behind(with_flaky(
-                "group %s is not landed without a regression in phase %s: %s (%s)\nlast regression: %s" % (
-                    gid, self.rules.phase, why, head[:12], g.get("last_regression") or "-"), g),
-                self.pool.snapshot(), gid), **pages.ask(
-                "%s: %s, and phase %s runs no regression or fixer: land it as it is, or cancel it?" % (
-                    gid, why, self.rules.phase),
-                [pages.option("group-ready", "%s lands at its head %s without a regression and without the fix "
-                                             "round" % (gid, head[:12])),
-                 pages.option("group-cancel", self.cancel_consequence(gid), note="")],
-                "explore lands without a regression by design; cancel it, or switch to iterate so the fixer "
-                "works on it, when what is red must not reach main"))
+                           drop=("fix_retry", "red_sha"), page=page)
             return
         self.set_group(gid, "verified", "phase %s: no regression, verified at %s" % (self.rules.phase, head[:12]),
                        verified_sha=head, no_regression=True, drop=("fix_retry", "paused", "red_sha"))
@@ -94,15 +95,15 @@ class GroupsMixin:
         """A pr or fixing group whose integration branch is gone: stuck, with one decision page
         naming the branch (nothing can be verified or landed without it)."""
         gid, branch = g["id"], g.get("branch") or "(none recorded)"
-        self.set_group(gid, "stuck", "integration branch %s is missing" % branch)
-        self.pool.report("decision", gid, "group %s: its integration branch %s is missing; nothing can be verified "
-                         "or landed without it" % (gid, branch), **pages.ask(
-                             "%s's integration branch %s is missing: cancel the group?" % (gid, branch),
-                             [pages.option("group-cancel", self.cancel_consequence(gid), note=""),
-                              pages.option("ack", "%s stays stuck until the branch %s is back or the group is "
-                                                  "cancelled" % (gid, branch))],
-                             "the merged tickets of %s are only on that branch; restore it if it was removed "
-                             "by mistake" % gid))
+        self.set_group(gid, "stuck", "integration branch %s is missing" % branch, page=lambda tx: page_in(
+            tx, "decision", gid, "group %s: its integration branch %s is missing; nothing can be verified "
+            "or landed without it" % (gid, branch), **pages.ask(
+                "%s's integration branch %s is missing: cancel the group?" % (gid, branch),
+                [pages.option("group-cancel", self.cancel_consequence(gid), note=""),
+                 pages.option("ack", "%s stays stuck until the branch %s is back or the group is "
+                                     "cancelled" % (gid, branch))],
+                "the merged tickets of %s are only on that branch; restore it if it was removed "
+                "by mistake" % gid)))
 
     def follow_main(self, g):
         """Merge main into a waiting integration branch (any state but landed, cancelled or
@@ -181,23 +182,24 @@ class GroupsMixin:
         osx.write_json(report, {"status": "main_moved", "summary": "%s moved; merge it in" % main})
         rnd = int(g.get("fix_round") or 0)
         if not self.rules.fixer:               # D-114: explore runs no fixer; the user decides
-            self.set_group(gid, "stuck", "%s conflicts with the branch; phase %s runs no fixer" % (main, self.rules.phase))
-            self.pool.report("decision", gid, chain.with_behind(
-                "group %s conflicts with %s and phase %s runs no fixer" % (gid, main, self.rules.phase),
-                self.pool.snapshot(), gid), **pages.ask(
-                "%s conflicts with %s and phase %s runs no fixer: try again, or cancel it?" % (gid, main, self.rules.phase),
-                [pages.option("group-ready", "%s is tried again; it still stops here while %s conflicts with it" % (gid, main)),
-                 pages.option("group-cancel", self.cancel_consequence(gid), note="")],
-                "cancel it and open the change again from the current %s, or switch to iterate so the fixer merges it" % main))
+            name = self.rules.phase
+            self.set_group(gid, "stuck", "%s conflicts with the branch; phase %s runs no fixer" % (main, name),
+                           page=lambda tx: page_in(tx, "decision", gid, chain.with_behind(
+                               "group %s conflicts with %s and phase %s runs no fixer" % (gid, main, name),
+                               tx.data, gid), **pages.ask(
+                               "%s conflicts with %s and phase %s runs no fixer: try again, or cancel it?" % (gid, main, name),
+                               [pages.option("group-ready", "%s is tried again; it still stops here while %s conflicts with it" % (gid, main)),
+                                pages.option("group-cancel", self.cancel_consequence(gid), note="")],
+                               "cancel it and open the change again from the current %s, or switch to iterate so the fixer merges it" % main)))
             return
         if rnd >= self.cfg.max_rounds:
-            self.set_group(gid, "stuck", "main kept moving")
-            self.pool.report("decision", gid, chain.with_behind("group %s cannot catch up with %s" % (gid, main),
-                                                                self.pool.snapshot(), gid), **pages.ask(
-                "%s could not catch up with %s: verify it again, or cancel it?" % (gid, main),
-                [pages.option("group-ready", "fix rounds go back to 0 and the fixer merges %s into %s again" % (main, gid)),
-                 pages.option("group-cancel", self.cancel_consequence(gid), note="")],
-                "%s moving says nothing about %s's tickets" % (main, gid)))
+            self.set_group(gid, "stuck", "main kept moving", page=lambda tx: page_in(
+                tx, "decision", gid, chain.with_behind("group %s cannot catch up with %s" % (gid, main), tx.data, gid),
+                **pages.ask(
+                    "%s could not catch up with %s: verify it again, or cancel it?" % (gid, main),
+                    [pages.option("group-ready", "fix rounds go back to 0 and the fixer merges %s into %s again" % (main, gid)),
+                     pages.option("group-cancel", self.cancel_consequence(gid), note="")],
+                    "%s moving says nothing about %s's tickets" % (main, gid))))
             return
         self.start_fixer(gid, report, rnd + 1)
 
@@ -257,14 +259,10 @@ class GroupsMixin:
                 close_pages(tx, gid, "superseded")
             event(g, why)
             tx.put_group(g)
-            return g["state"]
-        res = self.pool.update(change, "group %s: goes on" % gid)
-        if res is not None and left:
-            snap = self.pool.snapshot()
-            for i in left:
-                w = ", ".join(ready_waits(snap, i, snap.groups[gid], self.main_wait)) or "nothing found"
-                self.pool.report(
-                    "decision", i,
+            for i in left:                      # their pages are in this same commit (audit F3)
+                w = ", ".join(ready_waits(tx.data, i, g, self.main_wait)) or "nothing found"
+                page_in(
+                    tx, "decision", i,
                     "#%s left %s: it cannot start in %s; waits for: %s\n"
                     "It has no group now and the controller gives it none (D-097 3): place it with "
                     "actl dag move %s --to gK|new --reason <why>, or cancel it with actl tickets cancel %s --why <why>"
@@ -274,16 +272,21 @@ class GroupsMixin:
                         [pages.option("ack", "nothing runs for #%s until the main session moves it to a group "
                                              "(actl dag move %s --to gK|new) or cancels it" % (i, i))],
                         "move it to a group that can hold what it waits for; new makes one from main at the end of the chain"))
-        return res
+            return g["state"]
+        return self.pool.update(change, "group %s: goes on" % gid)
 
     @staticmethod
     def all_cancelled(snap, g):
         members = g.get("members") or []
         return bool(members) and all((snap.tickets.get(i) or {}).get("state") == "cancelled" for i in members)
 
-    def set_group(self, gid, state, why, drop=(), superseded=False, before=None, **fields):
+    def set_group(self, gid, state, why, drop=(), superseded=False, before=None, page=None, **fields):
         """`superseded` (or state cancelled) also acks every page of gid as 'superseded'.
-        `before` is one more event written ahead of `why`."""
+        `before` is one more event written ahead of `why`. `page(tx)` writes the page that tells of
+        this change in the same pool commit (core.pool.page_in; audit F3)."""
+        if state is not None and state not in GROUP_STATES:
+            raise ValueError("group %s: unknown state %r" % (gid, state))
+
         def change(tx):
             g = tx.data.groups[gid]
             if state is not None:
@@ -297,5 +300,7 @@ class GroupsMixin:
             tx.put_group(g)
             if superseded or state == "cancelled":
                 close_pages(tx, gid, "superseded")
+            if page is not None:
+                page(tx)
             return g
         return self.pool.update(change, "group %s: %s" % (gid, state or why))

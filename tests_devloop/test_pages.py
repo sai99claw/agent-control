@@ -1694,7 +1694,7 @@ class PagesCloseUnit(LoopCase):
 
     def test_dispatch_acks_the_tickets_pages(self):
         import ticket_controller
-        self.add(1)
+        self.add(1, group="g1")     # dispatch starts a ticket only in its own group (audit F6)
         self.group("g1", [])
         self.page("p1", "1")
         self.page("p2", "2")
