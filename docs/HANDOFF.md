@@ -877,3 +877,8 @@ Source: `sai99claw/tabby_pool` default branch, commit 7a5c0cfb (read 2026-10-21 
 - #58 的 affected run 改成只當提醒、限時(`affected_tests_seconds` 300)、範圍縮小(檔 10、常見字串 >20 檔丟掉、id 200)。
 - 全套 2626 過，只有 T190 e 紅(負載 flake,單獨重跑三次都過)。
 - T 的 #595 更新 A 後可以 retry。
+
+## 2026-12-03 issue #60、#61(D-124)
+- #61:`core/cases.own_paths` 讓 fixer 合併 main 時，main 原樣帶進的測試/案例不算 fixer 改的。T 的 g147 更新 A 後重跑 fixer。
+- #60:probe 列的 `score` 排同一條目內成員(agents.chain_order);T 要把 looseness 輸出成 score 才會用到。
+- test_pool_git backoff flake 已修(pool `_backoff`)。全套 2634 過，紅的只有這個 backoff 與連帶的 T54 item5。

@@ -43,6 +43,11 @@ def shown_state(state):
     return STATE_SHOWN.get(state, state)
 
 
+
+def _backoff(seconds):
+    """The wait between push retries; its own name so a test can count only these waits."""
+    time.sleep(seconds)
+
 class PoolError(osx.OSFailure):
     pass
 
@@ -205,7 +210,7 @@ class Pool:
             last = None
             for attempt in range(self.tries):
                 if attempt:     # another clone won the race: back off a little before the next try
-                    time.sleep(min(0.1 * 2 ** attempt, 2.0) * (0.5 + random.random()))
+                    _backoff(min(0.1 * 2 ** attempt, 2.0) * (0.5 + random.random()))
                 self._sync_locked()
                 tx = Tx(self)
                 result = change(tx)

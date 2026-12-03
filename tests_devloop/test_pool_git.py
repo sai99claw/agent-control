@@ -130,7 +130,7 @@ class PoolRules(TwoClones):
             if len(calls) == 1:
                 self.a.update(lambda t2: t2.write("tickets/1.json", {"id": "1"}), "a")
             tx.write("tickets/2.json", {"id": "2"})
-        with mock.patch("core.pool.time.sleep", side_effect=sleeps.append):
+        with mock.patch("core.pool._backoff", side_effect=sleeps.append):
             self.b.update(change_b, "b")
         self.assertEqual(len(calls), 2)
         self.assertEqual(len(sleeps), 1)
