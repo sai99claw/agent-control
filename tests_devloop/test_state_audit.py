@@ -169,5 +169,117 @@ class F6ClaimAfterMove(LoopCase):
         self.assertEqual(spawned, [])
 
 
+class F4DirtyMainCheckout(LoopCase):
+    """A verified group whose main checkout will not fast-forward: one page however often the
+    controller looks (or is restarted), and under --forever the controller goes on (the group
+    stays verified and is tried again) instead of exiting."""
+
+    def verified(self):
+        self.add(1)
+        git(self.proj, "checkout", "-q", "-b", "int/g1")
+        with open(os.path.join(self.proj, "README.md"), "w") as fh:
+            fh.write("from the group\n")
+        git(self.proj, "commit", "-q", "-am", "group change")
+        git(self.proj, "checkout", "-q", "main")
+        sha = git(self.proj, "rev-parse", "int/g1")
+        put(self.pool, dict(self.snap().ticket("1"), state="merged", group="g1", target="int/g1"),
+            {"id": "g1", "branch": "int/g1", "state": "verified", "verified_sha": sha, "members": ["1"],
+             "fix_round": 0, "job": None})
+        with open(os.path.join(self.proj, "README.md"), "w") as fh:
+            fh.write("a local edit in the main checkout\n")
+
+    def ctl(self, forever):
+        import ticket_controller
+        from core.config import Config
+        c = ticket_controller.Controller(Config(self.proj), self.pool)
+        c.forever = forever
+        return c
+
+    def pages(self):
+        return [p for p in self.snap().inbox.values() if p.get("ref") == "g1" and p.get("kind") == "decision"]
+
+    def test_forever_skips_the_group_and_pages_once(self):
+        from controller.common import Stop
+        self.verified()
+        for _ in range(3):                         # ticks, and a restarted controller
+            c = self.ctl(True)
+            try:
+                with contextlib.redirect_stderr(io.StringIO()):
+                    c.land(self.snap().groups["g1"])
+            except Stop as exc:
+                self.fail("--forever exited on a dirty main checkout: %s" % exc)
+        self.assertEqual(self.snap().groups["g1"]["state"], "verified")
+        self.assertEqual(len(self.pages()), 1, self.pages())
+        self.assertEqual(self.state(1), "merged")
+
+    def test_one_shot_still_stops_with_one_page(self):
+        from controller.common import Stop
+        self.verified()
+        for _ in range(2):
+            with self.assertRaises(Stop) as cm:
+                self.ctl(False).land(self.snap().groups["g1"])
+            self.assertEqual(cm.exception.code, 3)
+        self.assertEqual(len(self.pages()), 1, self.pages())
+
+    def test_cleaned_checkout_lands_at_a_later_tick(self):
+        self.verified()
+        c = self.ctl(True)
+        c.start_release = lambda *a, **kw: None
+        with contextlib.redirect_stderr(io.StringIO()):
+            c.land(self.snap().groups["g1"])
+        git(self.proj, "checkout", "--", "README.md")
+        c.land(self.snap().groups["g1"])
+        self.assertEqual(self.snap().groups["g1"]["state"], "landed")
+
+    def test_controller_stopped_page_is_written_once_per_unread_page(self):
+        import ticket_controller
+        for _ in range(3):                         # one per restart under launchd / systemd before
+            ticket_controller.stopped_page(self.pool, "no main branch in /x")
+        rows = [p for p in self.snap().inbox.values() if p.get("ref") == "controller"]
+        self.assertEqual(len(rows), 1, rows)
+
+    def test_a_stop_2_leaves_a_page(self):
+        import signal
+        import ticket_controller
+        from controller.common import Stop
+
+        def run(ctl, forever=False):
+            raise Stop(2, "no main branch in %s" % self.proj)
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            self.addCleanup(signal.signal, sig, signal.getsignal(sig))
+        with mock.patch.dict(os.environ, {"AC_ROOT": self.proj}), \
+                mock.patch.object(ticket_controller.Controller, "run", run), \
+                contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(ticket_controller.main(["--forever"]), 2)
+        rows = [p for p in self.snap().inbox.values() if p.get("ref") == "controller"]
+        self.assertEqual(len(rows), 1, rows)
+        self.assertIn("no main branch", rows[0]["text"])
+
+
+    def test_forever_survives_an_issuer_that_cannot_start(self):
+        import ticket_controller
+        from controller import dispatch
+        from controller.common import Stop
+        from core.config import Config
+        self.add(1)
+        c = ticket_controller.Controller(Config(self.proj), self.pool)
+        c.forever = True
+
+        def spawn(argv, **kw):
+            raise osx.OSFailure("cannot fork: resource temporarily unavailable")
+        with mock.patch.object(dispatch.osx, "spawn", spawn), contextlib.redirect_stderr(io.StringIO()):
+            for _ in range(2):
+                try:
+                    c.dispatch(self.snap())
+                except Stop as exc:
+                    self.fail("--forever exited: %s" % exc)
+        self.assertEqual(self.state(1), "ready")
+        rows = [p for p in self.snap().inbox.values() if p.get("ref") == "controller"]
+        self.assertEqual(len(rows), 1, rows)
+        c.forever = False
+        with mock.patch.object(dispatch.osx, "spawn", spawn), self.assertRaises(Stop):
+            c.dispatch(self.snap())
+
+
 if __name__ == "__main__":
     unittest.main()

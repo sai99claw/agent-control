@@ -387,6 +387,8 @@ def main(argv=None):
         rc = ctl.run(forever=args.forever)
     except Stop as exc:
         print("ticket_controller: stopped: %s" % exc, file=sys.stderr)
+        if exc.code == 2:                       # exit 3 wrote its own page before it stopped
+            stopped_page(pool, exc)
         return exc.code
     except osx.OSFailure as exc:
         print("ticket_controller: %s" % exc, file=sys.stderr)
@@ -410,9 +412,11 @@ def main(argv=None):
 
 
 def stopped_page(pool, why):
-    """The controller-stopped decision page (ref `controller`); a failed pool write is ignored."""
+    """The controller-stopped decision page (ref `controller`), written only while no such page is
+    unread (a service manager restarts a stopped controller every few minutes); a failed pool
+    write is ignored."""
     try:
-        pool.report("decision", "controller", "the controller stopped: %s" % why, **pages.ask(
+        pool.report("decision", "controller", "the controller stopped: %s" % why, once=True, **pages.ask(
             "the controller stopped on an error: start it again once the cause is fixed?",
             [pages.option("ack", "nothing runs until `actl run` is started again")],
             "the error is outside every ticket and group"))

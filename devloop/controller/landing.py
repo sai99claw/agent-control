@@ -80,12 +80,20 @@ class LandingMixin:
         if where:
             res = Git(where).run("merge", "--ff-only", sha, check=False)
             if not res.ok:
+                # once: a --forever controller tries again every tick, and a service manager restarts
+                # a one-shot one; one unread page says it (audit F4)
+                again = ("a --forever controller lands it at its first tick after that" if self.forever
+                         else "then run `actl run`")
                 self.pool.report("decision", gid, "group %s is verified but %s at %s will not "
                                  "fast-forward (local changes?): %s" % (gid, main, where, res.err.strip()),
-                                 **pages.ask(
-                                     "%s is verified but %s at %s will not fast-forward: clean that checkout and run the controller again?" % (gid, main, where),
-                                     [pages.option("ack", "nothing is run: commit or stash the changes at %s, then run `actl run`; %s stays verified" % (where, gid))],
+                                 once=True, **pages.ask(
+                                     "%s is verified but %s at %s will not fast-forward: clean that checkout?" % (gid, main, where),
+                                     [pages.option("ack", "nothing is run: commit or stash the changes at %s; %s; %s stays verified" % (where, again, gid))],
                                      "only the checkout at %s stands between %s and landing" % (where, gid)))
+                if self.forever:
+                    print("ticket_controller: group %s waits: %s at %s will not fast-forward"
+                          % (gid, main, where), file=sys.stderr)
+                    return                      # stays verified; other groups go on
                 raise Stop(3, "main checkout blocks fast-forward")
         elif not self.repo.move_ref(main, sha, old):
             return                              # main moved under us; next tick handles it

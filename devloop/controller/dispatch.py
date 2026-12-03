@@ -2,6 +2,7 @@
 written before groups existed), and one memory_keeper at a time."""
 
 import os
+import sys
 import time
 
 from core import availability, chain, cooldown, memory, osx, ticketlock
@@ -254,4 +255,11 @@ class DispatchMixin:
                                                          log_path=log)
         except osx.OSFailure as exc:
             self._release_orphan(ident)
-            raise Stop(2, "cannot start ticket_issuer: %s" % exc)
+            if not self.forever:
+                raise Stop(2, "cannot start ticket_issuer: %s" % exc)
+            # --forever: the ticket is ready again and the next tick tries again; one unread page
+            # says so instead of an exit a service manager answers with a restart (audit F4)
+            why = "cannot start ticket_issuer for #%s: %s" % (ident, exc)
+            print("ticket_controller: %s; trying again at the next tick" % why, file=sys.stderr)
+            self.pool.report("env", "controller", "%s\nthe --forever controller goes on and tries again at "
+                             "every tick" % why, once=True)
