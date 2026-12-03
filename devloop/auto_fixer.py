@@ -276,26 +276,23 @@ def _brought_back(pool, gid, rnd, how, count):
 case_mark = casediff.case_mark
 
 
-def test_changes(g, start, main, cfg=None):
-    """What the fix round's commits (start..HEAD) changed in acceptance cases and test files, as
-    lines; [] when they changed none. The fixer may change neither (D-110), declared or not. When
-    the round merged main, what is at HEAD exactly as on main and changed on main since the merge
-    base is not the fixer's change. Test files are the project's (core.cases.is_test_path with
-    the configured test roots of `cfg`)."""
+def round_change(g, start, main, cfg=None):
+    """The fix round's commits (start..HEAD) as one core.cases.RoundChange, or None when there are
+    none. When the round merged main, what came from main is left out (RoundChange). Test files are
+    the project's (core.cases.is_test_path with the configured test roots of `cfg`)."""
     head = g.sha("HEAD")
     if not head or head == start:
-        return []
+        return None
     merged = main if main and g.sha(main) and not g.is_ancestor(main, start) else None
-    changed_cases, changed_tests = casediff.round_changes(
-        g, start, head, also=merged, roots=casediff.test_roots(cfg) if cfg is not None else ())
-    out = []
-    for path, name, ident in changed_cases:
-        if name is None:
-            out.append("%s: a case file that does not parse" % path)
-        else:
-            out.append("%s %s: an acceptance case of #%s changed" % (path, name, ident))
-    out += ["%s: test file changed" % path for path in changed_tests]
-    return out
+    return casediff.RoundChange(g, start, head, also=merged,
+                                roots=casediff.test_roots(cfg) if cfg is not None else ())
+
+
+def test_changes(g, start, main, cfg=None):
+    """What the fix round changed in acceptance cases and test files, as lines; [] when it changed
+    none (round_change). The fixer may change neither (D-110), declared or not."""
+    rc = round_change(g, start, main, cfg)
+    return rc.findings() if rc is not None else []
 
 
 # issue #58: what an allowed test change may never add (a skip or a disabled test, any test stack)
@@ -343,24 +340,27 @@ def edit_grant(path, members, declared):
     return None
 
 
-def never_allowed(g, start, head, path):
-    """Issue #58: why a change to test file `path` between start and head is never the fixer's,
-    whatever grants it, or None: a deleted file, a file carrying any ticket's case mark (the
-    verifier's acceptance case files), an added skip or disabled test, a removed test function."""
-    new = g.run("show", "%s:%s" % (head, path), check=False)
+def never_allowed(rc, path):
+    """Issue #58: why the round's change to test file `path` (rc, a core.cases.RoundChange) is never
+    the fixer's, whatever grants it, or None: a deleted file, a file carrying any ticket's case mark
+    (the verifier's acceptance case files), an added skip or disabled test, a removed test function.
+    Only the round's own lines count (rc.lines): a skip or a removal a merge brought in from main is
+    main's, and main's lines a merge dropped are the round's removals."""
+    g = rc.git
+    new = g.run("show", "%s:%s" % (rc.new, path), check=False)
     if not new.ok:
         return "test file deleted, which the fixer may never do"
-    old = g.run("show", "%s:%s" % (start, path), check=False)
-    before = old.out if old.ok else ""
-    if casediff.CASE_RE.search(before) or casediff.CASE_RE.search(new.out):
+    old = g.run("show", "%s:%s" % (rc.old, path), check=False)
+    if casediff.CASE_RE.search(old.out if old.ok else "") or casediff.CASE_RE.search(new.out):
         return "a verifier's acceptance case file (it carries a case mark), which the fixer may never change"
-    added = [l[1:] for l in g.out("diff", start, head, "--", path).splitlines()
-             if l.startswith("+") and not l.startswith("+++")]
-    hit = next((l.strip() for l in added if SKIP_RE.search(l)), None)
+    there = set(new.out.splitlines())
+    hit = next((l.strip() for l in rc.lines(path, "+") if l in there and SKIP_RE.search(l)), None)
     if hit:
         return "skips or disables a test (%s), which the fixer may never do" % hit[:80]
-    if len(TEST_DEF_RE.findall(new.out)) < len(TEST_DEF_RE.findall(before)):
-        return "removes a test, which the fixer may never do"
+    defs = {sign: sum(1 for l in rc.lines(path, sign) if TEST_DEF_RE.match(l)) for sign in "+-"}
+    if defs["-"] > defs["+"]:
+        mains = any(TEST_DEF_RE.match(l) for l in rc.dropped_main.get(path, []))
+        return "removes a test%s, which the fixer may never do" % (" main added" if mains else "")
     return None
 
 
@@ -368,29 +368,21 @@ def audit_round(g, start, main, cfg=None, members=(), declared=None):
     """A done round's commits (start..HEAD) checked against D-110 and issue #58: (refused, allowed).
     refused: lines naming each changed acceptance case and each changed test file the fixer may not
     change; allowed: edit_grant of each changed test file the rule allows (never_allowed is
-    None and a member or the declaration grants it). What came from main is left out (round_changes):
-    a path a merge commit took from one side counts only where the merge resolved it differently
-    from both sides, or a commit of its own changed it (issue #61)."""
-    head = g.sha("HEAD")
-    if not head or head == start:
+    None and a member or the declaration grants it). Only the round's own changes count
+    (round_change, core.cases.RoundChange): what a merge took unchanged from main is main's, a
+    conflict resolved with lines of its own and main's lines a merge dropped are the fixer's."""
+    rc = round_change(g, start, main, cfg)
+    if rc is None:
         return [], []
-    merged = main if main and g.sha(main) and not g.is_ancestor(main, start) else None
-    changed_cases, changed_tests = casediff.round_changes(
-        g, start, head, also=merged, roots=casediff.test_roots(cfg) if cfg is not None else ())
-    refused, allowed = [], []
-    for path, name, ident in changed_cases:
-        if name is None:
-            refused.append("%s: a case file that does not parse" % path)
-        else:
-            refused.append("%s %s: an acceptance case of #%s changed" % (path, name, ident))
-    for path in changed_tests:
-        why = never_allowed(g, start, head, path)
+    refused, allowed = rc.case_lines(), []
+    for path in rc.tests:
+        why = never_allowed(rc, path)
         grant = None if why else edit_grant(path, members, declared)
         if why:
-            refused.append("%s: %s" % (path, why))
+            refused.append(rc.test_line(path, why))
         elif grant is None:
-            refused.append("%s: test file changed, and no member ticket lists it in updates_tests or is "
-                           "named for it in test_updates with one of its acceptance items" % path)
+            refused.append(rc.test_line(path, "test file changed, and no member ticket lists it in updates_tests "
+                                              "or is named for it in test_updates with one of its acceptance items"))
         else:
             allowed.append(grant)
     return refused, allowed

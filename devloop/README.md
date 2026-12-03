@@ -634,11 +634,16 @@ what the round's commits (`fix_start_sha`..HEAD) changed, with the issuer's own 
 every class / function carrying a case mark `T<id>Acceptance` whose definition differs, and every
 changed test file ("Test files" under "Test interface": the project's `tests.roots`, `tests.junit.files`
 and unittest discovery pattern, `conftest.py`, a `tests/` or `test/` folder, `test_*.py`, `*_test.*`,
-`*.test.*`, `*.spec.*`) that differs in more than its acceptance cases and imports. When the round merged main, what is at
-HEAD exactly as on main is left out, and only paths the round's own commits changed count (#61): every path a
-non-merge commit changed, and in a merge commit only a path git's combined diff (`--cc`) shows, where the
-result differs from every parent in some hunk; what the merge took from one side, such as main's test updates
-and new case files, is not the fixer's, but a conflict it resolved inside a test file is. The fixer changes no acceptance case (D-110): it only makes
+`*.test.*`, `*.spec.*`) that differs in more than its acceptance cases and imports. What a round changed is
+decided once, in `core.cases.RoundChange` (auto_fixer's audit, its dropped-round page and `never_allowed` all read
+it). When the round merged main, what is at HEAD exactly as on main is left out, and only the round's own changes
+count (#61, D-125): every path and line a non-merge commit changed (renames are not followed: a test file moved
+out of the test paths is a deleted test file), and in a merge commit only a line added or removed against every
+parent (git's combined diff, `--cc`); what the merge took from one side, such as main's test updates and new case
+files, or both sides' lines kept unchanged, is not the fixer's, but a line it invented inside a test file is. A
+merge that drops lines main added since the merge base (a conflict settled by keeping the other side whole, or
+the file deleted) changed that file too: main's lines it dropped are the round's removals, so dropping main's
+new test is a removed test. The fixer changes no acceptance case (D-110): it only makes
 tests that passed before pass again, in code, and hands in `decision` when it thinks a test is
 wrong. One kind of test change is allowed (#58): an old test asserting a behaviour that an
 acceptance item of a ticket of the group (merged into int/gK) explicitly redefines, when that
@@ -647,7 +652,8 @@ ticket lists the file in `updates_tests`, or when the `done` hand-in declares it
 acceptance item one of its own, as written or by its 1-based number). Never allowed, declared or
 not: a file carrying any ticket's case mark, a deleted test file, an added skip or disabled test
 (`unittest.skip`, `skipTest`, `pytest.mark.skip`/`xfail`, `expectedFailure`, `it.skip`, `xit`,
-`@Disabled`, ...), fewer `def test` functions. Each allowed change is one group event (`fixer
+`@Disabled`, ...), fewer `def test` functions; only the round's own lines count, so a skip or removal
+that came from main through a merge is main's. Each allowed change is one group event (`fixer
 changed tests a member ticket redefines`: file, ticket, acceptance item, how it was allowed) and a
 line on the group's later pages (landed, stuck: `core.cases.fixer_edits_line`; a round dropped
 later is left out). Any other changed case or test file refuses the round, whatever the hand-in

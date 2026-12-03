@@ -1108,6 +1108,174 @@ class RedefinedTestUpdatesUnits(GitIsolatedCase):
         self.assertEqual(cases.fixer_edits_line({}), "")
 
 
+class FixRoundResolutionShapes(GitIsolatedCase):
+    """The fix-round audit (auto_fixer.audit_round over core.cases.RoundChange) on real repos and
+    real merges, one row per way a round can change a test file or resolve a merge of main. Each
+    row builds its own repo: main holds two test files (t/test_order.py, which member #1 lists in
+    updates_tests, and t/test_other.py, which nothing grants); int/g1 carries a ticket's change
+    (src/app.py), and the round starts there."""
+
+    MEMBERS = RedefinedTestUpdatesUnits.MEMBERS
+    GRANT = {"path": "t/test_order.py", "ticket": "1", "acceptance": "labels are sorted by name", "by": "updates_tests"}
+    FILLER = "\n# filler\n" * 8
+    ORDER = "def test_it():\n    assert ORDER == [%s]\n" + FILLER + "\n%sdef test_two():\n    pass\n"
+    OTHER = "NAMES = (\n    \"a\",\n%s)\n\n\ndef test_x():\n    assert 1\n%s"
+
+    def order(self, it="'b', 'a'", above_two=""):
+        return self.ORDER % (it, above_two)
+
+    def other(self, names="", tail=""):
+        return self.OTHER % (names, tail)
+
+    def setUp(self):
+        super().setUp()
+        import auto_fixer
+        self.fixer = auto_fixer
+
+    def repo(self):
+        from core.gitx import Git
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        git(self.tmp, "init", "-q", "-b", "main")
+        self.write("t/test_order.py", self.order())
+        self.write("t/test_other.py", self.other())
+        self.write("src/app.py", "x = 0\n")
+        self.commit()
+        git(self.tmp, "checkout", "-q", "-b", "int/g1")
+        self.write("src/app.py", "x = 1\n")
+        self.start = self.commit()
+        self.g = Git(self.tmp)
+
+    def write(self, path, text):
+        full = os.path.join(self.tmp, path)
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        with open(full, "w") as fh:
+            fh.write(text)
+
+    def commit(self):
+        git(self.tmp, "add", "-A")
+        git(self.tmp, "commit", "-q", "-m", "c")
+        return git(self.tmp, "rev-parse", "HEAD")
+
+    def on_main(self, files):
+        git(self.tmp, "checkout", "-q", "main")
+        for path, text in files.items():
+            self.write(path, text)
+        self.commit()
+        git(self.tmp, "checkout", "-q", "int/g1")
+
+    def on_branch_before_start(self, files):
+        """A ticket's change on int/g1 before the round (the round starts after it)."""
+        for path, text in files.items():
+            self.write(path, text)
+        self.start = self.commit()
+
+    def merge_main(self, conflict, resolve=None):
+        """`git merge main`; when it conflicts, `resolve()` settles the work tree and the merge is committed."""
+        res = subprocess.run(["git", "merge", "-q", "--no-edit", "main"], cwd=self.tmp, capture_output=True, text=True)
+        self.assertEqual(res.returncode != 0, conflict, res.stdout + res.stderr)
+        if conflict:
+            resolve()
+            git(self.tmp, "add", "-A")
+            git(self.tmp, "commit", "-q", "--no-edit")
+
+    def conflict_in_other(self, main_tail, branch_tail):
+        """main and the ticket each append to t/test_other.py at the same place: the merge conflicts."""
+        self.on_main({"t/test_other.py": self.other(tail=main_tail)})
+        self.on_branch_before_start({"t/test_other.py": self.other(tail=branch_tail)})
+
+    # ---- the rows: each builds its round and returns (the refusal's start or None, the grants allowed)
+
+    def row_clean_merge_of_main_touching_a_test(self):
+        self.on_main({"t/test_other.py": self.other(tail="\n\ndef test_main():\n    pass\n")})
+        self.merge_main(False)
+        return None, []
+
+    def row_union_resolution(self):
+        self.on_main({"t/test_other.py": self.other(names="    \"main_line\",\n")})
+        self.on_branch_before_start({"t/test_other.py": self.other(names="    \"group_line\",\n")})
+        self.merge_main(True, lambda: self.write(
+            "t/test_other.py", self.other(names="    \"group_line\",\n    \"main_line\",\n")))
+        return None, []
+
+    def row_ours_whole_file_drops_mains_new_test(self):
+        self.conflict_in_other("\n\ndef test_main():\n    pass\n", "\n\ndef test_group():\n    pass\n")
+        self.merge_main(True, lambda: git(self.tmp, "checkout", "--ours", "--", "t/test_other.py"))
+        return "t/test_other.py: removes a test main added", []
+
+    def row_theirs_whole_file_equals_main(self):
+        self.conflict_in_other("\n\ndef test_main():\n    pass\n", "\n\ndef test_group():\n    pass\n")
+        self.merge_main(True, lambda: git(self.tmp, "checkout", "--theirs", "--", "t/test_other.py"))
+        return None, []
+
+    def row_invented_line_in_a_test_file(self):
+        self.on_main({"t/test_other.py": self.other(names="    \"main_line\",\n")})
+        self.on_branch_before_start({"t/test_other.py": self.other(names="    \"group_line\",\n")})
+        self.merge_main(True, lambda: self.write(
+            "t/test_other.py", self.other(names="    \"group_line\",\n    \"invented\",\n")))
+        return "t/test_other.py: test file changed", []
+
+    def row_invented_line_in_a_granted_test_file(self):
+        self.on_main({"t/test_order.py": self.order(it="'b', 'a', 'main'")})
+        self.on_branch_before_start({"t/test_order.py": self.order(it="'b', 'a', 'group'")})
+        self.merge_main(True, lambda: self.write("t/test_order.py", self.order(it="'a', 'b'")))
+        return None, [self.GRANT]
+
+    def row_rename_of_a_test_file_out_of_the_test_paths(self):
+        git(self.tmp, "mv", "t/test_other.py", "attic_other.py")
+        self.commit()
+        return "t/test_other.py: test file deleted", []
+
+    def row_deletion_of_a_test_file_in_a_merge_resolution(self):
+        self.on_main({"src/app.py": "x = 2\n"})
+        self.merge_main(True, lambda: (self.write("src/app.py", "x = 3\n"),
+                                       git(self.tmp, "rm", "-q", "t/test_other.py")))
+        return "t/test_other.py: test file deleted", []
+
+    def row_deletion_resolving_a_modify_delete_conflict(self):
+        self.on_main({"t/test_other.py": self.other(tail="\n\ndef test_main():\n    pass\n")})
+        git(self.tmp, "rm", "-q", "t/test_other.py")
+        self.start = self.commit()          # the ticket deleted it; the fixer keeps it deleted
+        self.merge_main(True, lambda: git(self.tmp, "rm", "-q", "t/test_other.py"))
+        return "t/test_other.py: test file deleted", []
+
+    def row_skip_from_main_via_a_merge_in_a_granted_file(self):
+        self.on_main({"t/test_order.py": self.order(above_two="import unittest\n\n\n@unittest.skip('main')\n")})
+        self.write("t/test_order.py", self.order(it="'a', 'b'"))
+        self.commit()
+        self.merge_main(False)
+        return None, [self.GRANT]
+
+    def row_test_removed_by_main_via_a_merge_in_a_granted_file(self):
+        self.on_main({"t/test_order.py": self.order().replace("def test_two():\n    pass\n", "")})
+        self.write("t/test_order.py", self.order(it="'a', 'b'"))
+        self.commit()
+        self.merge_main(False)
+        return None, [self.GRANT]
+
+    def row_skip_the_fixer_added_in_a_granted_file(self):
+        self.write("t/test_order.py", self.order(it="'a', 'b'", above_two="import unittest\n\n\n@unittest.skip('x')\n"))
+        self.commit()
+        return "t/test_order.py: skips or disables a test", []
+
+    def test_every_resolution_shape(self):
+        rows = sorted(name for name in dir(self) if name.startswith("row_"))
+        self.assertEqual(len(rows), 12)
+        for name in rows:
+            with self.subTest(name):
+                self.repo()
+                refused_text, allowed = getattr(self, name)()
+                refused, got = self.fixer.audit_round(self.g, self.start, "main", None, self.MEMBERS, None)
+                if refused_text is None:
+                    self.assertEqual(refused, [], name)
+                else:
+                    self.assertEqual(len(refused), 1, refused)
+                    self.assertTrue(refused[0].startswith(refused_text), refused)
+                self.assertEqual(got, allowed, name)
+                self.assertEqual(self.fixer.test_changes(self.g, self.start, "main") != [],
+                                 refused_text is not None or bool(allowed), name)
+
+
 class FixerNonDoneKeepsNoCommit(LoopCase):
     """Review item 1: a fixer round handed in as decision / blocked / rejected keeps none of its
     commits: they are kept under refs/devloop/dropped/<gid>-r<round>, the branch goes back to the
