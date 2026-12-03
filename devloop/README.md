@@ -680,6 +680,12 @@ slot or machine and records `stopped by <signal> during <stage>` as an unmeasure
 regression that could not record it is named on the unmeasured page by pid, exit code or signal,
 with the last line of its log (`runs/regression/<gid>/regression.log`).
 
+An issuer moves its target (int/gK) to t/<N>'s head before it writes `merged`. When it is stopped
+between the two (SIGTERM: its own release; gone without an outcome: the controller's release of
+the orphaned ticket), the ticket is not put back to ready while its code sits in the target: if
+t/<N>'s head moved past the target sha its round started on (`branch_base`) and is contained in
+the target, the same write records `merged` instead (one `merged` event with `found` saying so).
+
 A running ticket is handed off with `tickets.py handoff N`: the command writes a `handoff` request
 into the ticket and its issuer acts on it at a check point - right after a round starts (its
 `round start` event written), right before every agent command starts, and every

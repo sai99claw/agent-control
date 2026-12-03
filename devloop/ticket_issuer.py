@@ -109,7 +109,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from core import affected as affected_mod  # noqa: E402
-from core import agents, chain, cooldown, inflight, logtail, memory, osx, pages, phase, sandbox, slots, testrun, ticketlock, worktrees  # noqa: E402
+from core import agents, chain, cooldown, inflight, logtail, memory, merged, osx, pages, phase, sandbox, slots, testrun, ticketlock, worktrees  # noqa: E402
 from core.cases import CASE_RE, blob, case_definitions, case_mark, changed_beyond_cases, changed_definitions, is_test_path, test_roots  # noqa: E402,F401
 from core.config import SIMPLE_CHAINS, Config, pool_for  # noqa: E402
 from core.gitx import Git, GitError, TreeInUse  # noqa: E402
@@ -520,12 +520,8 @@ class Issuer:
             t = self.ticket()
         raise Stuck("rounds", rounds_text(t))
 
-    def _merged(self, t, costs):
-        t["state"], t["run"], t["feedback"] = "merged", None, []
-        t.pop("handoff", None)
-        t.setdefault("cost", []).extend(costs)
-        end_approval(t)
-        event(t, "merged", target=self.target)
+    def _merged(self, t, costs, **detail):
+        merged.record(t, self.target, costs, **detail)
 
     def _fed_back(self, t, r, feedback, costs):
         if not self.worker_ok:
@@ -1727,16 +1723,28 @@ class Issuer:
             why)
 
     def release(self, why, costs=None):
+        """Interrupted: back to ready with the round not counted, unless the round already moved
+        the target to t/<N> (stopped between integrate() and the merged write): then the merged
+        write itself (audit F2), since the code is in the target."""
+        done = []
+
         def mutate(t):
+            t.pop("waiting", None)
+            if t.get("state") == "running" and merged.in_target(self.repo, t):
+                self._merged(t, costs or [], found="t/%s already in %s when interrupted (%s)"
+                             % (self.id, self.target, why))
+                done.append(True)
+                return
             if costs:
                 t.setdefault("cost", []).extend(costs)
-            t.pop("waiting", None)
             t.pop("handoff", None)
             if t.get("state") == "running":
                 t["state"], t["run"] = "ready", None
                 t["round"] = max(0, int(t.get("round") or 0) - 1)
                 event(t, "interrupted", why=why)
         self.save(mutate, "interrupted")
+        if done:
+            self.cleanup()
 
     def hand_off(self, request, rows, parked=None):
         """After interrupted_costs() stopped the round's agents (their rows in `rows`): WIP commits

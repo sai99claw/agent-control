@@ -69,5 +69,75 @@ class F1CancelFrozen(LoopCase):
         self.assertEqual(self.state(1), "cancelled")
 
 
+class F2StoppedAfterIntegrate(LoopCase):
+    """An issuer that moved int/g1 to t/1 and was stopped before its 'merged' write: the code is in
+    the target, so the ticket is merged, not ready (SIGTERM: release(); SIGKILL: the controller)."""
+
+    def setup_running(self, integrate=True):
+        self.add(1)
+        git(self.proj, "branch", "int/g1", "main")
+        base = git(self.proj, "rev-parse", "int/g1")
+        git(self.proj, "checkout", "-q", "-b", "t/1", "int/g1")
+        if integrate:
+            with open(os.path.join(self.proj, "one.txt"), "w") as fh:
+                fh.write("one\n")
+            git(self.proj, "add", "one.txt")
+            git(self.proj, "commit", "-q", "-m", "ticket 1")
+        git(self.proj, "checkout", "-q", "main")
+        if integrate:
+            git(self.proj, "update-ref", "refs/heads/int/g1", git(self.proj, "rev-parse", "t/1"), base)
+        t = dict(self.snap().ticket("1"), state="running", group="g1", target="int/g1", round=1,
+                 claimed_at=osx.now(), branch_base={"t/1": base})
+        put(self.pool, t, {"id": "g1", "branch": "int/g1", "state": "open", "members": ["1"],
+                           "fix_round": 0, "job": None})
+
+    def issuer_interrupted(self):
+        import signal
+        import ticket_issuer
+        from core.config import Config
+        for sig in (signal.SIGTERM, signal.SIGINT):     # _outcome ignores them after Interrupted (D-120)
+            self.addCleanup(signal.signal, sig, signal.getsignal(sig))
+        issuer = ticket_issuer.Issuer(Config(self.proj), self.pool, "1", "int/g1")
+
+        def go():
+            issuer.claim()
+            raise ticket_issuer.Interrupted("signal 15")
+        issuer.go = go
+        with contextlib.redirect_stderr(io.StringIO()):
+            return ticket_issuer._go(issuer)
+
+    def controller(self):
+        import ticket_controller
+        from core.config import Config
+        return ticket_controller.Controller(Config(self.proj), self.pool)
+
+    def check_merged(self):
+        t = self.snap().ticket("1")
+        self.assertEqual((t["state"], t.get("run")), ("merged", None), t.get("history"))
+        ev = t["history"][-1]
+        self.assertEqual((ev.get("event"), ev.get("target")), ("merged", "int/g1"), ev)
+
+    def test_sigterm_after_the_target_moved_records_merged(self):
+        self.setup_running()
+        self.assertEqual(self.issuer_interrupted(), 4)
+        self.check_merged()
+
+    def test_sigterm_before_any_commit_still_goes_back_to_ready(self):
+        self.setup_running(integrate=False)
+        self.assertEqual(self.issuer_interrupted(), 4)
+        self.assertEqual(self.state(1), "ready")
+
+    def test_dead_issuer_after_the_target_moved_records_merged(self):
+        self.setup_running()
+        self.controller()._release_orphan("1")
+        self.check_merged()
+
+    def test_dead_issuer_with_its_code_not_in_the_target_goes_back_to_ready(self):
+        self.setup_running()
+        git(self.proj, "update-ref", "refs/heads/int/g1", self.snap().ticket("1")["branch_base"]["t/1"])
+        self.controller()._release_orphan("1")
+        self.assertEqual(self.state(1), "ready")
+
+
 if __name__ == "__main__":
     unittest.main()

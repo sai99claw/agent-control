@@ -77,7 +77,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from core import chain, home_version, host, inflight, osx, pages, phase, release_pause, ticketlock  # noqa: E402
+from core import chain, home_version, host, inflight, merged, osx, pages, phase, release_pause, ticketlock  # noqa: E402
 # memory: only the moved code uses it; tests patch ticket_controller.memory.due
 from core import memory  # noqa: E402,F401
 from core.config import Config, pool_for  # noqa: E402
@@ -326,15 +326,23 @@ class Controller(GroupsMixin, RegressionMixin, LandingMixin, ReleaseMixin, Dispa
                 self.children.pop(key, None)
 
     def _release_orphan(self, ident):
+        """An issuer gone without an outcome: back to ready, unless it had already moved its target
+        to t/<N> (gone between integrate() and the merged write): then merged (audit F2)."""
         def change(tx):
             t = tx.ticket(ident)
+            if t.get("state") == "running" and merged.in_target(self.repo, t):
+                t.pop("waiting", None)
+                merged.record(t, t.get("target"), found="t/%s already in %s; the issuer ended without "
+                              "its merged write" % (ident, t.get("target")))
+                tx.put_ticket(t)
+                return
             if t.get("state") == "running":
                 t["state"], t["run"] = "ready", None
                 t.pop("waiting", None)
                 t.pop("handoff", None)
                 event(t, "issuer ended without an outcome; dispatch again")
                 tx.put_ticket(t)
-        self.pool.update(change, "#%s: issuer gone, back to ready" % ident)
+        self.pool.update(change, "#%s: issuer gone without an outcome" % ident)
 
 
 def main(argv=None):
