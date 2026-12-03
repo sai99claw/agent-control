@@ -161,9 +161,31 @@ def own_paths(git, old, new, also=None):
             continue
         merged_in += parents[1:]
         for path in _names(git.out("diff-tree", "--no-commit-id", "--name-only", "-r", "-z", "-c", sha)):
-            if path not in paths and git.out("diff-tree", "--no-commit-id", "--cc", "-r", sha, "--", path):
+            if path not in paths and _own_lines(git.out("diff-tree", "--no-commit-id", "--cc", "-r", sha, "--", path),
+                                                len(parents)):
                 paths.add(path)
     return paths, merged_in
+
+
+def _own_lines(patch, parents):
+    """Issue #62: whether a merge's combined diff (--cc) of one path has a line of the merge's own:
+    added against every parent (text in none of them) or removed against every parent (text all of
+    them had). A conflict resolved by keeping each side's lines unchanged (their union, or one side
+    only) marks each line against some parents only, and is no change of the merge's own."""
+    in_hunk = False
+    for line in patch.splitlines():
+        if line.startswith("@" * (parents + 1) + " "):
+            in_hunk = True
+            continue
+        if line.startswith("diff "):
+            in_hunk = False
+            continue
+        if not in_hunk:
+            continue
+        marks = line[:parents]
+        if len(marks) == parents and (marks == "+" * parents or marks == "-" * parents):
+            return True
+    return False
 
 
 def round_changes(git, old, new, also=None, roots=()):

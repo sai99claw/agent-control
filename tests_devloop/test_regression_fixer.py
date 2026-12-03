@@ -811,6 +811,34 @@ class FixerDiffAuditUnits(GitIsolatedCase):
         self.assertEqual(self.check(), ["t/test_s.py: test file changed"])
 
 
+    TUPLE = "class T3Acceptance:\n    x = 1\n\n\nNAMES = (\n    \"a\",\n%s)\n"
+
+    def conflict_on_tuple(self, resolved):
+        """main and int/g1 each append one line to the same tuple in a case-marked test file; the
+        merge of main into int/g1 conflicts there and is resolved as `resolved`."""
+        git(self.tmp, "checkout", "-q", "main")
+        self.write("t/test_c.py", self.TUPLE % "")
+        self.commit()
+        git(self.tmp, "branch", "-f", "int/g1", "main")
+        self.write("t/test_c.py", self.TUPLE % "    \"main_line\",  # 2\n")
+        self.commit()
+        git(self.tmp, "checkout", "-q", "int/g1")
+        self.write("t/test_c.py", self.TUPLE % "    \"group_line\",  # 1\n")
+        self.start = self.commit()          # the fix round starts here
+        res = subprocess.run(["git", "merge", "-q", "--no-edit", "main"], cwd=self.tmp, capture_output=True, text=True)
+        self.assertNotEqual(res.returncode, 0, "expected a conflict")
+        self.write("t/test_c.py", self.TUPLE % resolved)
+        git(self.tmp, "add", "-A")
+        git(self.tmp, "commit", "-q", "--no-edit")
+
+    def test_62_a_conflict_resolved_as_the_union_of_both_sides_is_not_listed(self):
+        self.conflict_on_tuple("    \"group_line\",  # 1\n    \"main_line\",  # 2\n")
+        self.assertEqual(self.check(), [])
+
+    def test_62_a_conflict_resolved_with_new_text_is_listed(self):
+        self.conflict_on_tuple("    \"group_line\",  # 1\n    \"invented\",\n")
+        self.assertTrue(self.check(), "a line in neither parent is the fixer's own")
+
 class RedefinedTestUpdates(LoopCase):
     """Issue #58: ticket #1's acceptance redefines a label an old test (tests/expect_label.txt, a
     test file on main) asserts; the group's regression goes red on that old test. The fixer may
