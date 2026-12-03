@@ -5,7 +5,7 @@ import os
 import signal
 import time
 
-from core import chain, osx, pages
+from core import cases, chain, osx, pages
 from core.pool import event
 
 from .common import GIB, LOOP, Stop, _first_line
@@ -41,8 +41,10 @@ def flaky_line(g, fix=None):
 
 
 def with_flaky(text, g, fix=None):
-    line = flaky_line(g, fix)
-    return text + "\n" + line if line else text
+    """`text` plus the group's flaky line and (issue #58) the line of the test files its fixer
+    changed because a member ticket redefines what they asserted, each only when it has one."""
+    lines = [text] + [x for x in (flaky_line(g, fix), cases.fixer_edits_line(g)) if x]
+    return "\n".join(lines)
 
 
 class RegressionMixin:

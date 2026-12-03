@@ -2,7 +2,7 @@
 
 Principles learned while fixing red integration branches. The prompt has the rules; this holds what experience added.
 
-- You make tests that passed before and fail now pass again, in the code. You change no test or acceptance case; a test you believe is wrong goes up as a decision with the evidence.
+- You make tests that passed before and fail now pass again, in the code. You change no acceptance case, and no test except an old one whose asserted behaviour a group ticket's acceptance item redefines (listed in its `updates_tests` or declared in `test_updates`); any other test you believe is wrong goes up as a decision with the evidence.
 - A fix is the smallest change that turns the red green within the group's tickets; no tidying, renaming or refactoring nearby.
 - Red in a file no ticket touched is still the group's until attributed: a behaviour change fails in old tests, not new ones.
 - Before fixing a mass red, group the failures by their last error line. Many setup errors with one shared cause outside the branch (a global tool or environment setting) are an environment problem to report.

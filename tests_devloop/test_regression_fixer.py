@@ -593,9 +593,10 @@ class FixerCaseMark(unittest.TestCase):
 
 class FixerChangesNoTests(LoopCase):
     """D-110: the fixer only makes tests that passed before pass again, in code; its prompt allows
-    no test or case change and its done hand-in declares none."""
+    no case change and no test change but the one issue #58 allows (a test a member ticket
+    redefines, declared in test_updates), and declares no cases_changed / tests_changed."""
 
-    SENTENCE = "Do not change any test or acceptance case"
+    SENTENCE = "Do not change any acceptance case"
 
     def setUp(self):
         super().setUp()
@@ -781,6 +782,205 @@ class FixerDiffAuditUnits(GitIsolatedCase):
         self.write("t/test_a.py", "class T1Acceptance:\n    x = 1\n\n\ndef test_other():\n    pass\n")
         self.commit()
         self.assertEqual(self.check(), ["t/test_a.py: test file changed"])
+
+
+class RedefinedTestUpdates(LoopCase):
+    """Issue #58: ticket #1's acceptance redefines a label an old test (tests/expect_label.txt, a
+    test file on main) asserts; the group's regression goes red on that old test. The fixer may
+    update it when #1 lists it in updates_tests or the fixer declares #1 and that acceptance item;
+    anything else stays refused (D-110). The worker updates a listed test with no declaration."""
+
+    ITEM = "the label reads New label"
+    LISTED = [{"path": "tests/expect_label.txt", "acceptance": ITEM, "old": "Old label"}]
+
+    def setUp(self):
+        super().setUp()
+        self.env.pop("DEVLOOP_TICKET", None)
+        self.env.pop("DEVLOOP_GROUP", None)
+        os.makedirs(os.path.join(self.proj, "tests"))
+        for rel in ("label.txt", "tests/expect_label.txt"):
+            with open(os.path.join(self.proj, rel), "w") as fh:
+                fh.write("Old label\n")
+        git(self.proj, "add", "-A")
+        git(self.proj, "commit", "-q", "-m", "old label and its test")
+        self.env["FAKE_WORKER_FILES"] = json.dumps({"label.txt": "New label\n"})
+
+    def run_group(self, declare=None, files=None, verifier="ok", **ticket):
+        self.add(1, acceptance=[self.ITEM, "the label is one line"], **ticket)
+        self.env["FAKE_FIXER_FILES"] = json.dumps(files or {"tests/expect_label.txt": "New label\n"})
+        if declare is not None:
+            self.env["FAKE_FIXER_DECLARE"] = json.dumps(declare)
+        self.plan(worker={"1": ["write_files"]}, verifier={"1": [verifier]}, fixer={"g1": ["update_tests"]})
+        res = self.controller()
+        self.assertEqual(res.returncode, 0, res.stderr)
+        return self.snap().groups["g1"]
+
+    def main_text(self, rel):
+        return git(self.proj, "show", "main:" + rel)
+
+    def edits(self, g):
+        return [h for h in g.get("history") or [] if h.get("event") == "fixer changed tests a member ticket redefines"]
+
+    def assert_landed_with(self, g, by):
+        self.assertEqual(self.state(1), "landed", g)
+        self.assertEqual(g["fix_round"], 1)
+        self.assertEqual(self.main_text("tests/expect_label.txt"), "New label")
+        rows = self.edits(g)
+        self.assertEqual(len(rows), 1, g.get("history"))
+        self.assertEqual(rows[0]["round"], 1)
+        self.assertEqual(rows[0]["tests"], [{"path": "tests/expect_label.txt", "ticket": "1",
+                                             "acceptance": self.ITEM, "by": by}])
+        landed = [row["text"] for row in self.snap().inbox.values() if row["kind"] == "landed"]
+        self.assertEqual(len(landed), 1, landed)
+        self.assertIn("tests the fixer changed because a ticket of this group redefines what they asserted: "
+                      "tests/expect_label.txt (#1: \"%s\", %s, fix round 1)"
+                      % (self.ITEM, "listed in its updates_tests" if by == "updates_tests" else "declared by the fixer"),
+                      landed[0])
+
+    def assert_refused(self, g, what):
+        self.assertEqual(g["state"], "stuck", g)
+        self.assertEqual(self.state(1), "merged")
+        self.assertEqual(self.edits(g), [])
+        rows = [row for row in self.snap().inbox.values() if row["kind"] == "decision"]
+        self.assertEqual(len(rows), 1, rows)
+        self.assertIn("fix round 1 refused", rows[0]["text"])
+        self.assertIn(what, rows[0]["text"])
+        tree = os.path.join(self.tmp, "wt", "fix-g1")
+        self.assertEqual(git(tree, "rev-parse", "int/g1"), g["fix_start_sha"])
+        self.assertEqual(git(tree, "show", "int/g1:tests/expect_label.txt"), "Old label")
+
+    def test_a_listed_test_is_updated_and_the_group_lands(self):
+        g = self.run_group(updates_tests=self.LISTED)
+        self.assert_landed_with(g, "updates_tests")
+        with open(os.path.join(self.tmp, "wt", "runs", "fix", "g1", "r1", "prompt.md")) as fh:
+            prompt = fh.read()
+        self.assertIn('"updates_tests"', prompt)      # the members' JSON carries the list
+        self.assertIn('"test_updates"', prompt)       # and the declaration format is given
+
+    def test_a_declared_test_with_a_member_and_its_acceptance_item_lands(self):
+        g = self.run_group(declare=[{"path": "tests/expect_label.txt", "ticket": "1", "acceptance": self.ITEM,
+                                     "old": "Old label"}])
+        self.assert_landed_with(g, "declared")
+
+    def test_a_declaration_naming_a_ticket_outside_the_group_is_refused(self):
+        g = self.run_group(declare=[{"path": "tests/expect_label.txt", "ticket": "9", "acceptance": self.ITEM}])
+        self.assert_refused(g, "tests/expect_label.txt: test file changed")
+
+    def test_a_declaration_naming_no_acceptance_item_of_the_ticket_is_refused(self):
+        g = self.run_group(declare=[{"path": "tests/expect_label.txt", "ticket": "1",
+                                     "acceptance": "the label reads whatever the fixer likes"}])
+        self.assert_refused(g, "tests/expect_label.txt: test file changed")
+
+    def test_a_verifier_case_file_is_refused_even_when_declared_or_listed(self):
+        case = ("import unittest\n\n\nclass T1Acceptance(unittest.TestCase):\n"
+                "    def test_it(self):\n        self.assertTrue(True)\n")
+        g = self.run_group(
+            verifier="py_cases", updates_tests=self.LISTED + [{"path": "cases/test_case_1.py", "acceptance": self.ITEM}],
+            files={"tests/expect_label.txt": "New label\n",
+                   "cases/test_case_1.py": case + "\n\ndef helper():\n    return 1\n"},
+            declare=[{"path": "cases/test_case_1.py", "ticket": "1", "acceptance": "1"}])
+        self.assert_refused(g, "cases/test_case_1.py: a verifier's acceptance case file")
+
+    def test_the_worker_updates_a_listed_test_without_declaring_it(self):
+        self.env["FAKE_WORKER_FILES"] = json.dumps({"label.txt": "New label\n",
+                                                    "tests/expect_label.txt": "New label\n"})
+        self.add(1, acceptance=[self.ITEM], updates_tests=self.LISTED)
+        self.plan(worker={"1": ["write_files"]}, fixer={"g1": ["update_tests"]})
+        res = self.controller()
+        self.assertEqual(res.returncode, 0, res.stderr)
+        g = self.snap().groups["g1"]
+        self.assertEqual(self.state(1), "landed", self.snap().ticket("1").get("history"))
+        self.assertEqual(g["fix_round"], 0)
+        self.assertFalse(os.path.exists(os.path.join(self.tmp, "plan", "count-fixer-g1")), "a fixer ran")
+        self.assertEqual(self.main_text("tests/expect_label.txt"), "New label")
+        self.assertNotIn("decision", self.inbox_kinds())
+        prompt_path = glob.glob(os.path.join(self.tmp, "wt", "runs", "1", "r1-worker", "prompt.md"))
+        self.assertTrue(prompt_path, "no worker prompt")
+        with open(prompt_path[0]) as fh:
+            prompt = " ".join(fh.read().split())
+        self.assertIn('"updates_tests": [', prompt)
+        self.assertIn("The tests the ticket lists in `updates_tests` assert an old behaviour", prompt)
+
+
+class RedefinedTestUpdatesUnits(GitIsolatedCase):
+    """Issue #58: auto_fixer.audit_round and edit_grant on a small repo; never_allowed refuses a
+    deletion, an added skip and a removed test whatever grants the file."""
+
+    MEMBERS = [{"id": "1", "acceptance": ["labels are sorted by name", "two"],
+                "updates_tests": [{"path": "t/test_order.py::Order::test_it", "acceptance": "labels are sorted by name"}]}]
+
+    def setUp(self):
+        super().setUp()
+        import auto_fixer
+        from core.gitx import Git
+        self.fixer = auto_fixer
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        git(self.tmp, "init", "-q", "-b", "main")
+        self.write("t/test_order.py", "def test_it():\n    assert ORDER == ['b', 'a']\n\n\ndef test_two():\n    pass\n")
+        self.write("t/test_other.py", "def test_x():\n    assert 1\n")
+        self.g = Git(self.tmp)
+        self.start = self.commit()
+        git(self.tmp, "checkout", "-q", "-b", "int/g1")
+
+    def write(self, path, text):
+        full = os.path.join(self.tmp, path)
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        with open(full, "w") as fh:
+            fh.write(text)
+
+    def commit(self):
+        git(self.tmp, "add", "-A")
+        git(self.tmp, "commit", "-q", "-m", "c")
+        return git(self.tmp, "rev-parse", "HEAD")
+
+    def audit(self, declared=None):
+        return self.fixer.audit_round(self.g, self.start, "main", None, self.MEMBERS, declared)
+
+    def test_a_listed_path_id_grants_its_file(self):
+        self.write("t/test_order.py", "def test_it():\n    assert ORDER == ['a', 'b']\n\n\ndef test_two():\n    pass\n")
+        self.commit()
+        self.assertEqual(self.audit(), ([], [{"path": "t/test_order.py", "ticket": "1",
+                                              "acceptance": "labels are sorted by name", "by": "updates_tests"}]))
+
+    def test_a_declaration_by_item_number_grants_and_an_unlisted_file_is_refused(self):
+        self.write("t/test_other.py", "def test_x():\n    assert 2\n")
+        self.commit()
+        refused, allowed = self.audit()
+        self.assertEqual(allowed, [])
+        self.assertEqual(len(refused), 1)
+        self.assertTrue(refused[0].startswith("t/test_other.py: test file changed"), refused)
+        self.assertEqual(self.audit([{"path": "./t/test_other.py", "ticket": "#1", "acceptance": 2}]),
+                         ([], [{"path": "t/test_other.py", "ticket": "1", "acceptance": "two", "by": "declared"}]))
+        self.assertEqual(self.audit([{"path": "t/test_other.py", "ticket": "1", "acceptance": 3}])[1], [])
+
+    def test_a_deletion_a_skip_and_a_removed_test_are_never_allowed(self):
+        for text, why in (
+                (None, "test file deleted"),
+                ("import unittest\n\n\n@unittest.skip('later')\ndef test_it():\n    pass\n\n\ndef test_two():\n    pass\n",
+                 "skips or disables a test"),
+                ("def test_it():\n    assert ORDER == ['a', 'b']\n", "removes a test")):
+            git(self.tmp, "reset", "-q", "--hard", self.start)
+            if text is None:
+                os.unlink(os.path.join(self.tmp, "t/test_order.py"))
+            else:
+                self.write("t/test_order.py", text)
+            self.commit()
+            refused, allowed = self.audit()
+            self.assertEqual(allowed, [])
+            self.assertEqual(len(refused), 1, refused)
+            self.assertIn("t/test_order.py: " + why, refused[0])
+
+    def test_a_round_dropped_later_leaves_the_page_line(self):
+        from core import cases
+        ev = cases.TEST_EDIT_EVENT
+        row = {"path": "t/test_order.py", "ticket": "1", "acceptance": "labels are sorted by name", "by": "declared"}
+        g = {"history": [{"event": ev, "round": 1, "tests": [row]}, {"event": "fix round 1 dropped: 3 failing"},
+                         {"event": ev, "round": 1, "tests": [dict(row, path="t/test_other.py")]}]}
+        self.assertEqual([r["path"] for r in cases.fixer_edits(g)], ["t/test_other.py"])
+        self.assertIn('t/test_other.py (#1: "labels are sorted by name", declared by the fixer, fix round 1)',
+                      cases.fixer_edits_line(g))
+        self.assertEqual(cases.fixer_edits_line({}), "")
 
 
 class FixerNonDoneKeepsNoCommit(LoopCase):

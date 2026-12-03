@@ -303,6 +303,19 @@ elif role == "fixer":
         commit("fix")
         hand(done)
         sys.exit(0)
+    if action == "update_tests":   # #58: write $FAKE_FIXER_FILES, hand in done with $FAKE_FIXER_DECLARE as test_updates
+        for rel, text in json.loads(os.environ.get("FAKE_FIXER_FILES") or "{}").items():
+            if text is None:
+                os.unlink(rel)
+                continue
+            os.makedirs(os.path.dirname(rel) or ".", exist_ok=True)
+            open(rel, "w").write(text)
+        commit("fix with test updates")
+        done = {"kind": "done", "summary": "updated old tests"}
+        if os.environ.get("FAKE_FIXER_DECLARE"):
+            done["test_updates"] = json.loads(os.environ["FAKE_FIXER_DECLARE"])
+        hand(done)
+        sys.exit(0)
     if action == "worse":   # #74: every impl_*.txt says 'bad', red.txt stays: more failing cases
         import glob
         for path in glob.glob("impl_*.txt"):

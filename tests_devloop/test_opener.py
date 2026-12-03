@@ -549,6 +549,51 @@ class RequiredFields(LoopCase):
         self.assertIn('"vision" is required by this project', page)
 
 
+class UpdatesTestsField(unittest.TestCase):
+    """Issue #58: a ticket's optional `updates_tests` - the old tests its acceptance redefines - is a
+    list of objects with a non-empty path and acceptance; the opener path checks and writes it."""
+
+    def setUp(self):
+        import ticket_creator
+        self.tc = ticket_creator
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+        self.snap = Pool(os.path.join(tmp, "pool"), remote=None).init().snapshot()
+
+    def hand_in(self, value):
+        t = {"key": "new-1", "title": "t", "objective": "o", "acceptance": ["the keypad has 19 keys"],
+             "needs_verifier": True, "complexity": "simple", "token_estimate": 1000, "updates_tests": value}
+        return {"kind": "tickets", "tickets": [t], "dag": {"new-1": {"depends_on": [], "group": "new-g1"}}}
+
+    def problems(self, value):
+        return [p for p in self.tc.check_new(self.hand_in(value), self.snap) if "updates_tests" in p]
+
+    def test_good_shapes_pass(self):
+        for value in ([], [{"path": "tests/test_keypad.py", "acceptance": "the keypad has 19 keys"}],
+                      [{"path": "tests/test_keypad.py::Keypad::test_count", "acceptance": "the keypad has 19 keys",
+                        "old": "17 keys"}]):
+            self.assertEqual(self.tc.check_new(self.hand_in(value), self.snap), [], value)
+        no_field = self.hand_in([])
+        del no_field["tickets"][0]["updates_tests"]
+        self.assertEqual(self.tc.check_new(no_field, self.snap), [])
+
+    def test_bad_shapes_are_refused(self):
+        for value in ("tests/test_keypad.py", {"path": "x"}, ["tests/test_keypad.py"],
+                      [{"path": "", "acceptance": "the keypad has 19 keys"}],
+                      [{"path": "tests/test_keypad.py"}],
+                      [{"path": "tests/test_keypad.py", "acceptance": "  "}],
+                      [{"path": "tests/test_keypad.py", "acceptance": "x", "old": 17}]):
+            self.assertTrue(self.problems(value), value)
+
+    def test_the_field_is_written_and_revised_only_in_a_good_shape(self):
+        self.assertIn("updates_tests", self.tc.EDITABLE)
+        cfg = mock.Mock(required_fields={})
+        good = [{"path": "tests/test_keypad.py", "acceptance": "the keypad has 19 keys"}]
+        self.assertEqual(self.tc.revised_changes(cfg, {"ticket": {"updates_tests": good}}), {"updates_tests": good})
+        self.assertEqual(self.tc.revised_changes(cfg, {"ticket": {"updates_tests": [{"path": "x"}], "notes": "n"}}),
+                         {"notes": "n"})
+
+
 class T154Acceptance(LoopCase):
     """#154: the opener's prompt lists the project's hard_block, and a ticket whose outline, test_plan
     or acceptance matches a pattern is refused unless hard_block_approval says why. Expected strings

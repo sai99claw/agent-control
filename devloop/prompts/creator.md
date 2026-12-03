@@ -35,6 +35,12 @@ which trade-off the user prefers). Hand in a question; the main session asks the
   worker, verifier and reviewer open those directly instead of searching.
 - `test_plan`: which acceptance items the verifier writes cases for (the verifier owns the cases
   for every acceptance item unless you say the implementer does).
+- `updates_tests` (when the ticket changes an existing behaviour on purpose: an order, a format, a
+  label or name, a count): grep the project's tests for assertions of the old value (the old text,
+  number, order) and list each test that will break: `[{"path": "tests/test_x.py" or
+  "tests/test_x.py::TestY::test_z", "acceptance": "the acceptance item, copied as written, that
+  redefines it", "old": "the old value it asserts"}]`. The worker updates those tests with the
+  change, and a fixer may update them if one is missed. Leave it out when nothing asserts the old value.
 - Documentation (README and other .md files) is not tested: no acceptance item or test_plan entry asserts documentation text.
 - Acceptance and test_plan never ask the worker or the verifier to run the full suite: the full suite is the regression's.
   The worker runs only the verifier's cases, its own unit tests and the base set.

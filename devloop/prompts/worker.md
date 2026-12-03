@@ -68,6 +68,10 @@ compares the verifier's cases on your branch with the verifier's branch: a chang
 not declare sends the round back. When you are not sure, the ticket is what is wrong: hand in
 revise.
 
+The tests the ticket lists in `updates_tests` assert an old behaviour its acceptance item
+redefines: update each to the new behaviour along with your change (they count as declared;
+leave them out of `tests_changed`), never looser than that item.
+
 ## Hand-in
 
 Write JSON to {result_path}, then stop:

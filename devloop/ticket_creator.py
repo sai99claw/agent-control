@@ -58,7 +58,7 @@ from core.pool import Snapshot, close_pages, event, frozen_reason, leave_group, 
 PROMPTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "prompts")
 TEXT_FIELDS = ("title", "objective", "outline", "test_plan", "notes")
 EDITABLE = TEXT_FIELDS + ("acceptance", "needs_verifier", "verify", "complexity", "effort", "token_estimate",
-                          "token_basis", "hard_block_approval")
+                          "token_basis", "hard_block_approval", "updates_tests")
 
 
 def editable(cfg):
@@ -223,6 +223,36 @@ def _hard_block_problems(t, where, cfg):
     return out
 
 
+def updates_tests_problems(value, where):
+    """Problems with a ticket's `updates_tests` (issue #58), as sentences: a list of objects, each
+    with a non-empty "path" (a test file, or path::test id) and "acceptance" (the item of this
+    ticket that redefines the behaviour the test asserts); "old" (the old value) is optional."""
+    shape = ("%s: \"updates_tests\" must be a list of {\"path\": test file or path::id, \"acceptance\": "
+             "the acceptance item that redefines the behaviour, \"old\": the old value it asserts}" % where)
+    if not isinstance(value, list):
+        return [shape]
+    out = []
+    for k, item in enumerate(value):
+        if not isinstance(item, dict):
+            out.append("%s; item %d is not an object" % (shape, k))
+            continue
+        for f in ("path", "acceptance"):
+            if not isinstance(item.get(f), str) or not item.get(f).strip():
+                out.append("%s: \"updates_tests\"[%d] needs a non-empty \"%s\"" % (where, k, f))
+        if "old" in item and not isinstance(item.get("old"), str):
+            out.append("%s: \"updates_tests\"[%d]: \"old\" must be text" % (where, k))
+    return out
+
+
+def revised_changes(cfg, res):
+    """The fields a kind 'revised' hand-in changes: editable ones only, and an `updates_tests`
+    of the wrong shape (updates_tests_problems) left out, so the ticket keeps its old one."""
+    changes = {k: v for k, v in (res.get("ticket") or {}).items() if k in editable(cfg)}
+    if "updates_tests" in changes and updates_tests_problems(changes["updates_tests"], "ticket"):
+        changes.pop("updates_tests")
+    return changes
+
+
 def check_new(result, snap, cfg=None):
     """Problems with an opener hand-in of kind "tickets", as sentences."""
     out = []
@@ -262,6 +292,8 @@ def check_new(result, snap, cfg=None):
         for f in sorted((cfg.required_fields if cfg else None) or {}):
             if not isinstance(t.get(f), str) or not t.get(f).strip():
                 out.append("%s: \"%s\" is required by this project" % (where, f))
+        if "updates_tests" in t:
+            out.extend(updates_tests_problems(t.get("updates_tests"), where))
         if cfg is not None:
             out.extend(_hard_block_problems(t, where, cfg))
         if key and key not in dag:
@@ -682,7 +714,7 @@ def apply_revised(cfg, pool, ident, source, res, run_name, applied_by=None):
     """Write the opener's kind 'revised' hand-in `res` into the pool; returns the fields it changed.
     `run_name` is the revise-* directory the hand-in came from (it is the event's run field).
     A 'dag' part is applied in the same write (with_dag); its refusal raises dagedit.Refused."""
-    changes = {k: v for k, v in (res.get("ticket") or {}).items() if k in editable(cfg)}
+    changes = revised_changes(cfg, res)
 
     def body(tx):
         row = tx.ticket(ident)
@@ -851,8 +883,7 @@ def _revise(cfg, pool, ident, source, reason, via, by, cur, outcome):
                        "prompt injection: %s" % res.get("text"))
         return rejected(pool, ident, res.get("text"), via)
     if source == "user" and res.get("kind") in ("revised", "unchanged"):
-        changes = {k: v for k, v in (res.get("ticket") or {}).items() if k in editable(cfg)} \
-            if res.get("kind") == "revised" else {}
+        changes = revised_changes(cfg, res) if res.get("kind") == "revised" else {}
         try:
             user_reset(pool, ident, "ready", res.get("note") or "", changes, bool(res.get("cases_wrong")), by=by,
                        dag=res.get("dag") if res.get("kind") == "revised" else None)

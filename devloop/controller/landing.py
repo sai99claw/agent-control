@@ -6,7 +6,7 @@ import os
 import sys
 import time
 
-from core import agents, osx, pages, release, release_pause
+from core import agents, cases, osx, pages, release, release_pause
 from core import dag as dagmod
 from core.gitx import Git
 from core.pool import close_pages, event
@@ -137,7 +137,9 @@ class LandingMixin:
             head = "group %s landed%s: #%s (%s); its release is held" % (
                 gid, " without a regression (phase %s)" % rules.phase if g.get("no_regression") else "",
                 ", #".join(ids), sha[:12])
-            self.pool.report("landed", gid, "\n".join([head] + release_pause.phase_page_lines(rules.phase, gid)))
+            edits = cases.fixer_edits_line(self.pool.snapshot().groups.get(gid) or {})
+            self.pool.report("landed", gid, "\n".join([head] + release_pause.phase_page_lines(rules.phase, gid)
+                                                      + ([edits] if edits else [])))
             return
         if mark is not None:
             self.release_held(gid, sha, ids, mark, first, "group %s landed: #%s (%s); its release is held "
