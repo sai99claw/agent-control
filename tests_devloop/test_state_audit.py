@@ -414,6 +414,36 @@ class F3PageWithState(LoopCase):
         self.assertEqual([r["kind"] for r in rows], ["decision"], rows)
         self.assertIn("three red rounds", rows[0]["text"])
 
+    def test_issuer_stuck_when_the_page_decoration_fails(self):
+        """D-126 re-review item 3: the stuck write never depends on the page's options or chain line;
+        a failure there leaves a plain page in the same commit."""
+        import ticket_issuer
+        from core.config import Config
+        self.add(1)
+        put(self.pool, dict(self.snap().ticket("1"), state="running", target="int/g1", group="g1",
+                            claimed_at=osx.now()),
+            {"id": "g1", "branch": "int/g1", "state": "open", "members": ["1"], "fix_round": 0, "job": None})
+        issuer = ticket_issuer.Issuer(Config(self.proj), self.pool, "1", "int/g1")
+        issuer.claim()
+
+        def broken(*a, **kw):
+            raise RuntimeError("options broke")
+        for where in ("stuck_ask", "chain"):
+            with self.subTest(broken=where):
+                put(self.pool, dict(self.snap().ticket("1"), state="running", stuck=None, run=issuer.run_stamp))
+                with contextlib.ExitStack() as stack:
+                    if where == "stuck_ask":
+                        stack.enter_context(mock.patch.object(issuer, "stuck_ask", broken))
+                    else:
+                        stack.enter_context(mock.patch.object(ticket_issuer.chain, "stuck_holds", broken))
+                    stack.enter_context(contextlib.redirect_stderr(io.StringIO()))
+                    issuer.stuck("rounds", "three red rounds (%s)" % where)
+                t = self.snap().ticket("1")
+                self.assertEqual((t["state"], t["stuck"]["reason"]), ("stuck", "rounds"))
+                rows = [r for r in self.unread("1") if where in r["text"]]
+                self.assertEqual([r["kind"] for r in rows], ["decision"], self.unread("1"))
+                self.assertIn("#1 is stuck (rounds): three red rounds", rows[0]["text"])
+
     def test_branch_missing(self):
         self.group(branch=False)
         c = self.ctl()
