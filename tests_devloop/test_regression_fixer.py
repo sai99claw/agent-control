@@ -783,6 +783,33 @@ class FixerDiffAuditUnits(GitIsolatedCase):
         self.commit()
         self.assertEqual(self.check(), ["t/test_a.py: test file changed"])
 
+    SHARED = "def test_top():\n    assert %s\n" + "\n# filler\n" * 12 + "\ndef test_bottom():\n    assert %s\n"
+
+    def merge_shared(self):
+        """#61: the branch changes the shared test's bottom, main its top; a clean merge combines them."""
+        self.write("t/test_s.py", self.SHARED % (1, 1))
+        git(self.tmp, "checkout", "-q", "main")
+        self.commit()
+        git(self.tmp, "checkout", "-q", "int/g1")
+        git(self.tmp, "merge", "-q", "--no-edit", "main")
+        self.write("t/test_s.py", self.SHARED % (1, 2))
+        self.start = self.commit()
+        git(self.tmp, "checkout", "-q", "main")
+        self.write("t/test_s.py", self.SHARED % (3, 1))
+        self.commit()
+        git(self.tmp, "checkout", "-q", "int/g1")
+        git(self.tmp, "merge", "-q", "--no-edit", "main")
+
+    def test_61_a_merge_taking_each_hunk_from_one_side_is_not_listed(self):
+        self.merge_shared()
+        self.assertEqual(self.check(), [])
+
+    def test_61_a_commit_putting_mains_test_change_back_is_listed(self):
+        self.merge_shared()
+        self.write("t/test_s.py", self.SHARED % (1, 2))      # back as at the round's start
+        self.commit()
+        self.assertEqual(self.check(), ["t/test_s.py: test file changed"])
+
 
 class RedefinedTestUpdates(LoopCase):
     """Issue #58: ticket #1's acceptance redefines a label an old test (tests/expect_label.txt, a
@@ -900,6 +927,76 @@ class RedefinedTestUpdates(LoopCase):
             prompt = " ".join(fh.read().split())
         self.assertIn('"updates_tests": [', prompt)
         self.assertIn("The tests the ticket lists in `updates_tests` assert an old behaviour", prompt)
+
+
+class MainMergeTestsAreMains(LoopCase):
+    """Issue #61: main moves (a landed ticket's test update and its new acceptance case file) and
+    conflicts with int/g1 in a non-test file; the fixer merges main in one merge commit. Content the
+    merge takes whole from one side is that side's, not the fixer's: only what the fixer resolved
+    differently from both sides, or committed on its own, counts as its test change."""
+
+    TOP = "def test_top():\n    assert %s\n" + "\n# filler\n" * 12 + "\ndef test_bottom():\n    assert %s\n"
+    CASE = ("import unittest\n\n\nclass T9Acceptance(unittest.TestCase):\n"
+            "    def test_it(self):\n        self.assertTrue(True)\n")
+
+    def setUp(self):
+        super().setUp()
+        self.env.pop("DEVLOOP_TICKET", None)
+        self.env.pop("DEVLOOP_GROUP", None)
+        os.makedirs(os.path.join(self.proj, "tests"))
+        for rel, text in (("app.txt", "base\n"), ("tests/test_shared.py", self.TOP % ("1", "1"))):
+            with open(os.path.join(self.proj, rel), "w") as fh:
+                fh.write(text)
+        git(self.proj, "add", "-A")
+        git(self.proj, "commit", "-q", "-m", "app and a shared test")
+        # the group's ticket changes the shared test's bottom; main (a landed group) its top, adds a
+        # case file of its own ticket, and changes app.txt as the ticket does: a conflict there
+        self.env["FAKE_WORKER_FILES"] = json.dumps({"app.txt": "worker\n",
+                                                    "tests/test_shared.py": self.TOP % ("1", "2")})
+        self.env["FAKE_MAIN_DURING_FULL"] = json.dumps({"app.txt": "main\n",
+                                                        "tests/test_shared.py": self.TOP % ("3", "1"),
+                                                        "cases/test_case_9.py": self.CASE})
+
+    def run_group(self, files, after=None):
+        self.add(1)
+        self.env["FAKE_FIXER_FILES"] = json.dumps(files)
+        if after is not None:
+            self.env["FAKE_FIXER_AFTER"] = json.dumps(after)
+        self.plan(worker={"1": ["write_files"]}, fixer={"g1": ["merge_resolve"]})
+        res = self.controller()
+        self.assertEqual(res.returncode, 0, res.stderr)
+        return self.snap().groups["g1"]
+
+    def refusal(self):
+        rows = [row["text"] for row in self.snap().inbox.values() if row["kind"] == "decision"]
+        self.assertEqual(len(rows), 1, self.snap().inbox)
+        self.assertIn("fix round 1 refused", rows[0])
+        self.assertEqual(self.state(1), "merged")
+        return rows[0]
+
+    def test_a_merge_resolving_only_code_is_accepted(self):
+        g = self.run_group({"app.txt": "worker and main\n"})
+        self.assertNotIn("decision", self.inbox_kinds(), self.snap().inbox)
+        self.assertEqual(self.state(1), "landed", g.get("history"))
+        self.assertEqual(git(self.proj, "show", "main:app.txt"), "worker and main")
+        self.assertEqual(git(self.proj, "show", "main:tests/test_shared.py") + "\n", self.TOP % ("3", "2"))
+        self.assertTrue(self.main_has("cases/test_case_9.py"))
+
+    def test_a_conflict_resolved_inside_a_test_file_still_counts(self):
+        self.env["FAKE_WORKER_FILES"] = json.dumps({"app.txt": "worker\n",
+                                                    "tests/test_shared.py": self.TOP % ("2", "1")})
+        g = self.run_group({"app.txt": "worker and main\n", "tests/test_shared.py": self.TOP % ("4", "1")})
+        text = self.refusal()
+        self.assertIn("tests/test_shared.py: test file changed", text)
+        self.assertIn("a conflict resolved in a test file counts", text)
+        self.assertNotIn("test_case_9", text)
+        self.assertEqual(g["state"], "stuck")
+
+    def test_a_commit_after_the_merge_editing_a_test_counts(self):
+        self.run_group({"app.txt": "worker and main\n"}, after={"tests/test_shared.py": self.TOP % ("3", "5")})
+        text = self.refusal()
+        self.assertIn("tests/test_shared.py: test file changed", text)
+        self.assertNotIn("test_case_9", text)
 
 
 class RedefinedTestUpdatesUnits(GitIsolatedCase):

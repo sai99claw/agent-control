@@ -316,6 +316,17 @@ elif role == "fixer":
             done["test_updates"] = json.loads(os.environ["FAKE_FIXER_DECLARE"])
         hand(done)
         sys.exit(0)
+    if action == "merge_resolve":   # #61: finish the conflicted merge of main with $FAKE_FIXER_FILES, then
+        # $FAKE_FIXER_AFTER (if set) as a commit of its own; hand in done
+        for rel, text in json.loads(os.environ.get("FAKE_FIXER_FILES") or "{}").items():
+            open(rel, "w").write(text)
+        commit("Merge main into the integration branch")
+        if os.environ.get("FAKE_FIXER_AFTER"):
+            for rel, text in json.loads(os.environ["FAKE_FIXER_AFTER"]).items():
+                open(rel, "w").write(text)
+            commit("after the merge")
+        hand({"kind": "done", "summary": "merged main"})
+        sys.exit(0)
     if action == "worse":   # #74: every impl_*.txt says 'bad', red.txt stays: more failing cases
         import glob
         for path in glob.glob("impl_*.txt"):

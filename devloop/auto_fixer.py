@@ -368,7 +368,9 @@ def audit_round(g, start, main, cfg=None, members=(), declared=None):
     """A done round's commits (start..HEAD) checked against D-110 and issue #58: (refused, allowed).
     refused: lines naming each changed acceptance case and each changed test file the fixer may not
     change; allowed: edit_grant of each changed test file the rule allows (never_allowed is
-    None and a member or the declaration grants it). What came from main is left out (round_changes)."""
+    None and a member or the declaration grants it). What came from main is left out (round_changes):
+    a path a merge commit took from one side counts only where the merge resolved it differently
+    from both sides, or a commit of its own changed it (issue #61)."""
     head = g.sha("HEAD")
     if not head or head == start:
         return [], []
@@ -456,7 +458,8 @@ def refuse_test_changes(pool, g, gid, branch, rnd, start, main, cfg=None, member
     pool.report("decision", gid, chain.with_behind(
         "group %s: fix round %d refused: its commits change acceptance cases or tests, which the fixer may "
         "not change (only an old test a member ticket's acceptance item redefines, listed in that ticket's "
-        "updates_tests or declared in test_updates): %s; %s is back on %s, the round's HEAD %s is kept under %s"
+        "updates_tests or declared in test_updates; what a merge took unchanged from main is main's, but a "
+        "conflict resolved in a test file counts): %s; %s is back on %s, the round's HEAD %s is kept under %s"
         % (gid, rnd, "; ".join(found[:10]), branch, start[:12], head[:12], ref), pool.snapshot(), gid),
         **pages.ask("%s: the fixer changed cases or tests, which it may not do: run the fix again?" % gid,
                     [pages.option("group-ready", "the next fixer starts from the branch before this round",

@@ -635,7 +635,10 @@ every class / function carrying a case mark `T<id>Acceptance` whose definition d
 changed test file ("Test files" under "Test interface": the project's `tests.roots`, `tests.junit.files`
 and unittest discovery pattern, `conftest.py`, a `tests/` or `test/` folder, `test_*.py`, `*_test.*`,
 `*.test.*`, `*.spec.*`) that differs in more than its acceptance cases and imports. When the round merged main, what is at
-HEAD exactly as on main is left out. The fixer changes no acceptance case (D-110): it only makes
+HEAD exactly as on main is left out, and only paths the round's own commits changed count (#61): every path a
+non-merge commit changed, and in a merge commit only a path git's combined diff (`--cc`) shows, where the
+result differs from every parent in some hunk; what the merge took from one side, such as main's test updates
+and new case files, is not the fixer's, but a conflict it resolved inside a test file is. The fixer changes no acceptance case (D-110): it only makes
 tests that passed before pass again, in code, and hands in `decision` when it thinks a test is
 wrong. One kind of test change is allowed (#58): an old test asserting a behaviour that an
 acceptance item of a ticket of the group (merged into int/gK) explicitly redefines, when that

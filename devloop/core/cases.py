@@ -136,16 +136,55 @@ def blob(git, rev, path):
     return res.out.strip() if res.ok else None
 
 
+def _names(text):
+    """The paths of a `-z --name-only` listing."""
+    return [p for p in text.split("\0") if p.strip()]
+
+
+def own_paths(git, old, new, also=None):
+    """Issue #61: what the commits from old to new changed themselves, as (paths, merged_in).
+    paths: every path a non-merge commit changed, and every path where a merge commit's result
+    differs from all its parents in some hunk (git's combined diff, --cc: a conflict resolved its
+    own way, or a change slipped into the merge); a path a merge took whole, or hunk by hunk, from
+    one side or the other is not there. The commits walked are old..new less what `also` (main)
+    holds: main's own commits a merge brought in are not the round's. merged_in: the parents the
+    round's merges brought in (all but the first). When old is not an ancestor of new, every path
+    of the net diff counts (None)."""
+    if not git.is_ancestor(old, new):
+        return None, []
+    paths, merged_in = set(), []
+    walk = ["rev-list", "--parents", "%s..%s" % (old, new)] + (["--not", also] if also else [])
+    for line in git.out(*walk).splitlines():
+        sha, parents = line.split()[0], line.split()[1:]
+        if len(parents) <= 1:
+            paths.update(_names(git.out("diff-tree", "--no-commit-id", "--name-only", "-r", "-z", "--root", sha)))
+            continue
+        merged_in += parents[1:]
+        for path in _names(git.out("diff-tree", "--no-commit-id", "--name-only", "-r", "-z", "-c", sha)):
+            if path not in paths and git.out("diff-tree", "--no-commit-id", "--cc", "-r", sha, "--", path):
+                paths.add(path)
+    return paths, merged_in
+
+
 def round_changes(git, old, new, also=None, roots=()):
     """What the commits from old to new changed: ([(path, case name, ticket id)], [test path]).
     The cases are every definition carrying some ticket's case mark that differs; the tests are
     every changed test file (is_test_path with the project's `roots`), whatever changed in it
     (imports too: the fixer changes no test, D-110), except a file whose only change is the cases
-    already listed. With `also` (main, when the round merged it)
-    a case or test file is left out only when it came from there: at new exactly as at `also`,
-    and changed on `also` since the merge base of old and `also`. A case file that does not parse
-    at either side is (path, None, None)."""
+    already listed. Only paths the round's own commits changed count (own_paths, issue #61): what a
+    merge brought in unchanged from main is main's; a path a commit of the round put back to how
+    it was at old, though a merge brought in another version, counts too. With `also` (main, when
+    the round merged it) a case or test file is also left out when it came from there: at new
+    exactly as at `also`, and changed on `also` since the merge base of old and `also`. A case
+    file that does not parse at either side is (path, None, None)."""
     mark = "Acceptance"
+    own, merged_in = own_paths(git, old, new, also)
+    net = _names(git.out("diff", "--name-only", "-z", old, new))
+    if own is not None:
+        net = [p for p in net if p in own]
+        net += sorted(p for p in own - set(net) if blob(git, new, p) == blob(git, old, p)
+                      and any(blob(git, m, p) != blob(git, new, p) for m in merged_in))
+    paths = set(net)
     after = case_definitions(git, new, mark)
     before = case_definitions(git, old, mark)
     there = case_definitions(git, also, mark) if also else {}
@@ -154,9 +193,13 @@ def round_changes(git, old, new, also=None, roots=()):
         res = git.run("merge-base", old, also, check=False)
         base = res.out.strip() if res.ok and res.out.strip() else None
     at_base = case_definitions(git, base, mark) if base else {}
+    changed = set(changed_definitions(after, before))
+    for m in merged_in:             # put back to old against what a merge brought in
+        changed.update(k for k in changed_definitions(after, case_definitions(git, m, mark))
+                       if after.get(k) == before.get(k))
     cases = []
-    for path, name in changed_definitions(after, before):
-        if name is not None and not CASE_RE.search(name):
+    for path, name in sorted(changed, key=lambda k: (k[0], k[1] or "")):
+        if path not in paths or (name is not None and not CASE_RE.search(name)):
             continue
         key = (path, name)
         if (also and key in after and after.get(key) == there.get(key)
@@ -164,7 +207,7 @@ def round_changes(git, old, new, also=None, roots=()):
             continue
         cases.append((path, name, CASE_RE.search(name).group(1) if name else None))
     tests = []
-    for path in [p for p in git.out("diff", "--name-only", old, new).splitlines() if p]:
+    for path in net:
         if not is_test_path(path, roots):
             continue
         if also:
