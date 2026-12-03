@@ -342,6 +342,8 @@ class T177Acceptance(LoopCase):
         self.assertNotIn("handoff", t2, "the interrupted write keeps the request")
         ctl = ticket_controller.Controller.__new__(ticket_controller.Controller)
         ctl.pool = self.pool
+        from core.gitx import Git
+        ctl.repo = Git(self.proj)          # a real Controller has it (F2 checks t/N against the target)
         ctl._release_orphan("3")
         t3 = self.snap().ticket("3")
         self.assertEqual(t3["state"], "ready")

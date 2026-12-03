@@ -882,3 +882,10 @@ Source: `sai99claw/tabby_pool` default branch, commit 7a5c0cfb (read 2026-10-21 
 - #61:`core/cases.own_paths` 讓 fixer 合併 main 時，main 原樣帶進的測試/案例不算 fixer 改的。T 的 g147 更新 A 後重跑 fixer。
 - #60:probe 列的 `score` 排同一條目內成員(agents.chain_order);T 要把 looseness 輸出成 score 才會用到。
 - test_pool_git backoff flake 已修(pool `_backoff`)。全套 2634 過，紅的只有這個 backoff 與連帶的 T54 item5。
+
+## 2026-12-03 工程品質：狀態機修補與兩項重構(D-126)
+- 新檔:`core/merged.py`(唯一寫 merged 的地方，含 F2 回收)、`tests_devloop/test_state_audit.py`(29 個，F1–F8)、`scripts/testids.py`(id 重疊、pytest `::`)。
+- `core/cases.RoundChange`:fix round 改了什麼只算一次(--no-renames、合併只算對每個 parent 都不同的行、`dropped_main`);`never_allowed(rc, path)` 新簽名。
+- `core/testrun.classify` + `Issuer.budget`/`gate_run`:case/unit/affected/base 共用;新的免費回合種類 `unfinished`。
+- 全套 2684 過;合併後兩個測試用 `Controller.__new__` 沒設 repo,已補。T20 test_3 是已知 flake。
+- 之後：F5(pid 重用)、F7(清理 worktree/分支)。請獨立審查者複查這批。

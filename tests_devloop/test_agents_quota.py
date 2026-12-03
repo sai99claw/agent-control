@@ -1600,6 +1600,8 @@ class QuotaWaitUnits(LoopCase):
         self.assertNotIn("waiting", self.snap().ticket("1"))
         ctl = ticket_controller.Controller.__new__(ticket_controller.Controller)
         ctl.pool = self.pool
+        from core.gitx import Git
+        ctl.repo = Git(self.proj)          # a real Controller has it (F2 checks t/N against the target)
         ctl._release_orphan("2")
         t = self.snap().ticket("2")
         self.assertEqual(t["state"], "ready")
