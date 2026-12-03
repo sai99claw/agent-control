@@ -30,7 +30,8 @@ _spec.loader.exec_module(_testids)
 ids_overlap, nested = _testids.ids_overlap, _testids.nested
 
 # a failing row with no exception whose message only says the test did not run or finish (an adapter
-# that does not mark such rows `finished: false`)
+# that does not mark such rows `finished: false`): not finished only in a run its limit cut, or in an
+# advisory run (classify)
 NOT_FINISHED_RE = re.compile(r"\s*(did not (run|finish|complete|start)|not run|never ran|timed out|timeout|"
                              r"killed|stalled|stopped|interrupted)\b", re.I)
 # a row's exception that a run cut by its own limit raises in the test it stopped
@@ -78,31 +79,35 @@ def is_case_id(ident, ticket=None):
     return bool(found) if ticket is None else str(ticket) in found
 
 
-def row_unfinished(row, cut=False):
-    """True when a failing row only says its test did not run or did not finish: marked
-    `finished: false` by the adapter, or (no exception) a message saying so; with `cut` (the run
-    reached its own limit) also a timeout exception. A test that raised TimeoutError itself while
-    the run finished in time is a red."""
+def row_unfinished(row, cut=False, advisory=False):
+    """True when a failing row only says its test did not run or did not finish because of the
+    run's limit: marked `finished: false` by the adapter (its proof that the time limit kept the
+    test out), or, with `cut` (the run reached its own limit), a timeout exception or (no
+    exception) a message saying so. A run that finished in time proves nothing of the kind: a name
+    that loads no tests or a run stopped for another reason is red, as is a test that raised
+    TimeoutError itself. `advisory` (the affected run and its base rerun, #59: only a test that ran
+    and failed counts there) also takes such a message from a run that finished in time."""
     if row.get("finished") is False:
         return True
     exc = str(row.get("exception") or "")
-    if not exc and NOT_FINISHED_RE.match(str(row.get("message") or row.get("excerpt") or "")):
+    if not exc and (cut or advisory) and NOT_FINISHED_RE.match(
+            str(row.get("message") or row.get("excerpt") or "")):
         return True
     return bool(cut and TIMEOUT_EXC.search(exc))
 
 
-def classify(out):
+def classify(out, advisory=False):
     """The Verdict of a run: GREEN; ENV; NOT_FINISHED when the run's own limit cut it (or only
-    unfinished rows failed); RED when a failing row counts (unfinished rows listed apart);
-    UNMEASURED when the interface could not measure, or red came with no failing row."""
+    unfinished rows failed, row_unfinished); RED when a failing row counts (unfinished rows listed
+    apart); UNMEASURED when the interface could not measure, or red came with no failing row."""
     if out.status in (GREEN, ENV):
         return Verdict(out.status, out)
     if out.status == UNMEASURED:
         return Verdict(NOT_FINISHED if out.timed_out else UNMEASURED, out)
     cut = bool(out.timeout and out.elapsed is not None and out.elapsed >= out.timeout)
     failing = [r for r in out.failures if r.get("id")]
-    unfinished = [r for r in failing if row_unfinished(r, cut)]
-    red = [r for r in failing if not row_unfinished(r, cut)]
+    unfinished = [r for r in failing if row_unfinished(r, cut, advisory)]
+    red = [r for r in failing if not row_unfinished(r, cut, advisory)]
     kind = RED if red else NOT_FINISHED if unfinished else UNMEASURED
     return Verdict(kind, out, red, unfinished)
 

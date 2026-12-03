@@ -139,6 +139,79 @@ class F2StoppedAfterIntegrate(LoopCase):
         self.assertEqual(self.state(1), "ready")
 
 
+class F2SaveFailsAfterIntegrate(LoopCase):
+    """D-126 re-review item 2: integrate() moved int/g1 to t/1, then the 'merged' write itself
+    failed (the pool refused it, e.g. repeated push rejection). The stuck write that follows must
+    record merged (the code is in the target); a ticket that is stuck while its code is in the
+    target is refused cancel and ready by every path, with the frozen merged ticket's sentences."""
+
+    setup_running = F2StoppedAfterIntegrate.setup_running
+    check_merged = F2StoppedAfterIntegrate.check_merged
+
+    def issuer_save_fails(self):
+        import ticket_issuer
+        from core.config import Config
+        issuer = ticket_issuer.Issuer(Config(self.proj), self.pool, "1", "int/g1")
+        real = self.pool.update
+
+        def update(change, message):
+            if message.startswith("#1: merged into"):
+                raise pool_mod.PoolError("push rejected 8 times")
+            return real(change, message)
+
+        def go():
+            issuer.claim()
+            issuer.save(lambda x: issuer._merged(x, []), "merged into int/g1")
+        issuer.go = go
+        with mock.patch.object(self.pool, "update", update), contextlib.redirect_stderr(io.StringIO()):
+            return ticket_issuer._go(issuer)
+
+    def test_the_stuck_write_after_a_failed_merged_write_records_merged(self):
+        self.setup_running()
+        self.assertEqual(self.issuer_save_fails(), 1)
+        self.check_merged()
+        self.assertEqual([p for p in self.snap().inbox.values() if str(p.get("ref")) == "1"], [])
+
+    def stuck_in_target(self):
+        """What an older issuer left: stuck (error) while t/1 is in int/g1."""
+        self.setup_running()
+        t = dict(self.snap().ticket("1"), state="stuck", run=None,
+                 stuck={"reason": "error", "text": "push rejected", "at": osx.now()})
+        put(self.pool, t)
+
+    def test_cancel_and_ready_of_a_stuck_ticket_whose_code_is_in_the_target_are_refused(self):
+        self.stuck_in_target()
+        cancel = pool_mod.frozen_cancel_reason("1", "merged", "g1")
+        ready = pool_mod.frozen_reason("1", "merged")
+        for args, line in ((("tickets.py", "cancel", "1", "--why", "x"), "tickets: " + cancel),
+                           (("tickets.py", "ready", "1", "--why", "x"), "tickets: " + ready),
+                           (("ticket_creator.py", "--revise", "1", "--from", "user", "--decision", "cancel",
+                             "--reason", "x"), "ticket_creator: " + cancel),
+                           (("ticket_creator.py", "--revise", "1", "--from", "user", "--decision", "retry",
+                             "--reason", "x"), "ticket_creator: " + ready)):
+            with self.subTest(args=args):
+                res = self.run_py(*args)
+                self.assertEqual(res.returncode, 2, (res.stdout, res.stderr))
+                self.assertEqual(res.stderr.strip().splitlines()[-1], line)
+                self.assertEqual(self.state(1), "stuck")
+
+    def test_user_reset_refuses_it_too(self):
+        import ticket_creator
+        from core.config import Config, pool_for
+        self.stuck_in_target()
+        with self.assertRaises(osx.OSFailure) as ctx:     # the pool as the commands open it (its root known)
+            ticket_creator.user_reset(pool_for(Config(self.proj)), "1", "cancelled", "x")
+        self.assertEqual(str(ctx.exception), pool_mod.frozen_cancel_reason("1", "merged", "g1"))
+        self.assertEqual(self.state(1), "stuck")
+
+    def test_a_stuck_ticket_whose_code_is_not_in_the_target_can_still_be_cancelled(self):
+        self.stuck_in_target()
+        git(self.proj, "update-ref", "refs/heads/int/g1", self.snap().ticket("1")["branch_base"]["t/1"])
+        res = self.run_py("tickets.py", "cancel", "1", "--why", "x")
+        self.assertEqual(res.returncode, 0, (res.stdout, res.stderr))
+        self.assertEqual(self.state(1), "cancelled")
+
+
 class F6ClaimAfterMove(LoopCase):
     """dispatch reads a snapshot, then claims: an `actl dag move` in between must not leave the
     ticket running in its old group while its new group lists it too."""

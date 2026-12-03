@@ -186,6 +186,10 @@ PASSING_SOURCE_LINES = 30     # lines of the case's definition quoted
 RED_CHECK_TAIL_LINES = 15     # as on the release-failed page (core/release.py FAILURE_TAIL_LINES)
 
 
+# the pre-merge runs whose answer is advisory (#59): only a test that ran and failed counts there
+ADVISORY_RUNS = ("affected", "affected-base")
+
+
 class Stuck(Exception):
     def __init__(self, reason, text, page=True, detail=None):
         super().__init__(text)
@@ -1166,7 +1170,7 @@ class Issuer:
         else:
             out = testrun.run(self.cfg, tree or self.wt, "run", ids, timeout=seconds, limit=limit,
                               keep_dir=os.path.join(self.cfg.runs_dir(self.id), kind))
-        verdict = testrun.classify(out)
+        verdict = testrun.classify(out, advisory=kind in ADVISORY_RUNS)
         verdict.budget = (seconds, limit)
         return verdict
 
@@ -1724,7 +1728,17 @@ class Issuer:
     # ------------------------------------------------------------ endings
 
     def stuck(self, reason, text, page=True, detail=None, page_text=None, costs=None):
+        """The stuck write and its page, one pool commit (audit F3) - unless the round already
+        moved the target to t/<N> (the merged write failed after integrate(), D-126 re-review
+        item 2): then the merged write instead, no page, since the code is in the target."""
+        found = []
+
         def mutate(t):
+            if t.get("state") == "running" and merged.in_target(self.repo, t):
+                self._merged(t, costs or [], found="t/%s already in %s when it went stuck (%s: %s)"
+                             % (self.id, self.target, reason, str(text)[:300]))
+                found.append(True)
+                return
             t["state"], t["run"] = "stuck", None
             if costs:
                 t.setdefault("cost", []).extend(costs)
@@ -1741,7 +1755,7 @@ class Issuer:
             self.owned(t)
             mutate(t)
             tx.put_ticket(t)
-            if not page:   # the worker's revise escalated in this round: that page is the page
+            if found or not page:   # merged after all; or the worker's revise escalated: that page is the page
                 return
             text_ = page_text or "#%s is stuck (%s): %s" % (self.id, reason, text)
             snap = tx.data
@@ -1754,6 +1768,8 @@ class Issuer:
                 extra["hard_block"] = detail
             page_in(tx, "env" if reason == "env" else "decision", self.id, text_, **extra)
         self.pool.update(change, "#%s: stuck (%s)" % (self.id, reason))
+        if found:
+            self.cleanup()
 
     def stuck_ask(self, reason, t=None):
         i = self.id

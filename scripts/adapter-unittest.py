@@ -29,8 +29,9 @@ nothing to select (stderr says why).
 One row per unittest id (`module.Class.method`, rerunnable via `run <id>`). **An id that was passed
 always comes back**: a name that does not load, loads zero tests, or never ran (setUpClass broke,
 fail-fast stopped the run) becomes an `error` row for that id — a missing row and a green row look
-the same to a reader that only counts reds (§5.5); a row for an id that never ran
-carries `finished: false`, so a caller does not take it for a red the test caused. A skip without a reason is an `error` with message
+the same to a reader that only counts reds (§5.5); a name that loads zero tests says `loads no
+tests`. No row here carries `finished: false` (the mark for a test the run's time limit kept out,
+which the caller then does not count red): a run that reaches its limit is stopped from outside. A skip without a reason is an `error` with message
 `skip without reason` for the same reason. A `@unittest.expectedFailure` method whose body fails is
 `xfail` (message `expected failure`), not `pass`; one whose body passes is `fail` (`unexpected success`). `file` / `line` are the innermost traceback frame inside a
 test file under the roots (`tests.unittest.pattern`), relative to `AC_CODE_ROOT` — what verify-case
@@ -369,18 +370,26 @@ class RecordingResult(EnvironmentResult):
         failed = issubclass(err[0], test.failureException)
         self.record(test, "fail" if failed else "error", err)
 
-    def finished_rows(self, wanted=()):
-        """Rows in run order, plus an `error` row for every wanted id nothing ran for (marked
-        `finished: false`: the test did not run, which is no red of its own)."""
+    def finished_rows(self, wanted=(), empty=()):
+        """Rows in run order, plus an `error` row for every wanted id nothing ran for: `loads no
+        tests` for a name in `empty` (a red of its own: a class with no test method), else `did not
+        run` saying why. None of them is marked `finished: false`: that mark means the run's time
+        limit kept the test out, and an in-process run that reaches its limit is stopped from
+        outside before it writes any row (testiface: `unmeasured: timeout`)."""
         rows = [self.rows[key] for key in self.order]
         for name in wanted:
             if any(testids.ids_overlap(row["id"], name) for row in rows):
                 continue
-            why = ("did not run: the run stopped early (environment suspect)"
-                   if self.shouldStop else "did not run")
+            if name in empty:
+                why = "loads no tests"
+            elif self.shouldStop and self.environment_suspect:
+                why = "did not run: the run stopped early (environment suspect)"
+            elif self.shouldStop:
+                why = "did not run: the run stopped before it"
+            else:
+                why = "did not run: no test reported under this id"
             rows.append({"id": name, "status": "error", "message": why, "exception": None,
-                         "file": None, "line": None, "seconds": None, "traceback": None,
-                         "finished": False})
+                         "file": None, "line": None, "seconds": None, "traceback": None})
         return rows
 
 
@@ -411,7 +420,7 @@ def machine_suspects(rows, log_path):
 
 
 def run_suite(suite, log_path, threshold, code_root, test_dirs, pattern=DEFAULT_PATTERN,
-              aliases=None, wanted=(), started=None):
+              aliases=None, wanted=(), started=None, empty=()):
     """Run `suite` in-process into `log_path`; return `(result, rows, suspects)`.
 
     The log is written the way `status.py run-tests` always wrote it: runner output and the cases'
@@ -432,18 +441,20 @@ def run_suite(suite, log_path, threshold, code_root, test_dirs, pattern=DEFAULT_
     for row in result.environment_suspect:
         # `log` 只有這裡知道:嫌疑是在跑的時候量到的,而檔名是呼叫者給的。
         row["log"] = log_path
-    rows = result.finished_rows(wanted)
+    rows = result.finished_rows(wanted, empty)
     suspects = (list(result.environment_suspect) + status.parse_environment_suspects(log_path)
                 + machine_suspects(rows, log_path))
     return result, rows, suspects
 
 
 def load_names(loader, names):
-    """`(suite, aliases, wanted)` for `run <id>…`: one `loadTestsFromName` per id, so a name that
-    does not load is reported under that name, and a name that loads zero tests gets a row."""
+    """`(suite, aliases, wanted, empty)` for `run <id>…`: one `loadTestsFromName` per id, so a name
+    that does not load is reported under that name, and a name that loads zero tests (in `empty`)
+    gets a `loads no tests` row."""
     suite = unittest.TestSuite()
     aliases = {}
     wanted = []
+    empty = set()
     for name in names:
         if name in wanted:
             continue
@@ -454,11 +465,13 @@ def load_names(loader, names):
             # The loader reports most failures as a `_FailedTest`; the rest (a name that is
             # not a test) raise. Both become an `error` row under the name that was passed.
             part = unittest.TestSuite([unittest.loader._FailedTest(name, error)])
+        if not part.countTestCases():
+            empty.add(name)
         for test in walk(part):
             if isinstance(test, unittest.loader._FailedTest):
                 aliases[id(test)] = name
         suite.addTest(part)
-    return suite, aliases, wanted
+    return suite, aliases, wanted, empty
 
 
 def result_doc(command, started, seconds, rows, suspects, log):
@@ -1010,7 +1023,7 @@ def cmd_run(args):
 
 def run_command(args, root, conf, dirs, out_dir, log_name):
     loader = unittest.defaultTestLoader
-    aliases, wanted = None, ()
+    aliases, wanted, empty = None, (), ()
     modules = []
     if args.command == "full":
         cap, why = parallel_cap()
@@ -1037,12 +1050,12 @@ def run_command(args, root, conf, dirs, out_dir, log_name):
         # One shard of a parallel `full`: cwd as `full` has it, and a module that holds zero
         # tests has no row (discover gives it none either) rather than a "did not run" error.
         os.chdir(root)
-        suite, aliases, wanted = load_names(loader, args.ids)
+        suite, aliases, wanted, empty = load_names(loader, args.ids)
         wanted = ()
     elif args.command == "run":
         # cwd as `run-tests --mode names` always had it: the (first existing) test root.
         os.chdir(next(where for where in dirs if os.path.isdir(where)))
-        suite, aliases, wanted = load_names(loader, args.ids)
+        suite, aliases, wanted, empty = load_names(loader, args.ids)
     else:
         os.chdir(root)
         suite = unittest.TestSuite()
@@ -1059,7 +1072,7 @@ def run_command(args, root, conf, dirs, out_dir, log_name):
                      encoding="utf-8")
     try:
         _, rows, suspects = run_suite(suite, log_path, threshold(), root, dirs,
-                                      conf["pattern"], aliases, wanted, trail)
+                                      conf["pattern"], aliases, wanted, trail, empty)
     finally:
         if trail is not None:
             trail.close()

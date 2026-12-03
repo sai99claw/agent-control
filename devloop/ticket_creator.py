@@ -52,6 +52,7 @@ from core.gitx import Git  # noqa: E402
 from core import chain as chainmod  # noqa: E402
 from core import dag as dagmod  # noqa: E402
 from core import dagedit  # noqa: E402
+from core import merged as mergedmod  # noqa: E402
 from core.config import Config, pool_for  # noqa: E402
 from core.pool import Snapshot, close_pages, event, frozen_reason, leave_group, new_group  # noqa: E402
 
@@ -656,7 +657,7 @@ def user_reset(pool, ident, state, note, changes=None, cases_wrong=False, by=Non
     opener's 'dag' part (with_dag); a refusal raises dagedit.Refused, nothing written."""
     def body(tx):
         row = tx.ticket(ident)
-        frozen = frozen_reason(ident, row.get("state"))
+        frozen = mergedmod.refusal(pool.root, ident, row, state)
         if frozen:
             raise osx.OSFailure(frozen)
         if row.get("state") == "running":
@@ -971,6 +972,9 @@ def main(argv=None):
         if args.revise:
             current = pool.snapshot().tickets.get(str(args.revise)) or {}
             frozen = frozen_reason(str(args.revise), current.get("state"))
+            if args.source in ("user", "main"):     # the answer's own refusal (user_reset), asked first
+                frozen = mergedmod.refusal(pool.root, str(args.revise), current,
+                                           "cancelled" if args.decision == "cancel" else "ready")
             if frozen:
                 print("ticket_creator: %s" % frozen, file=sys.stderr)
                 return 2

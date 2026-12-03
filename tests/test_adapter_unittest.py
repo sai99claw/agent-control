@@ -403,13 +403,15 @@ class Loadable(Fixture):
         done = adapter("loadable", env=self.env(), cwd=self.code, stdin="")
         self.assertEqual(done.returncode, 3, done.stdout + done.stderr)
 
-    def test_an_id_nothing_ran_for_is_marked_not_finished(self):
+    def test_an_id_that_loads_no_tests_is_a_plain_error(self):
+        # D-126 re-review item 1: a name that loads zero tests is a red of its own, never a row
+        # marked `finished: false` (that mark is only for a test the run's time limit kept out)
         self.put("test_empty.py", "import unittest\n\n\nclass E(unittest.TestCase):\n    pass\n")
-        done = self.run_adapter("run", "test_empty")
+        done = self.run_adapter("run", "test_empty.E")
         self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
         rows = self.result()["ids"]
-        self.assertEqual([(r["id"], r["status"], r["message"], r["finished"]) for r in rows],
-                         [("test_empty", "error", "did not run", False)])
+        self.assertEqual([(r["id"], r["status"], r["message"], r.get("finished")) for r in rows],
+                         [("test_empty.E", "error", "loads no tests", None)])
 
 
 class T166Acceptance(Fixture):

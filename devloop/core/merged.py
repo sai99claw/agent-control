@@ -5,7 +5,8 @@ stopped between the two (SIGTERM: ticket_issuer.release; gone: the controller's 
 must not put the ticket back to ready while its commits sit in the target: that code would land
 under a ticket that runs again (audit F2)."""
 
-from .pool import event
+from .gitx import Git
+from .pool import FROZEN_STATES, event, frozen_refusal
 
 
 def record(t, target, costs=(), **detail):
@@ -34,3 +35,13 @@ def in_target(repo, t):
     if repo.is_ancestor(head, base):
         return False
     return repo.is_ancestor(head, tip)
+
+
+def refusal(root, ident, t, to_state):
+    """pool.frozen_refusal for ticket `t` going to `to_state`, its code checked against its target
+    in the project repo at `root` (None: not checked) when it is not frozen already: a ticket
+    whose 'merged' write was lost after its target moved is refused cancel and ready as a merged
+    one is (its commits land with the group either way)."""
+    state = t.get("state")
+    held = bool(root) and state not in FROZEN_STATES and in_target(Git(root), t)
+    return frozen_refusal(ident, state, to_state, t.get("group"), in_target=held)

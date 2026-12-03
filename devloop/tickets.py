@@ -31,12 +31,12 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from core import chain, dagedit, memory  # noqa: E402
+from core import chain, dagedit, memory, merged  # noqa: E402
 from core import dag as dagmod  # noqa: E402
 from core import accounts, cooldown, osx, pages, release  # noqa: E402
 from core.gitx import Git, GitError  # noqa: E402
 from core.config import Config, pool_for  # noqa: E402
-from core.pool import close_pages, event, frozen_cancel_reason, frozen_reason, shown_state  # noqa: E402
+from core.pool import close_pages, event, shown_state  # noqa: E402
 
 
 def cmd_list(pool, args):
@@ -90,8 +90,7 @@ def _is_ticket_id(ident):
 def _set(pool, ident, state, why, by=None, page=None):
     def change(tx):
         t = tx.ticket(ident)
-        frozen = (frozen_reason(ident, t.get("state")) if state == "ready"
-                  else frozen_cancel_reason(ident, t.get("state"), t.get("group")))
+        frozen = merged.refusal(pool.root, ident, t, state)
         if frozen:      # every target state: a merged ticket's commits stay on its group branch
             raise osx.OSFailure(frozen)
         if t.get("state") == "running":

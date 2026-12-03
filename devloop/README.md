@@ -1456,10 +1456,12 @@ Platform notes:
   for a file it gives no answer for, the top-level classes an AST guess finds.
   Every run before merging (cases, unit tests, affected tests, their rerun on the base) is read
   the same way (`core/testrun.py` `classify`) and leaves the merge margin above: a failing row
-  counts as red unless it only says the test did not run or finish (marked `finished: false` by
-  the adapter, or a message saying so with no exception, or a timeout exception in a run that
-  reached its own limit); a test that raised a TimeoutError itself in a run that finished in time
-  is red. A case or unit run whose failing rows all did not run or finish, or that its limit cut,
+  counts as red unless it only says the test did not run or finish because of the run's limit
+  (marked `finished: false` by the adapter, or - in a run that reached its own limit - a timeout
+  exception or a message saying so with no exception); a test that raised a TimeoutError itself,
+  an id that loads no tests (`loads no tests`) and a row a run that finished in time only says
+  did not run are red (D-126 re-review item 1). The advisory affected run and its base rerun also
+  take such a message as not finished. A case or unit run whose failing rows all did not run or finish, or that its limit cut,
   sends the round back free (`unfinished`, counted apart in the `rounds` text): nothing was
   judged red, but the cases are unverified, so the ticket does not merge; a counted red names the
   unfinished rows apart, not as failing. Could not measure (other than a timeout) costs a round as
@@ -2083,7 +2085,12 @@ The release runs in a checkout of the landing commit and should leave its tracke
   never released after a newer landing.
 - **A merged or landed ticket is frozen**: nobody revises or reopens it (`ticket_creator.py
   --revise` from any caller and `tickets.py ready` refuse with one line, D-089); overturning one takes a
-  new ticket through `actl new --request "..."`, which may revert it.
+  new ticket through `actl new --request "..."`, which may revert it. Cancelling a merged ticket
+  alone is refused too (its commits are on its group's branch: cancel the group). A ticket whose
+  code already reached its target while its 'merged' write was lost (`core/merged.py` `in_target`)
+  is refused cancel and ready with the same sentences (`core/pool.py` `frozen_refusal`, one
+  function for `tickets.py ready|cancel N` and every user answer); the issuer's stuck write on
+  such a ticket writes 'merged' instead (D-126 re-review item 2).
 - **Pages**: a decision or env page may carry `question` (one line, at most 200 characters),
   `options` and `recommendation` (one line, the reason for the recommendation), all three or none
   (`core/pages.py`). Each option is `{action, note, consequence}`; there are 2-4 of them, or exactly

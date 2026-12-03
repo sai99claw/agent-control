@@ -518,6 +518,18 @@ def frozen_cancel_reason(ident, state, gid=None):
             "actl new --request \"...\"." % (ident, group, group))
 
 
+def frozen_refusal(ident, state, to_state, gid=None, in_target=False):
+    """The one refusal of putting ticket `ident` (in `state`, of group `gid`) to `to_state`
+    ('cancelled' or 'ready'), or None: frozen_cancel_reason for a cancel, frozen_reason otherwise.
+    `in_target` (core.merged.in_target: its code already reached its target, the merged write
+    lost) refuses a ticket in any other state the way a merged one is refused."""
+    if in_target and state not in FROZEN_STATES:
+        state = "merged"
+    if to_state == "cancelled":
+        return frozen_cancel_reason(ident, state, gid)
+    return frozen_reason(ident, state)
+
+
 def event(obj, what, **detail):
     """Append one line to an object's short history (kept on the object itself)."""
     row = {"at": osx.now(), "event": what}

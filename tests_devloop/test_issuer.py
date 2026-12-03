@@ -2845,14 +2845,14 @@ class T27Acceptance(LoopCase):
         self.pool.update(change, "test: #1 %s" % state)
         self.plan(creator={"1": ["revised"]})
 
-    def assert_refused(self, res, state, prefix, page=True):
+    def assert_refused(self, res, state, prefix, page=True, line=None):
         self.assertEqual(res.returncode, 2, (res.stdout, res.stderr))
         self.assertEqual(res.stdout, "")
         lines = res.stderr.strip().splitlines()
         self.assertEqual(len(lines), 1, res.stderr)
         self.assertIn("#1 is feature complete", lines[0])
         self.assertIn("actl new --request", lines[0])
-        self.assertEqual(lines[0], prefix + self.line(state))
+        self.assertEqual(lines[0], prefix + (line or self.line(state)))
         self.assertFalse(os.path.exists(os.path.join(os.path.dirname(self.plan_path), "count-creator-1")),
                          "no opener started")
         t = self.snap().ticket("1")
@@ -2883,11 +2883,14 @@ class T27Acceptance(LoopCase):
         cases = [("--decision", "retry", "--page", "p1", "--via", "web"),
                  ("--decision", "cancel", "--page", "p1"),
                  ("--decision", "revise", "--reason", "do it differently", "--page", "p1", "--via", "web")]
+        from core.pool import frozen_cancel_reason
         for args in cases:
             with self.subTest(decision=args[1]):
                 self.setUp()
                 self.frozen("merged")
-                self.assert_refused(self.revise("--from", "user", *args), "merged", "ticket_creator: ")
+                # a cancel is refused with the one cancel sentence `tickets cancel` gives (D-126 re-review item 2)
+                line = frozen_cancel_reason("1", "merged", "g1") if args[1] == "cancel" else None
+                self.assert_refused(self.revise("--from", "user", *args), "merged", "ticket_creator: ", line=line)
 
     def test_a_revise_decision_on_a_landed_ticket_is_refused(self):
         self.frozen("landed")
@@ -4595,16 +4598,23 @@ class AffectedTokens(unittest.TestCase):
 
 class AffectedRowsNotFinished(unittest.TestCase):
     """#59: the failing rows that only say the test did not run or finish (core.testrun.row_unfinished):
-    marked `finished: false`, or with no exception a message saying so; a timeout exception only
-    when the run reached its own limit (`cut`)."""
+    marked `finished: false`; with no exception a message saying so, in a run its limit cut or an
+    advisory run (D-126 re-review item 1); a timeout exception only when the run reached its own
+    limit (`cut`)."""
 
     def test_rows(self):
         from core.testrun import row_unfinished
         for row in ({"message": "did not run: no test answered this id"}, {"message": "did not finish"},
                     {"message": "  Timed out after 30s"}, {"message": "stalled: x did not grow for 60s"},
-                    {"message": "killed at the deadline"}, {"message": "did not run", "finished": False},
+                    {"message": "killed at the deadline"}):
+            self.assertTrue(row_unfinished(dict(row, id="a", status="error"), advisory=True), row)
+            self.assertTrue(row_unfinished(dict(row, id="a", status="error"), cut=True), row)
+            self.assertFalse(row_unfinished(dict(row, id="a", status="error")), row)
+        for row in ({"message": "did not run", "finished": False},
                     {"exception": "AssertionError", "message": "x", "finished": False}):
             self.assertTrue(row_unfinished(dict(row, id="a", status="error")), row)
+        self.assertFalse(row_unfinished({"id": "a", "status": "error", "message": "loads no tests"},
+                                        cut=True, advisory=True))
         for row in ({"exception": "subprocess.TimeoutExpired"}, {"exception": "TimeoutError", "message": ""}):
             self.assertTrue(row_unfinished(dict(row, id="a", status="error"), cut=True), row)
             self.assertFalse(row_unfinished(dict(row, id="a", status="error")), row)
@@ -4806,10 +4816,15 @@ class TestRunVerdicts(unittest.TestCase):
         rows = [{"id": "a", "status": "error", "message": "did not run", "finished": False},
                 {"id": "b", "status": "error", "message": "did not run: no test answered this id"},
                 {"id": "c", "status": "error", "message": "stalled: x did not grow for 60s", "finished": False}]
-        v = self.tr.classify(self.out(self.tr.RED, rows, elapsed=1.0, timeout=100))
+        v = self.tr.classify(self.out(self.tr.RED, rows, elapsed=1.0, timeout=100), advisory=True)
         self.assertEqual((v.kind, v.red, [r["id"] for r in v.unfinished]), (self.tr.NOT_FINISHED, [], ["a", "b", "c"]))
-        v = self.tr.classify(self.out(self.tr.RED, rows + [{"id": "d", "status": "fail", "message": "x"}]))
+        v = self.tr.classify(self.out(self.tr.RED, rows + [{"id": "d", "status": "fail", "message": "x"}]),
+                             advisory=True)
         self.assertEqual((v.kind, [r["id"] for r in v.red], len(v.unfinished)), (self.tr.RED, ["d"], 3))
+        # a gate run that finished in time: only the rows the adapter marked are not finished
+        v = self.tr.classify(self.out(self.tr.RED, rows, elapsed=1.0, timeout=100))
+        self.assertEqual((v.kind, [r["id"] for r in v.red], [r["id"] for r in v.unfinished]),
+                         (self.tr.RED, ["b"], ["a", "c"]))
 
     def test_a_run_cut_by_its_own_limit_did_not_finish(self):
         v = self.tr.classify(self.tr.Outcome(self.tr.UNMEASURED, detail="run timed out", timed_out=True))
@@ -4889,6 +4904,56 @@ class SplitSharedLoadsReal(LoopCase):
                          {"tests/test_shared.py": ["test_shared.T7Acceptance", "test_shared.Worker"]})
 
 
+class NoTestsIsRed(LoopCase):
+    """D-126 re-review item 1: a wanted id that loads no tests (a case class without a test method)
+    is a red the worker answers for, read through the real unittest adapter and test interface; only
+    a run its own limit cut (or a row the adapter marks `finished: false`) is not finished."""
+
+    EMPTY = ("import unittest\n\n\nclass T5AcceptanceFoo(unittest.TestCase):\n"
+             "    def helper(self):\n        return 1\n")
+
+    def setUp(self):
+        super().setUp()
+        path = os.path.join(self.proj, "board", "config.json")
+        with open(path) as fh:
+            cfg = json.load(fh)
+        cfg["tests"] = {"unittest": {"roots": ["tests"]}}
+        with open(path, "w") as fh:
+            json.dump(cfg, fh)
+        os.makedirs(os.path.join(self.proj, "tests"))
+        with open(os.path.join(self.proj, "tests", "test_x.py"), "w") as fh:
+            fh.write(self.EMPTY)
+        import ticket_issuer
+        from core.config import Config
+        self.ti = ticket_issuer
+        self.cfg = Config(self.proj)
+
+    def test_an_id_that_loads_no_tests_is_red_and_costs_a_round(self):
+        from core import testrun
+        out = testrun.run(self.cfg, self.proj, "run", ["test_x.T5AcceptanceFoo"], timeout=120)
+        v = testrun.classify(out)
+        self.assertEqual((v.kind, v.ids(v.red), v.unfinished),
+                         (testrun.RED, ["test_x.T5AcceptanceFoo"], []), out.rows)
+        self.assertEqual(v.red[0]["message"], "loads no tests")
+        iss = self.ti.Issuer.__new__(self.ti.Issuer)
+        iss.id, iss._free = "5", None
+        v.budget = (100, "x")
+        text = iss.strict("verifier cases", v)
+        self.assertIsNone(iss._free, text)
+        self.assertIn("1 failing", text)
+
+    def test_only_a_cut_run_or_a_marked_row_is_not_finished(self):
+        from core import testrun
+        row = {"id": "a", "status": "error", "message": "did not run: the run stopped before it"}
+        v = testrun.classify(testrun.Outcome(testrun.RED, failures=[row], rows=[row], elapsed=1, timeout=100))
+        self.assertEqual(v.kind, testrun.RED)
+        v = testrun.classify(testrun.Outcome(testrun.RED, failures=[row], rows=[row], elapsed=100, timeout=100))
+        self.assertEqual(v.kind, testrun.NOT_FINISHED)
+        marked = dict(row, finished=False)
+        v = testrun.classify(testrun.Outcome(testrun.RED, failures=[marked], rows=[marked], elapsed=1, timeout=100))
+        self.assertEqual(v.kind, testrun.NOT_FINISHED)
+
+
 class GateBudgetsAndUnfinished(LoopCase):
     """Every pre-merge run (cases, unit tests, affected tests, the base rerun) gets min(its own cap,
     the issuer's time left minus a margin for the merge); rows that did not run or finish, and a run
@@ -4946,7 +5011,9 @@ class GateBudgetsAndUnfinished(LoopCase):
         self.assertEqual(old["round_log"][-1]["free"], "unfinished", old["round_log"])
         self.assertLessEqual(self.limits("ids")[0], 24 - 6)
 
-    def test_a_unit_test_that_did_not_run_costs_no_round(self):
+    def test_a_unit_row_that_only_says_it_did_not_run_is_red(self):
+        # D-126 re-review item 1: the run finished in time and the adapter did not mark the row
+        # `finished: false`, so "did not run" is the worker's red, not a free round every round
         self.config(max_rounds=1)
         self.add(1, needs_verifier=False)
         self.env["FAKE_WORKER_FILES"] = json.dumps(
@@ -4955,11 +5022,10 @@ class GateBudgetsAndUnfinished(LoopCase):
         res = self.controller()
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         t = self.snap().ticket("1")
-        self.assertEqual((t["state"], t["round"]), ("landed", 2), t["history"])
+        self.assertEqual((t["state"], t["round"], t["stuck"]["reason"]), ("stuck", 1, "rounds"), t["history"])
         old = self.first_feedback()
-        self.assertIn("did not run or did not finish", old["feedback"][-1])
-        self.assertNotIn("failing", old["feedback"][-1])
-        self.assertEqual(old["round_log"][-1]["free"], "unfinished")
+        self.assertIn("1 failing", old["feedback"][-1])
+        self.assertIsNone(old["round_log"][-1]["free"], old["round_log"])
 
     PAD = 'LABEL = "Total amount"\n'
 
