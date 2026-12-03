@@ -1180,7 +1180,7 @@ class Issuer:
         cases and the unit tests, MUST_RUN): Stuck timeout, since a free round would only time out
         too (D-126 re-review item 4)."""
         seconds, limit = self.budget(cap, limit, least)
-        if kind in MUST_RUN and (seconds is None or seconds <= least):
+        if kind in MUST_RUN and seconds is None:      # budget() gives None under `least`
             raise Stuck("timeout", "no time left for the %s run before merging: under %d s of "
                         "devloop.issuer_timeout_seconds (%d s) is left after the %d s kept for the merge"
                         % (kind, least + 1, self.cfg.issuer_timeout_seconds,

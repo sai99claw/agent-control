@@ -584,3 +584,8 @@ agy/API key 轉接器與 D-102 第 3 點「多 CLI 轉接器與多帳號這一�
    - 驗收案例或單元測試因期限沒跑完：退回 worker 但算免費回合(`unfinished`),票不合併;上限 2×max_rounds。
      代價：程式真的卡住時會多試幾輪。
    - 「哪些類別能當測試」改由測試介面的 `loadable` 指令回答(unittest 內建),沒有回答才用原本的 AST 推測。
+5. 複查(獨立審查者)後再修(實測：全套 2700 過):沒有測試的 id 或 setUpModule 停下算紅，只有被期限截斷才算沒跑完;
+   寫 merged 失敗時改記 merged,取消/重試的拒絕統一成一個函式;卡住頁組不出來時發簡單頁;
+   驗收案例/單元測試沒時間跑直接記逾時(只在預算為 None 時，等 exclusive 的時間不算);
+   `loadable` 的回答要是 id 清單，且在測試 slot 與預算內問;組狀態一律經 `set_group_state` 檢查。
+   留到之後:regression 的 id 比對、red check 沒走 classify、F5、F7。

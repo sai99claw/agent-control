@@ -889,3 +889,5 @@ Source: `sai99claw/tabby_pool` default branch, commit 7a5c0cfb (read 2026-10-21 
 - `core/testrun.classify` + `Issuer.budget`/`gate_run`:case/unit/affected/base 共用;新的免費回合種類 `unfinished`。
 - 全套 2684 過;合併後兩個測試用 `Controller.__new__` 沒設 repo,已補。T20 test_3 是已知 flake。
 - 之後：F5(pid 重用)、F7(清理 worktree/分支)。請獨立審查者複查這批。
+- 複查後的修正已合入(D-126 第 5 點):`pool.frozen_refusal`/`merged.refusal`、`pool.set_group_state`、`group_wait_line`、`Issuer.loadable`。
+  合併後 T30 因第 4 項 off-by-one 紅(`seconds <= least`),已改成只擋 None。T20 test_2/test_3 是負載 flake,單獨重跑都過。
