@@ -872,3 +872,8 @@ Source: `sai99claw/tabby_pool` default branch, commit 7a5c0cfb (read 2026-10-21 
 - worker 交件後:`core/affected.py` 從非測試檔的 diff 抓函式名與被刪的舊字串,issuer 對引用它們的其他測試檔跑快速層
   (`devloop.affected_tests`,預設 30,0 關),base 上也紅的不算;紅了退回 worker。
 - 全套 2617 過，只有 test_pool_git backoff 紅(#47 負載 flake,單獨重跑過)。
+
+## 2026-12-03 issue #59(D-123 第 5 點)
+- #58 的 affected run 改成只當提醒、限時(`affected_tests_seconds` 300)、範圍縮小(檔 10、常見字串 >20 檔丟掉、id 200)。
+- 全套 2626 過，只有 T190 e 紅(負載 flake,單獨重跑三次都過)。
+- T 的 #595 更新 A 後可以 retry。
