@@ -7,6 +7,7 @@ the tab links and the asked tab into one page. Nothing here writes.
 
 import html
 import os
+import re
 import sys
 import time
 from urllib.parse import quote
@@ -21,7 +22,8 @@ from board_data import (USAGE_WINDOWS, account_usage, cooldown_text, cooldowns, 
     BLOCKED_TEXT, BLOCKER_TEXT, CATEGORY_TEXT, FILTER_STATES, HOST_CHARTS,
     HOST_WINDOWS, JOB_DIED, MEMBER_TEXT, NOTE_ACTIONS, RELEASE_TEXT, STATE_TEXT, TABLE_MEASURES, TOKEN_MEASURES, UNKNOWN,
     WAIT_PATH_TEXT, _clip, _num_key, _number, act_draft, act_label, cache_written, card_actions, cell, clock, cost_rows,
-    cost_value, dag_blocked, dag_blockers, dag_group_rows, dag_lanes, dag_last_regression, dag_layers, dag_node_live,
+    cost_value, GROUP_EDGE_TEXT, TICKET_EDGE_TEXT, dag_blocked, dag_blockers, dag_group_edges, dag_group_rows,
+    dag_lanes, dag_last_regression, dag_layers, dag_node_live,
     dag_now_parts, dag_opening, dag_shown, dag_wait_marks, dag_waits, decide_default, detail_wanted, feedback_text,
     group_category, group_shown, group_state_text, host_buckets, host_files, host_runs, host_samples, host_text,
     host_value, job_names, job_state, jobs_dir, last_acts, live_clock, live_decision_rows, live_elapsed,
@@ -59,8 +61,9 @@ def render_nav(shown, waiting=0):
         current = ' aria-current="page"' if name == shown else ""
         if name == "decide" and waiting:
             label = "%s (%d)" % (label, waiting)
+            current += ' class="has-wait"'
         links.append('<a href="?tab=%s"%s>%s</a>' % (e(name), current, e(label)))
-    return '<nav class="tabs">%s</nav>' % "".join(links)
+    return '<div class="navbar"><nav class="tabs">%s</nav></div>' % "".join(links)
 
 
 def render_phase(cfg, snap):
@@ -107,7 +110,10 @@ def render(cfg, snap, key=None, query=None, now=None):
     waiting = len(waiting_cards(snap, now))
     title = "devloop · " + cfg.name
     doc_title = ("(%d) " % waiting if waiting else "") + title
-    return "\n".join([PAGE_HEAD % {"title": e(title), "doc_title": e(doc_title), "now": e(clock(now))},
+    badge = ('<a class="waitbadge i-decide" href="?tab=decide" aria-label="%s">%d</a>'
+             % (e("要你判:%d 件" % waiting), waiting) if waiting else "")
+    return "\n".join([PAGE_HEAD % {"title": e(title), "doc_title": e(doc_title), "now": e(clock(now)),
+                                   "style": BASE_STYLE, "badge": badge},
                       render_metrics(snap), render_phase(cfg, snap), render_release_pause(snap),
                       render_nav(shown, waiting),
                       '<div id="tab-%s" class="tab">' % e(shown), body, "</div>",
@@ -116,20 +122,47 @@ def render(cfg, snap, key=None, query=None, now=None):
 
 # ---------------------------------------------------------------- tab: 要你判
 
-DECIDE_STYLE = ("<style>section.wait{background:var(--card);border:1px solid var(--line);border-left:4px solid var(--warn);"
-                "border-radius:8px;padding:10px 12px}section.wait p.want{margin:0;font-weight:700}"
-                "section.wait span.cat{color:var(--quiet);font-size:12px}section.wait p.last-act{margin:6px 0 0;font-size:12.5px}"
-                "form.act{display:grid;gap:6px;margin-top:8px}section.wait p.question{margin:8px 0 0;font-weight:700}"
-                ".option{display:grid;gap:4px;margin-top:6px;padding:6px 8px;border:1px solid var(--line);border-radius:8px}"
-                ".option[data-recommended]{border-color:var(--accent)}.option p.consequence{margin:0;font-size:12.5px;"
-                "color:var(--quiet)}section.wait p.recommendation{margin:6px 0 0;font-size:12.5px}</style>")
+DECIDE_STYLE = """<style>
+#tab-decide>section{display:grid;gap:var(--s3)}#tab-decide>section>h2{margin:0}
+section.wait{--kc:var(--warn);position:relative;display:grid;gap:var(--s2);background:var(--card);border:1px solid var(--line);border-left:4px solid var(--kc);border-radius:var(--r-lg);padding:var(--s3) var(--s4);box-shadow:var(--shadow);min-width:0}
+section.wait[data-kind=env],section.wait[data-kind=ticket],section.wait[data-kind=group]{--kc:var(--bad)}
+section.wait p.want{margin:0;font-weight:650;font-size:15px;line-height:1.45;display:flex;gap:8px;align-items:flex-start}
+section.wait p.want::before{content:"";flex:none;width:16px;height:16px;margin-top:3px;background:var(--kc);-webkit-mask:var(--glyph) center/contain no-repeat;mask:var(--glyph) center/contain no-repeat}
+section.wait{--glyph:var(--g-wait)}section.wait[data-kind=env],section.wait[data-kind=ticket],section.wait[data-kind=group]{--glyph:var(--g-stuck)}
+section.wait span.cat{justify-self:start;font-size:12px;font-weight:600;color:var(--kc);background:color-mix(in srgb,var(--kc) 12%,transparent);border-radius:999px;padding:1px 10px}
+section.wait pre{margin:0;padding:var(--s2) var(--s3);background:var(--sunken);border-radius:var(--r-sm);max-height:22em;overflow:auto}
+section.wait a.timeline{justify-self:start;font-size:13px}
+section.wait p.last-act{margin:0;font-size:12.5px;color:var(--quiet)}
+section.wait p.question{margin:var(--s2) 0 0;font-weight:650}
+.choices{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:var(--s2)}
+.option{display:grid;gap:6px;align-content:start;padding:var(--s2) var(--s3);border:1px solid var(--line);border-radius:var(--r-md);background:var(--card)}
+.option[data-recommended]{border-color:var(--accent);background:var(--accent-soft)}
+.option span.label{font-weight:650}.option button{justify-self:start;order:-2}.option p.consequence{order:-1}
+.option textarea{min-height:44px}
+.option[data-action=cancel] button,.option[data-action=group-cancel] button{color:var(--bad);border-color:var(--bad)}
+.option p.consequence{margin:0;font-size:12.5px;color:var(--quiet)}.option p.cli{margin:0;font:12px/1.5 var(--mono);overflow-wrap:anywhere}
+section.wait p.recommendation{margin:0;font-size:12.5px;color:var(--quiet)}
+form.act{display:grid;gap:var(--s2);padding-top:var(--s2);border-top:1px solid var(--line)}
+form.act>div{display:flex;flex-wrap:wrap;gap:var(--s2)}
+</style>"""
 
 
 # ---------------------------------------------------------------- tab: 進行中
 
-LIVE_STYLE = ("<style>#tab-live table.live td{vertical-align:top}#tab-live td.detail pre{max-height:20em;overflow:auto;"
-              "font-size:12px;margin:4px 0 0}#tab-live tr[data-state=ended]{color:var(--quiet)}"
-              "#tab-live a.refresh{float:right;font-size:13px}</style>")
+LIVE_STYLE = """<style>
+#tab-live table.live td{vertical-align:top}#tab-live td.detail pre{max-height:20em;overflow:auto;font-size:12px;margin:4px 0 0}
+#tab-live table.live td.what{font-weight:600;min-width:12em}#tab-live td.model,#tab-live td.slots{white-space:nowrap}
+#tab-live td.start,#tab-live td.elapsed{white-space:nowrap;font-variant-numeric:tabular-nums;color:var(--quiet)}
+#tab-live td.state{white-space:nowrap;font-weight:600;color:var(--sc,var(--ink))}
+#tab-live td.state::before{content:"";display:inline-block;vertical-align:-2px;width:12px;height:12px;margin-right:6px;background:var(--sc,var(--quiet));-webkit-mask:var(--glyph,var(--g-ready)) center/contain no-repeat;mask:var(--glyph,var(--g-ready)) center/contain no-repeat}
+#tab-live tr[data-state=running]{--sc:var(--st-running);--glyph:var(--g-running)}
+#tab-live tr[data-state=slot],#tab-live tr[data-state=quota],#tab-live tr[data-state=memory],#tab-live tr[data-state=deps],#tab-live tr[data-state=decision],#tab-live tr[data-state=machine]{--sc:var(--st-wait);--glyph:var(--g-wait)}
+#tab-live tr[data-state=ready]{--sc:var(--st-ready);--glyph:var(--g-ready)}
+#tab-live tr[data-state=ended]{color:var(--quiet);--sc:var(--st-cancelled);--glyph:var(--g-cancelled)}
+#tab-live td.detail code.run-dir{display:block;font-size:12px;color:var(--quiet)}
+#tab-live details summary{cursor:pointer;color:var(--accent);font-size:12.5px;min-height:24px}
+#tab-live p.why{margin:0 0 var(--s3);color:var(--quiet)}
+</style>"""
 
 
 def render_live_row(row, now, slots_text):
@@ -177,8 +210,8 @@ def render_live_tab(cfg, snap, key, query, now):
         reason, sentence = live_idle_reason(cfg, snap, now)
         out.append('<p class="why" data-why="%s">%s</p>' % (e(reason), e(sentence)))
     if not rows:
-        out.append('<p class="quiet">沒有在跑的。</p>')
-    out.append('<div class="scroll"><table class="live">')
+        out.append(empty_state("沒有在跑的。", "controller 派出的 agent、regression、修補和發版,每一件會在這裡一列,附上 log。", "live"))
+    out.append('<div class="scroll"%s><table class="live">' % ("" if rows else " hidden"))
     out.extend(render_live_row(r, now, slots_text) for r in rows)
     out.append("</table></div></section>")
     if key:
@@ -207,7 +240,7 @@ def render_options(c, may_submit):
     viewer gets the same text in div.option without a form."""
     if not c.get("options"):
         return ""
-    out = ['<p class="question">%s</p>' % e(c["question"])]
+    out = ['<p class="question">%s</p><div class="choices">' % e(c["question"])]
     for i, o in enumerate(c["options"], 1):
         action = o["action"]
         attrs = 'class="option" data-action="%s"%s' % (e(action), ' data-recommended="1"' if i == 1 else "")
@@ -229,7 +262,7 @@ def render_options(c, may_submit):
                    '<input type="hidden" name="action" value="%s"><input type="hidden" name="option" value="%d">'
                    '%s<button>%s</button>%s</form>'
                    % (attrs, e(c["subject"]), e(c["page"]), e(action), i, box, e(label), consequence))
-    out.append('<p class="recommendation">%s</p>' % e(c["recommendation"]))
+    out.append('</div><p class="recommendation">%s</p>' % e(c["recommendation"]))
     return "".join(out)
 
 
@@ -258,7 +291,7 @@ def render_decide_tab(cfg, snap, key, query, now):
     cards = waiting_cards(snap, now)
     out = [DECIDE_STYLE, "<section><h2>要你判</h2>"]
     if not cards:
-        out.append('<p class="quiet">沒有要你判的事。</p>')
+        out.append(empty_state("沒有要你判的事。", "卡住的票、要你決定的頁和環境壞了的頁會出現在這裡,每件一張卡,附上按鈕。"))
     last = last_acts(cfg) if cards else {}
     out.extend(render_card(c, card_actions(snap, c) if key else (), last.get(str(c["subject"])), bool(key))
                for c in cards)
@@ -266,11 +299,14 @@ def render_decide_tab(cfg, snap, key, query, now):
     return "\n".join(out)
 
 
-FILTER_STYLE = ("<style>form.filters{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center}"
-                "form.filters label{display:flex;gap:6px;align-items:center}"
-                "form.filters select,form.filters input[type=search]{font:inherit;padding:4px 8px;"
-                "border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--ink)}"
-                "</style>")
+FILTER_STYLE = """<style>
+form.filters{display:flex;flex-wrap:wrap;gap:var(--s2) var(--s4);align-items:center;padding:var(--s3) var(--s4);margin-bottom:var(--s2);background:var(--card);border:1px solid var(--line);border-radius:var(--r-lg)}
+form.filters label{display:flex;gap:6px;align-items:center;color:var(--quiet);font-size:13px}
+form.filters input[type=search]{min-width:12em}
+#tab-tickets td:last-child{min-width:14em}
+#tab-tickets section>p.quiet{margin:0 0 var(--s2);font-size:12.5px;font-variant-numeric:tabular-nums}
+@media (max-width:640px){form.filters label{flex:1 1 100%}form.filters select,form.filters input[type=search]{flex:1;min-width:0}}
+</style>"""
 
 
 def render_filters(snap, f):
@@ -295,7 +331,7 @@ def render_filters(snap, f):
     return "".join(parts)
 
 
-REQUEST_FORM = ("<section><h2>交代新的事</h2><form method='post' action='request' class='ask'>"
+REQUEST_FORM = ("<section class='request'><h2>交代新的事</h2><form method='post' action='request' class='ask'>"
                 "<textarea name='text' data-draft='request' rows='5' maxlength='8000' required "
                 "placeholder='像跟主線說話一樣寫:要做什麼、為什麼'></textarea>"
                 "<div><button>交給開題者</button> <span class='quiet'>跟在主線下 ticket_creator.py "
@@ -366,7 +402,7 @@ def render_tickets_tab(cfg, snap, key, query, now):
     pages = [(k, v) for k, v in sorted(snap.inbox.items(), reverse=True) if not v.get("acked")]
     out.append('<section><h2>等你處理(收件匣未讀)</h2>')
     if not pages:
-        out.append("<p class='quiet'>沒有。</p>")
+        out.append(empty_state("沒有。", "未讀的頁會在這裡;要你決定的事在「要你判」分頁。"))
     for name, p in pages:
         out.append("<div class='page k-%s'><div class='ph'>%s · %s · %s</div><pre>%s</pre>" % (
             e(p.get("kind")), e(p.get("kind")), e(p.get("ref")), e(p.get("at")), e(p.get("text"))))
@@ -389,17 +425,28 @@ def render_tickets_tab(cfg, snap, key, query, now):
     return "\n".join(out)
 
 
+def empty_state(sentence, hint, icon="empty"):
+    """An empty state: the sentence as before (p.quiet) and one helpful line under it."""
+    return '<div class="empty i-%s"><p class="quiet">%s</p><p class="hint">%s</p></div>' % (e(icon), e(sentence), e(hint))
+
+
 def stub_tab(heading):
     return "<section><h2>%s</h2><p class='quiet'>還沒有內容。</p></section>" % e(heading)
 
 
 # ---------------------------------------------------------------- detail views
 
-DETAIL_STYLE = ("<style>section.detail dl{display:grid;grid-template-columns:max-content 1fr;gap:4px 12px}"
-                "section.detail dt{color:var(--quiet)}section.detail dd{margin:0}"
-                "ol.timeline{padding-left:20px}ol.timeline li{margin:2px 0}"
-                "ol.timeline li[data-kind=run]{color:var(--quiet)}"
-                "table.cost td.n{text-align:right;font-variant-numeric:tabular-nums}</style>")
+DETAIL_STYLE = """<style>
+section.detail{display:grid;gap:var(--s2)}section.detail h2{font-size:17px}
+section.detail dt{color:var(--quiet);font-size:12.5px}section.detail dd{margin:0;min-width:0;overflow-wrap:anywhere}
+section.detail dd ol,section.detail dd ul{margin:0;padding-left:20px}
+ol.timeline{margin:0;padding:var(--s2) var(--s4) var(--s2) 36px;background:var(--card);border:1px solid var(--line);border-radius:var(--r-lg);font-size:13px}
+ol.timeline li{margin:3px 0;padding-left:4px;overflow-wrap:anywhere}ol.timeline li::marker{color:var(--quiet);font-variant-numeric:tabular-nums}
+ol.timeline time{font-family:var(--mono);font-size:12px;color:var(--quiet)}
+ol.timeline li[data-kind=run]{color:var(--quiet)}
+table.cost td.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}table.cost tr.total td{font-weight:650;background:var(--sunken)}
+a.back{display:inline-flex;align-items:center;min-height:32px}
+</style>"""
 EVENT_FIELDS = ("round", "reason", "target", "group", "note", "source")
 COST_COLUMNS = (("role", "角色"), ("model", "模型"), ("effort", "強度"), ("round", "輪"), ("seconds", "秒"),
                 ("outcome", "結果"), ("input_tokens", "input"), ("output_tokens", "output"),
@@ -502,39 +549,57 @@ def render_group_detail(snap, gid, now=None):
 def render_detail(snap, wanted, now=None):
     kind, ident = wanted
     body = render_ticket_detail(snap, ident) if kind == "ticket" else render_group_detail(snap, ident, now)
-    return "\n".join([DETAIL_STYLE, '<p><a href="?tab=tickets">← 所有票</a></p>', body])
+    return "\n".join([DETAIL_STYLE, '<p><a class="back" href="?tab=tickets">← 所有票</a></p>', body])
 
 
 # ---------------------------------------------------------------- tab: DAG
 
-DAG_NODE_W, DAG_NODE_H, DAG_COL_W, DAG_ROW_H = 260, 38, 310, 50
-DAG_LIVE_H, DAG_NODE_GAP = 15, 12
-DAG_LANE_HEAD, DAG_LANE_GAP, DAG_PAD = 26, 12, 12
-DAG_OPEN_H = 22
+DAG_NODE_W, DAG_NODE_H, DAG_COL_W = 236, 38, 252
+DAG_LIVE_H, DAG_ROW_GAP = 15, 30
+DAG_LANE_HEAD, DAG_LANE_GAP, DAG_PAD, DAG_LANE_FOOT = 30, 26, 12, 14
+DAG_OPEN_H, DAG_RAIL, DAG_MIN_W = 22, 14, 640
+GROUP_STATE_TONE = {"landed": "landed", "cancelled": "cancelled", "stuck": "stuck", "open": "ready",
+                    "pr": "running", "fixing": "running", "verified": "merged"}
 DAG_STYLE = """<style>
-#tab-dag{--s-ready:#5c6670;--s-running:#1f6f8b;--s-merged:#3d7a46;--s-landed:#2f5d3a;--s-stuck:#a23b2a;--s-cancelled:#8b8f94;--chain:#c0392b;--wait:#c27c0e}
-@media (prefers-color-scheme:dark){#tab-dag{--s-ready:#98a4ad;--s-running:#6fb7d0;--s-merged:#7fc28a;--s-landed:#5f9e6c;--s-stuck:#e08a7a;--s-cancelled:#6c7378;--chain:#ff7a6b;--wait:#f2b84b}}
-#tab-dag a.refresh{float:right;font-size:13px}
-#tab-dag .dagbox{padding:8px}#tab-dag svg{display:block}
-#tab-dag .lane rect.band{fill:var(--bg);stroke:var(--line)}#tab-dag .lane text.lh{fill:var(--quiet);font-size:12px}
-#tab-dag .opening rect.band{fill:var(--bg);stroke:var(--wait)}#tab-dag .opening text.lh{fill:var(--quiet);font-size:12px}
+#tab-dag{--s-ready:#475569;--s-running:#1d4ed8;--s-merged:#137333;--s-landed:#14532d;--s-stuck:#b91c1c;--s-cancelled:#5b6676;--chain:#b91c1c;--wait:#a3530a;--gedge:#6d28d9}
+@media (prefers-color-scheme:dark){#tab-dag{--s-ready:#9da7b3;--s-running:#6ea8fe;--s-merged:#56d364;--s-landed:#3fb950;--s-stuck:#ff7b72;--s-cancelled:#8b949e;--chain:#ff7b72;--wait:#e3b341;--gedge:#c4a5ff}}
+#tab-dag>section>p.quiet{margin:0 0 var(--s2);font-size:13px;max-width:96ch}
+#tab-dag .dagbox{padding:var(--s2)}#tab-dag svg{display:block;font-family:inherit}
+#tab-dag rect.lane-bg{fill:var(--sunken)}#tab-dag .lane rect.band{fill:none;stroke:var(--line)}
+#tab-dag .lane text.lh{fill:var(--ink);font-size:12px;font-weight:600;paint-order:stroke;stroke:var(--sunken);stroke-width:6px;stroke-linejoin:round}
+#tab-dag .lane text.lh a{fill:var(--accent);text-decoration:underline}
+#tab-dag .lane[data-tone=stuck] rect.band{stroke:var(--s-stuck);stroke-width:1.5}#tab-dag .lane[data-tone=running] rect.band{stroke:var(--s-running)}
+#tab-dag .lane[data-tone=landed] rect.band,#tab-dag .lane[data-tone=cancelled] rect.band{stroke-dasharray:4 3}
+#tab-dag .opening rect.band{fill:var(--sunken);stroke:var(--wait);stroke-dasharray:4 3}#tab-dag .opening text.lh{fill:var(--wait);font-size:12px;font-weight:600}
 #tab-dag .open-item rect{fill:var(--card);stroke:var(--wait)}#tab-dag .open-item text{fill:var(--ink);font-size:12px}
-#tab-dag .node rect{fill:var(--card);stroke:var(--sc,var(--line));stroke-width:1.5}#tab-dag .node text{fill:var(--ink);font-size:12px}
-#tab-dag .node text.st{fill:var(--sc,var(--quiet));font-size:11px}
-#tab-dag .node text.live{fill:var(--ink);font-size:11px}
-#tab-dag .node text.wait{fill:var(--wait);font-size:11px}
+#tab-dag .node rect{fill:var(--card);fill:color-mix(in srgb,var(--sc,var(--line)) 7%,var(--card));stroke:var(--sc,var(--line));stroke-width:1.5;transition:stroke-width var(--dur) var(--ease)}
+#tab-dag .node text{fill:var(--ink);font-size:12px}#tab-dag .node text:first-of-type{font-weight:600}
+#tab-dag .node text.st{fill:var(--sc,var(--quiet));font-size:11px;font-weight:600}
+#tab-dag .node use.glyph{color:var(--sc,var(--quiet))}
+#tab-dag .node text.live{fill:var(--quiet);font-size:11px;font-weight:400}
+#tab-dag .node text.wait{fill:var(--wait);font-size:11px;font-weight:600}
 #tab-dag .s-ready{--sc:var(--s-ready)}#tab-dag .s-running{--sc:var(--s-running)}#tab-dag .s-merged{--sc:var(--s-merged)}
 #tab-dag .s-landed{--sc:var(--s-landed)}#tab-dag .s-stuck{--sc:var(--s-stuck)}#tab-dag .s-cancelled{--sc:var(--s-cancelled)}
 #tab-dag .node.blocked rect{stroke:var(--chain);stroke-dasharray:5 3;stroke-width:2}
 #tab-dag .node.blocker rect{stroke:var(--chain);stroke-width:3.5}
-#tab-dag path.edge{fill:none;stroke:var(--quiet);stroke-width:1.3}#tab-dag path.edge.wait{stroke:var(--wait);stroke-width:2.5}
+#tab-dag svg a:hover .node rect{stroke-width:2.75}#tab-dag svg a:focus{outline:none}#tab-dag svg a:focus-visible .node rect{stroke:var(--focus);stroke-width:3.5}
+#tab-dag path.edge{fill:none;stroke:var(--quiet);stroke-width:1.4}#tab-dag path.edge.wait{stroke:var(--wait);stroke-width:2.5}
 #tab-dag path.edge.chain{stroke:var(--chain);stroke-width:3}
 #tab-dag path.lanewait{fill:none;stroke:var(--wait);stroke-width:2;stroke-dasharray:6 3}#tab-dag path.lanewait.chain{stroke:var(--chain)}
-#tab-dag .legend{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:12.5px;align-items:center}
-#tab-dag .legend span{display:inline-flex;gap:6px;align-items:center}
-#tab-dag .legend i{display:inline-block;width:14px;height:10px;border-radius:3px;border:2px solid var(--sc,var(--line));background:var(--card)}
+#tab-dag path.gedge{fill:none;stroke:var(--gedge);stroke-width:2.25}#tab-dag path.gedge.ge-after{stroke-width:3}
+#tab-dag path.gedge.ge-hold{stroke-width:1.75;stroke-dasharray:2 4;stroke-linecap:round}
+#tab-dag marker polygon{fill:var(--quiet)}#tab-dag marker.m-wait polygon{fill:var(--wait)}#tab-dag marker.m-chain polygon{fill:var(--chain)}
+#tab-dag marker.m-group polygon{fill:var(--gedge)}
+#tab-dag .legend{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:12.5px;align-items:center;margin-bottom:var(--s3)}
+#tab-dag .legend span{display:inline-flex;gap:6px;align-items:center;white-space:nowrap}
+#tab-dag .legend i{display:inline-block;width:16px;height:12px;border-radius:3px;border:2px solid var(--sc,var(--line));background:var(--card)}
+#tab-dag .legend span[class*=g-] i{border:0;border-radius:0;width:12px;height:12px;background:var(--sc);-webkit-mask:var(--glyph) center/contain no-repeat;mask:var(--glyph) center/contain no-repeat}
 #tab-dag .legend i.blocked{border:2px dashed var(--chain)}#tab-dag .legend i.blocker{border:3px solid var(--chain)}
 #tab-dag .legend i.wait{border:2px solid var(--wait)}
+#tab-dag .legend i.tline,#tab-dag .legend i.gline{width:22px;height:0;border:0;border-radius:0;border-top:2px solid var(--quiet);background:none}
+#tab-dag .legend .ge-deps i.gline{border-top:2.5px solid var(--gedge)}#tab-dag .legend .ge-after i.gline{border-top:3.5px solid var(--gedge)}
+#tab-dag .legend .ge-hold i.gline{border-top:2px dotted var(--gedge)}
+#tab-dag .legend b{font-weight:600;color:var(--quiet);margin-right:2px}
 </style>"""
 
 
@@ -573,35 +638,94 @@ def dag_lane_title(cfg, g, gid, label, rows, now, snap):
     return " · ".join(parts), "".join(attrs)
 
 
+def _text_px(text):
+    """A rough width in px of `text` at 12px: wide (CJK) characters 12, others 7."""
+    return sum(12 if ord(ch) > 0x2e7f else 7 for ch in str(text))
+
+
+def _vcurve(x1, y1, x2, y2, bend=None, rise=0):
+    """A line from (x1, y1) to (x2, y2) that leaves and arrives vertically. With `bend` (px) the change
+    of column happens in a gap: straight on for `rise` px, then within `bend` px, and the rest runs
+    straight in the end's column."""
+    if bend is None or x1 == x2 or abs(y2 - y1) <= rise + bend:
+        mid = (y1 + y2) / 2.0
+        return "M%g %g C%g %g %g %g %g %g" % (x1, y1, x1, mid, x2, mid, x2, y2)
+    way = -1 if y2 < y1 else 1
+    ys = y1 + way * rise
+    yb = ys + way * bend
+    mid = (ys + yb) / 2.0
+    lead = "M%g %g" % (x1, y1) + (" L%g %g" % (x1, ys) if rise else "")
+    return "%s C%g %g %g %g %g %g L%g %g" % (lead, x1, mid, x2, mid, x2, yb, x2, y2)
+
+
+def _edge_ends(src, dst):
+    """(x1, y1, x2, y2) of a line from box src to box dst (x, y, w, h): from the facing sides, so a
+    line to a box above leaves the top of src and enters the bottom of dst."""
+    (sx, sy, sw, sh), (dx, dy, dw, dh) = src, dst
+    if sy >= dy + dh:          # dst above
+        return sx + sw / 2.0, sy, dx + dw / 2.0, dy + dh
+    if dy >= sy + sh:          # dst below
+        return sx + sw / 2.0, sy + sh, dx + dw / 2.0, dy
+    if sx <= dx:               # side by side
+        return sx + sw, sy + sh / 2.0, dx, dy + dh / 2.0
+    return sx, sy + sh / 2.0, dx + dw, dy + dh / 2.0
+
+
+def dag_columns(snap, shown, row_of):
+    """{id: column}: tickets placed from the bottom row up so a dependency's line can run straight up.
+    row_of maps each shown id to its global row (0 = top). A ticket takes the column of one of its
+    dependencies when that column is free in its row and in every row between it and its farthest
+    dependency, else the leftmost column that is; the rows in between keep that column for its lines,
+    so no line runs through a node. Tickets without shown dependencies take the leftmost free column."""
+    used = set()       # (row, column) taken by a node or a line
+    cols = {}
+    order = sorted(shown, key=lambda i: (-row_of[i], not dagmod.deps(snap.dag, i), _num_key(i)))
+    for ident in order:
+        r = row_of[ident]
+        below = [d for d in dagmod.deps(snap.dag, ident) if d in shown and row_of[d] > r]
+        far = max([row_of[d] for d in below] or [r + 1])
+        span = range(r, far)
+
+        def free(c):
+            return all((k, c) not in used for k in span)
+        wanted = [cols[d] for d in sorted(below, key=lambda d: (row_of[d], _num_key(d)))]
+        c = next((c for c in wanted if free(c)), None)
+        if c is None:
+            c = 0
+            while not free(c):
+                c += 1
+        cols[ident] = c
+        used.update((k, c) for k in span)
+    return cols
+
+
+def _dag_defs():
+    """Arrowheads (one per edge style) and one <symbol> per state glyph (no <path>: readers walk paths as edges)."""
+    markers = "".join(
+        '<marker id="dag-arrow%s" class="m%s" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="%s" markerHeight="%s" '
+        'orient="auto" markerUnits="userSpaceOnUse"><polygon points="0,1 10,5 0,9"/></marker>'
+        % (suffix, suffix, size, size) for suffix, size in (("", 9), ("-wait", 11), ("-chain", 12), ("-group", 12)))
+    symbols = "".join(
+        '<symbol id="dag-g-%s" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" '
+        'stroke-linecap="round" stroke-linejoin="round">%s</symbol>' % (state, body.replace("C", "currentColor"))
+        for state, body in STATE_GLYPHS.items())
+    return "<defs>%s%s</defs>" % (markers, symbols)
+
+
 def dag_svg(snap, shown, layers, blocked, blockers, cfg=None, live=None, now=None):
-    """The <svg id="dag">: lanes as bands top to bottom, layers as columns left to right."""
+    """The <svg id="dag">, flowing top to bottom from new to old: the 待開 lane, then one band per
+    lane in dag_lanes order (newest first). Inside a band each row holds one layer, the highest on top,
+    so a ticket sits above what it depends on; a ticket edge runs from the dependency up to the ticket
+    that waits for it, arrow at the waiting end. Group edges (dag_group_edges) run along rails left of
+    the bands, from the group waited for to the group that waits, arrow at the waiting band."""
     lanes = dag_lanes(snap, shown)
-    cells = {}
+    gedges = dag_group_edges(snap, [gid for gid, _ in lanes])
+    rows = {}
     for ident in shown:
-        cells.setdefault(((snap.tickets[ident].get("group") or ""), layers[ident]), []).append(ident)
-    for v in cells.values():
-        v.sort(key=_num_key)
-    ncols = 1 + max(layers.values())
-    width = DAG_PAD * 2 + 90 + ncols * DAG_COL_W
-    pos, lane_out, y = {}, [], DAG_PAD
-    opening = dag_opening(snap, live, now)
-    if opening:
-        oh = DAG_LANE_HEAD + len(opening) * (DAG_OPEN_H + 4)
-        part = ['<g class="opening" data-lane="待開">',
-                '<rect class="band" x="%d" y="%d" width="%d" height="%d" rx="8"/>'
-                % (DAG_PAD, y, width - 2 * DAG_PAD, oh),
-                '<text class="lh" x="%d" y="%d">待開</text>' % (DAG_PAD + 8, y + 17)]
-        iy = y + DAG_LANE_HEAD
-        for attrs, text, href in opening:
-            box = ('<g class="open-item"%s><rect x="%d" y="%d" width="%d" height="%d" rx="5"/>'
-                   '<text x="%d" y="%d">%s</text></g>' % (
-                       "".join(' %s="%s"' % (a, e(v)) for a, v in attrs.items()),
-                       DAG_PAD + 8, iy, width - 2 * DAG_PAD - 16, DAG_OPEN_H, DAG_PAD + 16, iy + 15, e(text)))
-            part.append('<a href="%s">%s</a>' % (e(href), box) if href else box)
-            iy += DAG_OPEN_H + 4
-        part.append("</g>")
-        lane_out.append("\n".join(part))
-        y += oh + DAG_LANE_GAP
+        rows.setdefault(snap.tickets[ident].get("group") or "", {}).setdefault(layers[ident], []).append(ident)
+    for by_layer in rows.values():
+        for v in by_layer.values():
+            v.sort(key=_num_key)
     lines = dict((i, dag_node_live(i, live, cfg, now)) for i in shown)
     waits = dag_waits(cfg, snap, shown, live) if cfg is not None else {}
     for ident, (kind, text, on, _) in waits.items():
@@ -610,28 +734,55 @@ def dag_svg(snap, shown, layers, blocked, blockers, cfg=None, live=None, now=Non
             attrs["data-wait-on"] = " ".join(on)
         lines[ident] = lines[ident] + [(text, attrs)]
     wait_edges, lane_lines = dag_wait_marks(snap, shown, waits)
-    lane_y = {}
     node_h = dict((i, DAG_NODE_H + DAG_LIVE_H * len(lines[i])) for i in shown)
+
+    band_x = DAG_PAD + (10 + DAG_RAIL * len(gedges) if gedges else 0)
+    node_x0 = band_x + 14
+    row_of, n = {}, 0
+    for gid, _ in lanes:
+        for layer in sorted(rows.get(gid, {}), reverse=True):
+            row_of.update((i, n) for i in rows[gid][layer])
+            n += 1
+    column = dag_columns(snap, shown, row_of)
+    cols = 1 + max(column.values())
+    titles = dict((gid, dag_lane_title(cfg, snap.groups.get(gid), gid, label, live, now, snap)) for gid, label in lanes)
+    opening = dag_opening(snap, live, now)
+    width = max(DAG_MIN_W, node_x0 + cols * DAG_COL_W - (DAG_COL_W - DAG_NODE_W) + 14 + DAG_PAD,
+                max([band_x + 24 + _text_px(html.unescape(re.sub(r"<[^>]*>", "", t))) + DAG_PAD
+                     for t, _ in titles.values()] or [0]),
+                max([band_x + 40 + _text_px(text) + DAG_PAD for _, text, _ in opening] or [0]))
+    band_w = width - band_x - DAG_PAD
+
+    pos, lane_out, lane_box, backs, y = {}, [], {}, [], DAG_PAD
+    if opening:
+        oh = DAG_LANE_HEAD + len(opening) * (DAG_OPEN_H + 4) + 6
+        part = ['<g class="opening" data-lane="待開">',
+                '<rect class="band" x="%d" y="%d" width="%d" height="%d" rx="8"/>' % (band_x, y, band_w, oh),
+                '<text class="lh" x="%d" y="%d">待開</text>' % (band_x + 12, y + 19)]
+        iy = y + DAG_LANE_HEAD
+        for attrs, text, href in opening:
+            box = ('<g class="open-item"%s><rect x="%d" y="%d" width="%d" height="%d" rx="5"/>'
+                   '<text x="%d" y="%d">%s</text></g>' % (
+                       "".join(' %s="%s"' % (a, e(v)) for a, v in attrs.items()),
+                       band_x + 12, iy, band_w - 24, DAG_OPEN_H, band_x + 22, iy + 15, e(text)))
+            part.append('<a href="%s">%s</a>' % (e(href), box) if href else box)
+            iy += DAG_OPEN_H + 4
+        part.append("</g>")
+        lane_out.append("\n".join(part))
+        y += oh + DAG_LANE_GAP
     for gid, label in lanes:
-        height = DAG_LANE_HEAD + max(
-            sum(node_h[i] + DAG_NODE_GAP for i in v)
-            for (g, _), v in cells.items() if g == gid)
-        title, lane_attrs = dag_lane_title(cfg, snap.groups.get(gid), gid, label, live, now, snap)
-        lane_y[gid] = y
-        part = ['<g class="lane" data-group="%s"%s>' % (e(gid), lane_attrs),
-                '<rect class="band" x="%d" y="%d" width="%d" height="%d" rx="8"/>'
-                % (DAG_PAD, y, width - 2 * DAG_PAD, height),
-                '<text class="lh" x="%d" y="%d">%s</text>' % (DAG_PAD + 8, y + 17, title)]
-        for (g, col), idents in sorted(cells.items(), key=lambda kv: kv[0][1]):
-            if g != gid:
-                continue
-            cur = y + DAG_LANE_HEAD
+        title, lane_attrs = titles[gid]
+        g = snap.groups.get(gid)
+        tone = GROUP_STATE_TONE.get((g or {}).get("state")) if gid else None
+        part = []
+        cur = y + DAG_LANE_HEAD
+        for layer in sorted(rows.get(gid, {}), reverse=True):
+            idents = rows[gid][layer]
+            row_h = max(node_h[i] for i in idents)
             for ident in idents:
                 t = snap.tickets[ident]
-                x = DAG_PAD + 90 + col * DAG_COL_W
-                ny = cur
-                cur += node_h[ident] + DAG_NODE_GAP
-                pos[ident] = (x, ny)
+                x, ny = node_x0 + column[ident] * DAG_COL_W, cur
+                pos[ident] = (x, ny, DAG_NODE_W, node_h[ident])
                 state = str(t.get("state") or "")
                 cls = ["node", "s-" + state]
                 extra = ""
@@ -652,52 +803,83 @@ def dag_svg(snap, shown, layers, blocked, blockers, cfg=None, live=None, now=Non
                 nlive = len(lines[ident]) - (1 if ident in waits else 0)
                 live_text = "".join(
                     '<text class="%s" x="%d" y="%d"%s>%s</text>' % (
-                        "live" if k < nlive else "wait", x + 8, ny + 31 + DAG_LIVE_H * (k + 1),
+                        "live" if k < nlive else "wait", x + 10, ny + 31 + DAG_LIVE_H * (k + 1),
                         "".join(' %s="%s"' % (a, e(v)) for a, v in attrs.items()), e(text))
                     for k, (text, attrs) in enumerate(lines[ident]))
+                glyph = ('<use class="glyph" href="#dag-g-%s" x="%d" y="%d" width="11" height="11"/>'
+                         % (e(state), x + 10, ny + 21) if state in STATE_GLYPHS else "")
                 part.append('<a href="?ticket=%s"><g class="%s" data-id="%s" data-state="%s" data-group="%s" '
                             'data-layer="%d"%s><title>#%s %s</title>'
                             '<rect x="%d" y="%d" width="%d" height="%d" rx="6"/>'
-                            '<text x="%d" y="%d">#%s %s</text><text class="st" x="%d" y="%d">%s</text>%s</g></a>' % (
+                            '<text x="%d" y="%d">#%s %s</text>%s<text class="st" x="%d" y="%d">%s</text>%s</g></a>' % (
                                 e(ident), e(" ".join(cls)), e(ident), e(state), e(t.get("group") or ""),
                                 layers[ident], extra, e(ident), e(t.get("title")),
                                 x, ny, DAG_NODE_W, node_h[ident],
-                                x + 8, ny + 16, e(ident), e(_clip(t.get("title"), 12)),
-                                x + 8, ny + 31, e(state_text), live_text))
-        part.append("</g>")
-        lane_out.append("\n".join(part))
+                                x + 10, ny + 16, e(ident), e(_clip(t.get("title"), 12)), glyph,
+                                x + 26 if glyph else x + 10, ny + 31, e(state_text), live_text))
+            cur += row_h + DAG_ROW_GAP
+        height = cur - DAG_ROW_GAP - y + DAG_LANE_FOOT
+        lane_box[gid] = (band_x, y, band_w, height)
+        backs.append('<rect class="lane-bg" x="%d" y="%d" width="%d" height="%d" rx="8"/>' % (band_x, y, band_w, height))
+        head = ['<g class="lane" data-group="%s"%s%s>' % (e(gid), ' data-tone="%s"' % e(tone) if tone else "", lane_attrs),
+                '<rect class="band" x="%d" y="%d" width="%d" height="%d" rx="8"/>' % (band_x, y, band_w, height),
+                '<text class="lh" x="%d" y="%d">%s</text>' % (band_x + 12, y + 19, title)]
+        lane_out.append("\n".join(head + part + ["</g>"]))
         y += height + DAG_LANE_GAP
+
     edges = []
     for a in sorted(shown, key=_num_key):
         for b in dagmod.deps(snap.dag, a):
             if b not in shown:
                 continue
             chain = a in blocked and (b in blocked or b in blockers)
-            (bx, by), (ax, ay) = pos[b], pos[a]
-            x1, y1, x2, y2 = bx + DAG_NODE_W, by + DAG_NODE_H / 2, ax, ay + DAG_NODE_H / 2
-            mid = (x1 + x2) / 2
-            edges.append('<path class="edge%s%s" data-from="%s" data-to="%s" d="M%g %g C%g %g %g %g %g %g"/>' % (
-                " wait" if (b, a) in wait_edges else "", " chain" if chain else "",
-                e(b), e(a), x1, y1, mid, y1, mid, y2, x2, y2))
+            wait = (b, a) in wait_edges
+            # a line leaving the top row of a band changes column in the gap above the band, not
+            # across the band's title
+            top = lane_box[snap.tickets[b].get("group") or ""][1]
+            rise = DAG_LANE_HEAD + 4 if pos[b][1] == top + DAG_LANE_HEAD and pos[a][1] < top else 0
+            edges.append('<path class="edge%s%s" data-from="%s" data-to="%s" d="%s" marker-end="url(#dag-arrow%s)"/>' % (
+                " wait" if wait else "", " chain" if chain else "", e(b), e(a),
+                _vcurve(*_edge_ends(pos[b], pos[a]), bend=(DAG_LANE_GAP if rise else DAG_ROW_GAP) - 8, rise=rise),
+                "-chain" if chain else ("-wait" if wait else "")))
     for gid, a, stuck in lane_lines:
-        if gid not in lane_y or a not in pos:
+        if gid not in lane_box or a not in pos:
             continue
-        (ax, ay), x1, y1 = pos[a], DAG_PAD + 8, lane_y[gid] + DAG_LANE_HEAD - 4
-        x2, y2 = ax, ay + DAG_NODE_H / 2
-        mid = (x1 + x2) / 2
-        edges.append('<path class="lanewait%s" data-from="lane:%s" data-to="%s" d="M%g %g C%g %g %g %g %g %g"/>' % (
-            " chain" if stuck else "", e(gid), e(a), x1, y1, mid, y1, mid, y2, x2, y2))
+        bx, by, _, bh = lane_box[gid]
+        x1, y1, x2, y2 = _edge_ends((bx + 18, by, 0, bh), pos[a])
+        edges.append('<path class="lanewait%s" data-from="lane:%s" data-to="%s" d="%s" marker-end="url(#dag-arrow%s)"/>' % (
+            " chain" if stuck else "", e(gid), e(a), _vcurve(x1, y1, x2, y2), "-chain" if stuck else "-wait"))
+
+    rails = []
+    place = dict((gid, i) for i, (gid, _) in enumerate(lanes))
+    for k, (frm, to, kinds) in enumerate(sorted(gedges, key=lambda ge: (abs(place[ge[0]] - place[ge[1]]), place[ge[1]]))):
+        rx = band_x - 10 - DAG_RAIL * k
+        y1, y2 = lane_box[frm][1] + 14 + 4 * (k % 3), lane_box[to][1] + 14 + 4 * (k % 3)
+        r = min(6, abs(y2 - y1) / 2.0)
+        sign = -1 if y2 < y1 else 1
+        d = ("M%g %g H%g Q%g %g %g %g V%g Q%g %g %g %g H%g"
+             % (band_x, y1, rx + r, rx, y1, rx, y1 + sign * r, y2 - sign * r, rx, y2, rx + r, y2, band_x - 1))
+        text = "%s 等 %s:%s" % (to, frm, "、".join(GROUP_EDGE_TEXT[k_] for k_ in kinds))
+        rails.append('<path class="gedge %s" data-from="group:%s" data-to="group:%s" data-kinds="%s" d="%s" '
+                     'marker-end="url(#dag-arrow-group)"><title>%s</title></path>'
+                     % (" ".join("ge-" + k_ for k_ in kinds), e(frm), e(to), e(" ".join(kinds)), d, e(text)))
     height = y - DAG_LANE_GAP + DAG_PAD
+    # Paint order: lane fills, then the lines, then the lanes' frames, titles and nodes, so a line runs
+    # under a title (which keeps a halo) and ends at a node's border. Lines stay outside any <g>: the
+    # first <g> of the svg is the 待開 lane, or the first lane.
     return ('<svg id="dag" xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" viewBox="0 0 %d %d" '
-            'role="img" aria-label="票的相依圖">\n%s\n<g class="edges">%s</g>\n</svg>'
-            % (width, height, width, height, "\n".join(lane_out), "".join(edges)))
+            'role="img" aria-label="票的相依圖:上面是新的,下面是舊的">\n%s\n%s\n%s\n%s\n%s\n</svg>'
+            % (width, height, width, height, _dag_defs(), "".join(backs), "".join(rails), "".join(edges),
+               "\n".join(lane_out)))
 
 
 def render_dag_legend():
-    items = ['<span class="s-%s"><i></i>%s</span>' % (e(s), e(text)) for s, text in STATE_TEXT.items()]
+    items = ['<span class="s-%s g-%s"><i></i>%s</span>' % (e(s), e(s), e(text)) for s, text in STATE_TEXT.items()]
     items.append('<span><i class="blocked"></i>%s</span>' % e(BLOCKED_TEXT))
     items.append('<span><i class="blocker"></i>%s</span>' % e(BLOCKER_TEXT))
     items.append('<span><i class="wait"></i>%s</span>' % e(WAIT_PATH_TEXT))
+    items.append('<span><i class="tline"></i>%s</span>' % e(TICKET_EDGE_TEXT))
+    items.extend('<span class="ge-%s"><i class="gline"></i>%s</span>' % (e(k), e(text)) for k, text in GROUP_EDGE_TEXT.items())
     return '<div class="legend">%s</div>' % "".join(items)
 
 
@@ -709,23 +891,27 @@ def render_dag_tab(cfg, snap, query, now):
     toggle = ('<a href="?tab=dag">收起已落地與已取消</a>' if done
               else '<a href="%s">顯示已落地與已取消</a>' % e("?tab=dag&done=1"))
     refresh = '<a class="refresh" href="%s">重新整理</a>' % e("?tab=dag&done=1" if done else "?tab=dag")
-    out = [DAG_STYLE, '<section><h2>DAG</h2>%s<p class="quiet">一欄 = 一層相依,一條帶 = 一個整合分支;紅線是卡住的鏈。 %s</p>'
+    out = [DAG_STYLE, '<section>%s<h2>DAG</h2><p class="quiet">由上到下是由新到舊:最上面是待開與未分組的票,'
+           '往下是鏈上越早落地的整合分支,最下面是已落地的。一條帶 = 一個整合分支,帶裡一列 = 一層相依;'
+           '箭頭從被依賴的票往上指向等它的票,左側的紫線是組與組的相依;紅線是卡住的鏈。 %s</p>'
            % (refresh, toggle), render_dag_legend()]
     if not shown:
-        out.append("<p class='quiet'>沒有要顯示的票</p></section>")
+        out.append(empty_state("沒有要顯示的票", "還沒落地的票會畫在這裡;要看已落地與已取消的,按上面的連結。", "dag") + "</section>")
         return "\n".join(out)
     layers = dag_layers(snap, shown)
-    out.append('<div class="scroll dagbox">%s</div></section>' % dag_svg(
+    out.append('<div class="scroll dagbox" tabindex="0" role="region" aria-label="DAG 圖(可捲動)">%s</div></section>' % dag_svg(
         snap, shown, layers, blocked, blockers, cfg, [r for r in live_rows(cfg, snap, now) if r["state"] != "ended"], now))
     return "\n".join(out)
 
 
 TOKEN_STYLE = """<style>
 #tab-tokens td.n{text-align:right;font-variant-numeric:tabular-nums}
-#tab-tokens .charts{display:flex;flex-wrap:wrap;gap:12px}
-#tab-tokens figure{margin:0}#tab-tokens figcaption{font-size:12px;color:var(--quiet)}
-#tab-tokens svg.chart{display:block;background:var(--card);border:1px solid var(--line);border-radius:4px}
-#tab-tokens rect.bar{fill:var(--ink);opacity:.7}
+#tab-tokens .charts{display:flex;flex-wrap:wrap;gap:var(--s3);margin-bottom:var(--s3)}
+#tab-tokens figure{margin:0;padding:var(--s2) var(--s3);background:var(--card);border:1px solid var(--line);border-radius:var(--r-lg);max-width:100%;overflow-x:auto}
+#tab-tokens figcaption{font-size:12px;color:var(--quiet);margin-bottom:4px}
+#tab-tokens svg.chart{display:block;background:var(--sunken);border-radius:var(--r-sm)}
+#tab-tokens rect.bar{fill:var(--accent)}#tab-tokens rect.bar:hover{fill:var(--ink)}
+#tab-tokens>p.quiet{margin:0}#tab-tokens table:not(.scroll table){background:var(--card);border:1px solid var(--line);border-radius:var(--r-lg)}
 </style>"""
 
 
@@ -860,14 +1046,15 @@ def render_tokens_tab(cfg, snap, query, now):
 
 
 HOST_STYLE = """<style>
-#tab-host section.host .charts{display:flex;flex-wrap:wrap;gap:12px}
-#tab-host figure{margin:0}#tab-host figcaption{font-size:12px;color:var(--quiet)}
-#tab-host svg.chart{display:block;background:var(--card);border:1px solid var(--line);border-radius:4px}
+#tab-host section.host .charts{display:flex;flex-wrap:wrap;gap:var(--s3)}
+#tab-host figure{margin:0;padding:var(--s2) var(--s3);background:var(--card);border:1px solid var(--line);border-radius:var(--r-lg);max-width:100%;overflow-x:auto}
+#tab-host figcaption{font-size:12px;color:var(--quiet);margin-bottom:4px}
+#tab-host svg.chart{display:block;background:var(--sunken);border-radius:var(--r-sm)}
 #tab-host polyline{fill:none;stroke-width:1.5}#tab-host circle{stroke:none}
-#tab-host g.series[data-series=load1],#tab-host g.series[data-series=mem_available],#tab-host g.series[data-series=disk_free],#tab-host g.series[data-series=agents]{stroke:var(--ink);fill:var(--ink)}
+#tab-host g.series[data-series=load1],#tab-host g.series[data-series=mem_available],#tab-host g.series[data-series=disk_free],#tab-host g.series[data-series=agents]{stroke:var(--accent);fill:var(--accent)}
 #tab-host g.series[data-series=load5],#tab-host g.series[data-series=slots_used]{stroke:var(--quiet);fill:var(--quiet)}
 #tab-host line.limit{stroke:var(--quiet);stroke-dasharray:4 3}
-#tab-host dl.newest{display:flex;flex-wrap:wrap;gap:4px 18px;margin:6px 0}
+#tab-host dl.newest{display:flex;flex-wrap:wrap;gap:var(--s2) var(--s5);margin:0 0 var(--s3);padding:var(--s3) var(--s4);background:var(--card);border:1px solid var(--line);border-radius:var(--r-lg)}
 #tab-host dl.newest dt{font-size:12px;color:var(--quiet)}#tab-host dl.newest dd{margin:0;font-variant-numeric:tabular-nums}
 </style>"""
 HOST_W, HOST_H, HOST_PAD = 300, 90, 4
@@ -950,7 +1137,7 @@ def render_jobs(cfg):
     names = job_names(cfg)[:10]
     out = ["<section><h2>網頁送出的(最近 10 件)</h2>"]
     if not names:
-        out.append("<p class='quiet'>還沒有。</p>")
+        out.append(empty_state("還沒有。", "從這個看板送出的需求和按鈕,最近 10 件的結果會在這裡。"))
     for name in names:
         meta, rc, tail = job_state(os.path.join(folder, name))
         status = {None: "處理中", "0": "完成", "3": "要你決定(看收件匣)",
@@ -962,30 +1149,173 @@ def render_jobs(cfg):
     return "\n".join(out)
 
 
+# ---------------------------------------------------------------- page shell: tokens, icons, base style
+#
+# One design system for every tab (a data-dense, Swiss-style operations console): semantic colour
+# tokens on :root for light and dark, a system font stack (the board is local: no web fonts, no CDN,
+# no framework), tabular numbers, icons as inline SVG (CSS masks built from the shapes below, or
+# <symbol>s inside the DAG), visible focus rings and motion that honours prefers-reduced-motion.
+
+def _shape_svg(body, color):
+    return ("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%s' "
+            "stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'>%s</svg>" % (color, body.replace("C", color)))
+
+
+def _mask(body):
+    """A CSS url() of the shape in black, for mask-image (the element's background gives its colour)."""
+    return 'url("data:image/svg+xml,%s")' % quote(_shape_svg(body, "black"), safe="")
+
+
+# Status glyphs: every state has its own shape as well as its colour and its text (never colour alone).
+# Only circle / line / polyline / polygon / rect: no <path>, so DAG readers that walk paths see edges only.
+STATE_GLYPHS = {
+    "ready": "<circle cx='8' cy='8' r='5'/>",
+    "running": "<polygon points='5,3.5 12.5,8 5,12.5' fill='C'/>",
+    "merged": "<polygon points='8,2.5 13.5,8 8,13.5 2.5,8' fill='C'/>",
+    "landed": "<polyline points='3,8.5 6.5,12 13,4.5' stroke-width='2.4'/>",
+    "stuck": "<line x1='4' y1='4' x2='12' y2='12' stroke-width='2.4'/><line x1='12' y1='4' x2='4' y2='12' stroke-width='2.4'/>",
+    "cancelled": "<circle cx='8' cy='8' r='5.5'/><line x1='4.2' y1='11.8' x2='11.8' y2='4.2'/>",
+    "wait": "<circle cx='8' cy='8' r='5.75'/><polyline points='8,4.75 8,8 10.5,9.5'/>",
+}
+TAB_ICONS = {
+    "decide": "<circle cx='8' cy='8' r='6.25'/><line x1='8' y1='4.75' x2='8' y2='8.75'/><circle cx='8' cy='11.25' r='.6' fill='C'/>",
+    "live": "<polyline points='1.5,8.5 4.5,8.5 6.5,3.5 9.5,12.5 11.5,8.5 14.5,8.5'/>",
+    "tickets": "<rect x='2' y='3' width='12' height='10' rx='1.5'/><line x1='5' y1='6.5' x2='11' y2='6.5'/><line x1='5' y1='9.5' x2='9' y2='9.5'/>",
+    "dag": "<circle cx='8' cy='3.5' r='1.75'/><circle cx='4' cy='12.5' r='1.75'/><circle cx='12' cy='12.5' r='1.75'/>"
+           "<polyline points='4,10.75 4,9 8,6.5 12,9 12,10.75'/><line x1='8' y1='5.25' x2='8' y2='6.5'/>",
+    "tokens": "<line x1='3' y1='13' x2='3' y2='8'/><line x1='8' y1='13' x2='8' y2='3'/><line x1='13' y1='13' x2='13' y2='6'/>",
+    "host": "<rect x='2' y='2.5' width='12' height='4.5' rx='1'/><rect x='2' y='9' width='12' height='4.5' rx='1'/>"
+            "<circle cx='4.75' cy='4.75' r='.5' fill='C'/><circle cx='4.75' cy='11.25' r='.5' fill='C'/>",
+    "logo": "<circle cx='4' cy='4' r='2'/><circle cx='12' cy='4' r='2'/><circle cx='8' cy='12.5' r='2'/>"
+            "<line x1='5.2' y1='5.6' x2='7' y2='10.8'/><line x1='10.8' y1='5.6' x2='9' y2='10.8'/>",
+    "clock": STATE_GLYPHS["wait"],
+    "empty": "<rect x='2.5' y='3' width='11' height='10' rx='2'/><polyline points='2.5,9 5.5,9 6.5,10.5 9.5,10.5 10.5,9 13.5,9'/>",
+    "link": "<polyline points='6,3.5 10.5,8 6,12.5'/>",
+}
+
+TOKENS = """
+:root{color-scheme:light dark;
+--bg:#f4f6f8;--card:#ffffff;--sunken:#eef1f4;--ink:#0f172a;--quiet:#475569;--line:#dde3ea;--line-strong:#7d8794;
+--accent:#1d4ed8;--accent-ink:#ffffff;--accent-soft:#e8efff;--focus:#2563eb;
+--bad:#b91c1c;--bad-soft:#fdecec;--warn:#a3530a;--warn-soft:#fdf3e4;--ok:#137333;--ok-soft:#e7f5ec;
+--st-ready:#475569;--st-running:#1d4ed8;--st-merged:#137333;--st-landed:#14532d;--st-stuck:#b91c1c;--st-cancelled:#5b6676;--st-wait:#a3530a;
+--shadow:0 1px 2px rgba(15,23,42,.06),0 1px 1px rgba(15,23,42,.04);
+--r-sm:6px;--r-md:8px;--r-lg:10px;--s1:4px;--s2:8px;--s3:12px;--s4:16px;--s5:24px;--s6:32px;
+--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;--dur:180ms;--ease:cubic-bezier(.2,0,0,1)}
+@media (prefers-color-scheme:dark){:root{
+--bg:#0d1117;--card:#161b22;--sunken:#0b0f14;--ink:#e6edf3;--quiet:#9da7b3;--line:#2a323c;--line-strong:#6b7685;
+--accent:#6ea8fe;--accent-ink:#0d1117;--accent-soft:#14233d;--focus:#6ea8fe;
+--bad:#ff7b72;--bad-soft:#3a1d1d;--warn:#e3b341;--warn-soft:#33280f;--ok:#56d364;--ok-soft:#12301b;
+--st-ready:#9da7b3;--st-running:#6ea8fe;--st-merged:#56d364;--st-landed:#3fb950;--st-stuck:#ff7b72;--st-cancelled:#8b949e;--st-wait:#e3b341;
+--shadow:0 1px 2px rgba(0,0,0,.4)}}
+"""
+
+
+def _glyph_rules():
+    """:root holds one mask per state glyph (--g-<state>); classes and rows pick theirs from it."""
+    out = [":root{%s}" % ";".join("--g-%s:%s" % (state, _mask(body)) for state, body in STATE_GLYPHS.items())]
+    for state in STATE_GLYPHS:
+        out.append(".g-%s{--glyph:var(--g-%s)}" % (state, state))
+        if state != "wait":
+            out.append("tr.s-%s{--sc:var(--st-%s)}tr.s-%s td:nth-child(2)::before{--glyph:var(--g-%s)}"
+                       % (state, state, state, state))
+    out.append(":root{%s}" % ";".join("--i-%s:%s" % (name, _mask(body)) for name, body in TAB_ICONS.items()))
+    for name in TAB_ICONS:
+        out.append(".i-%s{--icon:var(--i-%s)}" % (name, name))
+    for name, _, _ in TABS:
+        out.append('nav.tabs a[href="?tab=%s"]::before{--icon:var(--i-%s)}' % (name, name))
+    return "\n".join(out)
+
+
+BASE_STYLE = TOKENS + """
+*,*::before,*::after{box-sizing:border-box}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.55 system-ui,-apple-system,"Segoe UI","PingFang TC","Noto Sans TC","Microsoft JhengHei",Roboto,sans-serif}
+a{color:var(--accent);text-underline-offset:2px;text-decoration-thickness:1px}a:hover{text-decoration-thickness:2px}
+:focus-visible{outline:2px solid var(--focus);outline-offset:2px;border-radius:4px}
+.skip{position:absolute;left:-999px;top:8px;background:var(--card);padding:8px 12px;border-radius:var(--r-sm);z-index:20}.skip:focus{left:8px}
+main{max-width:1280px;margin:0 auto;padding:var(--s5) var(--s4) 64px;display:grid;gap:var(--s5);min-width:0}
+main>*{min-width:0}
+header.top{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2) var(--s4)}
+header.top .brand{display:flex;align-items:center;gap:10px;min-width:0}
+header.top .brand i{flex:none;width:28px;height:28px;border-radius:var(--r-md);background:var(--accent-soft);display:grid;place-items:center}
+header.top .brand i::before{content:"";width:18px;height:18px;background:var(--accent);-webkit-mask:var(--icon) center/contain no-repeat;mask:var(--icon) center/contain no-repeat}
+h1{font-size:20px;line-height:1.3;margin:0;font-weight:650;letter-spacing:-.01em;overflow-wrap:anywhere}
+header.top .meta{flex:1 1 280px;color:var(--quiet);font-size:12.5px;font-variant-numeric:tabular-nums}
+a.waitbadge{display:inline-flex;align-items:center;gap:6px;min-height:32px;padding:4px 12px 4px 10px;border-radius:999px;background:var(--warn-soft);color:var(--warn);border:1px solid var(--warn);font-weight:650;text-decoration:none;font-variant-numeric:tabular-nums}
+a.waitbadge::before{content:"";width:16px;height:16px;background:currentColor;-webkit-mask:var(--icon) center/contain no-repeat;mask:var(--icon) center/contain no-repeat}
+h2{font-size:15px;line-height:1.35;margin:0 0 var(--s3);font-weight:650}h3{font-size:13.5px;margin:var(--s4) 0 var(--s2);font-weight:650}
+.quiet{color:var(--quiet)}
+a.refresh{float:right;display:inline-flex;align-items:center;min-height:32px;padding:0 4px;font-size:13px}
+section>h2:first-child,section>a.refresh+h2{display:flex;align-items:center;gap:8px}
+.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:var(--s3)}
+.card{background:var(--card);border:1px solid var(--line);border-radius:var(--r-lg);padding:var(--s3) var(--s4);box-shadow:var(--shadow);min-width:0}
+.k{color:var(--quiet);font-size:12.5px;line-height:1.4}.v{font-size:24px;line-height:1.25;font-weight:700;font-variant-numeric:tabular-nums;margin:6px 0 2px;letter-spacing:-.01em;overflow-wrap:anywhere}.n{color:var(--quiet);font-size:12px}
+section:has(>.cards)>h2{font-size:13px;color:var(--quiet);font-weight:600;margin-bottom:var(--s2)}
+p.why{margin:0}
+#phase{justify-self:start;display:inline-flex;align-items:center;gap:6px;margin:0;padding:2px 10px;border-radius:999px;background:var(--card);border:1px solid var(--line);color:var(--quiet);font-size:12.5px}
+#release-paused{margin:0;padding:10px 14px;border-radius:var(--r-md);background:var(--warn-soft);border:1px solid var(--warn);color:var(--ink)}
+.navbar{position:sticky;top:0;z-index:10;margin:0 calc(-1 * var(--s4));padding:0 var(--s4);background:var(--bg);border-bottom:1px solid var(--line)}
+@supports (backdrop-filter:blur(4px)){.navbar{background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(8px)}}
+nav.tabs{display:flex;gap:2px;overflow-x:auto;scrollbar-width:thin;-webkit-overflow-scrolling:touch}
+nav.tabs a{flex:none;display:inline-flex;align-items:center;gap:7px;min-height:44px;padding:0 14px;color:var(--quiet);text-decoration:none;border-bottom:2px solid transparent;margin-bottom:-1px;font-weight:500;white-space:nowrap;font-variant-numeric:tabular-nums;transition:color var(--dur) var(--ease),border-color var(--dur) var(--ease),background-color var(--dur) var(--ease)}
+nav.tabs a::before{content:"";width:16px;height:16px;flex:none;background:currentColor;-webkit-mask:var(--icon) center/contain no-repeat;mask:var(--icon) center/contain no-repeat}
+nav.tabs a:hover{color:var(--ink);background:var(--sunken)}
+nav.tabs a[aria-current=page]{color:var(--ink);font-weight:650;border-bottom-color:var(--accent)}
+nav.tabs a.has-wait{color:var(--warn);font-weight:650}nav.tabs a.has-wait[aria-current=page]{border-bottom-color:var(--warn)}
+.tab{display:grid;gap:var(--s6);min-width:0}.tab>*{min-width:0}
+.scroll{overflow-x:auto;background:var(--card);border:1px solid var(--line);border-radius:var(--r-lg);box-shadow:var(--shadow);max-width:100%}
+table{border-collapse:collapse;width:100%;font-size:13px}
+th,td{padding:8px 12px;border-bottom:1px solid var(--line);text-align:left;vertical-align:baseline}
+tr:last-child>td{border-bottom:0}
+th{color:var(--quiet);font-weight:600;font-size:12px;background:var(--sunken);white-space:nowrap}
+.scroll tr:hover>td{background:var(--sunken)}
+td.num,td.n,dd.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+caption{text-align:left;padding:8px 12px;color:var(--quiet);font-size:12px}
+tr[class^="s-"] td:nth-child(2){white-space:nowrap;color:var(--sc,var(--ink));font-weight:600}
+tr[class^="s-"] td:nth-child(2)::before{content:"";display:inline-block;vertical-align:-2px;width:12px;height:12px;margin-right:6px;background:var(--sc);-webkit-mask:var(--glyph) center/contain no-repeat;mask:var(--glyph) center/contain no-repeat}
+tr[class^="s-"] td:first-child,#tab-tickets td:first-child{font-family:var(--mono);font-size:12.5px;white-space:nowrap}
+.page{background:var(--card);border:1px solid var(--line);border-left:3px solid var(--warn);border-radius:var(--r-md);padding:10px 14px;margin-bottom:10px;box-shadow:var(--shadow)}
+.page.k-landed,.page.k-created{border-left-color:var(--ok)}.page.k-env{border-left-color:var(--bad)}
+.ph{color:var(--quiet);font-size:12px;font-variant-numeric:tabular-nums}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0 0;font:12.5px/1.5 var(--mono)}code{font-family:var(--mono);font-size:.92em;overflow-wrap:anywhere}
+form.ask{display:grid;gap:var(--s2);margin-top:var(--s2)}form.ask>div{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center}
+textarea,select,input[type=search],input[type=text]{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line-strong);border-radius:var(--r-sm);padding:7px 10px;transition:border-color var(--dur) var(--ease)}
+textarea{width:100%;line-height:1.5;resize:vertical;min-height:64px}
+textarea:hover,select:hover,input:hover{border-color:var(--ink)}
+input[type=checkbox]{width:16px;height:16px;accent-color:var(--accent)}
+button{font:inherit;font-weight:600;min-height:36px;padding:6px 14px;border-radius:var(--r-sm);border:1px solid var(--line-strong);background:var(--card);color:var(--ink);cursor:pointer;transition:background-color var(--dur) var(--ease),border-color var(--dur) var(--ease),color var(--dur) var(--ease)}
+button:hover{background:var(--sunken);border-color:var(--ink)}
+button:active{background:var(--line)}
+form.ask button,.option[data-recommended] button{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+form.ask button:hover,.option[data-recommended] button:hover{background:color-mix(in srgb,var(--accent) 86%,var(--ink))}
+button[value=cancel],button[value=group-cancel]{color:var(--bad);border-color:var(--bad)}
+button[value=cancel]:hover,button[value=group-cancel]:hover{background:var(--bad-soft)}
+button[value=ack]{border-color:transparent;color:var(--quiet)}button[value=ack]:hover{color:var(--ink);background:var(--sunken)}
+.empty{display:grid;justify-items:center;gap:4px;text-align:center;padding:var(--s5) var(--s4);background:var(--card);border:1px dashed var(--line-strong);border-radius:var(--r-lg)}
+.empty::before{content:"";width:28px;height:28px;background:var(--quiet);-webkit-mask:var(--icon) center/contain no-repeat;mask:var(--icon) center/contain no-repeat}
+.empty p{margin:0}.empty p.quiet{color:var(--ink);font-weight:600}.empty .hint{color:var(--quiet);font-size:13px;max-width:52ch}
+section.detail dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:6px 16px;background:var(--card);border:1px solid var(--line);border-radius:var(--r-lg);padding:var(--s3) var(--s4);margin:0}
+@media (max-width:640px){
+main{padding:var(--s4) 12px 48px;gap:var(--s4)}
+.navbar{margin:0 -12px;padding:0 12px}
+h1{font-size:17px}header.top .meta{font-size:12px}
+.cards{grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--s2)}.card{padding:10px 12px}.v{font-size:18px}
+.cards .card:last-child:nth-child(odd){grid-column:1/-1}
+button,a.waitbadge{min-height:44px}textarea,select,input[type=search]{min-height:44px;font-size:16px}
+nav.tabs a{padding:0 11px}
+th,td{padding:7px 10px}
+section.detail dl{grid-template-columns:minmax(0,1fr)}section.detail dt{margin-top:6px}
+}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important;scroll-behavior:auto!important}}
+""" + _glyph_rules()
+
 PAGE_HEAD = """<!doctype html><html lang="zh-Hant"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>%(doc_title)s</title><style>
-:root{--bg:#f5f6f7;--card:#fff;--ink:#1d2329;--quiet:#5c6670;--line:#d3d9de;--accent:#1f6f8b;--bad:#a23b2a;--warn:#8a5a12}
-@media (prefers-color-scheme:dark){:root{--bg:#121619;--card:#1a2025;--ink:#e3e8eb;--quiet:#98a4ad;--line:#36424b;--accent:#6fb7d0;--bad:#e08a7a;--warn:#e0b06c}}
-body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.6 "Noto Sans TC","PingFang TC",system-ui,sans-serif}
-main{max-width:1180px;margin:0 auto;padding:24px 16px 48px;display:grid;gap:28px}
-h1{font-size:22px;margin:0}h2{font-size:16px;margin:0 0 10px}.quiet{color:var(--quiet)}
-.cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px}
-.k{color:var(--quiet);font-size:12.5px}.v{font-size:22px;font-weight:700;font-variant-numeric:tabular-nums}.n{color:var(--quiet);font-size:12px}
-.scroll{overflow-x:auto;background:var(--card);border:1px solid var(--line);border-radius:10px}
-table{border-collapse:collapse;width:100%%;font-size:13px}th,td{padding:7px 10px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
-th{color:var(--quiet);font-weight:500;font-size:12px}td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
-tr.s-stuck td:nth-child(2){color:var(--bad);font-weight:700}tr.s-running td:nth-child(2){color:var(--accent);font-weight:700}
-.page{background:var(--card);border:1px solid var(--line);border-left:4px solid var(--warn);border-radius:8px;padding:10px 12px;margin-bottom:10px}
-.page.k-landed,.page.k-created{border-left-color:var(--accent)}.ph{color:var(--quiet);font-size:12px}
-pre{white-space:pre-wrap;margin:6px 0 0;font:13px/1.5 ui-monospace,Menlo,monospace}code{font-family:ui-monospace,Menlo,monospace}
-form.ask{display:grid;gap:8px;margin-top:8px}textarea{width:100%%;box-sizing:border-box;font:14px/1.5 inherit;padding:8px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)}
-nav.tabs{display:flex;gap:4px;border-bottom:1px solid var(--line)}nav.tabs a{padding:6px 14px;color:var(--quiet);text-decoration:none;border-radius:8px 8px 0 0}
-nav.tabs a[aria-current=page]{color:var(--ink);font-weight:700;background:var(--card);border:1px solid var(--line);border-bottom-color:var(--card);margin-bottom:-1px}
-.tab{display:grid;gap:28px}
-button{font:inherit;padding:6px 12px;border-radius:8px;border:1px solid var(--accent);background:var(--card);color:var(--ink);cursor:pointer}button:focus-visible,textarea:focus-visible{outline:2px solid var(--accent)}
-</style></head><body><main><header><h1>%(title)s</h1><div class="quiet">%(now)s · 沒在打字時每 30 秒更新 · 只讀票庫,輸入交給開題者</div></header>"""
+<meta name="color-scheme" content="light dark">
+<title>%(doc_title)s</title><style>%(style)s</style></head><body><a class="skip" href="#content">跳到內容</a><main id="content">
+<header class="top"><div class="brand"><i class="i-logo" aria-hidden="true"></i><h1>%(title)s</h1></div>%(badge)s<div class="meta quiet">%(now)s · 沒在打字時每 30 秒更新 · 只讀票庫,輸入交給開題者</div></header>"""
+
 PAGE_SCRIPT = """<script>
 (function () {
   var store = null;

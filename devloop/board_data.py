@@ -872,17 +872,56 @@ def dag_layers(snap, shown):
 
 
 def dag_lanes(snap, shown):
-    """[(group id, label)] for the lanes that hold a shown ticket: groups in chain.sequence order, ids
-    the pool has no group for after them, 未分組 ('') last."""
+    """[(group id, label)] for the lanes that hold a shown ticket, newest first (the DAG flows top to
+    bottom from new to old): 未分組 ('') first (tickets no group took yet), then ids the pool has no group
+    for (natural order, highest first), then the pool's groups in reverse chain.sequence order: the
+    group that lands last in the chain on top, the landed and cancelled groups at the bottom (newest
+    creation first)."""
     gids = set((snap.tickets[i].get("group") or "") for i in shown)
     seq = chainmod.sequence(snap)
-    out = []
-    for gid in [g for g in seq if g in gids] + sorted((g for g in gids if g and g not in seq), key=chainmod._natural):
+    out = [("", NO_GROUP)] if "" in gids else []
+    unknown = sorted((g for g in gids if g and g not in seq), key=chainmod._natural, reverse=True)
+    for gid in unknown + [g for g in reversed(seq) if g in gids]:
         g = snap.groups.get(gid)
         out.append((gid, group_state_text(g) if g else UNKNOWN))
-    if "" in gids:
-        out.append(("", NO_GROUP))
     return out
+
+
+TICKET_EDGE_TEXT = "票相依:箭頭從被依賴的票指向等它的票"
+GROUP_EDGE_TEXT = {"deps": "組相依:組裡的票依賴另一組的票", "after": "組排在後(actl dag after)",
+                   "hold": "鏈上等前一組落地"}
+
+
+def dag_group_edges(snap, gids):
+    """[(from group, to group, kinds)] between the lanes `gids`: `to` waits for `from`. kinds is a sorted
+    tuple of 'deps' (a ticket of `to` depends on a ticket of `from`, neither ticket cancelled), 'after'
+    (dag.json's group_after lists `from` under `to`, D-099) and, only when neither of those links the
+    pair, 'hold' (`from` is the earlier group that holds the chain for `to`, chain.waits_for). Ordered
+    by `to`, then `from`, in the order of `gids`."""
+    gids = [g for g in gids if g]
+    known = set(gids)
+    kinds = {}
+    for ident, t in snap.tickets.items():
+        b = (t or {}).get("group")
+        if b not in known or t.get("state") == "cancelled":
+            continue
+        for d in dagmod.deps(snap.dag, ident):
+            dt = snap.tickets.get(d) or {}
+            a = dt.get("group")
+            if a in known and a != b and dt.get("state") != "cancelled":
+                kinds.setdefault((a, b), set()).add("deps")
+    for b, firsts in chainmod.after_edges(snap).items():
+        for a in firsts:
+            if a in known and b in known and a != b:
+                kinds.setdefault((a, b), set()).add("after")
+    for b in gids:
+        if b not in snap.groups:
+            continue
+        a = chainmod.waits_for(snap, b)
+        if a in known and (a, b) not in kinds:
+            kinds[(a, b)] = {"hold"}
+    place = dict((g, i) for i, g in enumerate(gids))
+    return [(a, b, tuple(sorted(k))) for (a, b), k in sorted(kinds.items(), key=lambda kv: (place[kv[0][1]], place[kv[0][0]]))]
 
 
 def _clip(text, n):

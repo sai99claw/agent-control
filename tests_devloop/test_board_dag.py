@@ -799,8 +799,8 @@ class T83Acceptance(BoardLiveTab):
         (x5, y5, w5, h5), (x6, y6, w6, h6) = rects["5"], rects["6"]
         overlap = x5 < x6 + w6 and x6 < x5 + w5 and y5 < y6 + h6 and y6 < y5 + h5
         self.assertFalse(overlap, "node rects overlap: %s %s" % (rects["5"], rects["6"]))
-        self.assertEqual(x5, x6, "#5 and #6 in one column")
-        self.assertGreaterEqual(y6, y5 + h5, "#6 sits below #5")
+        self.assertEqual(y5, y6, "#5 and #6 (one layer) in one row")
+        self.assertGreaterEqual(x6, x5 + w5, "#6 sits right of #5")
         width, height = float(root.get("width")), float(root.get("height"))
         for ident, (x, y, w, h) in rects.items():
             self.assertTrue(x + w <= width and y + h <= height, "svg %sx%s does not contain #%s rect %s"
@@ -1348,7 +1348,8 @@ class T42Acceptance(LoopCase):
             with self.subTest(done=done):
                 root = self.svg(self.page(done))
                 lanes = self.lanes(root)
-                self.assertEqual([el.get("data-group") for el in lanes], ["g1", "g2", "g3", ""])
+                # newest on top: 未分組, then the chain from its last group down to the landed g1
+                self.assertEqual([el.get("data-group") for el in lanes], ["", "g3", "g2", "g1"])
                 for lane in lanes:
                     gid = lane.get("data-group")
                     texts = ["".join(t.itertext()) for t in lane.iter(self.NS + "text")]
@@ -1732,14 +1733,15 @@ class DagTabUnit(LoopCase):
         self.assertEqual(everything, {"1", "2", "3", "4", "5", "6"})
         self.assertEqual(board.dag_layers(snap, everything)["3"], 2)
 
-    def test_lanes_in_group_number_order_ungrouped_last(self):
+    def test_lanes_newest_first_ungrouped_on_top(self):
         import board
         snap = self.fake({1: {"state": "ready", "group": "g10"}, 2: {"state": "ready", "group": "g9"},
                           3: {"state": "ready"}, 4: {"state": "ready", "group": "g7"}}, {},
                          {"g9": {"id": "g9", "state": "open"}, "g10": {"id": "g10", "state": "stuck"}})
         lanes = board.dag_lanes(snap, {"1", "2", "3"})
-        self.assertEqual(lanes, [("g9", "收票中"), ("g10", "卡住"), ("", "未分組")])
+        self.assertEqual(lanes, [("", "未分組"), ("g10", "卡住"), ("g9", "收票中")])
         self.assertEqual(board.dag_lanes(snap, {"4"}), [("g7", board.UNKNOWN)])
+        self.assertEqual([g for g, _ in board.dag_lanes(snap, {"1", "2", "3", "4"})], ["", "g7", "g10", "g9"])
 
     def test_node_live_lines_grow_the_node(self):
         import board
@@ -1770,7 +1772,7 @@ class DagTabUnit(LoopCase):
                 for t in g.iter(ns + "text"):
                     self.assertTrue(rects[g.get("data-id")][0] <= float(t.get("y")) <= sum(rects[g.get("data-id")]))
         self.assertEqual(rects["5"][1], 38 + 15 * 2)
-        self.assertGreaterEqual(rects["6"][0], sum(rects["5"]))
+        self.assertEqual(rects["6"][0], rects["5"][0], "one layer is one row")
 
     def test_svg_escapes_titles(self):
         import board
@@ -1975,6 +1977,112 @@ class DagTabUnit(LoopCase):
                           "要你判:" + board._clip("#5 needs your decision (raised by the worker): which file?", 40),
                           "要你判:line one"])
         self.assertTrue(all(h == "?tab=decide" for _, _, h in items))
+
+
+class DagTopDown(LoopCase):
+    """The DAG tab flows top to bottom from new to old: lanes newest first, a ticket above what it depends on,
+    ticket edges from the dependency up to the ticket that waits, and group edges between the lanes."""
+
+    NS = "{http://www.w3.org/2000/svg}"
+
+    def fixture(self):
+        self.add(1, state="merged", group="g1")
+        self.add(2, deps=[1], state="merged", group="g2")
+        self.add(3, state="merged", group="g3")
+        self.add(4, state="ready", group="g4")
+        self.add(5, deps=[1], state="ready", group="g4")
+
+        def groups(tx):
+            for n, members in ((1, ["1"]), (2, ["2"]), (3, ["3"]), (4, ["4", "5"])):
+                tx.put_group({"id": "g%d" % n, "state": "open", "members": members, "branch": "int/g%d" % n,
+                              "created": "2026-11-0%dT00:00:00Z" % n})
+            tx.put_dag(dict(tx.data.raw["dag"], group_after={"g4": ["g1"]}))
+        self.pool.update(groups, "test: groups")
+
+    def root(self):
+        import board
+        import xml.etree.ElementTree as ET
+        from core.config import Config
+        page = board.render(Config(self.proj), self.snap(), query={"tab": "dag"})
+        m = re.search(r'<svg id="dag".*?</svg>', page, re.S)
+        self.assertIsNotNone(m)
+        return page, ET.fromstring(m.group(0))
+
+    def boxes(self, root, cls, key):
+        out = {}
+        for g in root.iter(self.NS + "g"):
+            if cls in (g.get("class") or "").split():
+                r = [el for el in g if el.tag == self.NS + "rect"][0]
+                out[g.get(key)] = tuple(float(r.get(k)) for k in ("x", "y", "width", "height"))
+        return out
+
+    def test_newest_group_on_top(self):
+        self.fixture()
+        _, root = self.root()
+        lanes = self.boxes(root, "lane", "data-group")
+        self.assertEqual(sorted(lanes, key=lambda g: lanes[g][1]), ["g4", "g3", "g2", "g1"])
+        for upper, lower in (("g4", "g3"), ("g3", "g2"), ("g2", "g1")):
+            self.assertLessEqual(lanes[upper][1] + lanes[upper][3], lanes[lower][1], (upper, lower))
+
+    def test_ticket_edges_run_up_from_the_dependency(self):
+        self.fixture()
+        _, root = self.root()
+        nodes = self.boxes(root, "node", "data-id")
+        edges = {(p.get("data-from"), p.get("data-to")): p for p in root.iter(self.NS + "path")
+                 if "edge" in (p.get("class") or "").split()}
+        self.assertEqual(set(edges), {("1", "2"), ("1", "5")})
+        for dep, ticket in edges:
+            (dx, dy, dw, dh), (tx, ty, tw, th) = nodes[dep], nodes[ticket]
+            self.assertLessEqual(ty + th, dy, "#%s sits above #%s, which it depends on" % (ticket, dep))
+            nums = [float(v) for v in re.findall(r"-?\d+(?:\.\d+)?", edges[(dep, ticket)].get("d"))]
+            self.assertEqual((nums[0], nums[1]), (dx + dw / 2, dy), "starts at the top of the dependency")
+            self.assertEqual((nums[-2], nums[-1]), (tx + tw / 2, ty + th), "ends at the bottom of the waiting ticket")
+            self.assertIn("dag-arrow", edges[(dep, ticket)].get("marker-end"))
+
+    def test_long_edge_column_is_free_of_nodes(self):
+        self.fixture()
+        _, root = self.root()
+        nodes = self.boxes(root, "node", "data-id")
+        x5 = nodes["5"][0]
+        y_top, y_bottom = nodes["5"][1], nodes["1"][1]
+        for ident in ("2", "3"):
+            x, y, w, h = nodes[ident]
+            self.assertTrue(y_top < y < y_bottom, "#%s lies between #5 and #1" % ident)
+            self.assertNotEqual(x, x5, "#5's line to #1 does not run through #%s" % ident)
+
+    def test_group_edges(self):
+        import board
+        self.fixture()
+        _, root = self.root()
+        got = {}
+        for p in root.iter(self.NS + "path"):
+            if "gedge" in (p.get("class") or "").split():
+                got[(p.get("data-from"), p.get("data-to"))] = p.get("data-kinds")
+                self.assertEqual(p.get("marker-end"), "url(#dag-arrow-group)")
+                self.assertTrue(p.find(self.NS + "title").text)
+        # g4 is set after g1 (group_after) and its #5 depends on g1's #1: one edge with both kinds
+        self.assertEqual(got, {("group:g1", "group:g2"): "deps", ("group:g1", "group:g4"): "after deps",
+                               ("group:g2", "group:g3"): "hold", ("group:g3", "group:g4"): "hold"})
+        self.assertEqual(board.dag_group_edges(self.snap(), ["g4", "g3", "g2", "g1"]), [
+            ("g3", "g4", ("hold",)), ("g1", "g4", ("after", "deps")), ("g2", "g3", ("hold",)), ("g1", "g2", ("deps",))])
+
+    def test_group_edges_skip_cancelled_tickets_and_unshown_groups(self):
+        import board
+        self.fixture()
+        self.add(6, deps=[1], state="cancelled", group="g3")
+        edges = board.dag_group_edges(self.snap(), ["g4", "g3", "g2", "g1"])
+        self.assertEqual([(a, k) for a, b, k in edges if b == "g3"], [("g2", ("hold",))],
+                         "a cancelled ticket links no groups")
+        self.assertEqual(board.dag_group_edges(self.snap(), ["g4", "g3"]), [("g3", "g4", ("hold",))])
+
+    def test_legend_names_every_line(self):
+        import board
+        self.fixture()
+        page, _ = self.root()
+        legend = re.search(r'<div class="legend">(.*?)</div>', page, re.S).group(1)
+        for text in list(board.GROUP_EDGE_TEXT.values()) + [board.TICKET_EDGE_TEXT, "等待路徑"]:
+            self.assertIn(">%s</span>" % text, legend, text)
+        self.assertIn("由上到下是由新到舊", page)
 
 
 if __name__ == "__main__":

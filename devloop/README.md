@@ -1878,6 +1878,19 @@ ready ticket waits for an unfinished dependency), `dispatch` (the controller pic
 
 While releases are paused (`actl release pause`) every tab shows one line under the four numbers with the pause number, since when, by whom and why, and that `actl release resume` releases only the newest landing; a group's release shows 暫緩 when held and 被取代 when superseded, in the 票 tab's integration-branch table and the group detail.
 
+DAG flows top to bottom from new to old: the 待開 lane, then 未分組, then ids the pool has no group for,
+then the groups in reverse `core/chain.sequence()` order (the group that lands last on top, landed and
+cancelled groups at the bottom). Inside a lane each row is one dependency layer, the highest on top, so a
+ticket sits above what it depends on; a ticket edge runs from the dependency up to the ticket that waits
+for it (arrow at the waiting end), and a ticket keeps its dependency's column when no node is in the way,
+so lines do not cross nodes. Group edges (`board_data.dag_group_edges`, `path.gedge`, `data-kinds`) run
+on rails left of the lanes, from the group waited for up to the group that waits: `deps` (a ticket of
+one group depends on a ticket of the other, neither cancelled), `after` (dag.json's `group_after`,
+`actl dag after`) and, only when neither links the pair, `hold` (the earlier group that holds the chain,
+`chain.waits_for()`). The legend names every state (colour, glyph and text) and every kind of line.
+The page's colours are semantic tokens on `:root` (light and dark), icons are inline SVG and nothing
+is loaded from outside.
+
 DAG draws one lane per group; the lane's title is the group id, its state, what runs for it, the
 last regression and the member count (`<n> 張`, `data-members`), and for a group in the chain
 (`core/chain.order()`: not landed or cancelled) its place in it, `鏈上第 <k> 個` (`data-place`), then,
