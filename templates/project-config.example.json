@@ -1,38 +1,96 @@
 {
   "config_version": 2,
-  "main_branch": "main",
-  "tickets_dir": "tickets",
   "reports_dir": "reports",
   "hard_block": {
     "paths": [
-      "docs/DECISIONS.md"
+      "docs/DECISIONS.md",
+      "docs/VISION.md",
+      "scripts/release.sh",
+      "deploy/"
     ],
-    "dirs": [],
-    "patterns": []
+    "patterns": [
+      "prod\\.example\\.com",
+      "\\b5432\\b"
+    ]
   },
   "tests": {
     "adapter": "unittest",
     "preflight": "sh scripts/ac-tests.sh preflight",
+    "quick": "sh scripts/ac-tests.sh quick",
     "run": "sh scripts/ac-tests.sh run",
-    "full": null,
+    "full": "sh scripts/ac-tests.sh full",
     "unittest": {
       "roots": [
-        "tests",
-        "demo/tests"
+        "tests"
+      ],
+      "base": [
+        "test_smoke"
+      ],
+      "map": [
+        {
+          "match": "src/billing/*",
+          "ids": [
+            "test_billing"
+          ]
+        }
       ]
     },
+    "parallel": 4,
     "timeout_seconds": {
-      "run": 1200,
+      "preflight": 60,
+      "quick": 600,
+      "run": 1800,
       "full": 3600
     }
   },
   "devloop": {
     "release": "sh scripts/release.sh",
+    "phase": "iterate",
+    "main_branch": "main",
+    "remote": "origin",
+    "worktree_setup": "[ ! -f requirements.txt ] || python3 -m pip install -q -r requirements.txt",
+    "notify": "notify-send \"devloop: $DEVLOOP_PAGE_KIND $DEVLOOP_PAGE_SUBJECT\" \"$DEVLOOP_PAGE_TEXT\"",
     "max_parallel": 2,
     "max_rounds": 3,
-    "issuer_timeout_seconds": 10800,
+    "machine_slots": 3,
     "agent_timeout_seconds": 3600,
-    "remote": "origin",
-    "main_branch": "main"
+    "issuer_timeout_seconds": 10800,
+    "regression_timeout_seconds": 10800,
+    "release_timeout_seconds": 3600,
+    "agents": {
+      "default": [
+        {
+          "accounts": [
+            "claude/main",
+            "claude/backup",
+            "codex/c1"
+          ],
+          "model": {
+            "claude": "opus"
+          }
+        }
+      ]
+    },
+    "roles": {
+      "creator": {
+        "effort": "xhigh"
+      },
+      "worker": {
+        "effort": "high"
+      },
+      "worker_simple": {
+        "effort": "medium",
+        "model": "sonnet"
+      },
+      "verifier": {
+        "effort": "medium"
+      },
+      "fixer": {
+        "effort": "high"
+      }
+    },
+    "required_fields": {
+      "risk": "what could break for users if this ticket is wrong, in one sentence"
+    }
   }
 }

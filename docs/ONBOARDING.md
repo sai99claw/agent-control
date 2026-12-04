@@ -31,7 +31,7 @@
 |---|---|---|
 | `explore` 需求探索期 | 還在想要做什麼、原型 | 主線記住你說的話，開題者開票排 DAG,worker 做完直接進 main。不跑驗證者、regression、fixer、整理者。發版預設暫停(要發就 `actl tickets release gN`) |
 | `iterate` 快速迭代期 | 一般開發中、有測試 | 完整流程：驗證者、regression、fixer、記憶整理 |
-| `stable` 穩定運行期 | 已上線、有人在用 | 再加：每張票覆核、每組落地前要你點頭(`actl tickets ready gN`)、staging→健康檢查→prod 並自動退回、偶發測試擋落地、每日花費上限 |
+| `stable` 穩定運行期 | 已上線、有人在用 | 目前只多一件：每張票都覆核(不只複雜的票)。其餘照 `iterate`。規劃中([#48](https://github.com/sai99claw/keepdag/issues/48),還沒做):每組落地前要你點頭、staging→健康檢查→prod 並自動退回、偶發測試擋落地、每日花費上限、沙盒預設開啟 |
 
 切換階段：跟主線說就好，它會跑
 ```sh
@@ -44,12 +44,12 @@ actl phase set explore|iterate|stable --reason "…"
 
 | 東西 | 是什麼 |
 |---|---|
-| `board/config.json` | 測試指令、發版指令、禁區、每個角色用哪個帳號和模型、階段 |
+| `board/config.json` | 測試指令、發版指令、禁區、每個角色用哪個帳號和模型、階段;每個鍵見 [CONFIG.md](CONFIG.md),完整範例見 [`templates/project-config.example.json`](../templates/project-config.example.json) |
 | `CLAUDE.md`、`AGENTS.md` | 每個 agent 都要守的規矩，加上「主線照 agent-control 的契約做事」 |
 | `docs/DECISIONS.md` | 你的裁示，附原話 |
 | `docs/HANDOFF.md` | 每個 session 結束前寫給下一個 session 的交接 |
 | `.devloop/memory/` | 專案本地的記憶(自己的 git repo,不進專案的版控):角色、模型、專案三層 |
-| 票庫 | 預設在 `../agent-control/pools/<專案>`,一個本機 git repo。它沒有遠端時 `actl doctor` 會提醒你 |
+| 票庫 | 預設在 KeepDAG 資料夾裡的 `pools/<專案>`,一個本機 git repo。放在預設位置又沒有遠端時 `actl doctor` 會提醒你 |
 
 ## 平常怎麼用
 
@@ -79,4 +79,4 @@ actl doctor --rehearse  # 在全新的 worktree 裡試跑測試
 actl tickets init       # 建票庫與本地記憶
 ```
 
-每個步驟的細節、要注意什麼，照 [QUICKSTART-AGENT.md](QUICKSTART-AGENT.md);每個設定鍵與指令的完整說明在 [devloop/README.md](../devloop/README.md)。
+每個步驟的細節、要注意什麼，照 [QUICKSTART-AGENT.md](QUICKSTART-AGENT.md);每個設定鍵(型別、預設值、作用)在 [CONFIG.md](CONFIG.md);指令與流程的完整說明在 [devloop/README.md](../devloop/README.md)。

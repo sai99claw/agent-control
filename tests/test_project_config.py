@@ -1218,5 +1218,82 @@ class T42OneKeyList(unittest.TestCase):
         return where
 
 
+class ConfigDocCoversSchema(unittest.TestCase):
+    """docs/CONFIG.md names every key the schema types and every tests.<command>, so the reference
+    cannot drift from the code; templates/project-config.example.json passes the project's own
+    checks (actl check, the doctor's config rows, devloop's settings load and every role's chain)."""
+
+    DOC = os.path.join(ROOT, "docs", "CONFIG.md")
+    EXAMPLE = os.path.join(ROOT, "templates", "project-config.example.json")
+
+    @classmethod
+    def setUpClass(cls):
+        for where in (os.path.join(ROOT, "scripts"), os.path.join(ROOT, "devloop")):
+            if where not in sys.path:
+                sys.path.insert(0, where)
+        import project_config
+        import testiface
+        cls.pc, cls.testiface = project_config, testiface
+        with open(cls.DOC, encoding="utf-8") as handle:
+            cls.doc = handle.read()
+
+    def _project(self):
+        import tempfile
+        root = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, root)
+        os.makedirs(os.path.join(root, "board"))
+        shutil.copyfile(self.EXAMPLE, os.path.join(root, "board", "config.json"))
+        return root
+
+    def _registry(self, root):
+        reg = os.path.join(root, "registry")
+        accounts = {"claude/main": {"cli": "claude", "kind": "login", "priority": 10},
+                    "claude/backup": {"cli": "claude", "kind": "login", "priority": 10},
+                    "codex/c1": {"cli": "codex", "kind": "api_key", "priority": 20, "model": "gpt-x"}}
+        for ident, body in accounts.items():
+            folder = os.path.join(reg, *ident.split("/"))
+            os.makedirs(folder)
+            with open(os.path.join(folder, "account.json"), "w", encoding="utf-8") as handle:
+                json.dump(body, handle)
+        return reg
+
+    def test_every_schema_key_is_in_the_doc(self):
+        keys = [key for key, _, _ in self.pc.SCHEMA]
+        self.assertTrue(keys, "precondition: SCHEMA has rows")
+        missing = [key for key in keys if "`%s`" % key not in self.doc]
+        self.assertEqual(missing, [], "docs/CONFIG.md does not name these schema keys")
+
+    def test_every_test_command_is_in_the_doc(self):
+        missing = [c for c in self.testiface.COMMANDS if "`tests.%s`" % c not in self.doc]
+        self.assertEqual(missing, [], "docs/CONFIG.md does not name these tests.* commands")
+
+    def test_example_passes_check_and_the_doctor_config_rows(self):
+        root = self._project()
+        check = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "project_config.py"),
+                                "check", root], capture_output=True, text=True, timeout=TIMEOUT)
+        self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
+        self.assertEqual(check.stderr, "")
+        self.assertEqual(self.pc.doctor_rows(root), [])
+
+    def test_example_loads_and_every_role_has_a_chain_naming_its_model(self):
+        root = self._project()
+        reg = self._registry(root)
+        from unittest import mock
+        from core import agents, config as core_config
+        with mock.patch.dict(os.environ, {"AC_ACCOUNTS_DIR": reg}):
+            cfg = core_config.Config(root)
+            chains = {role: cfg.agent_chain(role) for role in core_config.ROLES}
+        self.assertEqual(cfg.values["release"], "sh scripts/release.sh")
+        self.assertEqual(cfg.values["phase"], "iterate")
+        for role, chain in chains.items():
+            self.assertEqual([c[1:3] for c in chain],
+                             [["--account", "claude/backup"], ["--account", "claude/main"],
+                              ["--account", "codex/c1"]], role)
+            for argv in chain:
+                self.assertIsNotNone(agents.model_of(argv), (role, argv))
+        simple = chains["worker_simple"]
+        self.assertIn(("--model", "sonnet"), list(zip(simple[0], simple[0][1:])), simple)
+
+
 if __name__ == "__main__":
     unittest.main()

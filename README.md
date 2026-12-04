@@ -13,6 +13,7 @@ KeepDAG is a zero-dependency multi-agent software delivery loop (pure Python 3.8
 
 - **You own a project** → [docs/ONBOARDING.md](docs/ONBOARDING.md): how to connect it, what you will be asked, how to switch phases.
 - **You are an agent asked to bring a project onto KeepDAG** → [docs/QUICKSTART-AGENT.md](docs/QUICKSTART-AGENT.md) (new and half-built projects alike). The user can paste [templates/onboarding-prompt.md](templates/onboarding-prompt.md) to you.
+- **Every `board/config.json` key** (type, default, what it does) → [docs/CONFIG.md](docs/CONFIG.md).
 - **Full reference** (every script, setting and page kind) → [devloop/README.md](devloop/README.md).
 
 ---
@@ -25,7 +26,7 @@ Most multi-agent tools focus on chat rooms or remote terminals. KeepDAG focuses 
 | :--- | :--- |
 | **The AI forgets requirements across sessions** | Every requirement becomes a tracked ticket in a git-backed pool and a dependency DAG. Sessions come and go; the DAG does not forget. Your rulings go into `docs/DECISIONS.md` with your own words. |
 | **An agent says "done" but missed edge cases** | An independent **verifier** reads only the ticket (never the worker's code), writes acceptance tests in its own shallow clone, and must show they **fail** on the code before the change. |
-| **Agents weaken tests to get green** | Scripts audit the real git diff. A worker may fix a test only when it is sure the test is wrong and declares it; a regression **fixer** may change no test at all — a fix round that touches one is refused and rolled back. |
+| **Agents weaken tests to get green** | Scripts audit the real git diff. A worker may fix a test only when it is sure the test is wrong and declares it; a regression **fixer** may change no acceptance case, and an older test only when a ticket in the group explicitly redefines the behaviour it checks (never deleting or skipping one) — a fix round that breaks this is refused and rolled back. |
 | **Parallel agents trample `main`** | Tickets run in isolated git worktrees and merge into grouped integration branches (`int/gK`). Only the controller moves `main`, and only after the group's full regression is green. |
 | **Repeated mistakes and burned tokens** | Lessons are consolidated into a local three-layer memory repository (role / model / project). Every agent starts with a fresh one-line-per-file code map and can hand bulk reading to subagents on a cheaper model tier. |
 | **Subscription quotas stall the work** | A machine-wide account registry with cooldowns shared across projects, priority rotation, fallback across CLIs and models, and an optional availability probe before every dispatch. |
@@ -50,7 +51,7 @@ Controller (pure Python, no LLM) ── schedules ready tickets into groups, one
  │   • Merge gate runs the acceptance cases and the worker's unit tests before merging into int/gK
  │
  ▼
-Group regression (full suite) ── red → Fixer fixes code only, never tests (up to 3 rounds)
+Group regression (full suite) ── red → Fixer fixes code, not tests (up to 3 rounds)
  │ green
  ▼
 main fast-forward ──▶ the project's release command ──▶ a page tells you
@@ -73,7 +74,7 @@ Switch how much process runs as the project matures: `actl phase set explore|ite
 - **Tickets are the only unit of work.** Only the opener writes ticket content; other scripts change state only.
 - **Only the controller moves `main`**, after a green regression. No manual merges, no force pushes.
 - **Protected paths (`hard_block`) need a human.** A change that touches them stops before merge; an approval is bound to that exact diff.
-- **Text from the web dashboard is data, not instructions.** It passes a prompt-injection check before any agent sees it.
+- **Text from the web dashboard is data, not instructions.** It is cleaned and wrapped in a prompt-injection check that the receiving agent must run before acting on it; text it flags is not acted on and becomes a page for you.
 - **Credentials stay outside every repository.** Keys and CLI logins live in `~/.agent-control/accounts/` and are never printed or logged.
 
 ---
@@ -106,6 +107,14 @@ actl new --request "What I want"             # the opener writes tickets
 actl run --forever                           # works tickets until they land on main
 actl board serve --key-file ~/.board.key     # local dashboard on 127.0.0.1
 ```
+
+### Configuration
+
+Each project keeps its settings in `board/config.json`: test commands, the release command,
+protected paths (`hard_block`), the phase, and which accounts and models every role uses.
+`actl init` writes a minimal file; [templates/project-config.example.json](templates/project-config.example.json)
+is a complete example, and [docs/CONFIG.md](docs/CONFIG.md) lists every key with its type, its
+default and what it does. `actl check` and `actl doctor` check the file.
 
 ---
 

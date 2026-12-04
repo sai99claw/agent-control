@@ -267,8 +267,23 @@
           ]
         },
         {
+          "match": "templates/project-config.example.json",
+          "ids": [
+            "test_project_config",
+            "test_regression_fixer",
+            "test_no_project_names"
+          ]
+        },
+        {
           "match": "templates/project-*",
           "ids": [
+            "test_no_project_names"
+          ]
+        },
+        {
+          "match": "docs/CONFIG.md",
+          "ids": [
+            "test_project_config",
             "test_no_project_names"
           ]
         },

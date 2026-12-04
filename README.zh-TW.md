@@ -13,6 +13,7 @@
 - **你是專案的負責人** → 讀 [docs/ONBOARDING.md](docs/ONBOARDING.md):把專案接上來的流程、你會被問什麼、怎麼切換階段。
 - **你是 agent(使用者叫你把專案接上 agent-control)** → 讀 [docs/QUICKSTART-AGENT.md](docs/QUICKSTART-AGENT.md),一步一步照做;新專案、做到一半的專案都適用。
   使用者可以直接把 [templates/onboarding-prompt.md](templates/onboarding-prompt.md) 貼給你。
+- **`board/config.json` 的每個鍵**(型別、預設值、作用)→ [docs/CONFIG.md](docs/CONFIG.md)。
 - **完整參考**(每支腳本、每個設定鍵、每種頁)→ [devloop/README.md](devloop/README.md)。
 
 <!-- 看板截圖(截好後放 docs/assets/board.png 再取消註解):
@@ -64,9 +65,15 @@ main fast-forward → 發版(專案自己的發版指令)→ 頁通知你
 |---|---|---|
 | `explore` 需求探索期 | 還在找需求的專案 | 主線、開題者、worker、DAG;worker 做完直接合進 main;不跑驗證者、regression、fixer、整理者;發版預設暫停 |
 | `iterate` 快速迭代期 | 一般的專案 | 上面那張圖的完整流程 |
-| `stable` 穩定運行期 | 上線中的系統 | 再加：每張票覆核;規劃中(#48):每組落地前要你點頭、staging→健康檢查→prod 並自動退回、偶發測試擋落地、每日花費上限、沙盒預設開啟 |
+| `stable` 穩定運行期 | 上線中的系統 | 再加：每張票覆核;規劃中([#48](https://github.com/sai99claw/keepdag/issues/48),還沒做):每組落地前要你點頭、staging→健康檢查→prod 並自動退回、偶發測試擋落地、每日花費上限、沙盒預設開啟 |
 
 切換:`actl phase set explore|iterate|stable --reason "…"`。
+
+## 設定
+
+每個專案的設定在 `board/config.json`:測試指令、發版指令、禁區(`hard_block`)、階段、每個角色用哪些帳號和模型。
+`actl init` 寫一份最小的;完整範例在 [templates/project-config.example.json](templates/project-config.example.json),
+每個鍵的型別、預設值與作用在 [docs/CONFIG.md](docs/CONFIG.md)(英文)。`actl check` 與 `actl doctor` 會檢查它。
 
 ## 不分階段都不放寬的規則
 
