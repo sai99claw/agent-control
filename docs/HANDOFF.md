@@ -891,3 +891,8 @@ Source: `sai99claw/tabby_pool` default branch, commit 7a5c0cfb (read 2026-10-21 
 - 之後：F5(pid 重用)、F7(清理 worktree/分支)。請獨立審查者複查這批。
 - 複查後的修正已合入(D-126 第 5 點):`pool.frozen_refusal`/`merged.refusal`、`pool.set_group_state`、`group_wait_line`、`Issuer.loadable`。
   合併後 T30 因第 4 項 off-by-one 紅(`seconds <= least`),已改成只擋 None。T20 test_2/test_3 是負載 flake,單獨重跑都過。
+
+## 2026-12-04 看板改版(D-127)
+- `devloop/board_render.py` 大改;`board_data.py` 新增 `dag_group_edges`、`dag_columns`;測試 `test_board_dag.DagTopDown`。
+- DAG 上到下、新在上;組相依線 `path.gedge`(`data-from`/`data-to`,種類 after/deps/hold)。
+- 已知：DAG 狀態色 CSS 重複一份(舊測試檢查字面的 `--chain` 區塊);每頁約多 19KB CSS;手機票表最後一欄卡住原因會讓該列變高。
