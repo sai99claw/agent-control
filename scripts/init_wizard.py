@@ -434,6 +434,11 @@ def ask_agents(asker, pc, root, path, conf, old):
                          "--kind api_key and write the key into the file it names yourself"
                          % (cli, command))
         for one in mine:
+            if one["kind"] == "login" and one["ready"].endswith(": no"):
+                import accounts as accounts_cli   # devloop/accounts.py: `actl accounts add` prints the same
+                login = accounts_cli.LOGIN[cli] % shlex.quote(one["dir"])
+                notes.append("%s is not logged in: %s" % (one["id"], login))
+                commands.append(login)
             if cli != "claude" and not one["model"]:
                 notes.append('%s has no "model" in %s: add one (every agent command names its model), '
                              "else it is left out" % (one["id"], os.path.join(one["dir"], "account.json")))

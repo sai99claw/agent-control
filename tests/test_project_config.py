@@ -1207,6 +1207,7 @@ class InitWizard(ConfigSandbox):
                        "Write it? [Y/n]: "):
             self.assertIn(prompt, out)
         self.assertNotIn("wizard-must-not-read-this", out + done.stderr)
+        self.assertIn("claude/a1 is not logged in: log in with: CLAUDE_CONFIG_DIR=", out)
         for step in ("actl tickets init", "actl new --request", "actl run", "actl doctor --rehearse"):
             self.assertIn(step, out)
         home_free = out.replace(os.path.realpath(self.ac_home), "").replace(self.ac_home, "")
