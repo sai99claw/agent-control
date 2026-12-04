@@ -85,8 +85,9 @@ blocks), the test commands, and the design reasons and invariants every role sho
 
 ## 5. Fill `board/config.json`
 
-Template: `../agent-control/templates/project-config.example.json`. Full key reference: A's
-`devloop/README.md`, sections "Project settings" and "Test interface".
+Template: A's `templates/project-config.example.json` (a complete example). Key reference, with
+each key's type and default: A's `docs/CONFIG.md`; in depth: A's `devloop/README.md`, sections
+"Project settings" and "Test interface".
 
 **`hard_block`** — a ticket whose own change touches these stops before merging until the user
 approves it.
@@ -127,14 +128,17 @@ release script and not from the main checkout.
 - `explore`: the project is still finding its requirements (prototype, early design). Workers merge
   straight to main, no verifier or regression; releases paused.
 - `iterate`: the usual case, a project under active development with tests. The full loop.
-- `stable`: a production system people depend on. Every ticket reviewed, the user approves each
-  landing, staged release with rollback.
+- `stable`: a production system people depend on. Today it is `iterate` plus a reviewer on every
+  ticket, nothing more. Planned, not built yet (https://github.com/sai99claw/keepdag/issues/48):
+  the user approving each landing, staged release with rollback, flaky tests blocking landing, a
+  daily spend cap, the sandbox on by default.
 Pick from what you read; ask the user only if it is truly unclear (e.g. it is in production but
 changes fast).
 
 **Other keys** worth a look: `devloop.remote` (null when main must not be pushed),
 `devloop.worktree_setup` (dependencies or untracked files each worktree needs),
-`devloop.max_parallel`, `devloop.notify` (a command that tells the user a page arrived).
+`devloop.max_parallel`, `devloop.notify` (a command that tells the user a decision, env or idle
+page arrived).
 
 ## 6. Docs the main session keeps
 
