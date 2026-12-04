@@ -15,7 +15,7 @@ missing from this page, and checks that the example passes the checks below.
 
 | Command | What it checks |
 | --- | --- |
-| `actl check` (also run before every other `actl` command except `version`, `doctor`, `migrate`, `init`) | `config_version` equals this checkout's (2) and every key below that has a type has that type (`scripts/project_config.py check`). Exit 2 names the key, the expected type and the value. |
+| `actl check` (also run before every other `actl` command except `version`, `accounts`, `doctor`, `migrate`, `init`) | `config_version` equals this checkout's (2) and every key below that has a type has that type (`scripts/project_config.py check`). Exit 2 names the key, the expected type and the value. |
 | `actl doctor` | The same rows plus: `devloop.release` set, `devloop.notify` set (warning), unknown top-level keys (warning, "possibly retired"), every `devloop.*` value range (it loads the settings the way the loop does), every `devloop.agents` command can start on this machine, the sandbox program, the availability probe, the pool's remote, and test files outside the configured test roots. |
 | `actl doctor --rehearse` | Runs `tests.preflight` and one test per layer in a fresh worktree. See [Rehearsal](../devloop/README.md#rehearsal-actl-doctor---rehearse). |
 | `actl migrate` | Rewrites a version-1 file (no `config_version`) to version 2. |
