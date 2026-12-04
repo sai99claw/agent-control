@@ -55,9 +55,15 @@ The user logs in or writes the key file themselves (mode 0600). You never see th
 ## 3. `actl init`
 
 ```sh
-actl init                  # new board/config.json with a starter devloop.agents from the registry
+actl init --yes            # new board/config.json with a starter devloop.agents from the registry
 actl init --print-agents   # board/config.json already exists: prints a block to paste, writes nothing
 ```
+
+`actl init` asks questions only on a terminal (stdin and stdout); in your shell it is the
+non-interactive init, and `--yes` makes that explicit. The questions (`actl init` in a terminal, or
+`--interactive`) are for a person setting the project up alone: agent CLIs, test runner, release
+command, protected paths, worktree setup and phase, each with a detected default. You fill those
+keys yourself in step 5.
 
 Every agent command must name its model (D-113): each accounts entry needs `"model"` (or the
 account's registry file gives one), and a hand-written command needs `--model <name>`. `actl

@@ -5,6 +5,7 @@
     project_config.py doctor  [<root>]   # one row per finding; rc 1 when any row is an error
     project_config.py migrate [<root>]   # MIGRATIONS up to CURRENT_VERSION; rc 0 / 2; idempotent
     project_config.py init    [<root>] [--print-agents]   # write a version-2 file of defaults; rc 2 when one exists
+    project_config.py init    [<root>] --interactive|--yes   # the wizard (scripts/init_wizard.py) / never it
 
 <root> defaults to `$AC_ROOT` (bin/actl exports it); with neither, rc 2.
 
@@ -434,7 +435,34 @@ def starter_block(root, path):
     return registry, devloop_config.starter_agents(registry)
 
 
-def cmd_init(root, print_agents=False):
+def init_conf(root, path):
+    """(conf, registry, starter block or None): the config `actl init` writes for a new project,
+    the defaults plus the starter devloop.agents and devloop.roles when the registry has an account.
+    The interactive init starts from this same dict."""
+    registry, block = starter_block(root, path)
+    conf = defaults()
+    if block is not None:
+        conf["devloop"] = {"agents": block, "roles": json.loads(json.dumps(devloop_config.ROLE_SETTINGS))}
+    return conf, registry, block
+
+
+def write_config(path, conf, replace=False):
+    """The one writer of a new or rewritten board/config.json (both inits): indented JSON and a
+    newline. replace=False creates the file and refuses an existing one (open mode "x");
+    replace=True swaps it in atomically (the interactive init after the user said yes)."""
+    text = json.dumps(conf, ensure_ascii=False, indent=2) + "\n"
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    if not replace:
+        with open(path, "x", encoding="utf-8") as handle:
+            handle.write(text)
+        return
+    tmp = path + ".init.tmp"
+    with open(tmp, "w", encoding="utf-8") as handle:
+        handle.write(text)
+    os.replace(tmp, path)
+
+
+def cmd_init(root, print_agents=False, interactive=False):
     path = config_path(root)
     if print_agents:
         registry, block = starter_block(root, path)
@@ -450,16 +478,14 @@ def cmd_init(root, print_agents=False):
             sys.stderr.write("paste this block into board/config.json as devloop.agents (nothing was "
                              "written)\n")
         return 0
+    if interactive:
+        import init_wizard
+        return init_wizard.run(root, sys.modules[__name__])
     if os.path.exists(path):
         raise Refused("%s exists - actl init writes a new project only; see actl doctor, or actl init "
                       "--print-agents for a starter devloop.agents block to paste" % path)
-    registry, block = starter_block(root, path)
-    conf = defaults()
-    if block is not None:
-        conf["devloop"] = {"agents": block, "roles": json.loads(json.dumps(devloop_config.ROLE_SETTINGS))}
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "x", encoding="utf-8") as handle:
-        handle.write(json.dumps(conf, ensure_ascii=False, indent=2) + "\n")
+    conf, registry, block = init_conf(root, path)
+    write_config(path, conf)
     print(path)
     if block is not None:
         print("devloop.agents: written as the shared chain devloop.agents.default, which every role runs "
@@ -475,18 +501,33 @@ def cmd_init(root, print_agents=False):
     return 0
 
 
+def interactive_wanted(flag):
+    """Whether `actl init` runs the wizard: --interactive yes, --yes no, else only when both stdin
+    and stdout are terminals (an agent's or a test's piped or captured run keeps the old,
+    non-interactive init)."""
+    if flag == "--interactive":
+        return True
+    if flag == "--yes":
+        return False
+    try:
+        return sys.stdin.isatty() and sys.stdout.isatty()
+    except (AttributeError, ValueError):
+        return False
+
+
 COMMANDS = {"check": cmd_check, "doctor": cmd_doctor, "migrate": cmd_migrate, "init": cmd_init}
 
 
-USAGE = "usage: project_config.py {check|doctor|migrate} [<root>] | init [<root>] [--print-agents]\n"
+USAGE = ("usage: project_config.py {check|doctor|migrate} [<root>] | init [<root>] "
+         "[--print-agents|--interactive|--yes]\n")
+INIT_FLAGS = ("--print-agents", "--interactive", "--yes")
 
 
 def main(argv):
     rest = argv[1:]
-    print_agents = bool(argv) and argv[0] == "init" and rest[-1:] == ["--print-agents"]
-    if print_agents:
-        rest = rest[:-1]
-    if not argv or argv[0] not in COMMANDS or len(rest) > 1:
+    flags = [one for one in rest if one in INIT_FLAGS] if argv and argv[0] == "init" else []
+    rest = [one for one in rest if one not in flags]
+    if not argv or argv[0] not in COMMANDS or len(rest) > 1 or len(flags) > 1:
         sys.stderr.write(USAGE)
         return 2
     root = rest[0] if rest else os.environ.get("AC_ROOT")
@@ -495,7 +536,9 @@ def main(argv):
         return 2
     try:
         if argv[0] == "init":
-            return cmd_init(os.path.abspath(root), print_agents)
+            flag = flags[0] if flags else None
+            return cmd_init(os.path.abspath(root), flag == "--print-agents",
+                            flag != "--print-agents" and interactive_wanted(flag))
         return COMMANDS[argv[0]](os.path.abspath(root))
     except Refused as err:
         sys.stderr.write("project_config: %s\n" % err)

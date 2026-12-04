@@ -46,13 +46,15 @@ for _simple in SIMPLE_CHAINS.values():
     ROLE_SETTINGS[_simple]["model"] = "sonnet"
 
 
-def starter_agents(registry):
+def starter_agents(registry, clis=None):
     """`actl init`'s starter devloop.agents (#219, D-116): the shared chain `default` as one accounts
     entry naming the registry's usable accounts in (priority, id) order, with the built-in shared
     command's claude model (efforts are role settings, devloop.roles); None when the registry has no
     usable account. An account of another CLI is named only when its registry file gives its model:
-    every command names its model (D-113)."""
-    ids = [a["id"] for a in accounts.select(registry, ["*"]) if a["cli"] == "claude" or a["model"]]
+    every command names its model (D-113). `clis` (the interactive init's answer) keeps only the
+    accounts of those CLIs; None keeps every CLI."""
+    ids = [a["id"] for a in accounts.select(registry, ["*"]) if (a["cli"] == "claude" or a["model"])
+           and (clis is None or a["cli"] in clis)]
     if not ids:
         return None
     return {"default": [{"accounts": list(ids), "model": {"claude": agents_mod.model_of(argv)}}
