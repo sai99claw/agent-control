@@ -896,3 +896,4 @@ Source: `sai99claw/tabby_pool` default branch, commit 7a5c0cfb (read 2026-10-21 
 - `devloop/board_render.py` 大改;`board_data.py` 新增 `dag_group_edges`、`dag_columns`;測試 `test_board_dag.DagTopDown`。
 - DAG 上到下、新在上;組相依線 `path.gedge`(`data-from`/`data-to`,種類 after/deps/hold)。
 - 已知：DAG 狀態色 CSS 重複一份(舊測試檢查字面的 `--chain` 區塊);每頁約多 19KB CSS;手機票表最後一欄卡住原因會讓該列變高。
+- 全套 2705 過;紅的兩個是 test_chain 舊的車道順序(舊在上),照 D-127 改成新在上後 test_chain 47 個全過。tests/ 194 過。

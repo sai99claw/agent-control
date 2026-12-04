@@ -436,7 +436,7 @@ class T139Acceptance(LoopCase):
         snap = self.snap_of([("g1", 1, "open"), ("g2", 2, "open"), ("g3", 3, "open")],
                             {"1": ("g1", "ready", []), "2": ("g2", "ready", []), "3": ("g3", "ready", [])},
                             after={"g1": ["g3"]})
-        self.assertEqual([gid for gid, _ in board.dag_lanes(snap, {"1", "2", "3"})], ["g3", "g1", "g2"])
+        self.assertEqual([gid for gid, _ in board.dag_lanes(snap, {"1", "2", "3"})], ["g2", "g1", "g3"])  # D-127: newest on top
 
     def test_item7b_idle_lines_follow_the_edge(self):
         import ticket_controller
@@ -625,4 +625,4 @@ class DagOrderUnits(unittest.TestCase):
                          [("1", "g63", "ready"), ("2", "g64", "ready"), ("3", "g75", "ready"),
                           ("4", "g9", "landed"), ("5", "g7", "ready"), ("6", "", "ready")], {"1": ["3"]})
         lanes = [gid for gid, _ in board.dag_lanes(snap, {"1", "2", "3", "4", "5", "6"})]
-        self.assertEqual(lanes, ["g9", "g75", "g63", "g64", "g7", ""])
+        self.assertEqual(lanes, ["", "g7", "g64", "g63", "g75", "g9"])  # D-127: ungrouped and unknown on top, chain reversed
