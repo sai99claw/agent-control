@@ -902,3 +902,10 @@ Source: `sai99claw/tabby_pool` default branch, commit 7a5c0cfb (read 2026-10-21 
 - `core/cases.RoundChange._summed`:兩邊都改了同一個數字、合併成 基準 + 兩邊增量，不算 fixer 改測試。全套 2711 過。
 - T:更新 A 後只重啟 controller,對 g153 重試 fixer(retry 那頁)。
 - D-128:舊名 agent-control 與 `AC_*` 全改成 KeepDAG / `KEEPDAG_*`,不留相容;等 CI、文件、init 精靈合入後做，T 要同步改。
+
+## 2026-12-05 文件誠實化、設定說明、init 精靈
+- 文件：stable 標成只有「每張票覆核」其餘規劃中(#48);修正 fixer 能否改測試、網頁文字檢查、memory 資料夾、doctor 遠端等說法;
+  新增 `docs/CONFIG.md`(每個鍵，測試 `ConfigDocCoversSchema` 防走樣)與完整 `templates/project-config.example.json`。
+- `actl init`:終端機上一題一題問(`scripts/init_wizard.py`),`--yes` 或無終端機時行為不變;新的 `scripts/adapter-command.py` 給 go/cargo/make/npm(整套一個 id `all`)。
+- 待清：schema 裡有一批沒人讀的鍵(見 CONFIG.md「Keys typed but not read」);舊 init 仍寫 `port: 18905`、`tickets_dir` 等無用鍵。
+- 全套 2726 過。CI/版號那項還在做。
