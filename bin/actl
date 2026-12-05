@@ -45,7 +45,7 @@ TABLE='actl [-C <project dir>] <command> [args…]
   doctor                             devloop/doctor.py (project_config rows, then every devloop.agents command that cannot start)
   doctor --rehearse                  then preflight and one test run per layer under each agent environment (#216)
   migrate init                       scripts/project_config.py (board/config.json version, schema)
-  version                            AC_HOME, ac_sha, AC_ROOT, AC_CODE_ROOT (works outside a project)
+  version                            version (from VERSION), AC_HOME, ac_sha, AC_ROOT, AC_CODE_ROOT (works outside a project)
   test <preflight|quick|select|run|full|regression> [args…]
                                      scripts/testiface.py (the declared tests.* command, or the built-in)'
 
@@ -75,6 +75,9 @@ case "$CMD" in
     version)
         _root=$(resolve_root 2>/dev/null) || _root=""
         _code=$(ac_code_root) || _code=""
+        # The release this clone is (VERSION, one line; see docs/RELEASING.md), then where it runs.
+        _version=$(head -n 1 "$AC_HOME/VERSION" 2>/dev/null | tr -d ' \r') || _version=""
+        echo "version=${_version:-(unknown)}"
         echo "AC_HOME=$AC_HOME"
         echo "ac_sha=$(ac_sha "$AC_HOME")"
         echo "AC_ROOT=${_root:-(none)}"

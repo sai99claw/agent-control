@@ -144,5 +144,26 @@ class T221Acceptance(unittest.TestCase):
         self.assertIn("pool-one", r.stdout)
 
 
+class ActlVersionLine(unittest.TestCase):
+    """`actl version` starts with `version=<VERSION>`, the release this clone is (docs/RELEASING.md),
+    and still prints the lines other tests read after it."""
+
+    def test_first_line_is_the_VERSION_file(self):
+        with open(os.path.join(REPO, "VERSION")) as f:
+            version = f.read().strip()
+        self.assertRegex(version, r"^\d+\.\d+\.\d+$", "VERSION is one X.Y.Z line")
+        env = {k: v for k, v in os.environ.items()
+               if not (k.startswith("DEVLOOP_") or k.startswith("AC_") or k == "CLAUDE_PROJECT_DIR")}
+        with tempfile.TemporaryDirectory() as tmp:
+            r = subprocess.run(["sh", ACTL, "version"], env=env, cwd=tmp,
+                               capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        lines = r.stdout.splitlines()
+        self.assertEqual(lines[0], "version=" + version)
+        self.assertEqual([line.split("=", 1)[0] for line in lines[1:]],
+                         ["AC_HOME", "ac_sha", "AC_ROOT", "AC_CODE_ROOT"])
+        self.assertIn("AC_ROOT=(none)", lines)
+
+
 if __name__ == "__main__":
     unittest.main()
