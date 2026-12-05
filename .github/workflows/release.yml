@@ -1,0 +1,51 @@
+# KeepDAG release: a pushed tag vX.Y.Z becomes a GitHub release (docs/RELEASING.md).
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: VERSION matches the tag
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          version="$(head -n 1 VERSION | tr -d ' \r')"
+          echo "tag=${tag} VERSION=${version}"
+          if [ "v${version}" != "${tag}" ]; then
+            echo "::error::VERSION says ${version}, the tag is ${tag}: no release made"
+            exit 1
+          fi
+
+      - name: Release notes from CHANGELOG.md
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          awk -v head="## [${version}]" '
+            index($0, head) == 1 { on = 1; next }
+            on && /^## \[/ { exit }
+            on && /^\[.*\]: http/ { exit }
+            on { print }
+          ' CHANGELOG.md > "${RUNNER_TEMP}/notes.md"
+          if ! grep -q '[^[:space:]]' "${RUNNER_TEMP}/notes.md"; then
+            echo "::error::CHANGELOG.md has no '## [${version}]' section: no release made"
+            exit 1
+          fi
+          cat "${RUNNER_TEMP}/notes.md"
+
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" \
+            --title "KeepDAG ${GITHUB_REF_NAME#v}" \
+            --notes-file "${RUNNER_TEMP}/notes.md" \
+            --verify-tag
