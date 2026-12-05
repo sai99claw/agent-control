@@ -72,7 +72,7 @@ main fast-forward → 發版(專案自己的發版指令)→ 頁通知你
 ## 設定
 
 每個專案的設定在 `board/config.json`:測試指令、發版指令、禁區(`hard_block`)、階段、每個角色用哪些帳號和模型。
-`actl init` 寫一份最小的;完整範例在 [templates/project-config.example.json](templates/project-config.example.json),
+在終端機上 `actl init` 一題一題問，你確認後才寫(加 `--yes` 或沒有終端機時寫一份最小的);完整範例在 [templates/project-config.example.json](templates/project-config.example.json),
 每個鍵的型別、預設值與作用在 [docs/CONFIG.md](docs/CONFIG.md)(英文)。`actl check` 與 `actl doctor` 會檢查它。
 
 ## 不分階段都不放寬的規則

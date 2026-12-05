@@ -906,6 +906,10 @@ undeclared is refused (rc 2).
   string run once per test file with `AC_JUNIT_FILE`, the file relative to the code root, and
   `AC_JUNIT_XML`, the absolute path of the report to write) and `tests.junit.report` (default
   null; a path relative to the code root when the runner always writes its report there).
+- A runner with neither (go test, cargo test, make test, an npm script without a junit reporter):
+  declare `tests.run` and `tests.full` as `scripts/adapter-command.py --command '<cmd>' run|full`,
+  which `actl init` writes for you. The whole suite is one id, `all`: coarse on purpose, so
+  verifiers and the fixer only see the whole suite pass or fail.
 - A junit row id is `<file>.<suite>...<name>`: the test file, the names of the enclosing suites
   from the outermost in, and the test's name, e.g. `test/tree.test.mjs.Tree.adds a node`.
 - It follows the id rules above: an id belongs to the longest file it starts with; `run` reports

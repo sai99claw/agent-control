@@ -100,7 +100,7 @@ A starting point for such a script: [templates/project-tests.example.sh](../temp
 
 | Key | Type | Default | What it does |
 | --- | --- | --- | --- |
-| `tests.adapter` | string? | `"unittest"` (absent or null) | Picks the built-in `run` / `full`: `"unittest"` or `"junit"`. Any other value with `run` or `full` not declared: exit 2. See [Built-in adapters](../devloop/README.md#built-in-adapters-testsadapter). |
+| `tests.adapter` | string? | `"unittest"` (absent or null) | Picks the built-in `run` / `full`: `"unittest"` or `"junit"`. Any other value with `run` or `full` not declared: exit 2. For any other runner, declare `tests.run` / `tests.full` with `scripts/adapter-command.py` (the whole suite as one id, `all`). See [Built-in adapters](../devloop/README.md#built-in-adapters-testsadapter). |
 | `tests.roots` | list | `[]` | Where tests live when they do not follow the usual names: folders or globs (`"e2e/**/*.e2e.mjs"`). Decides which files a verifier may write and the fixer may not change. See [Test files](../devloop/README.md#test-files). |
 | `tests.parallel` | int? | null = no cap | Built-in unittest adapter: at most this many processes for `full`. Must be >= 1. |
 | `tests.shard_stall_seconds` | int? | `600` (null = off) | Built-in unittest adapter: a `full` shard whose log has not grown for this long is stopped with its stacks and counts as one error row. |

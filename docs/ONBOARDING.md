@@ -73,7 +73,7 @@ actl board serve --key-file F    # 看板：帶 key 才能在網頁上回答
 ```sh
 export PATH="$PWD/../agent-control/bin:$PATH"
 actl accounts add <cli> <name> --kind login|api_key   # 登記帳號
-actl init               # 寫 board/config.json(已經有的話用 actl init --print-agents 印一段來貼)
+actl init               # 在終端機上一題一題問(帳號、測試、發版指令、禁區、階段),確認後才寫 board/config.json;已有設定時用現值當預設
 actl doctor             # 檢查設定
 actl doctor --rehearse  # 在全新的 worktree 裡試跑測試
 actl tickets init       # 建票庫與本地記憶

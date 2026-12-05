@@ -100,7 +100,7 @@ By hand (see [docs/ONBOARDING.md](docs/ONBOARDING.md)), inside your project:
 
 ```sh
 actl accounts add claude main --kind login   # register an account (the registry is shared by all projects)
-actl init                                    # writes board/config.json: tests, release command, protected paths
+actl init                                    # on a terminal asks about agents, tests, release, protected paths and phase, then writes board/config.json (--yes: no questions)
 actl doctor                                  # checks the setup
 actl tickets init                            # creates the ticket pool and the local memory repository
 actl new --request "What I want"             # the opener writes tickets
@@ -112,7 +112,7 @@ actl board serve --key-file ~/.board.key     # local dashboard on 127.0.0.1
 
 Each project keeps its settings in `board/config.json`: test commands, the release command,
 protected paths (`hard_block`), the phase, and which accounts and models every role uses.
-`actl init` writes a minimal file; [templates/project-config.example.json](templates/project-config.example.json)
+On a terminal `actl init` asks one question at a time and writes the file after you confirm (with `--yes`, or without a terminal, it writes a minimal file); [templates/project-config.example.json](templates/project-config.example.json)
 is a complete example, and [docs/CONFIG.md](docs/CONFIG.md) lists every key with its type, its
 default and what it does. `actl check` and `actl doctor` check the file.
 
