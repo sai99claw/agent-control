@@ -924,3 +924,9 @@ Source: `sai99claw/tabby_pool` default branch, commit 7a5c0cfb (read 2026-10-21 
   3. launchd plist:label `com.agent-control.*` → `com.keepdag.*`、環境變數、路徑;CLAUDE.md / AGENTS.md 的 `../agent-control`。
   4. `actl doctor` 確認，再起 controller。
 - 改名時子任務的測試曾真的把容器的 `/root/.agent-control` 搬走(已還原並比對);harness 現在把三個 `KEEPDAG_*` 資料夾變數指進沙盒。
+
+## 2026-12-05 issue #64、#65、#66(D-130、D-131)
+- #64:`ticket_issuer.unit_run` 紅時在起點重跑(`base_failures`,kind `unit-base`),`testrun.red_before(same=True)`;`note_base_red` 每組每批發一頁。
+- #65:`testrun.cut_margin`、`DEADLINE_RE`、`enforced()`;T 的 adapter 要把沒跑完的層標 `finished: false`,並讓選中的層塞得進時限。
+- #66:`chain.start_wait`、`dispatch` 只派鏈首組;doctor/看板/api 顯示。
+- 全套 2771 過。#67(merger 角色)還在收緊數字稽核，沒合。
