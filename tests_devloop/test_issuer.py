@@ -4486,7 +4486,8 @@ class WorkerUnitTests(LoopCase):
         t = self.run_one({"cases/test_case_1.py": both},
                          verifier={"1": ["py_cases"]}, worker={"1": ["wrong", "write_files"]})
         self.assertEqual((t["state"], t["stuck"]["reason"]), ("stuck", "rounds"), t.get("feedback"))
-        self.assertEqual(self.unit_runs(), [["test_case_1"]], t.get("feedback"))
+        # on the ticket branch, then once on the base (#64), where it does not fail the same way
+        self.assertEqual(self.unit_runs(), [["test_case_1"], ["test_case_1"]], t.get("feedback"))
         self.assertIn("unit tests (test_case_1)", t["feedback"][-1])
         self.assertFalse(self.main_has("impl_1.txt"))
 

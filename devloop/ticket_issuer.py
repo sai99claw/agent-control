@@ -36,7 +36,10 @@ not counted)):
      (the project phase, core/phase.rules read at each round start, can turn the verifier and
      its red check (step 1, 5) and the reviewer off: explore runs neither, D-114)
   5. the verifier's cases run on the ticket branch, then the worker's unit tests, then the existing
-     tests that name what the ticket changed (run_cases; each within budget(), keeping time for 6)
+     tests that name what the ticket changed (run_cases; each within budget(), keeping time for 6);
+     a red unit or affected test is run again on the ticket's base, and one red there before the
+     ticket is not held against it (base_failures; a unit test red on the base pages its group
+     once, note_base_red, #64)
   6. the ticket branch takes in the latest target and moves the target forward (compare-and-swap;
      if another ticket moved it first, take it in again)
 
@@ -187,7 +190,8 @@ RED_CHECK_TAIL_LINES = 15     # as on the release-failed page (core/release.py F
 
 
 # the pre-merge runs whose answer is advisory (#59): only a test that ran and failed counts there
-ADVISORY_RUNS = ("affected", "affected-base")
+# (the base reruns too: only a test that ran and failed on the base was red there, #64)
+ADVISORY_RUNS = ("affected", "affected-base", "unit-base")
 # the pre-merge runs that must run (their gate decides the merge): no time for one is Stuck timeout
 MUST_RUN = ("cases", "unit")
 
@@ -1193,6 +1197,8 @@ class Issuer:
                               keep_dir=os.path.join(self.cfg.runs_dir(self.id), kind))
         verdict = testrun.classify(out, advisory=kind in ADVISORY_RUNS)
         verdict.budget = (seconds, limit)
+        if seconds is not None and out.timeout and out.timeout < seconds:
+            verdict.budget = (out.timeout, out.limit or limit)   # tests.timeout_seconds.<command> was less (#65)
         return verdict
 
     def strict(self, label, v):
@@ -1200,7 +1206,8 @@ class Issuer:
         A counted red: its failing rows (rows that only did not run or finish named apart, not as
         failing). Only rows that did not run or finish, or a run its own limit cut: the round goes
         back free ('unfinished': nothing was judged red; the cases are still unverified, so nothing
-        merges). Could not measure: the round goes back, as ever."""
+        merges); its feedback says it was a timeout (#65). Could not measure: the round goes back,
+        as ever."""
         if v.kind == testrun.ENV:
             raise Stuck("env", v.out.summary())
         later = ("did not run or did not finish (not counted as red): %s"
@@ -1211,8 +1218,12 @@ class Issuer:
         if v.kind == testrun.NOT_FINISHED:
             self._free = "unfinished"
             seconds, limit = v.budget
-            return "%s: %s" % (label, later or "did not finish within %s (%s): %s; not counted as red" % (
-                "%d s" % seconds if seconds else "the time left", limit, v.out.detail))
+            within = "%s, %s" % ("%d s" % seconds if seconds else "the time left", limit)
+            if later:
+                return ("%s: timeout: the run stopped at its time limit (%s), not on a red test; "
+                        "%s; the round is free" % (label, within, later))
+            return ("%s: timeout: did not finish within its time limit (%s): %s; not counted as red, "
+                    "the round is free" % (label, within, v.out.detail))
         return "%s: %s" % (label, v.out.summary())
 
     def case_run(self, ids):
@@ -1331,10 +1342,71 @@ class Issuer:
         return ids
 
     def unit_run(self, ids):
+        """The worker's unit tests (D-118). A counted red is run once more on the ticket's base
+        (base_failures, #64): a failing test that fails there the same way (testrun.red_before with
+        `same`: a test the base lacks fails there only to load) was red before the ticket - an
+        earlier member left the target red - and is not held against it: one event on the ticket
+        and one page per group (note_base_red). When the base run gives no answer, every red counts."""
         v = self.gate_run("unit", ids, least=1)
         if v.kind == testrun.GREEN:
             return None
-        return self.strict("unit tests (%s)" % " ".join(ids[:10]), v)
+        label = "unit tests (%s)" % " ".join(ids[:10])
+        if v.kind != testrun.RED:
+            return self.strict(label, v)
+        old, why = self.base_failures(v.ids(v.red), None, None, kind="unit-base")
+        if old is None:
+            self.save(lambda x: event(x, "unit tests not compared with the base", ids=v.ids(v.red)[:20],
+                                      why=why), "unit tests not compared with the base")
+            return self.strict(label, v)
+        before = [r for r in v.red if testrun.red_before(r, old.red, same=True)]
+        if not before:
+            return self.strict(label, v)
+        self.note_base_red(v.ids(before), old.base)
+        kind = (testrun.RED if len(before) < len(v.red) else
+                testrun.NOT_FINISHED if v.unfinished else testrun.GREEN)
+        if kind == testrun.GREEN:
+            return None
+        rest = testrun.Verdict(kind, v.out, [r for r in v.red if r not in before], v.unfinished)
+        rest.budget = v.budget
+        return self.strict(label, rest) + "\nred on %s before this ticket, not counted: %s" % (
+            self.target, " ".join(v.ids(before)[:10]))
+
+    def note_base_red(self, ids, base):
+        """Ids red on the target before this ticket (#64): one event on the ticket, and one decision
+        page for the group (ref its id, the ids in `base_red`) naming only the ids no earlier page
+        of the group named, so the members that meet the same red tests page once."""
+        ids = [str(i) for i in ids]
+        base = str(base or "?")
+
+        def change(tx):
+            t = tx.ticket(self.id)
+            self.owned(t)
+            event(t, "unit tests red on the base too", ids=ids[:20], base=base[:12])
+            tx.put_ticket(t)
+            group = t.get("group") or (self.target[len("int/"):] if self.target.startswith("int/") else None)
+            if not group:
+                return
+            known = set()
+            for row in tx.data.inbox.values():
+                if str(row.get("ref")) == group and isinstance(row.get("base_red"), list):
+                    known.update(str(x) for x in row["base_red"])
+            new = sorted(set(ids) - known)
+            if not new:
+                return
+            text = "\n".join([
+                "red on %s before #%s (at %s): %s" % (self.target, self.id, base[:12], " ".join(new[:20])),
+                "#%s's unit tests failed on these, and they fail the same way on %s where #%s's round "
+                "started, so they are not held against #%s: a member merged into %s earlier left them "
+                "red (its own pre-merge runs did not select them). The group's regression meets them "
+                "and its fixer works on them; to have them fixed sooner, revise the member that broke "
+                "them or open a ticket for them." % (self.id, self.target, self.id, self.id, self.target)])
+            page_in(tx, "decision", group, text, base_red=new, **pages.ask(
+                "%s is red on %d test(s) before #%s: leave them to the group's regression and fixer?"
+                % (self.target, len(new), self.id),
+                [pages.option("ack", "nothing changes: the members go on; the regression of %s meets "
+                                     "these tests and its fixer works on them" % group)],
+                "ack: the regression of %s meets them anyway" % group))
+        self.pool.update(change, "#%s: unit tests red on the base too" % self.id)
 
     def affected_tokens(self, g, roots):
         """(names, texts) the ticket branch changed since it left the target, in files that are
@@ -1463,8 +1535,13 @@ class Issuer:
         if old is None:
             self.affected_not_counted(red, why)
             return None
-        counted = [r for r in v.red if not any(testrun.ids_overlap(str(r["id"]), b) for b in old)]
-        before = [str(r["id"]) for r in v.red if r not in counted]
+        before = [str(r["id"]) for r in v.red if testrun.red_before(r, old.red)]
+        unknown = [str(r["id"]) for r in v.red if str(r["id"]) not in before
+                   and any(testrun.ids_overlap(str(r["id"]), u) for u in old.ids(old.unfinished))]
+        counted = [r for r in v.red if str(r["id"]) not in before + unknown]
+        if unknown:
+            self.affected_not_counted(unknown, "they did not run or did not finish on the base %s"
+                                      % str(old.base)[:12])
         if before:
             self.save(lambda x: event(x, "affected tests red on the base too", ids=before[:20]),
                       "affected tests red on the base")
@@ -1479,13 +1556,17 @@ class Issuer:
                      "tests_changed; otherwise fix the code")
         return "\n".join(lines)
 
-    def base_failures(self, ids, cap, limit):
-        """(ids that fail on the base, None) or (None, why): `ids` run on the commit the ticket
-        branch left the target at (their merge base), in a throwaway worktree base-t<N>. Making it
+    def base_failures(self, ids, cap, limit, kind="affected-base"):
+        """(Verdict of the base run, None) or (None, why): `ids` run on the commit the ticket branch
+        left the target at (their merge base: the target's head when the round started, step 0), in
+        a throwaway worktree base-t<N>, the run kept under runs/<id>/<kind>. Making it
         (devloop.worktree_setup) and the run share budget(cap, limit), `cap` being what is left of
-        the affected run's limit. Every way of getting no answer - no merge base, no time, a base
-        worktree that cannot be made, a run that timed out, could not measure or found the
-        environment unusable - is (None, why): then no failure counts (#59)."""
+        the affected run's limit (the unit gate's base run, #64, has no cap of its own). The run is
+        read as an advisory run (ADVISORY_RUNS): the Verdict's `red` rows ran and failed on the
+        base, its `unfinished` ids got no answer there; `.base` is the merge base. Every way of
+        getting no answer at all - no merge base, no time, a base worktree that cannot be made, a
+        run that timed out, could not measure or found the environment unusable - is (None, why):
+        then nothing counts as red on the base (#59)."""
         res = self.repo.run("merge-base", self.target, Git(self.wt).sha("HEAD") or "HEAD", check=False)
         base = res.out.strip() if res.ok else ""
         if not base:
@@ -1501,13 +1582,12 @@ class Issuer:
         except worktrees.SetupFailed as exc:
             return None, "the base worktree could not be made: %s" % exc
         try:
-            v = self.gate_run("affected-base", ids, seconds - (time.time() - began), limit, tree=tree)
+            v = self.gate_run(kind, ids, seconds - (time.time() - began), limit, tree=tree)
         finally:
             self.repo.remove_worktree(tree)
-        if v.kind == testrun.GREEN:
-            return [], None
-        if v.out.status == testrun.RED and v.out.rows:
-            return [str(r.get("id")) for r in v.out.rows if r.get("status") != "pass"], None
+        if v.kind in (testrun.GREEN, testrun.RED) or (v.kind == testrun.NOT_FINISHED and v.unfinished):
+            v.base = base
+            return v, None
         seconds, limit = v.budget
         return None, "the run on the base %s (limit %s s, %s): %s" % (
             base[:12], seconds, limit, v.out.detail or v.out.summary())

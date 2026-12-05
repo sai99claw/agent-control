@@ -57,6 +57,19 @@ launchd/systemd units, and the paths in `CLAUDE.md` (and `AGENTS.md`, `.claude/s
 hooks); then rename the clone to `../keepdag`. Step by step:
 [docs/MIGRATING-TO-KEEPDAG.md](docs/MIGRATING-TO-KEEPDAG.md).
 
+### Fixed
+
+- A worker's unit test that was already red on the integration branch before the ticket (an
+  earlier member broke it) no longer sends the ticket back round after round: the failing ids
+  are run once on the ticket's base, those that fail there the same way are not counted, and the
+  group gets one page naming them (#64).
+- A unit or case run whose runner stopped itself at its deadline just before the limit, writing
+  "not started" / "stopped at the deadline" rows, is now a free `unfinished` round reported as a
+  timeout, not a real red (#65). The run's limit is the one the test interface enforced. Project
+  runners should mark such rows `"finished": false` (`scripts/testiface.py`, "A row's finished").
+- The base rerun of the affected tests no longer takes a skip, or a test that did not finish on
+  the base, as red there.
+
 ## [0.1.0] - 2026-12-04
 
 First versioned release. KeepDAG turns requests into a persistent, git-backed DAG of tickets and
