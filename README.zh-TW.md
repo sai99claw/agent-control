@@ -11,7 +11,7 @@
 需要 Python 3.8+、git、至少一個 agent CLI;Linux 或 macOS。
 
 - **你是專案的負責人** → 讀 [docs/ONBOARDING.md](docs/ONBOARDING.md):把專案接上來的流程、你會被問什麼、怎麼切換階段。
-- **你是 agent(使用者叫你把專案接上 agent-control)** → 讀 [docs/QUICKSTART-AGENT.md](docs/QUICKSTART-AGENT.md),一步一步照做;新專案、做到一半的專案都適用。
+- **你是 agent(使用者叫你把專案接上 KeepDAG)** → 讀 [docs/QUICKSTART-AGENT.md](docs/QUICKSTART-AGENT.md),一步一步照做;新專案、做到一半的專案都適用。
   使用者可以直接把 [templates/onboarding-prompt.md](templates/onboarding-prompt.md) 貼給你。
 - **`board/config.json` 的每個鍵**(型別、預設值、作用)→ [docs/CONFIG.md](docs/CONFIG.md)。
 - **完整參考**(每支腳本、每個設定鍵、每種頁)→ [devloop/README.md](devloop/README.md)。
@@ -22,7 +22,7 @@
 
 ## 它給你什麼
 
-| 問題 | agent-control 的做法 |
+| 問題 | KeepDAG 的做法 |
 |---|---|
 | agent 說「做完了」,其實沒做完 | 驗收測試由另一個 agent 只看票寫，而且要先證明它在舊程式上會失敗 |
 | 規則記不住，換個 session 就忘 | 規則寫在腳本裡由腳本執行;你的決定記進 `docs/DECISIONS.md`,附原話 |

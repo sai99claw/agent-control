@@ -169,7 +169,7 @@ def fix(cfg, pool, gid, report, live=None, rnd=None, report_path=None):
     start, known = g.sha("HEAD"), g.all_ref_shas()
     mark_agent_round(pool, gid, rnd, start)
     pending = agents.start(cfg, "fixer", agents.render("fixer.md", values), tree, run_dir,
-                           cfg.agent_timeout_seconds, extra_env={"AC_CODE_ROOT": tree, "DEVLOOP_GROUP": gid},
+                           cfg.agent_timeout_seconds, extra_env={"KEEPDAG_CODE_ROOT": tree, "DEVLOOP_GROUP": gid},
                            on_quota=quota_hook(pool, gid))
     live.append(pending)
     hand = pending.finish()

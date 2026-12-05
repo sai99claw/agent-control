@@ -80,7 +80,7 @@ if role == "worker":
         time.sleep(60)
         sys.exit(0)
     if action == "revise_blocked":   # issue #4: revise (escalates when the creator plan says question), then hand in blocked
-        out = subprocess.run(["python3", os.path.join(os.environ["AC_HOME"], "devloop", "ticket_creator.py"),
+        out = subprocess.run(["python3", os.path.join(os.environ["KEEPDAG_HOME"], "devloop", "ticket_creator.py"),
                               "--revise", ticket, "--from", "worker", "--reason", "acceptance 2 is impossible"],
                              capture_output=True, text=True)
         open(os.path.join(os.path.dirname(result_path), "revise.out"), "w").write(out.stdout + out.stderr)
@@ -115,7 +115,7 @@ if role == "worker":
         for rel, text in json.loads(os.environ.get("FAKE_WORKER_FILES") or "{}").items():
             os.makedirs(os.path.dirname(rel) or ".", exist_ok=True)
             open(rel, "w").write(text)
-        root = os.environ["AC_ROOT"]
+        root = os.environ["KEEPDAG_ROOT"]
         for rel, text in json.loads(os.environ["FAKE_MAIN_FILES"]).items():
             os.makedirs(os.path.dirname(os.path.join(root, rel)), exist_ok=True)
             open(os.path.join(root, rel), "w").write(text)
@@ -133,12 +133,12 @@ if role == "worker":
         os.makedirs("docs", exist_ok=True)
         open("docs/DECISIONS.md", "a").write("x\n")
     if action == "move_main":   # the main session lands a docs commit meanwhile
-        root = os.environ["AC_ROOT"]
+        root = os.environ["KEEPDAG_ROOT"]
         open(os.path.join(root, "NOTES.md"), "w").write("notes\n")
         subprocess.run(["git", "-C", root, "add", "NOTES.md"], check=True)
         subprocess.run(["git", "-C", root, "commit", "-q", "-m", "docs"], check=True)
     if action == "move_main_memory":   # main takes only a no-reverify path (memory/note.md) meanwhile (#29)
-        root = os.environ["AC_ROOT"]
+        root = os.environ["KEEPDAG_ROOT"]
         os.makedirs(os.path.join(root, "memory"), exist_ok=True)
         open(os.path.join(root, "memory", "note.md"), "w").write("note\n")
         subprocess.run(["git", "-C", root, "add", "memory/note.md"], check=True)
@@ -164,14 +164,14 @@ if role == "worker":
         subprocess.Popen([sys.executable, "-c", child, lock, ready, done])
         while not os.path.exists(ready):
             time.sleep(0.02)
-        out = subprocess.run(["python3", os.path.join(os.environ["AC_HOME"], "devloop", "ticket_creator.py"),
+        out = subprocess.run(["python3", os.path.join(os.environ["KEEPDAG_HOME"], "devloop", "ticket_creator.py"),
                               "--revise", ticket, "--from", "worker", "--reason", "acceptance 2 is impossible"],
                              capture_output=True, text=True)
         open(os.path.join(rd, "revise.out"), "w").write(out.stdout + out.stderr)
         time.sleep(60)
         sys.exit(0)
     if action in ("revise", "revise_overrun"):
-        out =subprocess.run(["python3", os.path.join(os.environ["AC_HOME"], "devloop", "ticket_creator.py"),
+        out =subprocess.run(["python3", os.path.join(os.environ["KEEPDAG_HOME"], "devloop", "ticket_creator.py"),
                               "--revise", ticket, "--from", "worker", "--reason", "acceptance 2 is impossible"],
                              capture_output=True, text=True)
         open(os.path.join(os.path.dirname(result_path), "revise.out"), "w").write(out.stdout + out.stderr)

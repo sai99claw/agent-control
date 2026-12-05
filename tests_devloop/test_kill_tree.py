@@ -43,7 +43,7 @@ class T228Acceptance(LoopCase):
         from core import agents
         from core.config import Config
         self.config(agents=dict({r: AGENT for r in ROLES}, worker=command))
-        saved = {k: os.environ.get(k) for k in ("DEVLOOP_SLOT", "AC_ROOT")}
+        saved = {k: os.environ.get(k) for k in ("DEVLOOP_SLOT", "KEEPDAG_ROOT")}
 
         def restore():
             for k, v in saved.items():
@@ -53,7 +53,7 @@ class T228Acceptance(LoopCase):
                     os.environ[k] = v
         self.addCleanup(restore)
         os.environ.pop("DEVLOOP_SLOT", None)
-        os.environ["AC_ROOT"] = self.proj
+        os.environ["KEEPDAG_ROOT"] = self.proj
         cfg = Config(self.proj)
         p = agents.start(cfg, "worker", "prompt", self.proj, os.path.join(self.tmp, "run"), timeout)
         self.addCleanup(p.stop)

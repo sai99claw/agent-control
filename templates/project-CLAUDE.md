@@ -13,10 +13,10 @@ Why they reach agents: devloop starts agents as `claude -p` in a worktree of the
 Code map: devloop builds a map of the code from the agent's own tree right before every agent run and names it in the prompt (`<run_dir>/code-map.md`, under `<worktrees>/runs/`). It is not committed: do not point agents to a `CODE-MAP.md` in the repository (an old one there is stale).
 
 ## For the main session
-This project is developed with agent-control (`../agent-control`, entry `../agent-control/bin/actl`).
-The main session follows `../agent-control/CLAUDE.md`.
+This project is developed with KeepDAG (`../keepdag`, entry `../keepdag/bin/actl`).
+The main session follows `../keepdag/CLAUDE.md`.
 
 ### Project specifics (main session)
 - Tests: `board/config.json` `tests` declares `preflight` / `run` / `full` and optionally `quick` (a fast subset the regression runs before `full`; a red quick stops it early); `actl test <command>` runs them.
-- Release: `board/config.json` `devloop.release` (the controller runs it after main moves, in a throwaway checkout: put anything it produces in `$DEVLOOP_RELEASE_DIR`; its output is kept in `runs/release/<group>.log`). Whole contract: agent-control's devloop/README.md, section Release contract.
+- Release: `board/config.json` `devloop.release` (the controller runs it after main moves, in a throwaway checkout: put anything it produces in `$DEVLOOP_RELEASE_DIR`; its output is kept in `runs/release/<group>.log`). Whole contract: KeepDAG's devloop/README.md, section Release contract.
 - Off limits: `hard_block` stops tickets that touch the production data, ports and secret directories named above.

@@ -66,7 +66,7 @@ KINDS = (
     "memory.pending", "memory.consolidated", "memory.noted",
 )
 
-ENV_ROOT = "AC_ROOT"
+ENV_ROOT = "KEEPDAG_ROOT"
 CONFIG_REL = os.path.join("board", "config.json")
 DEFAULT_EVENTS = os.path.join("board", "events.jsonl")
 DEFAULT_TICKETS = "tickets"
@@ -74,12 +74,12 @@ DEFAULT_ANSWERS = os.path.join("board", "answers.jsonl")
 OUTSIDE = "(repo 外)"
 
 
-NOT_IN_PROJECT = "not inside a project; use actl -C <dir> or set AC_ROOT"
+NOT_IN_PROJECT = "not inside a project; use actl -C <dir> or set KEEPDAG_ROOT"
 
 
 def main_root_of(where):
     """`where` 所在 git 樹的主 repo 根(`--git-common-dir` 的上一層,實體路徑):在票的
-    worktree 裡它指回主 repo。不在 git 裡回 None。與 `wtbase.sh` 的 `ac_main_root_of`
+    worktree 裡它指回主 repo。不在 git 裡回 None。與 `wtbase.sh` 的 `keepdag_main_root_of`
     同一條規則(shell 那一份給 `bin/actl` 與 scripts/*.sh)。"""
     try:
         done = subprocess.run(["git", "-C", where, "rev-parse", "--git-common-dir"],
@@ -93,10 +93,10 @@ def main_root_of(where):
 
 
 def repo_root():
-    """專案根(票、事件、reports)。`AC_ROOT` 可以蓋掉它 —— `actl` 替每個子行程設好;測試把
+    """專案根(票、事件、reports)。`KEEPDAG_ROOT` 可以蓋掉它 —— `actl` 替每個子行程設好;測試把
     整支腳本指到一顆拋棄式 repo,而**能被指到別處**正是「這一支沒有寫死任何專案」的可驗證形狀。
 
-    沒有 `AC_ROOT` 時是 cwd 所在 git 樹的主 repo 根(D-071 C2,#159)。**不從這支檔案的位置
+    沒有 `KEEPDAG_ROOT` 時是 cwd 所在 git 樹的主 repo 根(D-071 C2,#159)。**不從這支檔案的位置
     往上找**:腳本住在 A 的 clone,從那裡往上找到的永遠是 A 自己的 `board/config.json` ——
     票與事件寫進 A,而且**不會報錯**。兩者都沒有就一行 stderr、rc 2,不猜一個根。
     """
@@ -158,10 +158,10 @@ def answers_path(root=None):
 
 
 def tickets_dir(root=None):
-    """票庫目錄。`AC_TICKETS_DIR` 環境變數優先(專案的票庫可能在 repo 外、路徑帶
+    """票庫目錄。`KEEPDAG_TICKETS_DIR` 環境變數優先(專案的票庫可能在 repo 外、路徑帶
     session id,寫進 board/config.json 會被專案自己的路徑檢查擋下);其次
     config 的 `tickets_dir`,相對路徑接在 repo 根後面,絕對路徑照用。"""
-    override = os.environ.get("AC_TICKETS_DIR")
+    override = os.environ.get("KEEPDAG_TICKETS_DIR")
     if override:
         return os.path.abspath(os.path.expanduser(override))
     return _from_config("tickets_dir", DEFAULT_TICKETS, root)
@@ -323,7 +323,7 @@ def cmd_emit(argv):
         sys.stderr.write("event:   這個目錄有 board/config.json 卻沒有 .git,"
                          "是 `git archive | tar -x` 展出來的副本;\n")
         sys.stderr.write("event:   寫進去的那一行會跟著副本一起被刪,而且不會報錯。\n")
-        sys.stderr.write("event:   真的要從這裡發:AC_ROOT=<主 repo 根> "
+        sys.stderr.write("event:   真的要從這裡發:KEEPDAG_ROOT=<主 repo 根> "
                          "actl event emit %s …\n" % kind)
         return 3
     if kind not in KINDS:

@@ -1,22 +1,22 @@
 #!/bin/sh
-# actl — the one entry into agent-control (D-071 C1; named actl, not ac: macOS ships
+# actl — the one entry into KeepDAG (D-071 C1; named actl, not ac: macOS ships
 # /usr/sbin/ac, D-072).
 #
 #   actl [-C <project dir>] <command> [args…]
 #   actl version                      # works anywhere, rc 0
 #
-# AC_HOME is the clone this file lives in (realpath of its dir/..), never configured.
-# The project root AC_ROOT (tickets, events, reports) never comes from $0 — first hit wins,
-# no silent fallback (scripts/wtbase.sh ac_project_root, the hook's rule too):
-#   1 -C <dir>   2 AC_ROOT when DEVLOOP_ROLE is set (a devloop agent)
-#   3 CLAUDE_PROJECT_DIR   4 AC_ROOT (an inherited one does not beat the session's project, #221)
+# KEEPDAG_HOME is the clone this file lives in (realpath of its dir/..), never configured.
+# The project root KEEPDAG_ROOT (tickets, events, reports) never comes from $0 — first hit wins,
+# no silent fallback (scripts/wtbase.sh keepdag_project_root, the hook's rule too):
+#   1 -C <dir>   2 KEEPDAG_ROOT when DEVLOOP_ROLE is set (a devloop agent)
+#   3 CLAUDE_PROJECT_DIR   4 KEEPDAG_ROOT (an inherited one does not beat the session's project, #221)
 #   5 main root of cwd's git tree (a ticket worktree yields its main repo)
 #   6 none → rc 2, one stderr line; every root is the physical path (pwd -P)
-# Then AC_ROOT/board/config.json must exist (rc 2 naming `actl init`; init itself excepted) and
-# pass `project_config.py check` (config_version == A's; doctor / migrate / init skip it). Exports AC_HOME,
-# AC_ROOT, AC_CONTROL_DIR and execs the mapped script; the scripts stay directly callable.
+# Then KEEPDAG_ROOT/board/config.json must exist (rc 2 naming `actl init`; init itself excepted) and
+# pass `project_config.py check` (config_version == A's; doctor / migrate / init skip it). Exports KEEPDAG_HOME,
+# KEEPDAG_ROOT, KEEPDAG_CONTROL_DIR and execs the mapped script; the scripts stay directly callable.
 # The work itself is devloop/ (D-078 … D-084): `actl new` opens tickets, `actl run` drives them.
-# The cwd rule itself lives in scripts/wtbase.sh (`ac_main_root_of`), shared with every script.
+# The cwd rule itself lives in scripts/wtbase.sh (`keepdag_main_root_of`), shared with every script.
 set -u
 
 # A symlink in ~/bin must still find the clone: follow links to this file first.
@@ -25,10 +25,10 @@ while [ -L "$_self" ]; do
     _link=$(readlink "$_self")
     case "$_link" in /*) _self=$_link ;; *) _self=$(dirname "$_self")/$_link ;; esac
 done
-AC_HOME=$(cd "$(dirname "$_self")/.." && pwd -P) || exit 2
-AC_CONTROL_DIR=$AC_HOME/scripts
-AC=$AC_CONTROL_DIR
-. "$AC/wtbase.sh"
+KEEPDAG_HOME=$(cd "$(dirname "$_self")/.." && pwd -P) || exit 2
+KEEPDAG_CONTROL_DIR=$KEEPDAG_HOME/scripts
+KEEPDAG=$KEEPDAG_CONTROL_DIR
+. "$KEEPDAG/wtbase.sh"
 
 TABLE='actl [-C <project dir>] <command> [args…]
   new --request "…" | --revise N …   devloop/ticket_creator.py (the opener writes tickets)
@@ -45,7 +45,7 @@ TABLE='actl [-C <project dir>] <command> [args…]
   doctor                             devloop/doctor.py (project_config rows, then every devloop.agents command that cannot start)
   doctor --rehearse                  then preflight and one test run per layer under each agent environment (#216)
   migrate init                       scripts/project_config.py (board/config.json version, schema)
-  version                            version (from VERSION), AC_HOME, ac_sha, AC_ROOT, AC_CODE_ROOT (works outside a project)
+  version                            version (from VERSION), KEEPDAG_HOME, keepdag_sha, KEEPDAG_ROOT, KEEPDAG_CODE_ROOT (works outside a project)
   test <preflight|quick|select|run|full|regression> [args…]
                                      scripts/testiface.py (the declared tests.* command, or the built-in)'
 
@@ -66,33 +66,33 @@ CMD=$1
 shift
 
 # Project root per the order above; prints nothing and returns non-zero when none applies.
-# The order lives in scripts/wtbase.sh (ac_project_root), shared with scripts/session-hook.sh.
+# The order lives in scripts/wtbase.sh (keepdag_project_root), shared with scripts/session-hook.sh.
 resolve_root() {
-    ac_project_root actl "$C_DIR" "-C $C_DIR"
+    keepdag_project_root actl "$C_DIR" "-C $C_DIR"
 }
 
 case "$CMD" in
     version)
         _root=$(resolve_root 2>/dev/null) || _root=""
-        _code=$(ac_code_root) || _code=""
+        _code=$(keepdag_code_root) || _code=""
         # The release this clone is (VERSION, one line; see docs/RELEASING.md), then where it runs.
-        _version=$(head -n 1 "$AC_HOME/VERSION" 2>/dev/null | tr -d ' \r') || _version=""
+        _version=$(head -n 1 "$KEEPDAG_HOME/VERSION" 2>/dev/null | tr -d ' \r') || _version=""
         echo "version=${_version:-(unknown)}"
-        echo "AC_HOME=$AC_HOME"
-        echo "ac_sha=$(ac_sha "$AC_HOME")"
-        echo "AC_ROOT=${_root:-(none)}"
-        echo "AC_CODE_ROOT=${_code:-(none)}"
+        echo "KEEPDAG_HOME=$KEEPDAG_HOME"
+        echo "keepdag_sha=$(keepdag_sha "$KEEPDAG_HOME")"
+        echo "KEEPDAG_ROOT=${_root:-(none)}"
+        echo "KEEPDAG_CODE_ROOT=${_code:-(none)}"
         exit 0 ;;
     accounts)
         _root=$(resolve_root 2>/dev/null) || _root=""
         if [ -n "$_root" ] && [ -f "$_root/board/config.json" ]; then
-            AC_ROOT=$_root
-            export AC_ROOT
+            KEEPDAG_ROOT=$_root
+            export KEEPDAG_ROOT
         else
-            unset AC_ROOT
+            unset KEEPDAG_ROOT
         fi
-        export AC_HOME
-        exec python3 "$AC_HOME/devloop/accounts.py" "$@" ;;
+        export KEEPDAG_HOME
+        exec python3 "$KEEPDAG_HOME/devloop/accounts.py" "$@" ;;
     new|run|tickets|dag|release|phase|board|test|check|doctor|migrate|init) ;;
     *)
         echo "actl: unknown command '$CMD'" >&2
@@ -100,13 +100,13 @@ case "$CMD" in
         exit 2 ;;
 esac
 
-AC_ROOT=$(resolve_root) || {
+KEEPDAG_ROOT=$(resolve_root) || {
     _rc=$?
-    [ "$_rc" -eq 3 ] || echo "actl: $AC_NOT_IN_PROJECT" >&2
+    [ "$_rc" -eq 3 ] || echo "actl: $KEEPDAG_NOT_IN_PROJECT" >&2
     exit 2
 }
-[ "$CMD" = init ] || [ -f "$AC_ROOT/board/config.json" ] || {
-    echo "actl: $AC_ROOT has no board/config.json — not a project yet; run actl init there, or use -C <project dir>" >&2
+[ "$CMD" = init ] || [ -f "$KEEPDAG_ROOT/board/config.json" ] || {
+    echo "actl: $KEEPDAG_ROOT has no board/config.json — not a project yet; run actl init there, or use -C <project dir>" >&2
     exit 2
 }
 
@@ -114,21 +114,21 @@ AC_ROOT=$(resolve_root) || {
 # for every command — except the ones that must run on such a project (version exited above).
 case "$CMD" in
     doctor|migrate|init) ;;
-    *) python3 "$AC/project_config.py" check "$AC_ROOT" || exit 2 ;;
+    *) python3 "$KEEPDAG/project_config.py" check "$KEEPDAG_ROOT" || exit 2 ;;
 esac
 
-export AC_HOME AC_ROOT AC_CONTROL_DIR
+export KEEPDAG_HOME KEEPDAG_ROOT KEEPDAG_CONTROL_DIR
 
 case "$CMD" in
-    check) echo "ok $AC_ROOT"; exit 0 ;;
-    new) exec python3 "$AC_HOME/devloop/ticket_creator.py" "$@" ;;
-    run) exec python3 "$AC_HOME/devloop/ticket_controller.py" "$@" ;;
-    tickets) exec python3 "$AC_HOME/devloop/tickets.py" "$@" ;;
-    dag) exec python3 "$AC_HOME/devloop/dag_edit.py" "$@" ;;
-    release) exec python3 "$AC_HOME/devloop/release_switch.py" "$@" ;;
-    phase) exec python3 "$AC_HOME/devloop/phase_switch.py" "$@" ;;
-    board) exec python3 "$AC_HOME/devloop/board.py" "$@" ;;
-    test) exec python3 "$AC/testiface.py" "$@" ;;
-    doctor) exec python3 "$AC_HOME/devloop/doctor.py" "$@" ;;
-    migrate|init) exec python3 "$AC/project_config.py" "$CMD" "$AC_ROOT" "$@" ;;
+    check) echo "ok $KEEPDAG_ROOT"; exit 0 ;;
+    new) exec python3 "$KEEPDAG_HOME/devloop/ticket_creator.py" "$@" ;;
+    run) exec python3 "$KEEPDAG_HOME/devloop/ticket_controller.py" "$@" ;;
+    tickets) exec python3 "$KEEPDAG_HOME/devloop/tickets.py" "$@" ;;
+    dag) exec python3 "$KEEPDAG_HOME/devloop/dag_edit.py" "$@" ;;
+    release) exec python3 "$KEEPDAG_HOME/devloop/release_switch.py" "$@" ;;
+    phase) exec python3 "$KEEPDAG_HOME/devloop/phase_switch.py" "$@" ;;
+    board) exec python3 "$KEEPDAG_HOME/devloop/board.py" "$@" ;;
+    test) exec python3 "$KEEPDAG/testiface.py" "$@" ;;
+    doctor) exec python3 "$KEEPDAG_HOME/devloop/doctor.py" "$@" ;;
+    migrate|init) exec python3 "$KEEPDAG/project_config.py" "$CMD" "$KEEPDAG_ROOT" "$@" ;;
 esac

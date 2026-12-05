@@ -115,14 +115,14 @@ def classify(out, advisory=False):
 def run(cfg, code_root, command, ids=(), timeout=None, keep_dir=None, limit=None):
     """Run `preflight`, `quick`, `run <ids>` or `full` on `code_root` (quick maps rc 0/1/86/2 as full does).
     `limit`: what set `timeout`; an unmeasured run whose testiface line blames the caller's
-    AC_TEST_TIMEOUT gets its value and this name appended to the detail."""
+    KEEPDAG_TEST_TIMEOUT gets its value and this name appended to the detail."""
     out = keep_dir or tempfile.mkdtemp(prefix="devloop-test-")
     if keep_dir:
         shutil.rmtree(out, ignore_errors=True)
     osx.makedirs(os.path.dirname(out) if keep_dir else out)
     iface = os.path.join(cfg.home, "scripts", "testiface.py")
-    env = cfg.env(AC_CODE_ROOT=code_root, AC_TEST_OUT=out,
-                  AC_TEST_TIMEOUT=int(timeout) if timeout else None)
+    env = cfg.env(KEEPDAG_CODE_ROOT=code_root, KEEPDAG_TEST_OUT=out,
+                  KEEPDAG_TEST_TIMEOUT=int(timeout) if timeout else None)
     began = time.time()
     res = osx.run(["python3", iface, command] + list(ids), cwd=code_root, env=env,
                   timeout=(timeout + 120) if timeout else None, what="tests " + command)
@@ -149,8 +149,8 @@ def run(cfg, code_root, command, ids=(), timeout=None, keep_dir=None, limit=None
                 env_rows = []
         return Outcome(ENV, env_rows=env_rows, detail=_tail(res), log_dir=out, **took)
     detail = _tail(res) or "rc %s" % res.rc
-    if limit and timeout and "the caller's AC_TEST_TIMEOUT" in detail:
-        detail += "; the caller's AC_TEST_TIMEOUT was %d s: %s" % (int(timeout), limit)
+    if limit and timeout and "the caller's KEEPDAG_TEST_TIMEOUT" in detail:
+        detail += "; the caller's KEEPDAG_TEST_TIMEOUT was %d s: %s" % (int(timeout), limit)
     return Outcome(UNMEASURED, detail=detail, log_dir=out,
                    timed_out="unmeasured: timeout" in detail, **took)
 
@@ -162,8 +162,8 @@ def select(cfg, code_root, paths, timeout=None):
     out = tempfile.mkdtemp(prefix="devloop-select-")
     try:
         iface = os.path.join(cfg.home, "scripts", "testiface.py")
-        env = cfg.env(AC_CODE_ROOT=code_root, AC_TEST_OUT=out,
-                      AC_TEST_TIMEOUT=int(timeout) if timeout else None)
+        env = cfg.env(KEEPDAG_CODE_ROOT=code_root, KEEPDAG_TEST_OUT=out,
+                      KEEPDAG_TEST_TIMEOUT=int(timeout) if timeout else None)
         res = osx.run(["python3", iface, "select", "--mode", "branch"], cwd=code_root, env=env,
                       stdin_text="".join(p + "\n" for p in paths),
                       timeout=(timeout + 120) if timeout else None, what="tests select")
@@ -194,8 +194,8 @@ def loadable(cfg, code_root, paths, timeout=None, problems=None):
     out = tempfile.mkdtemp(prefix="devloop-loadable-")
     try:
         iface = os.path.join(cfg.home, "scripts", "testiface.py")
-        env = cfg.env(AC_CODE_ROOT=code_root, AC_TEST_OUT=out,
-                      AC_TEST_TIMEOUT=int(timeout) if timeout else None)
+        env = cfg.env(KEEPDAG_CODE_ROOT=code_root, KEEPDAG_TEST_OUT=out,
+                      KEEPDAG_TEST_TIMEOUT=int(timeout) if timeout else None)
         res = osx.run(["python3", iface, "loadable"], cwd=code_root, env=env,
                       stdin_text="".join(p + "\n" for p in paths),
                       timeout=(timeout + 120) if timeout else None, what="tests loadable")

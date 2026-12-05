@@ -1,9 +1,9 @@
 """The accounts registry: one folder per agy, claude or codex account, outside every repository.
 
-The registry is $AC_ACCOUNTS_DIR when set, else board/config.json devloop.accounts_dir, else
-~/.agent-control/accounts, where ~ is the user's home from the user database (pwd), never $HOME:
-an agent started under a swapped HOME still finds the same registry. devloop passes the resolved
-folder to every agent as AC_ACCOUNTS_DIR.
+The registry is $KEEPDAG_ACCOUNTS_DIR when set, else board/config.json devloop.accounts_dir, else
+~/.keepdag/accounts (core/userdir: ~ is the user's home from the user database (pwd), never $HOME:
+an agent started under a swapped HOME still finds the same registry). devloop passes the resolved
+folder to every agent as KEEPDAG_ACCOUNTS_DIR.
 
 Layout: <registry>/<cli>/<name>/ is one account (id '<cli>/<name>', <cli> one of CLIS). Its
 account.json is a JSON object: "cli" (the folder's CLI), "kind" ("login" or "api_key"),
@@ -20,11 +20,12 @@ holds a key file's content.
 import fnmatch
 import json
 import os
-import pwd
 import re
 
+from . import userdir
+
 CLIS = ("agy", "claude", "codex")
-ENV = "AC_ACCOUNTS_DIR"
+ENV = "KEEPDAG_ACCOUNTS_DIR"
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 BAD_NAME = 'an account name is 1-64 letters, digits, ".", "_" or "-", starting with a letter or digit'
@@ -34,13 +35,11 @@ class KeyProblem(Exception):
     """Why an api_key account's key cannot be used; the text never holds the key."""
 
 
-def real_home():
-    """The user's home from the user database, whatever $HOME holds."""
-    return pwd.getpwuid(os.getuid()).pw_dir
+real_home = userdir.real_home
 
 
 def registry_dir(cfg=None):
-    """The registry folder, absolute: $AC_ACCOUNTS_DIR, else cfg.accounts_dir, else the default."""
+    """The registry folder, absolute: $KEEPDAG_ACCOUNTS_DIR, else cfg.accounts_dir, else the default."""
     env = os.environ.get(ENV)
     if env:
         return os.path.abspath(env)
@@ -49,7 +48,7 @@ def registry_dir(cfg=None):
         if given.startswith("~/"):
             return os.path.join(real_home(), given[2:])
         return os.path.abspath(given)
-    return os.path.join(real_home(), ".agent-control", "accounts")
+    return os.path.join(userdir.folder(), "accounts")
 
 
 def _is_count(v):

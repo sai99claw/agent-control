@@ -155,7 +155,7 @@ class BoardApi(LoopCase):
             tx.write("inbox/p0.json", {"kind": "created", "ref": "2", "text": "read already",
                                        "at": osx.now(), "acked": True})
         self.pool.update(change, "test: api fixture")
-        reg = os.environ["AC_ACCOUNTS_DIR"]
+        reg = os.environ["KEEPDAG_ACCOUNTS_DIR"]
         for cli, name, kind in (("claude", "a1", "login"), ("claude", "k1", "api_key")):
             d = os.path.join(reg, cli, name)
             os.makedirs(d, exist_ok=True)
@@ -168,7 +168,7 @@ class BoardApi(LoopCase):
             else:
                 with open(os.path.join(d, ".credentials.json"), "w") as fh:
                     json.dump({"token": LOGIN_SECRET}, fh)
-        with open(os.environ["AC_COOLDOWN_FILE"], "w") as fh:
+        with open(os.environ["KEEPDAG_COOLDOWN_FILE"], "w") as fh:
             json.dump({"version": 1, "commands": {
                 "claude/a1 opus": {"state": "quota", "until": until, "since": stamp(now - 60), "text": "limit",
                                    "project": "p", "role": "worker"},
@@ -301,7 +301,7 @@ class TokensTabAccounts(LoopCase):
             tx.put_ticket(t)
         self.pool.update(change, "test: cost rows")
         until = stamp(now + 83 * 60)
-        with open(os.environ["AC_COOLDOWN_FILE"], "w") as fh:
+        with open(os.environ["KEEPDAG_COOLDOWN_FILE"], "w") as fh:
             json.dump({"version": 1, "commands": {"claude/a1 opus": {"state": "quota", "until": until,
                                                                      "since": stamp(now)}}}, fh)
         page = board.render(Config(self.proj), self.snap(), query={"tab": "tokens"}, now=now)

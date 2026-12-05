@@ -95,7 +95,8 @@
             "test_state_audit",
             "test_tree_in_use",
             "test_unmeasured_env",
-            "test_unmeasured_red"
+            "test_unmeasured_red",
+            "test_userdir"
           ]
         },
         {
@@ -158,7 +159,8 @@
             "test_state_audit",
             "test_tree_in_use",
             "test_unmeasured_env",
-            "test_unmeasured_red"
+            "test_unmeasured_red",
+            "test_userdir"
           ]
         },
         {
@@ -309,7 +311,7 @@
     }
   },
   "devloop": {
-    "pool_branch": "pool/agent-control",
+    "pool_branch": "pool/keepdag",
     "release": "sh scripts/release.sh",
     "required_fields": {
       "vision": "which item of docs/VISION.md and which of its four metrics this ticket improves, and roughly by how much",

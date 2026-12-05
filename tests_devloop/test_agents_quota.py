@@ -152,10 +152,10 @@ class T180Acceptance(LoopCase):
         patch.start()
         self.addCleanup(patch.stop)
         os.environ.pop("DEVLOOP_SLOT", None)
-        os.environ["AC_ROOT"] = self.proj
+        os.environ["KEEPDAG_ROOT"] = self.proj
         self.env.pop("DEVLOOP_TICKET", None)
         self.env.pop("DEVLOOP_GROUP", None)
-        self.cool = os.environ["AC_COOLDOWN_FILE"]
+        self.cool = os.environ["KEEPDAG_COOLDOWN_FILE"]
         self.rot = os.path.join(self.tmp, "machine", "rotation.json")
         self.starts = 0
 
@@ -614,7 +614,7 @@ class T133Acceptance(LoopCase):
         self.assertEqual(made[0].get("branch"), "t/1")
 
     def test_2_a_removed_worktree_without_its_branch_is_stuck_env(self):
-        res = self.run_with_first('git -C "$AC_ROOT" worktree prune\ngit -C "$AC_ROOT" branch -D t/1\n')
+        res = self.run_with_first('git -C "$KEEPDAG_ROOT" worktree prune\ngit -C "$KEEPDAG_ROOT" branch -D t/1\n')
         t = self.snap().ticket("1")
         self.assertEqual(t["state"], "stuck", (t["state"], res.stdout + res.stderr))
         self.assertEqual(t["stuck"]["reason"], "env", t["stuck"])
@@ -650,7 +650,7 @@ class OpenerOtherFailureRetries(LoopCase):
 
 class T149Acceptance(LoopCase):
     """#149: a quota hit with a readable reset cools that command (program + --model) for every agent
-    start on the machine, through one file in $AC_COOLDOWN_FILE. Expected values come from the
+    start on the machine, through one file in $KEEPDAG_COOLDOWN_FILE. Expected values come from the
     ticket's acceptance items 1-7, not from the code."""
 
     RESET_2H = "You've hit your limit · resets in 2h"
@@ -670,11 +670,11 @@ class T149Acceptance(LoopCase):
         patch.start()
         self.addCleanup(patch.stop)
         os.environ.pop("DEVLOOP_SLOT", None)
-        os.environ["AC_ROOT"] = self.proj
+        os.environ["KEEPDAG_ROOT"] = self.proj
         self.env.pop("DEVLOOP_TICKET", None)
         self.env.pop("DEVLOOP_GROUP", None)
         self.cool = os.path.join(self.tmp, "cooldown.json")
-        self.env["AC_COOLDOWN_FILE"] = os.environ["AC_COOLDOWN_FILE"] = self.cool
+        self.env["KEEPDAG_COOLDOWN_FILE"] = os.environ["KEEPDAG_COOLDOWN_FILE"] = self.cool
 
     # ---------------------------------------------------------------- helpers
 
@@ -710,7 +710,7 @@ class T149Acceptance(LoopCase):
                 "text": text, "project": project, "role": role}
 
     def read_file(self):
-        self.assertTrue(os.path.isfile(self.cool), "no cooldown file was written at $AC_COOLDOWN_FILE")
+        self.assertTrue(os.path.isfile(self.cool), "no cooldown file was written at $KEEPDAG_COOLDOWN_FILE")
         with open(self.cool) as fh:
             data = json.load(fh)
         self.assertEqual(data.get("version"), 1, data)
@@ -880,7 +880,7 @@ class T31Acceptance(LoopCase):
         patch.start()
         self.addCleanup(patch.stop)
         os.environ.pop("DEVLOOP_SLOT", None)
-        os.environ["AC_ROOT"] = self.proj
+        os.environ["KEEPDAG_ROOT"] = self.proj
         self.env.pop("DEVLOOP_TICKET", None)
         self.env.pop("DEVLOOP_GROUP", None)
 
@@ -1058,7 +1058,7 @@ class AccountsUnits(LoopCase):
     def setUp(self):
         super().setUp()
         self.reg = os.path.join(self.tmp, "reg")
-        self.env["AC_ACCOUNTS_DIR"] = os.environ["AC_ACCOUNTS_DIR"] = self.reg
+        self.env["KEEPDAG_ACCOUNTS_DIR"] = os.environ["KEEPDAG_ACCOUNTS_DIR"] = self.reg
 
     def account(self, cli, name, data=None, raw=None):
         d = os.path.join(self.reg, cli, name)
@@ -1075,9 +1075,9 @@ class AccountsUnits(LoopCase):
 
     def test_registry_dir_relative_env_is_absolute(self):
         from core import accounts
-        with mock.patch.dict(os.environ, {"AC_ACCOUNTS_DIR": "rel/r"}):
+        with mock.patch.dict(os.environ, {"KEEPDAG_ACCOUNTS_DIR": "rel/r"}):
             self.assertEqual(accounts.registry_dir(), os.path.abspath("rel/r"))
-        with mock.patch.dict(os.environ, {"AC_ACCOUNTS_DIR": ""}):
+        with mock.patch.dict(os.environ, {"KEEPDAG_ACCOUNTS_DIR": ""}):
             self.assertEqual(accounts.registry_dir(type("C", (), {"accounts_dir": "/abs/r"})()), "/abs/r")
 
     def test_bad_names_and_fields(self):
@@ -1129,7 +1129,7 @@ class AccountsUnits(LoopCase):
         self.assertEqual(res.returncode, 2)
         self.assertEqual(res.stderr, "accounts: --kind must be login or api_key, not ''\n")
         self.assertFalse(os.path.exists(self.reg))
-        env = dict(self.env, AC_ACCOUNTS_DIR=os.path.join(self.proj, "deep", "er", "reg"))
+        env = dict(self.env, KEEPDAG_ACCOUNTS_DIR=os.path.join(self.proj, "deep", "er", "reg"))
         res = subprocess.run(args + ["--kind", "login"], cwd=self.tmp, env=env, capture_output=True, text=True)
         self.assertEqual(res.returncode, 2)
         self.assertIn(os.path.realpath(self.proj), res.stderr)
@@ -1138,7 +1138,7 @@ class AccountsUnits(LoopCase):
     def test_bad_config_is_one_line(self):
         self.config(accounts_dir="rel")
         env = dict(self.env)
-        env.pop("AC_ACCOUNTS_DIR")
+        env.pop("KEEPDAG_ACCOUNTS_DIR")
         res = subprocess.run([sys.executable, os.path.join(LOOP, "accounts.py"), "list"], cwd=self.tmp,
                              env=env, capture_output=True, text=True)
         self.assertEqual(res.returncode, 2)
@@ -1271,7 +1271,7 @@ class T61Acceptance(LoopCase):
         for k in ("DEVLOOP_TICKET", "DEVLOOP_GROUP", "DEVLOOP_SLOT"):
             os.environ.pop(k, None)
             self.env.pop(k, None)
-        os.environ["AC_ROOT"] = self.proj
+        os.environ["KEEPDAG_ROOT"] = self.proj
 
     def log(self):
         path = os.path.join(self.tmp, "codex.log")
@@ -1381,7 +1381,7 @@ class QuotaWaitUnits(LoopCase):
         patch.start()
         self.addCleanup(patch.stop)
         os.environ.pop("DEVLOOP_SLOT", None)
-        os.environ["AC_ROOT"] = self.proj
+        os.environ["KEEPDAG_ROOT"] = self.proj
         # the fake agent keys its plan on DEVLOOP_TICKET first; a suite run inside an agent has one
         self.env.pop("DEVLOOP_TICKET", None)
         self.env.pop("DEVLOOP_GROUP", None)
@@ -1690,10 +1690,10 @@ class T174Acceptance(LoopCase):
         os.environ.pop("DEVLOOP_SLOT", None)
         os.environ.pop("DEVLOOP_TICKET", None)
         os.environ.pop("DEVLOOP_GROUP", None)
-        os.environ["AC_ROOT"] = self.proj
+        os.environ["KEEPDAG_ROOT"] = self.proj
         for k in ("DEVLOOP_TICKET", "DEVLOOP_GROUP", "DEVLOOP_SLOT"):
             self.env.pop(k, None)
-        self.cool = os.environ["AC_COOLDOWN_FILE"]
+        self.cool = os.environ["KEEPDAG_COOLDOWN_FILE"]
 
     def script(self, folder, lines):
         d = os.path.join(self.tmp, folder)
@@ -1741,7 +1741,7 @@ class T174Acceptance(LoopCase):
         tried = (hand.cost or {}).get("fell_back_from") or [None]
         self.assertTrue(tried[0] == {"command": agy, "model": "agy.sh", "outcome": "out of quota"},
                         "fell_back_from[0] is not A as out of quota: %r" % (tried[0],))
-        self.assertTrue(os.path.isfile(self.cool), "no cooldown file was written at $AC_COOLDOWN_FILE")
+        self.assertTrue(os.path.isfile(self.cool), "no cooldown file was written at $KEEPDAG_COOLDOWN_FILE")
         with open(self.cool) as fh:
             rec = (json.load(fh).get("commands") or {}).get("agy.sh agy.sh")   # program + filled --model
         self.assertIsNotNone(rec, "no cooldown record under 'agy.sh agy.sh'")
@@ -1982,7 +1982,7 @@ class UnderscoredQuotaUnits(LoopCase):
         patch.start()
         self.addCleanup(patch.stop)
         os.environ.pop("DEVLOOP_SLOT", None)
-        os.environ["AC_ROOT"] = self.proj
+        os.environ["KEEPDAG_ROOT"] = self.proj
         self.env.pop("DEVLOOP_TICKET", None)
         self.env.pop("DEVLOOP_GROUP", None)
 
@@ -2060,7 +2060,7 @@ class T148Acceptance(LoopCase):
         patch.start()
         self.addCleanup(patch.stop)
         os.environ.pop("DEVLOOP_SLOT", None)
-        os.environ["AC_ROOT"] = self.proj
+        os.environ["KEEPDAG_ROOT"] = self.proj
         self.env.pop("DEVLOOP_TICKET", None)
         self.env.pop("DEVLOOP_GROUP", None)
 
@@ -2395,7 +2395,7 @@ class T181Acceptance(LoopCase):
         patch.start()
         self.addCleanup(patch.stop)
         os.environ.pop("DEVLOOP_SLOT", None)
-        os.environ["AC_ROOT"] = self.proj
+        os.environ["KEEPDAG_ROOT"] = self.proj
         os.environ.pop("CLAUDE_CODE_SUBAGENT_MODEL", None)
         self.env.pop("DEVLOOP_TICKET", None)
         self.env.pop("DEVLOOP_GROUP", None)
@@ -2767,7 +2767,7 @@ class TimeoutTextUnits(LoopCase):
         patch.start()
         self.addCleanup(patch.stop)
         os.environ.pop("DEVLOOP_SLOT", None)
-        os.environ["AC_ROOT"] = self.proj
+        os.environ["KEEPDAG_ROOT"] = self.proj
         self.env.pop("DEVLOOP_TICKET", None)
         self.env.pop("DEVLOOP_GROUP", None)
 
@@ -2961,7 +2961,7 @@ class RotationUnits(LoopCase):
         env = dict(self.env)
         with mock.patch.dict(os.environ, env, clear=False):
             os.environ.pop("DEVLOOP_SLOT", None)
-            os.environ["AC_ROOT"] = self.proj
+            os.environ["KEEPDAG_ROOT"] = self.proj
             p = agents.start(cfg, "worker", "go", self.proj, os.path.join(self.tmp, "run"), 30)
             p.finish()
         self.assertEqual(p.index, 0)
@@ -2986,7 +2986,7 @@ class RotationUnits(LoopCase):
         out = []
         with mock.patch.dict(os.environ):
             os.environ.pop("DEVLOOP_SLOT", None)
-            os.environ["AC_ROOT"] = self.proj
+            os.environ["KEEPDAG_ROOT"] = self.proj
             for n, first in enumerate(firsts):
                 p = agents.start(cfg, "worker", "go-%d" % n, self.proj, os.path.join(self.tmp, "run%d" % n), 30,
                                  first=first, **kw)
@@ -3016,7 +3016,7 @@ class RotationUnits(LoopCase):
         osx.write_json(cdf, {"version": 1, "commands": {"p1.sh": rec, "p2.sh": rec}})
         self.addCleanup(osx.write_json, cdf, {"version": 1, "commands": {}})
         phases = []
-        with mock.patch.dict(os.environ, {cooldown.ENV: cdf, "AC_ROOT": self.proj}):
+        with mock.patch.dict(os.environ, {cooldown.ENV: cdf, "KEEPDAG_ROOT": self.proj}):
             os.environ.pop("DEVLOOP_SLOT", None)
             p = agents.start(cfg, "worker", "go", self.proj, os.path.join(self.tmp, "run"), 30,
                              on_quota=lambda phase, **kw: phases.append(phase))
@@ -3050,10 +3050,10 @@ class CooldownUnits(LoopCase):
         patch.start()
         self.addCleanup(patch.stop)
         os.environ.pop("DEVLOOP_SLOT", None)
-        os.environ["AC_ROOT"] = self.proj
+        os.environ["KEEPDAG_ROOT"] = self.proj
         self.env.pop("DEVLOOP_TICKET", None)
         self.env.pop("DEVLOOP_GROUP", None)
-        self.file = os.environ["AC_COOLDOWN_FILE"]
+        self.file = os.environ["KEEPDAG_COOLDOWN_FILE"]
 
     def cmd(self, model, script):
         return ["sh", "-c", "cat >/dev/null; " + script, "sh", "--model", model]
@@ -3079,8 +3079,8 @@ class CooldownUnits(LoopCase):
     def test_path_and_key(self):
         from core import accounts, cooldown
         self.assertEqual(cooldown.path(), self.file)
-        os.environ.pop("AC_COOLDOWN_FILE")
-        self.assertEqual(cooldown.path(), os.path.join(accounts.real_home(), ".agent-control", "cooldown.json"))
+        os.environ.pop("KEEPDAG_COOLDOWN_FILE")
+        self.assertEqual(cooldown.path(), os.path.join(accounts.real_home(), ".keepdag", "cooldown.json"))
         for argv, want in ((["claude", "-p", "--model", "opus", "--effort", "high"], "claude opus"),
                            (["/x/agy.sh", "high"], "agy.sh"), (["sh", "-c", "x", "sh", "--model", "m1"], "sh m1"),
                            (BARE_AGENT, "python3"), (AGENT, "python3 fake"), (["claude", "--model"], "claude")):
@@ -3088,7 +3088,7 @@ class CooldownUnits(LoopCase):
 
     def test_missing_or_broken_file_is_no_record_and_the_next_write_replaces_it(self):
         from core import cooldown
-        os.environ["AC_COOLDOWN_FILE"] = deep = os.path.join(self.tmp, "a", "b", "cooldown.json")
+        os.environ["KEEPDAG_COOLDOWN_FILE"] = deep = os.path.join(self.tmp, "a", "b", "cooldown.json")
         self.assertEqual(cooldown.records(), {})
         os.makedirs(os.path.dirname(deep))
         for broken in ("{not json", "[1]", '{"commands": 3}'):
@@ -3118,7 +3118,7 @@ class CooldownUnits(LoopCase):
         from core import cooldown
         blocker = os.path.join(self.tmp, "file")
         open(blocker, "w").close()
-        os.environ["AC_COOLDOWN_FILE"] = os.path.join(blocker, "cooldown.json")
+        os.environ["KEEPDAG_COOLDOWN_FILE"] = os.path.join(blocker, "cooldown.json")
         err = io.StringIO()
         with mock.patch("sys.stderr", err):
             cooldown.record_quota(["sh"], time.time() + 100, "t", "p", "worker")
@@ -3224,8 +3224,8 @@ class CooldownUnits(LoopCase):
     def test_env_and_harness_name_the_file(self):
         from core.config import Config
         self.assertEqual(self.file, os.path.join(self.tmp, "cooldown.json"))
-        self.assertEqual(self.env["AC_COOLDOWN_FILE"], self.file)
-        self.assertEqual(Config(self.proj).env(DEVLOOP_ROLE="worker")["AC_COOLDOWN_FILE"], self.file)
+        self.assertEqual(self.env["KEEPDAG_COOLDOWN_FILE"], self.file)
+        self.assertEqual(Config(self.proj).env(DEVLOOP_ROLE="worker")["KEEPDAG_COOLDOWN_FILE"], self.file)
 
 class T132Acceptance(LoopCase):
     """#132: a command whose working directory is gone says so, and an agent chain stops there."""
@@ -3251,7 +3251,7 @@ class T132Acceptance(LoopCase):
         from core.config import Config
         d = self.gone()
         self.config(agents=dict({r: AGENT for r in ROLES}, worker=[AGENT, AGENT]))
-        saved = {k: os.environ.get(k) for k in ("DEVLOOP_SLOT", "AC_ROOT")}
+        saved = {k: os.environ.get(k) for k in ("DEVLOOP_SLOT", "KEEPDAG_ROOT")}
 
         def restore():
             for k, v in saved.items():
@@ -3261,7 +3261,7 @@ class T132Acceptance(LoopCase):
                     os.environ[k] = v
         self.addCleanup(restore)
         os.environ.pop("DEVLOOP_SLOT", None)
-        os.environ["AC_ROOT"] = self.proj
+        os.environ["KEEPDAG_ROOT"] = self.proj
         cfg = Config(self.proj)
         with self.assertRaises(osx.OSFailure) as ctx:
             p = agents.start(cfg, "worker", "prompt", d, os.path.join(self.tmp, "run"), 30)
@@ -3302,10 +3302,10 @@ class T150Acceptance(LoopCase):
         patch.start()
         self.addCleanup(patch.stop)
         os.environ.pop("DEVLOOP_SLOT", None)
-        os.environ["AC_ROOT"] = self.proj
+        os.environ["KEEPDAG_ROOT"] = self.proj
         self.env.pop("DEVLOOP_TICKET", None)
         self.env.pop("DEVLOOP_GROUP", None)
-        self.cool = os.environ["AC_COOLDOWN_FILE"]
+        self.cool = os.environ["KEEPDAG_COOLDOWN_FILE"]
         self.login_json = os.path.join(self.tmp, "login.json")
         with open(self.login_json, "w") as fh:
             fh.write(json.dumps(self.LOGIN_401) + "\n")
@@ -3340,7 +3340,7 @@ class T150Acceptance(LoopCase):
             return 0
 
     def commands(self):
-        self.assertTrue(os.path.isfile(self.cool), "no cooldown file was written at $AC_COOLDOWN_FILE")
+        self.assertTrue(os.path.isfile(self.cool), "no cooldown file was written at $KEEPDAG_COOLDOWN_FILE")
         with open(self.cool) as fh:
             return json.load(fh).get("commands") or {}
 
@@ -3519,7 +3519,7 @@ class T182Acceptance(LoopCase):
         patch.start()
         self.addCleanup(patch.stop)
         os.environ.pop("DEVLOOP_SLOT", None)
-        os.environ["AC_ROOT"] = self.proj
+        os.environ["KEEPDAG_ROOT"] = self.proj
         self.env.pop("DEVLOOP_TICKET", None)
         self.env.pop("DEVLOOP_GROUP", None)
         self.home = os.path.join(self.tmp, "home")
@@ -3874,7 +3874,7 @@ class LoginOkUnits(LoopCase):
         super().setUp()
         self.env.pop("DEVLOOP_TICKET", None)
         self.env.pop("DEVLOOP_GROUP", None)
-        self.cool = os.environ["AC_COOLDOWN_FILE"]
+        self.cool = os.environ["KEEPDAG_COOLDOWN_FILE"]
         rec = {"state": "needs_login", "since": "2026-01-01T00:00:00Z", "text": "x", "project": "p", "role": "worker"}
         with open(self.cool, "w") as fh:
             json.dump({"version": 1, "commands": {"agy.sh": rec}}, fh)
@@ -3906,7 +3906,7 @@ class WorktreeRemakeUnits(LoopCase):
         patch.start()
         self.addCleanup(patch.stop)
         os.environ.pop("DEVLOOP_SLOT", None)
-        os.environ["AC_ROOT"] = self.proj
+        os.environ["KEEPDAG_ROOT"] = self.proj
         self.env.pop("DEVLOOP_TICKET", None)
         self.env.pop("DEVLOOP_GROUP", None)
 
@@ -4023,7 +4023,7 @@ class DelegateUnits(LoopCase):
         self.addCleanup(patch.stop)
         os.environ.pop("DEVLOOP_SLOT", None)
         os.environ.pop("CLAUDE_CODE_SUBAGENT_MODEL", None)
-        os.environ["AC_ROOT"] = self.proj
+        os.environ["KEEPDAG_ROOT"] = self.proj
         self.env.pop("DEVLOOP_TICKET", None)
         self.env.pop("DEVLOOP_GROUP", None)
 
@@ -4130,7 +4130,7 @@ class T151Acceptance(LoopCase):
         super().setUp()
         self.env.pop("DEVLOOP_TICKET", None)
         self.env.pop("DEVLOOP_GROUP", None)
-        self.cool = os.environ["AC_COOLDOWN_FILE"]
+        self.cool = os.environ["KEEPDAG_COOLDOWN_FILE"]
         now = time.time()
         self.parked = {"state": self.PARKED, "since": time.strftime(self.FMT, time.gmtime(now)), "text": "x",
                        "project": "proj", "role": "worker"}
@@ -4265,8 +4265,8 @@ class T176Acceptance(LoopCase):
         for k in ("DEVLOOP_TICKET", "DEVLOOP_GROUP", "DEVLOOP_SLOT"):
             os.environ.pop(k, None)
             self.env.pop(k, None)
-        os.environ["AC_ROOT"] = self.proj
-        self.cool = os.environ["AC_COOLDOWN_FILE"]
+        os.environ["KEEPDAG_ROOT"] = self.proj
+        self.cool = os.environ["KEEPDAG_COOLDOWN_FILE"]
 
     # ---------------------------------------------------------------- helpers
 
@@ -4474,10 +4474,10 @@ class LoginUnits(LoopCase):
         patch.start()
         self.addCleanup(patch.stop)
         os.environ.pop("DEVLOOP_SLOT", None)
-        os.environ["AC_ROOT"] = self.proj
+        os.environ["KEEPDAG_ROOT"] = self.proj
         self.env.pop("DEVLOOP_TICKET", None)
         self.env.pop("DEVLOOP_GROUP", None)
-        self.file = os.environ["AC_COOLDOWN_FILE"]
+        self.file = os.environ["KEEPDAG_COOLDOWN_FILE"]
 
     cfg = CooldownUnits.cfg
 
@@ -4733,7 +4733,7 @@ class ChainRereadUnits(LoopCase):
         patch.start()
         self.addCleanup(patch.stop)
         os.environ.pop("DEVLOOP_SLOT", None)
-        os.environ["AC_ROOT"] = self.proj
+        os.environ["KEEPDAG_ROOT"] = self.proj
         self.env.pop("DEVLOOP_TICKET", None)
         self.env.pop("DEVLOOP_GROUP", None)
 
@@ -4830,7 +4830,7 @@ class ChainStartUnits(LoopCase):
         patch.start()
         self.addCleanup(patch.stop)
         os.environ.pop("DEVLOOP_SLOT", None)
-        os.environ["AC_ROOT"] = self.proj
+        os.environ["KEEPDAG_ROOT"] = self.proj
         self.env.pop("DEVLOOP_TICKET", None)
         self.env.pop("DEVLOOP_GROUP", None)
 

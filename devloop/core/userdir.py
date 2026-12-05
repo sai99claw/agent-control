@@ -1,0 +1,56 @@
+"""The per-user folder ~/.keepdag, shared by every project on the machine: the accounts registry
+(core/accounts), the cooldown file (core/cooldown) and the machine folder (core/machine) default to
+places in it. ~ is the user's home from the user database (pwd), never $HOME, so an agent or adapter
+started under a swapped HOME still finds the same folder. folder() is the one place that names it.
+
+D-128 renamed the project, with no fallback to the old names. This module and its test are the only
+code that still names the folder the project used before, ~/.agent-control: the first folder() call
+in a process moves it once. When ~/.keepdag is missing and ~/.agent-control exists, the old folder is
+renamed to the new one (one os.rename: same parent, same filesystem) and one stderr line says so.
+When both exist, the new one is used and one stderr line names the old one, which nothing reads.
+Nothing else is created or written.
+"""
+
+import os
+import pwd
+import sys
+
+NAME = ".keepdag"
+OLD_NAME = ".agent-control"     # D-128: the folder of the old project name, read only by migrate()
+
+_checked = set()                # homes migrate() already ran for in this process
+
+
+def real_home():
+    """The user's home from the user database, whatever $HOME holds."""
+    return pwd.getpwuid(os.getuid()).pw_dir
+
+
+def migrate(home):
+    """Move <home>/.agent-control to <home>/.keepdag when only the old one exists (one stderr line);
+    when both exist, leave both and print one stderr line naming the old one. Never raises."""
+    new, old = os.path.join(home, NAME), os.path.join(home, OLD_NAME)
+    if not os.path.lexists(old):
+        return
+    if os.path.lexists(new):
+        print("keepdag: warning: %s is not read any more; %s is used (D-128 renamed the folder)"
+              % (old, new), file=sys.stderr)
+        return
+    try:
+        os.rename(old, new)
+    except OSError as exc:
+        if os.path.lexists(new) and not os.path.lexists(old):
+            return                  # another process moved it first
+        print("keepdag: warning: cannot move %s to %s (%s); %s is used"
+              % (old, new, exc.strerror or exc, new), file=sys.stderr)
+        return
+    print("keepdag: moved %s to %s (D-128 renamed the folder)" % (old, new), file=sys.stderr)
+
+
+def folder():
+    """<real home>/.keepdag, absolute; the first call per home in a process runs migrate()."""
+    home = real_home()
+    if home not in _checked:
+        _checked.add(home)
+        migrate(home)
+    return os.path.join(home, NAME)

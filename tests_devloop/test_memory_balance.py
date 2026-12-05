@@ -1,5 +1,5 @@
 """#39 (D-108): memory with no size cap - scopes, moved lines, readers' use, re-weighing without
-lessons, keepers during a regression, memory-only commits on main and on agent-control's HEAD."""
+lessons, keepers during a regression, memory-only commits on main and on KeepDAG's HEAD."""
 
 import contextlib
 import glob
@@ -210,10 +210,10 @@ class KeeperBalance(LoopCase):
 
 
 class ControllerMemory(LoopCase):
-    def ctl(self, ac_sha=None):
+    def ctl(self, keepdag_sha=None):
         from core.config import Config
         import ticket_controller
-        return ticket_controller.Controller(Config(self.proj), self.pool, ac_sha=ac_sha)
+        return ticket_controller.Controller(Config(self.proj), self.pool, keepdag_sha=keepdag_sha)
 
     def test_keeper_starts_while_a_group_regression_runs(self):
         live = {"pid": os.getpid(), "host": osx.host(), "boot": osx.boot_id(), "started": osx.now()}
@@ -267,7 +267,7 @@ class ControllerMemory(LoopCase):
         git(ac, "init", "-q", "-b", "main")
         git(ac, "commit", "-q", "--allow-empty", "-m", "one")
         old = git(ac, "rev-parse", "HEAD")
-        c = self.ctl(ac_sha=old)
+        c = self.ctl(keepdag_sha=old)
         c.cfg.home = ac
 
         def commit(rel, text):
@@ -283,7 +283,7 @@ class ControllerMemory(LoopCase):
         with contextlib.redirect_stderr(io.StringIO()):
             c.check_home()
         self.assertIsNone(c.restart_to)
-        self.assertEqual(c.ac_sha, mem)
+        self.assertEqual(c.keepdag_sha, mem)
         code = commit("devloop/x.py", "x = 1\n")
         with contextlib.redirect_stderr(io.StringIO()):
             c.check_home()

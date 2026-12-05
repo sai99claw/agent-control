@@ -15,28 +15,28 @@ project-runnable-entries.md` §4 "How A invokes a command").
 **The only place A runs a project's tests.** `gate.sh` (and, after row 3c, verify-case) call this
 and nothing else; A knows *when* to test and *what to do with the result*, the project knows
 *which ids* and *how to run them*. The command for each name is `tests.<command>` in
-`AC_ROOT/board/config.json` — a shell string — or, when that key is null or absent, the built-in:
+`KEEPDAG_ROOT/board/config.json` — a shell string — or, when that key is null or absent, the built-in:
 
     preflight   rc 0 (nothing to check)
     quick       rc 0 (nothing to check; optional: a fast subset regression runs between
                 preflight and full, so a red ends the regression before the full suite)
-    select      python3 "$AC_HOME/scripts/adapter-unittest.py" select
+    select      python3 "$KEEPDAG_HOME/scripts/adapter-unittest.py" select
     loadable    optional: the test files on stdin -> one JSON object {path: [test ids that load]}
                 on stdout (a path left out = no answer for it); built-in for the unittest
                 adapter (`adapter-unittest.py loadable`), none for others (rc 3, not provided)
     run / full  follow `tests.adapter` (unittest or junit): absent, null or "unittest" gives
-                python3 "$AC_HOME/scripts/adapter-unittest.py" run / full; "junit" gives
-                python3 "$AC_HOME/scripts/adapter-junit.py" run / full (config `tests.junit`);
+                python3 "$KEEPDAG_HOME/scripts/adapter-unittest.py" run / full; "junit" gives
+                python3 "$KEEPDAG_HOME/scripts/adapter-junit.py" run / full (config `tests.junit`);
                 any other value with that command undeclared is rc 2
-    regression  python3 "$AC_HOME/scripts/verify.py" --result "$AC_TEST_OUT/result.json"
+    regression  python3 "$KEEPDAG_HOME/scripts/verify.py" --result "$KEEPDAG_TEST_OUT/result.json"
 
-It runs as `sh -c "$cmd \\"\\$@\\"" ac-test <args…>` with cwd `AC_CODE_ROOT`, a fresh empty
-`AC_TEST_OUT` (the caller's, which must be absent or empty, else `<reports_dir>/t<n>/<run_id>/
-<command>/` or `<reports_dir>/gate/<run_id>/<command>/`) and env `AC_HOME AC_ROOT AC_CODE_ROOT
-AC_TEST_OUT AC_TEST_MODE AC_TICKET AC_RUN_ID AC_TEST_TIMEOUT`. `AC_HOME` is the A this file lives
+It runs as `sh -c "$cmd \\"\\$@\\"" keepdag-test <args…>` with cwd `KEEPDAG_CODE_ROOT`, a fresh empty
+`KEEPDAG_TEST_OUT` (the caller's, which must be absent or empty, else `<reports_dir>/t<n>/<run_id>/
+<command>/` or `<reports_dir>/gate/<run_id>/<command>/`) and env `KEEPDAG_HOME KEEPDAG_ROOT KEEPDAG_CODE_ROOT
+KEEPDAG_TEST_OUT KEEPDAG_TEST_MODE KEEPDAG_TICKET KEEPDAG_RUN_ID KEEPDAG_TEST_TIMEOUT`. `KEEPDAG_HOME` is the A this file lives
 in: the built-in adapter is always the one next to it (the gate's companion rule, D-071 C3).
 
-Stdout + stderr go to `$AC_TEST_OUT/<command>.log`; a command that writes that file itself (the
+Stdout + stderr go to `$KEEPDAG_TEST_OUT/<command>.log`; a command that writes that file itself (the
 unittest adapter writes `run.log` / `full.log`) keeps it, and what it printed is appended after.
 `select`'s stdout is also printed here (the ids); `select` / `preflight` stderr is echoed to this
 stderr (the caller shows it). A reads decisions only from exit codes, `select`'s stdout and
@@ -44,12 +44,12 @@ stderr (the caller shows it). A reads decisions only from exit codes, `select`'s
 
 ## Exit codes (after validation; one meaning each)
 0 green (result validated) · 1 red (result validated, ≥1 fail/error row) · 86 environment suspect
-(rows copied to `--suspect-file` and `$AC_TEST_OUT/environment_suspect.json`) · 2 unmeasured, the
+(rows copied to `--suspect-file` and `$KEEPDAG_TEST_OUT/environment_suspect.json`) · 2 unmeasured, the
 reason on stderr · 3 `select` / `regression` had nothing to select (the command's own rc 3),
 or `loadable` is not provided.
 
 **Every "could not answer" is rc 2, never 0 and never 1** (§5.5): a timeout
-(`tests.timeout_seconds.<command>`, defaults 60/600/60/1800/3600/2700; a caller's `AC_TEST_TIMEOUT`
+(`tests.timeout_seconds.<command>`, defaults 60/600/60/1800/3600/2700; a caller's `KEEPDAG_TEST_TIMEOUT`
 that is a smaller positive integer wins — verify-case passes `verify_case.timeout_seconds` that
 way, #163) is `unmeasured: timeout`. On a timeout the test command's process group gets SIGTERM,
 then up to `tests.timeout_grace_seconds` (default 10, at most 60) to end, then SIGKILL for what is
@@ -85,17 +85,17 @@ DEFAULT_TIMEOUTS = {"preflight": 60, "quick": 600, "select": 60, "run": 1800, "f
 BUILTIN = {
     "preflight": None,
     "quick": None,
-    "select": 'python3 "$AC_HOME/scripts/adapter-unittest.py" select',
-    "loadable": 'python3 "$AC_HOME/scripts/adapter-unittest.py" loadable',
-    "run": 'python3 "$AC_HOME/scripts/adapter-unittest.py" run',
-    "full": 'python3 "$AC_HOME/scripts/adapter-unittest.py" full',
-    "regression": 'python3 "$AC_HOME/scripts/verify.py" --result "$AC_TEST_OUT/result.json"',
+    "select": 'python3 "$KEEPDAG_HOME/scripts/adapter-unittest.py" select',
+    "loadable": 'python3 "$KEEPDAG_HOME/scripts/adapter-unittest.py" loadable',
+    "run": 'python3 "$KEEPDAG_HOME/scripts/adapter-unittest.py" run',
+    "full": 'python3 "$KEEPDAG_HOME/scripts/adapter-unittest.py" full',
+    "regression": 'python3 "$KEEPDAG_HOME/scripts/verify.py" --result "$KEEPDAG_TEST_OUT/result.json"',
 }
 # `tests.adapter` picks the built-in run / full; the other commands' built-ins ignore it.
 ADAPTERS = {
     "unittest": {"run": BUILTIN["run"], "full": BUILTIN["full"]},
-    "junit": {"run": 'python3 "$AC_HOME/scripts/adapter-junit.py" run',
-              "full": 'python3 "$AC_HOME/scripts/adapter-junit.py" full'},
+    "junit": {"run": 'python3 "$KEEPDAG_HOME/scripts/adapter-junit.py" run',
+              "full": 'python3 "$KEEPDAG_HOME/scripts/adapter-junit.py" full'},
 }
 SCHEMA = 1
 GREEN, RED, UNMEASURED, NOTHING = 0, 1, 2, 3
@@ -155,14 +155,14 @@ def timeout_grace(conf):
 
 
 def caller_timeout():
-    """The caller's `AC_TEST_TIMEOUT` when it is a positive integer, else None. It can only
+    """The caller's `KEEPDAG_TEST_TIMEOUT` when it is a positive integer, else None. It can only
     shorten the configured limit: an inherited value never stretches a command's own timeout."""
-    value = (os.environ.get("AC_TEST_TIMEOUT") or "").strip()
+    value = (os.environ.get("KEEPDAG_TEST_TIMEOUT") or "").strip()
     return int(value) if value.isdigit() and int(value) > 0 else None
 
 
 def code_root():
-    override = os.environ.get("AC_CODE_ROOT")
+    override = os.environ.get("KEEPDAG_CODE_ROOT")
     if override:
         return os.path.abspath(os.path.expanduser(override))
     done = subprocess.run(["git", "rev-parse", "--show-toplevel"],
@@ -172,17 +172,17 @@ def code_root():
 
 
 def fresh_out(root, command):
-    """`(dir, why)`: the caller's `AC_TEST_OUT` when it is absent or empty, else the default
+    """`(dir, why)`: the caller's `KEEPDAG_TEST_OUT` when it is absent or empty, else the default
     under reports (a suffix keeps it fresh). A non-empty caller dir is refused, never cleaned."""
-    given = os.environ.get("AC_TEST_OUT")
+    given = os.environ.get("KEEPDAG_TEST_OUT")
     if given:
         path = os.path.abspath(os.path.expanduser(given))
         if os.path.isdir(path) and os.listdir(path):
-            return None, "AC_TEST_OUT %s is not empty (one fresh directory per command)" % path
+            return None, "KEEPDAG_TEST_OUT %s is not empty (one fresh directory per command)" % path
         os.makedirs(path, exist_ok=True)
         return path, ""
-    ticket = os.environ.get("AC_TICKET") or ""
-    run_id = os.environ.get("AC_RUN_ID") or "%s-%d" % (
+    ticket = os.environ.get("KEEPDAG_TICKET") or ""
+    run_id = os.environ.get("KEEPDAG_RUN_ID") or "%s-%d" % (
         datetime.now().strftime("%Y%m%d-%H%M%S"), os.getpid())
     base = os.path.join(status.reports_dir(root), "t%s" % ticket if ticket else "gate", run_id)
     path, n = os.path.join(base, command), 1
@@ -194,8 +194,8 @@ def fresh_out(root, command):
 
 
 def mode_of(command, args):
-    if os.environ.get("AC_TEST_MODE"):
-        return os.environ["AC_TEST_MODE"]
+    if os.environ.get("KEEPDAG_TEST_MODE"):
+        return os.environ["KEEPDAG_TEST_MODE"]
     if command == "select" and "--mode" in args[:-1]:
         return args[args.index("--mode") + 1]
     return command if command in ("full", "quick") else "branch"
@@ -267,7 +267,7 @@ def launch(cmd, args, env, cwd, out, command, timeout, stdin_text, split, grace)
     then KILL after STOP_GRACE), logs `testiface: stopped by <SIGNAME>; …` and exits 2 (unmeasured).
     `split` keeps stdout and stderr apart (select / preflight read stdout); otherwise they share
     one file in the order they were written."""
-    scratch = tempfile.mkdtemp(prefix="testiface-")   # outside AC_TEST_OUT: it stays empty
+    scratch = tempfile.mkdtemp(prefix="testiface-")   # outside KEEPDAG_TEST_OUT: it stays empty
     capture_out = os.path.join(scratch, "stdout")
     capture_err = os.path.join(scratch, "stderr") if split else capture_out
     stdin_path = os.path.join(scratch, "stdin")
@@ -277,7 +277,7 @@ def launch(cmd, args, env, cwd, out, command, timeout, stdin_text, split, grace)
     with open(capture_out, "wb") as so, open(stdin_path, "rb") as si:
         se = open(capture_err, "wb") if split else so
         try:
-            child = subprocess.Popen(["sh", "-c", '%s "$@"' % cmd, "ac-test", *args],
+            child = subprocess.Popen(["sh", "-c", '%s "$@"' % cmd, "keepdag-test", *args],
                                      cwd=cwd, env=env, stdin=si, stdout=so, stderr=se,
                                      start_new_session=True)
             previous = {sig: signal.signal(sig, on_stop) for sig in STOP_SIGNALS}
@@ -439,7 +439,7 @@ def main(argv):
         return UNMEASURED
     code = code_root()
     if not code:
-        say("no code root: set AC_CODE_ROOT or run inside the tree under test")
+        say("no code root: set KEEPDAG_CODE_ROOT or run inside the tree under test")
         return UNMEASURED
     out, why = fresh_out(root, command)
     if out is None:
@@ -448,14 +448,14 @@ def main(argv):
     timeout, limit = timeout_of(conf, command), "tests.timeout_seconds.%s" % command
     asked = caller_timeout()
     if asked is not None and asked < timeout:
-        timeout, limit = asked, "the caller's AC_TEST_TIMEOUT"
+        timeout, limit = asked, "the caller's KEEPDAG_TEST_TIMEOUT"
     env = dict(os.environ)
     env.update({
-        "AC_HOME": os.path.dirname(HERE), "AC_ROOT": root, "AC_CODE_ROOT": code,
-        "AC_TEST_OUT": out, "AC_TEST_MODE": mode_of(command, args),
-        "AC_TICKET": os.environ.get("AC_TICKET") or "",
-        "AC_RUN_ID": os.environ.get("AC_RUN_ID") or "",
-        "AC_TEST_TIMEOUT": str(timeout),
+        "KEEPDAG_HOME": os.path.dirname(HERE), "KEEPDAG_ROOT": root, "KEEPDAG_CODE_ROOT": code,
+        "KEEPDAG_TEST_OUT": out, "KEEPDAG_TEST_MODE": mode_of(command, args),
+        "KEEPDAG_TICKET": os.environ.get("KEEPDAG_TICKET") or "",
+        "KEEPDAG_RUN_ID": os.environ.get("KEEPDAG_RUN_ID") or "",
+        "KEEPDAG_TEST_TIMEOUT": str(timeout),
     })
     if cmd is None and command == "loadable":
         say("loadable: not provided by this project's tests (declare tests.loadable)")

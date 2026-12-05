@@ -1,20 +1,20 @@
 #!/usr/bin/env python3
 """A's built-in junit adapter: `tests.adapter: "junit"` (devloop/README.md "Built-in adapters").
 
-    AC_TEST_OUT=<dir> python3 scripts/adapter-junit.py run 'test/tree.test.mjs.Tree.adds a node'
-    AC_TEST_OUT=<dir> python3 scripts/adapter-junit.py full
+    KEEPDAG_TEST_OUT=<dir> python3 scripts/adapter-junit.py run 'test/tree.test.mjs.Tree.adds a node'
+    KEEPDAG_TEST_OUT=<dir> python3 scripts/adapter-junit.py full
 
-Config: `tests.junit` of `AC_ROOT/board/config.json`:
-`files` (glob patterns relative to `AC_CODE_ROOT`, `**` recursive), `command` (a shell string run
-once per test file with `AC_JUNIT_FILE` and `AC_JUNIT_XML` set) and `report` (null = the command
-writes `$AC_JUNIT_XML` under `AC_TEST_OUT/junit/`; a path = the fixed file the runner writes).
+Config: `tests.junit` of `KEEPDAG_ROOT/board/config.json`:
+`files` (glob patterns relative to `KEEPDAG_CODE_ROOT`, `**` recursive), `command` (a shell string run
+once per test file with `KEEPDAG_JUNIT_FILE` and `KEEPDAG_JUNIT_XML` set) and `report` (null = the command
+writes `$KEEPDAG_JUNIT_XML` under `KEEPDAG_TEST_OUT/junit/`; a path = the fixed file the runner writes).
 
 The command runs once per file because node:test's junit report does not say which file a test
 came from (measured on node 22.23.5). No name filter is passed: `run` runs whole files and keeps
 only the rows of the asked ids. A row id is `<file>.<suite>...<name>`.
 
 Exit codes: 0 no fail/error row · 1 a fail/error row · 2 could not run (bad config, no
-`AC_TEST_OUT`, no ids, no file, a missing or broken report, no row at all; no result.json).
+`KEEPDAG_TEST_OUT`, no ids, no file, a missing or broken report, no row at all; no result.json).
 """
 
 import glob
@@ -51,7 +51,7 @@ def now():
 
 
 def code_root():
-    override = os.environ.get("AC_CODE_ROOT")
+    override = os.environ.get("KEEPDAG_CODE_ROOT")
     if override:
         return os.path.abspath(os.path.expanduser(override))
     try:
@@ -113,7 +113,7 @@ def run_file(conf, code, out, log_path, path, k):
         xml = os.path.join(code, conf["report"])
         if os.path.lexists(xml):
             os.remove(xml)
-    env = dict(os.environ, AC_JUNIT_FILE=path, AC_JUNIT_XML=xml)
+    env = dict(os.environ, KEEPDAG_JUNIT_FILE=path, KEEPDAG_JUNIT_XML=xml)
     with open(log_path, "a", encoding="utf-8") as log:
         log.write("==== %s\n" % path)
         log.flush()
@@ -260,9 +260,9 @@ def main(argv):
     for one in argv[1:]:
         if one not in passed:
             passed.append(one)
-    out = os.environ.get("AC_TEST_OUT")
+    out = os.environ.get("KEEPDAG_TEST_OUT")
     if not out:
-        return fail(2, "AC_TEST_OUT is not set")
+        return fail(2, "KEEPDAG_TEST_OUT is not set")
     if command == "run" and not passed:
         return fail(2, "run: no ids given")
     conf, why = settings()
@@ -270,7 +270,7 @@ def main(argv):
         return fail(2, why)
     code = code_root()
     if not code:
-        return fail(2, "no code root: set AC_CODE_ROOT or run inside the tree under test")
+        return fail(2, "no code root: set KEEPDAG_CODE_ROOT or run inside the tree under test")
     out = os.path.abspath(os.path.expanduser(out))
     os.makedirs(out, exist_ok=True)
     log_name = "%s.log" % command
@@ -286,7 +286,7 @@ def main(argv):
         return fail(2, str(exc))
     write_result(os.path.join(out, "result.json"), {
         "schema": SCHEMA, "command": command,
-        "ac_test_mode": os.environ.get("AC_TEST_MODE") or None,
+        "keepdag_test_mode": os.environ.get("KEEPDAG_TEST_MODE") or None,
         "started": started, "seconds": round(time.monotonic() - clock, 3), "ids": rows,
         "environment_suspect": [], "log": log_name})
     return 1 if any(row["status"] in ("fail", "error") for row in rows) else 0

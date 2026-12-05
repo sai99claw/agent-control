@@ -195,7 +195,7 @@ class SpawnTest(LoopCase):
 
     def setUp(self):
         super().setUp()
-        patch = mock.patch.dict(os.environ, {"AC_ROOT": self.proj})
+        patch = mock.patch.dict(os.environ, {"KEEPDAG_ROOT": self.proj})
         patch.start()
         self.addCleanup(patch.stop)
         os.environ.pop("DEVLOOP_SLOT", None)

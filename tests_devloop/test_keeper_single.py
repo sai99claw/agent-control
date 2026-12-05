@@ -160,7 +160,7 @@ class OneKeeper(KeeperCase):
         self.consolidator([api])
         self.config(poll_seconds=0.05)
         self.set_job({"path": "memory/role/creator.md", "stamp": {"pid": os.getpid() + 100000}})
-        os.environ["AC_ROOT"] = self.proj
+        os.environ["KEEPDAG_ROOT"] = self.proj
         cfg = Config(self.proj)
         rc = memory_keeper.keep(cfg, self.pool, "role", "creator",
                                 check=memory_keeper.recorded_check(self.pool, began=0))
@@ -198,7 +198,7 @@ class ParkedChain(KeeperCase):
         self.assertEqual(self.runs(api), 1)
         self.assertEqual(len(self.pages("credit-api")), 1)
         # the record disappears (an older devloop rewrote the file) and the keeper runs again
-        osx.write_json(os.environ["AC_COOLDOWN_FILE"], {"version": 1, "commands": {}})
+        osx.write_json(os.environ["KEEPDAG_COOLDOWN_FILE"], {"version": 1, "commands": {}})
         res = self.keeper()
         self.assertEqual(res.returncode, 3, res.stderr)
         self.assertEqual(self.runs(api), 2)

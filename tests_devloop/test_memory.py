@@ -92,7 +92,7 @@ class ReadersHelpers(unittest.TestCase):
 
 
 class Memory(LoopCase):
-    def test_init_seeds_every_role_and_starts_model_memory_from_agent_control(self):
+    def test_init_seeds_every_role_and_starts_model_memory_from_keepdag(self):
         res = self.run_py("tickets.py", "init")
         self.assertEqual(res.returncode, 0, res.stderr)
         mem = self.memory_texts()
@@ -791,7 +791,7 @@ class T15Acceptance(LoopCase):
 
 
 class T17Acceptance(LoopCase):
-    """Ticket #17: a project's missing role or model memory starts as agent-control's file."""
+    """Ticket #17: a project's missing role or model memory starts as KeepDAG's file."""
 
     ROLE_HEADING = ("# Role memory: {}\n\nPrinciples learned while doing this role. Rules for the job "
                     "are in the prompt; this holds what experience added.\n")
@@ -828,7 +828,7 @@ class T17Acceptance(LoopCase):
 
     # ------------------------------------------------------------ item 1
 
-    def test_item1_init_copies_agent_control_files_and_heads_the_rest(self):
+    def test_item1_init_copies_keepdag_files_and_heads_the_rest(self):
         self.assertFalse(os.path.exists(self.F))
         self.opus_worker()
         self.init()
@@ -854,7 +854,7 @@ class T17Acceptance(LoopCase):
         self.opus_worker()
         self.init()
         self.assertEqual(self.read(os.path.join(self.F, "role", "worker.md")), b"mine\n")
-        # the files init did create next to it start as agent-control's (item 1)
+        # the files init did create next to it start as KeepDAG's (item 1)
         verifier = self.home("role/verifier.md")
         self.assertIsNotNone(verifier, "HOME/memory/role/verifier.md exists (ticket premise)")
         self.assertEqual(self.read(os.path.join(self.F, "role", "verifier.md")), verifier)
@@ -869,7 +869,7 @@ class T17Acceptance(LoopCase):
 
     # ------------------------------------------------------------ item 4
 
-    def test_item4_keeper_starts_an_unseeded_file_from_agent_control(self):
+    def test_item4_keeper_starts_an_unseeded_file_from_keepdag(self):
         opus = self.home("model/opus.md")
         self.assertIsNotNone(opus, "HOME/memory/model/opus.md exists (ticket premise)")
 
@@ -889,7 +889,7 @@ class T17Acceptance(LoopCase):
 
     # ------------------------------------------------------------ item 5
 
-    def test_item5_reading_uses_agent_control_text_without_copying(self):
+    def test_item5_reading_uses_keepdag_text_without_copying(self):
         verifier = self.home("role/verifier.md")
         self.assertIsNotNone(verifier, "HOME/memory/role/verifier.md exists (ticket premise)")
         os.makedirs(self.F)
@@ -1127,7 +1127,7 @@ class T16Acceptance(LoopCase):
 
 class LocalMemoryRepo(LoopCase):
     """D-109: a project's live memory is a local git repository of its own (<root>/.devloop/memory);
-    agent-control's memory/ is only its seed, and the project's branch never gets a memory commit."""
+    KeepDAG's memory/ is only its seed, and the project's branch never gets a memory commit."""
 
     def setUp(self):
         super().setUp()
@@ -1206,7 +1206,7 @@ class LocalMemoryRepo(LoopCase):
         git(self.local, "add", "-A")
         git(self.local, "commit", "-q", "-m", "local edits")
         seed = self.read(os.path.join(HOME, "memory", "role", "verifier.md"))
-        self.assertIsNotNone(seed, "agent-control's seed has a verifier file")
+        self.assertIsNotNone(seed, "KeepDAG's seed has a verifier file")
         before = {p: self.read(os.path.join(HOME, "memory", p)) for p in ("role/worker.md", "project.md")}
         self.assertEqual(memory.seed(self.cfg(), self.pool, ["fake"]), 1)
         self.assertEqual(self.read(os.path.join(self.local, "role", "worker.md")), "mine\n")
@@ -1216,7 +1216,7 @@ class LocalMemoryRepo(LoopCase):
             self.assertEqual(self.read(os.path.join(HOME, "memory", p)), text)
 
     def test_a_folder_in_the_checkout_that_is_not_a_repository_falls_back_with_a_warning(self):
-        # Not refused, so a project keeps running after updating agent-control: the default local
+        # Not refused, so a project keeps running after updating KeepDAG: the default local
         # repository is used instead and one warning names the setting (D-109).
         default = os.path.join(self.proj, ".devloop", "memory")
         for value in ("memory", "notes/mem", ".", self.proj):
@@ -1313,7 +1313,7 @@ class LocalMemoryRepo(LoopCase):
 
 
 class T18Acceptance(unittest.TestCase):
-    """#18 / D-109: agent-control's memory/ is the seed of every project's memory; its own live
+    """#18 / D-109: KeepDAG's memory/ is the seed of every project's memory; its own live
     memory is the default local repository (no devloop.memory in its config, .devloop/ ignored)."""
 
     TRACKED = ("memory/role/consolidator.md", "memory/role/creator.md", "memory/role/fixer.md",
@@ -1331,7 +1331,7 @@ class T18Acceptance(unittest.TestCase):
             devloop = json.load(fh)["devloop"]
         self.assertNotIn("memory", devloop)
         res = subprocess.run(["git", "-C", HOME, "check-ignore", "-q", ".devloop/memory/"])
-        self.assertEqual(res.returncode, 0, ".devloop/ is ignored in agent-control's checkout")
+        self.assertEqual(res.returncode, 0, ".devloop/ is ignored in KeepDAG's checkout")
 
     def test_seed_project_file_is_a_template(self):
         with open(os.path.join(HOME, "memory", "project.md")) as fh:

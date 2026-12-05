@@ -339,7 +339,7 @@ class T220Acceptance(LoopCase):
         m2 = self._member("m2", self.UNREADABLE)
         self._chain([{"rotate": [[m1], [m2]]}])
         now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
-        osx.write_json(self.env["AC_COOLDOWN_FILE"], {"version": 1, "commands": {
+        osx.write_json(self.env["KEEPDAG_COOLDOWN_FILE"], {"version": 1, "commands": {
             # the key is the program plus its --model, which the harness fills as "m1" (D-113)
             "m1 m1": {"state": "quota", "until": "2030-03-17T17:46:40Z", "since": now, "text": "m1 said",
                    "project": "p", "role": "creator"}}})

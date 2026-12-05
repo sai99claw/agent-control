@@ -23,7 +23,7 @@ LOOP = os.path.join(HOME, "devloop")
 sys.path.insert(0, LOOP)
 
 from core import dag as dagmod  # noqa: E402
-from core import osx, pages  # noqa: E402
+from core import osx, pages, userdir  # noqa: E402
 from core import pool as pool_mod  # noqa: E402
 from core.pool import Pool, shown_state, TICKET_STATES  # noqa: E402
 
@@ -76,6 +76,11 @@ class GitIsolatedCase(unittest.TestCase):
             "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t"})
         patch.start()
         self.addCleanup(patch.stop)
+        # D-128: a test that resolves the default per-user folder (no KEEPDAG_* override) must not
+        # move the real home's old-named folder on the machine it runs on (core/userdir.migrate).
+        stay = mock.patch.object(userdir, "migrate", lambda home: None)
+        stay.start()
+        self.addCleanup(stay.stop)
 
 
 class LoopCase(GitIsolatedCase):
@@ -134,18 +139,18 @@ class LoopCase(GitIsolatedCase):
         with open(os.path.join(guard, "claude"), "w") as fh:
             fh.write("#!/bin/sh\necho 'real claude called from a test' >&2\nexit 97\n")
         os.chmod(os.path.join(guard, "claude"), 0o755)
-        self.env = dict(os.environ, AC_ROOT=self.proj, FAKE_PLAN=self.plan_path,
+        self.env = dict(os.environ, KEEPDAG_ROOT=self.proj, FAKE_PLAN=self.plan_path,
                         PATH=guard + os.pathsep + os.environ.get("PATH", ""),
                         GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t",
-                        GIT_COMMITTER_EMAIL="t@t", AC_COOLDOWN_FILE=os.path.join(self.tmp, "cooldown.json"))
-        os.environ["AC_COOLDOWN_FILE"] = self.env["AC_COOLDOWN_FILE"]   # restored by GitIsolatedCase's patch
-        self.env["AC_MACHINE_DIR"] = os.environ["AC_MACHINE_DIR"] = os.path.join(self.tmp, "machine")
-        self.env["AC_ACCOUNTS_DIR"] = os.environ["AC_ACCOUNTS_DIR"] = os.path.join(self.tmp, "accounts")
+                        GIT_COMMITTER_EMAIL="t@t", KEEPDAG_COOLDOWN_FILE=os.path.join(self.tmp, "cooldown.json"))
+        os.environ["KEEPDAG_COOLDOWN_FILE"] = self.env["KEEPDAG_COOLDOWN_FILE"]   # restored by GitIsolatedCase's patch
+        self.env["KEEPDAG_MACHINE_DIR"] = os.environ["KEEPDAG_MACHINE_DIR"] = os.path.join(self.tmp, "machine")
+        self.env["KEEPDAG_ACCOUNTS_DIR"] = os.environ["KEEPDAG_ACCOUNTS_DIR"] = os.path.join(self.tmp, "accounts")
         # a test's loop has its own slots: when the suite itself runs under a machine slot (an
         # agent's run_tests.py), the inherited DEVLOOP_SLOT must not switch the test loop's slots off
         self.env.pop("DEVLOOP_SLOT", None)
         self.env.pop("DEVLOOP_MACHINE", None)    # nor one inherited from an exclusive regression (#143)
-        # bin/actl takes a main session's CLAUDE_PROJECT_DIR before AC_ROOT: the test's project is AC_ROOT
+        # bin/actl takes a main session's CLAUDE_PROJECT_DIR before KEEPDAG_ROOT: the test's project is KEEPDAG_ROOT
         self.env.pop("CLAUDE_PROJECT_DIR", None)
 
     # ------------------------------------------------------------ helpers

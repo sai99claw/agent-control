@@ -33,13 +33,13 @@ class T184Acceptance(LoopCase):
         patch.start()
         self.addCleanup(patch.stop)
         os.environ.pop("DEVLOOP_SLOT", None)
-        os.environ["AC_ROOT"] = self.proj
+        os.environ["KEEPDAG_ROOT"] = self.proj
         self.env.pop("DEVLOOP_TICKET", None)
         self.env.pop("DEVLOOP_GROUP", None)
-        self.cool = os.environ["AC_COOLDOWN_FILE"]
-        self.harness_reg = self.env.get("AC_ACCOUNTS_DIR")
+        self.cool = os.environ["KEEPDAG_COOLDOWN_FILE"]
+        self.harness_reg = self.env.get("KEEPDAG_ACCOUNTS_DIR")
         self.reg = os.path.join(self.tmp, "reg")
-        self.env["AC_ACCOUNTS_DIR"] = os.environ["AC_ACCOUNTS_DIR"] = self.reg
+        self.env["KEEPDAG_ACCOUNTS_DIR"] = os.environ["KEEPDAG_ACCOUNTS_DIR"] = self.reg
 
     # ---------------------------------------------------------------- helpers
 
@@ -97,13 +97,13 @@ class T184Acceptance(LoopCase):
         fake = os.path.join(self.tmp, "fakehome")
         os.makedirs(fake)
         os.environ["HOME"] = fake
-        os.environ.pop("AC_ACCOUNTS_DIR", None)
+        os.environ.pop("KEEPDAG_ACCOUNTS_DIR", None)
         self.assertEqual(accounts.real_home(), self.pw_home())
-        default = os.path.join(self.pw_home(), ".agent-control", "accounts")
+        default = os.path.join(self.pw_home(), ".keepdag", "accounts")
         self.assertEqual(accounts.registry_dir(), default)
-        os.environ["AC_ACCOUNTS_DIR"] = ""
-        self.assertEqual(accounts.registry_dir(), default, "an empty AC_ACCOUNTS_DIR counts as unset")
-        os.environ.pop("AC_ACCOUNTS_DIR")
+        os.environ["KEEPDAG_ACCOUNTS_DIR"] = ""
+        self.assertEqual(accounts.registry_dir(), default, "an empty KEEPDAG_ACCOUNTS_DIR counts as unset")
+        os.environ.pop("KEEPDAG_ACCOUNTS_DIR")
         from core.config import Config
         self.config(accounts_dir="~/regs/a")
         self.assertEqual(accounts.registry_dir(Config(self.proj)), os.path.join(self.pw_home(), "regs", "a"))
@@ -113,7 +113,7 @@ class T184Acceptance(LoopCase):
         self.assertEqual(accounts.registry_dir(Config(self.proj)), default)
         # the environment wins over the project setting
         self.config(accounts_dir="/abs/r")
-        os.environ["AC_ACCOUNTS_DIR"] = self.reg
+        os.environ["KEEPDAG_ACCOUNTS_DIR"] = self.reg
         self.assertEqual(accounts.registry_dir(Config(self.proj)), self.reg)
         self.assertEqual(accounts.registry_dir(), self.reg)
 
@@ -132,12 +132,12 @@ class T184Acceptance(LoopCase):
             self.config(accounts_dir=good)
             cfgmod.Config(self.proj)
         self.config(accounts_dir="/abs/r")
-        self.assertEqual(cfgmod.Config(self.proj).env().get("AC_ACCOUNTS_DIR"), self.reg)
-        os.environ.pop("AC_ACCOUNTS_DIR")
-        self.assertEqual(cfgmod.Config(self.proj).env().get("AC_ACCOUNTS_DIR"), "/abs/r")
+        self.assertEqual(cfgmod.Config(self.proj).env().get("KEEPDAG_ACCOUNTS_DIR"), self.reg)
+        os.environ.pop("KEEPDAG_ACCOUNTS_DIR")
+        self.assertEqual(cfgmod.Config(self.proj).env().get("KEEPDAG_ACCOUNTS_DIR"), "/abs/r")
         self.config(accounts_dir=None)
-        self.assertEqual(cfgmod.Config(self.proj).env().get("AC_ACCOUNTS_DIR"),
-                         os.path.join(self.pw_home(), ".agent-control", "accounts"))
+        self.assertEqual(cfgmod.Config(self.proj).env().get("KEEPDAG_ACCOUNTS_DIR"),
+                         os.path.join(self.pw_home(), ".keepdag", "accounts"))
 
     # ---------------------------------------------------------------- item 3
 
@@ -275,7 +275,7 @@ class T184Acceptance(LoopCase):
             self.assertEqual(self.tree(self.reg), before, args)
         # a missing registry stays missing when the request is refused
         fresh = os.path.join(self.tmp, "fresh")
-        res = self.cli("add", "gemini", "a2", "--kind", "login", env=dict(self.env, AC_ACCOUNTS_DIR=fresh))
+        res = self.cli("add", "gemini", "a2", "--kind", "login", env=dict(self.env, KEEPDAG_ACCOUNTS_DIR=fresh))
         self.assertEqual(res.returncode, 2, res.stderr)
         self.assertFalse(os.path.exists(fresh))
         # the same registry takes a valid request after the refusals
@@ -285,7 +285,7 @@ class T184Acceptance(LoopCase):
 
     def test_6_add_refuses_registry_in_git_tree(self):
         inside = os.path.join(self.proj, "accounts")
-        res = self.cli("add", "claude", "a1", "--kind", "login", env=dict(self.env, AC_ACCOUNTS_DIR=inside))
+        res = self.cli("add", "claude", "a1", "--kind", "login", env=dict(self.env, KEEPDAG_ACCOUNTS_DIR=inside))
         self.assertEqual(res.returncode, 2, (res.stdout, res.stderr))
         self.assertTrue(res.stderr.startswith("accounts: "), res.stderr)
         self.assertEqual(len(res.stderr.strip().splitlines()), 1, res.stderr)
@@ -335,7 +335,7 @@ class T184Acceptance(LoopCase):
 
     def test_7_list_empty(self):
         empty = os.path.join(self.tmp, "empty")
-        res = self.cli("list", env=dict(self.env, AC_ACCOUNTS_DIR=empty))
+        res = self.cli("list", env=dict(self.env, KEEPDAG_ACCOUNTS_DIR=empty))
         self.assertEqual(res.returncode, 0, res.stderr)
         self.assertEqual(res.stdout.splitlines(), [
             "registry: %s" % empty,
@@ -346,14 +346,14 @@ class T184Acceptance(LoopCase):
     def test_8_actl(self):
         actl = [os.path.join(HOME, "bin", "actl")]
         env = dict(self.env)
-        env.pop("AC_ROOT", None)
+        env.pop("KEEPDAG_ROOT", None)
         env.pop("CLAUDE_PROJECT_DIR", None)
         res = self.cli("accounts", "list", env=env, cwd=self.tmp, argv=actl)
         self.assertEqual(res.returncode, 0, (res.stdout, res.stderr))
         self.assertEqual(res.stdout.splitlines()[:1], ["registry: %s" % self.reg])
         reg2 = os.path.join(self.tmp, "reg2")
         self.config(accounts_dir=reg2)
-        env.pop("AC_ACCOUNTS_DIR", None)
+        env.pop("KEEPDAG_ACCOUNTS_DIR", None)
         res = self.cli("accounts", "list", env=env, cwd=self.proj, argv=actl)
         self.assertEqual(res.returncode, 0, (res.stdout, res.stderr))
         self.assertEqual(res.stdout.splitlines()[:1], ["registry: %s" % reg2])
@@ -365,7 +365,7 @@ class T184Acceptance(LoopCase):
     def test_8_bad_config(self):
         self.config(accounts_dir="accounts")
         env = dict(self.env)
-        env.pop("AC_ACCOUNTS_DIR", None)
+        env.pop("KEEPDAG_ACCOUNTS_DIR", None)
         res = self.cli("list", env=env)
         self.assertEqual(res.returncode, 2, (res.stdout, res.stderr))
         self.assertEqual(res.stderr.strip(), "accounts: " + self.CFG_ERR % ("accounts",))
@@ -450,13 +450,13 @@ print(json.dumps(%r if mode == "f1" else %r))
         patch.start()
         self.addCleanup(patch.stop)
         os.environ.pop("DEVLOOP_SLOT", None)
-        os.environ["AC_ROOT"] = self.proj
+        os.environ["KEEPDAG_ROOT"] = self.proj
         self.env.pop("DEVLOOP_TICKET", None)
         self.env.pop("DEVLOOP_GROUP", None)
         self.env.pop("FAKE_CLAUDE", None)
         os.environ.pop("FAKE_CLAUDE", None)
         self.reg = os.path.join(self.tmp, "reg")
-        self.env["AC_ACCOUNTS_DIR"] = os.environ["AC_ACCOUNTS_DIR"] = self.reg
+        self.env["KEEPDAG_ACCOUNTS_DIR"] = os.environ["KEEPDAG_ACCOUNTS_DIR"] = self.reg
         self.a1 = self.account("claude", "a1", {"cli": "claude", "kind": "login", "priority": 1})
         self.k1 = self.account("claude", "k1", {"cli": "claude", "kind": "api_key", "priority": 2})
         self.key(self.k1, self.SECRET + "\n", 0o600)
@@ -695,7 +695,7 @@ print(json.dumps(%r if mode == "f1" else %r))
             self.assertEqual(env.get("CLAUDE_CONFIG_DIR"), os.path.join(self.reg, "claude", "a1"))
             self.assertEqual([n for n in self.CRED if n in env], [])
             self.assertEqual(env.get("HOME"), self.pw_home())
-            for n in ("AC_ROOT", "DEVLOOP_RESULT", "AC_ACCOUNTS_DIR", "OTHER_VAR_T185"):
+            for n in ("KEEPDAG_ROOT", "DEVLOOP_RESULT", "KEEPDAG_ACCOUNTS_DIR", "OTHER_VAR_T185"):
                 self.assertEqual(env.get(n), parent[n], n)
             self.same_env(env, self.expected_env(parent, set(self.CRED) | {"CLAUDE_CONFIG_DIR"},
                                                  {"CLAUDE_CONFIG_DIR": os.path.join(self.reg, "claude", "a1")}),
@@ -960,7 +960,7 @@ class ClaudeAdapterUnits(unittest.TestCase):
         self.assertNotIn("ANTHROPIC_API_KEY", env)
 
     def test_cost_reads_the_transcript_from_the_configured_registry(self):
-        # no AC_ACCOUNTS_DIR anywhere: the registry is the one cfg.accounts_dir names
+        # no KEEPDAG_ACCOUNTS_DIR anywhere: the registry is the one cfg.accounts_dir names
         from types import SimpleNamespace
         from core import agents
         account = self._account("a1", {"cli": "claude", "kind": "login"})
@@ -1024,11 +1024,11 @@ if res:
         patch.start()
         self.addCleanup(patch.stop)
         os.environ.pop("DEVLOOP_SLOT", None)
-        os.environ["AC_ROOT"] = self.proj
+        os.environ["KEEPDAG_ROOT"] = self.proj
         self.env.pop("DEVLOOP_TICKET", None)
         self.env.pop("DEVLOOP_GROUP", None)
         self.reg = os.path.join(self.tmp, "reg")
-        self.env["AC_ACCOUNTS_DIR"] = os.environ["AC_ACCOUNTS_DIR"] = self.reg
+        self.env["KEEPDAG_ACCOUNTS_DIR"] = os.environ["KEEPDAG_ACCOUNTS_DIR"] = self.reg
         self.a1 = self.account("codex", "a1", {"cli": "codex", "kind": "login", "priority": 1})
         self.k1 = self.account("codex", "k1", {"cli": "codex", "kind": "api_key", "priority": 2})
         self.key(self.k1, self.SECRET + "\n", 0o600)
@@ -1441,14 +1441,14 @@ with open(os.path.join(%r, "chrome-got.json"), "w") as fh:
         patch.start()
         self.addCleanup(patch.stop)
         os.environ.pop("DEVLOOP_SLOT", None)
-        os.environ["AC_ROOT"] = self.proj
+        os.environ["KEEPDAG_ROOT"] = self.proj
         self.env.pop("DEVLOOP_TICKET", None)
         self.env.pop("DEVLOOP_GROUP", None)
         for n in ("FAKE_AGY", "CHROME_BIN"):
             self.env.pop(n, None)
             os.environ.pop(n, None)
         self.reg = os.path.join(self.tmp, "reg")
-        self.env["AC_ACCOUNTS_DIR"] = os.environ["AC_ACCOUNTS_DIR"] = self.reg
+        self.env["KEEPDAG_ACCOUNTS_DIR"] = os.environ["KEEPDAG_ACCOUNTS_DIR"] = self.reg
         self.a1 = self.account("agy", "a1", {"cli": "agy", "kind": "login", "priority": 1})
         self.k1 = self.account("agy", "k1", {"cli": "agy", "kind": "api_key", "priority": 2})
         self.key(self.k1, self.SECRET + "\n", 0o600)
@@ -1746,7 +1746,7 @@ with open(os.path.join(%r, "chrome-got.json"), "w") as fh:
 
     def test_2_chrome_shim(self):
         self.need_adapter()
-        shim = os.path.join(self.a1, ".agent-control-chrome-shim")
+        shim = os.path.join(self.a1, ".keepdag-chrome-shim")
         # a stale shim is replaced
         with open(shim, "w") as fh:
             fh.write("#!/bin/sh\nexit 95\n")
@@ -2056,7 +2056,7 @@ class AgyAdapterUnits(unittest.TestCase):
                      "('HOME', 'CHROME_BIN', 'MY_KEY', 'GEMINI_API_KEY')}}, open(%r, 'w'))\n"
                      "print('{\"status\": \"SUCCESS\"}')\n" % (sys.executable, got))
         os.chmod(os.path.join(fakebin, "agy"), 0o755)
-        env = {"PATH": fakebin + os.pathsep + os.environ.get("PATH", ""), "AC_ACCOUNTS_DIR": os.path.join(tmp, "reg"),
+        env = {"PATH": fakebin + os.pathsep + os.environ.get("PATH", ""), "KEEPDAG_ACCOUNTS_DIR": os.path.join(tmp, "reg"),
                "GEMINI_API_KEY": "leak", "GIT_CONFIG_GLOBAL": os.devnull}
         res = subprocess.run([os.path.join(LOOP, "adapters", "agy"), "--account", "agy/k1", "--chrome-shim",
                               "/opt/c d/chrome", "--extra"], input="hi", capture_output=True, text=True, env=env,
@@ -2065,7 +2065,7 @@ class AgyAdapterUnits(unittest.TestCase):
         self.assertEqual(res.stdout.splitlines()[0], 'agy-out| {"status": "SUCCESS"}')
         with open(got) as fh:
             rec = json.load(fh)
-        shim = os.path.join(acct, ".agent-control-chrome-shim")
+        shim = os.path.join(acct, ".keepdag-chrome-shim")
         self.assertEqual(rec["env"], {"HOME": acct, "CHROME_BIN": shim, "MY_KEY": "sk-fixture-SECRET-1",
                                       "GEMINI_API_KEY": None})
         self.assertEqual(rec["argv"], ["--dangerously-skip-permissions", "--settings", '{"enableTerminalSandbox": false}',
@@ -2115,7 +2115,7 @@ class AgyAdapterUnits(unittest.TestCase):
             return out
 
         mod = self.load()
-        env = {"PATH": fakebin + os.pathsep + os.environ.get("PATH", ""), "AC_ACCOUNTS_DIR": os.path.join(tmp, "reg"),
+        env = {"PATH": fakebin + os.pathsep + os.environ.get("PATH", ""), "KEEPDAG_ACCOUNTS_DIR": os.path.join(tmp, "reg"),
                "GIT_CONFIG_GLOBAL": os.devnull, "HOME": os.path.join(tmp, "parent-home")}
 
         def run(platform, path=None):
@@ -2190,12 +2190,12 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "re
         patch.start()
         self.addCleanup(patch.stop)
         os.environ.pop("DEVLOOP_SLOT", None)
-        os.environ["AC_ROOT"] = self.proj
+        os.environ["KEEPDAG_ROOT"] = self.proj
         self.env.pop("DEVLOOP_TICKET", None)
         self.env.pop("DEVLOOP_GROUP", None)
-        self.cool = os.environ["AC_COOLDOWN_FILE"]
+        self.cool = os.environ["KEEPDAG_COOLDOWN_FILE"]
         self.reg = os.path.join(self.tmp, "reg")
-        self.env["AC_ACCOUNTS_DIR"] = os.environ["AC_ACCOUNTS_DIR"] = self.reg
+        self.env["KEEPDAG_ACCOUNTS_DIR"] = os.environ["KEEPDAG_ACCOUNTS_DIR"] = self.reg
         for name in ("a1", "a2"):
             d = os.path.join(self.reg, "claude", name)
             os.makedirs(d)
@@ -2519,13 +2519,13 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "re
         patch.start()
         self.addCleanup(patch.stop)
         os.environ.pop("DEVLOOP_SLOT", None)
-        os.environ["AC_ROOT"] = self.proj
+        os.environ["KEEPDAG_ROOT"] = self.proj
         self.env.pop("DEVLOOP_TICKET", None)
         self.env.pop("DEVLOOP_GROUP", None)
         self.reg = os.path.join(self.tmp, "reg")
-        self.env["AC_ACCOUNTS_DIR"] = os.environ["AC_ACCOUNTS_DIR"] = self.reg
+        self.env["KEEPDAG_ACCOUNTS_DIR"] = os.environ["KEEPDAG_ACCOUNTS_DIR"] = self.reg
         self.cool = os.path.join(self.tmp, "cooldown.json")
-        self.env["AC_COOLDOWN_FILE"] = os.environ["AC_COOLDOWN_FILE"] = self.cool
+        self.env["KEEPDAG_COOLDOWN_FILE"] = os.environ["KEEPDAG_COOLDOWN_FILE"] = self.cool
         for name in ("a1", "a2"):
             os.makedirs(os.path.join(self.reg, "claude", name))
             with open(os.path.join(self.reg, "claude", name, "account.json"), "w") as fh:
@@ -2698,12 +2698,12 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "re
         patch.start()
         self.addCleanup(patch.stop)
         os.environ.pop("DEVLOOP_SLOT", None)
-        os.environ["AC_ROOT"] = self.proj
+        os.environ["KEEPDAG_ROOT"] = self.proj
         self.env.pop("DEVLOOP_TICKET", None)
         self.env.pop("DEVLOOP_GROUP", None)
         self.reg = os.path.join(self.tmp, "reg")
         os.makedirs(self.reg)
-        self.env["AC_ACCOUNTS_DIR"] = os.environ["AC_ACCOUNTS_DIR"] = self.reg
+        self.env["KEEPDAG_ACCOUNTS_DIR"] = os.environ["KEEPDAG_ACCOUNTS_DIR"] = self.reg
         fakebin = os.path.join(self.tmp, "fakebin")
         os.makedirs(fakebin)
         fake = os.path.join(fakebin, "claude")
@@ -3063,7 +3063,7 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "re
         # a2 disabled: level 1 is the plain command a1 (no rotation step); the quota records of
         # the third start are cleared so that a1 runs rather than cools
         self.set_fields("claude", "a2", enabled=False)
-        osx.write_json(os.environ["AC_COOLDOWN_FILE"], {"version": 1, "commands": {}})
+        osx.write_json(os.environ["KEEPDAG_COOLDOWN_FILE"], {"version": 1, "commands": {}})
         hand = self.start(4)
         self.assertEqual(self.new_ran(), ["a1", "b1"])
         self.assertEqual(hand.cost.get("command"), "claude/b1", hand.cost)
@@ -3071,7 +3071,7 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "re
         # a3 added: [a1, a3] is a new tier and begins with a1 (a1's quota record of the fourth
         # start, a short one since its text names no reset, is cleared too)
         self.account("claude", "a3", priority=1)
-        osx.write_json(os.environ["AC_COOLDOWN_FILE"], {"version": 1, "commands": {}})
+        osx.write_json(os.environ["KEEPDAG_COOLDOWN_FILE"], {"version": 1, "commands": {}})
         hand = self.start(5)
         self.assertEqual(self.new_ran(), ["a1", "a3"])
         self.assertEqual(hand.result, {"kind": "done"}, (hand.why, hand.cooling))
@@ -3139,13 +3139,13 @@ print(json.dumps({"type": "result", "subtype": "success", "is_error": False, "re
         patch.start()
         self.addCleanup(patch.stop)
         os.environ.pop("DEVLOOP_SLOT", None)
-        os.environ["AC_ROOT"] = self.proj
+        os.environ["KEEPDAG_ROOT"] = self.proj
         self.env.pop("DEVLOOP_TICKET", None)
         self.env.pop("DEVLOOP_GROUP", None)
         self.reg = os.path.join(self.tmp, "reg")
-        self.env["AC_ACCOUNTS_DIR"] = os.environ["AC_ACCOUNTS_DIR"] = self.reg
+        self.env["KEEPDAG_ACCOUNTS_DIR"] = os.environ["KEEPDAG_ACCOUNTS_DIR"] = self.reg
         self.cool = os.path.join(self.tmp, "cooldown.json")
-        self.env["AC_COOLDOWN_FILE"] = os.environ["AC_COOLDOWN_FILE"] = self.cool
+        self.env["KEEPDAG_COOLDOWN_FILE"] = os.environ["KEEPDAG_COOLDOWN_FILE"] = self.cool
         self.adapters = os.path.join(HOME, "devloop", "adapters")
 
     def account(self, cli, name, **data):
@@ -3317,7 +3317,7 @@ class SharedChainUnits(LoopCase):
         patch.start()
         self.addCleanup(patch.stop)
         self.reg = os.path.join(self.tmp, "reg")
-        os.environ["AC_ACCOUNTS_DIR"] = self.reg
+        os.environ["KEEPDAG_ACCOUNTS_DIR"] = self.reg
         self.adapters = os.path.join(HOME, "devloop", "adapters")
 
     def account(self, cli, name, **data):

@@ -47,9 +47,9 @@ jobs:
 
       - name: Full suite (scripts/adapter-unittest.py full)
         env:
-          AC_TEST_OUT: ${{ runner.temp }}/full
+          KEEPDAG_TEST_OUT: ${{ runner.temp }}/full
         run: |
-          AC_HOME="$PWD" AC_ROOT="$PWD" python3 scripts/adapter-unittest.py full
+          KEEPDAG_HOME="$PWD" KEEPDAG_ROOT="$PWD" python3 scripts/adapter-unittest.py full
 
       - name: Summary of result.json
         if: always()

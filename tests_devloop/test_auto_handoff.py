@@ -32,8 +32,8 @@ class T179Acceptance(LoopCase):
         for name in ("DEVLOOP_TICKET", "DEVLOOP_GROUP", "DEVLOOP_SLOT"):
             os.environ.pop(name, None)
             self.env.pop(name, None)
-        os.environ["AC_ROOT"] = self.proj
-        self.cool = os.environ["AC_COOLDOWN_FILE"]
+        os.environ["KEEPDAG_ROOT"] = self.proj
+        self.cool = os.environ["KEEPDAG_COOLDOWN_FILE"]
         # an issuer the old code leaves waiting on a park resumes and ends
         self.addCleanup(lambda: osx.write_json(self.cool, {"version": 1, "commands": {}}))
 

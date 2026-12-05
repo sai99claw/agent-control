@@ -15,17 +15,17 @@
 tempdir 裡的 bare repo —— 所以這一組碰不到這台機器上任何一個真的 repo,也不會讀到
 誰的 git 設定。埠一律 0(OS 給),不碰任何固定埠。
 
-受測腳本的來源走 `AC_TEST_SCRIPTS`,好讓變異驗紅把一份改壞的複本餵給同一組測試。
+受測腳本的來源走 `KEEPDAG_TEST_SCRIPTS`,好讓變異驗紅把一份改壞的複本餵給同一組測試。
 
 ## 腳本不拷進沙盒(D-071 §8,#159)
 A 是一支裝好的工具:專案 clone A、在原地跑,腳本**不住在專案裡**。所以沙盒只有專案的東西
-(票、board/config.json、verify/、tests/),受測腳本從 `AC_HOME`(A 的 clone;變異驗紅時是
-`AC_TEST_SCRIPTS` 的上一層)跑,環境帶 `AC_HOME` 與 `AC_ROOT=<沙盒>`、cwd 是沙盒 ——
-`ac_env()` 是唯一設它們的地方。要換掉某一支腳本(閘門的替身、auto-fix 的替身)的案例拿
-`own_ac_home()`:每個測試一份 `<home>/ac-home` 的 A 複本,`AC_HOME` 指過去。
+(票、board/config.json、verify/、tests/),受測腳本從 `KEEPDAG_HOME`(A 的 clone;變異驗紅時是
+`KEEPDAG_TEST_SCRIPTS` 的上一層)跑,環境帶 `KEEPDAG_HOME` 與 `KEEPDAG_ROOT=<沙盒>`、cwd 是沙盒 ——
+`keepdag_env()` 是唯一設它們的地方。要換掉某一支腳本(閘門的替身、auto-fix 的替身)的案例拿
+`own_keepdag_home()`:每個測試一份 `<home>/keepdag-home` 的 A 複本,`KEEPDAG_HOME` 指過去。
 
 ## 兩種沙盒(D-071 §8 C11,#162)
-預設是手搭的那一份;`fixture = True`(或環境 `AC_TEST_FIXTURE=1`,整組換)改從
+預設是手搭的那一份;`fixture = True`(或環境 `KEEPDAG_TEST_FIXTURE=1`,整組換)改從
 `tests/fixtures/project/`(commit 進來的最小專案:`tests.*` 指向 shell 寫的 command adapter、
 假的 `browser:*` runner、`tests/test_ok.py`、`demo/tests/test_demo.py`、一個標籤的 `verify/`)
 起沙盒,手搭的那幾樣(範本、角色表、`verify/example`、`.gitignore`)照樣補上。設定是
@@ -43,10 +43,10 @@ import unittest
 
 TESTS = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(TESTS)
-SCRIPTS = os.environ.get("AC_TEST_SCRIPTS", os.path.join(ROOT, "scripts"))
-# 受測腳本住的那一份 A(`AC_HOME`):平常是這個 repo 自己,變異驗紅時是改壞的那一份的上一層。
-AC_HOME = os.path.dirname(os.path.abspath(SCRIPTS))
-BOARD_DIR = os.environ.get("AC_TEST_BOARD", os.path.join(ROOT, "board"))
+SCRIPTS = os.environ.get("KEEPDAG_TEST_SCRIPTS", os.path.join(ROOT, "scripts"))
+# 受測腳本住的那一份 A(`KEEPDAG_HOME`):平常是這個 repo 自己,變異驗紅時是改壞的那一份的上一層。
+KEEPDAG_HOME = os.path.dirname(os.path.abspath(SCRIPTS))
+BOARD_DIR = os.environ.get("KEEPDAG_TEST_BOARD", os.path.join(ROOT, "board"))
 TIMEOUT = 180
 # commit 進來的 fixture 專案(#162):`fixture = True` 的沙盒從它起。
 FIXTURE_PROJECT = os.path.join(TESTS, "fixtures", "project")
@@ -120,11 +120,11 @@ board/answers.jsonl
 
 # 閘門的替身:寫一行標記檔就退出。**「有沒有被呼叫」因此是一個看得見的事實。**
 GATE_STUB_GREEN = """#!/bin/sh
-echo "gate $* $(git rev-parse --short HEAD)" >> "$AC_TEST_LOG"
+echo "gate $* $(git rev-parse --short HEAD)" >> "$KEEPDAG_TEST_LOG"
 exit 0
 """
 GATE_STUB_RED = """#!/bin/sh
-echo "gate $* $(git rev-parse --short HEAD)" >> "$AC_TEST_LOG"
+echo "gate $* $(git rev-parse --short HEAD)" >> "$KEEPDAG_TEST_LOG"
 echo "FAILED (假的紅)"
 exit 1
 """
@@ -191,17 +191,17 @@ DEFAULT_CONFIG = {
 }
 
 # 絆線(#70):每個沙盒的 PATH 最前面放這一支 `claude`。**替身漏了哪一條路**,那條路
-# 起的就是它 —— 把完整參數記進 `AC_TEST_TRIPWIRE`、退非 0;cleanup 讀到非空就紅在那一條
-# 測試自己身上,不是靠「這台機器沒認證」靜靜綠。環境被誰剝掉 `AC_*` 時退回沙盒裡那一份。
+# 起的就是它 —— 把完整參數記進 `KEEPDAG_TEST_TRIPWIRE`、退非 0;cleanup 讀到非空就紅在那一條
+# 測試自己身上,不是靠「這台機器沒認證」靜靜綠。環境被誰剝掉 `KEEPDAG_*` 時退回沙盒裡那一份。
 TRIPWIRE_CLAUDE = """#!/bin/sh
-echo "claude $*" >> "${AC_TEST_TRIPWIRE:-%s}"
+echo "claude $*" >> "${KEEPDAG_TEST_TRIPWIRE:-%s}"
 exit 97
 """
 
 # 假 reviewer:記一行「被叫到了」、把派工文(stdin)留一份,印一份 pass 的覆核。
 REVIEWER_PASS = """#!/bin/sh
-echo "reviewer ran $AC_TICKET" >> "$AC_TEST_LOG"
-cat > "$(dirname "$AC_TEST_LOG")/reviewer-stdin.md"
+echo "reviewer ran $KEEPDAG_TICKET" >> "$KEEPDAG_TEST_LOG"
+cat > "$(dirname "$KEEPDAG_TEST_LOG")/reviewer-stdin.md"
 cat <<'EOF'
 # 覆核
 ① verdict:pass
@@ -249,7 +249,7 @@ def envelope(result, input_tokens, output_tokens, cache_write, cache_read, durat
 # 假 reviewer(信封版):與 `REVIEWER_PASS` 同一份 pass,但照真的 `--output-format json`
 # 把全文包在信封裡印 —— `review.sh` 拆信封、把信封原樣留在 reviewer.json(token 在裡面)。
 REVIEWER_PASS_ENVELOPE = """#!/bin/sh
-echo "reviewer ran $AC_TICKET" >> "$AC_TEST_LOG"
+echo "reviewer ran $KEEPDAG_TICKET" >> "$KEEPDAG_TEST_LOG"
 cat > /dev/null
 cat <<'EOF'
 %s
@@ -288,12 +288,12 @@ class Sandbox(unittest.TestCase):
 
     gate_stub = None          # None = 用真的 scripts/gate.sh
     config_extra = None
-    fixture = None            # None = 看 `AC_TEST_FIXTURE`;True = 從 tests/fixtures/project 起
+    fixture = None            # None = 看 `KEEPDAG_TEST_FIXTURE`;True = 從 tests/fixtures/project 起
 
     def setUp(self):
         self.home = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, self.home, True)
-        self.ac_home = AC_HOME
+        self.keepdag_home = KEEPDAG_HOME
         self.scripts = SCRIPTS
         self.board_py = os.path.join(BOARD_DIR, "board.py")
         self.tripwire = os.path.join(self.home, "tripwire.log")
@@ -312,7 +312,7 @@ class Sandbox(unittest.TestCase):
             os.makedirs(os.path.join(self.repo, rel))
 
         use_fixture = (self.fixture if self.fixture is not None
-                       else os.environ.get("AC_TEST_FIXTURE") == "1")
+                       else os.environ.get("KEEPDAG_TEST_FIXTURE") == "1")
         if use_fixture:
             shutil.copytree(FIXTURE_PROJECT, self.repo, dirs_exist_ok=True,
                             ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
@@ -369,16 +369,16 @@ class Sandbox(unittest.TestCase):
 
     # ------------------------------------------------------------ A 在哪
 
-    def own_ac_home(self):
-        """這個測試自己的一份 A(`<home>/ac-home`:scripts/、bin/、board/board.py、範本、正本卡),
-        `AC_HOME` 從此指它 —— 要換掉某一支腳本的案例在這一份上換,不動這個 repo。
+    def own_keepdag_home(self):
+        """這個測試自己的一份 A(`<home>/keepdag-home`:scripts/、bin/、board/board.py、範本、正本卡),
+        `KEEPDAG_HOME` 從此指它 —— 要換掉某一支腳本的案例在這一份上換,不動這個 repo。
         冪等;回傳它的 scripts/。"""
-        where = os.path.join(self.home, "ac-home")
-        if self.ac_home != where:
+        where = os.path.join(self.home, "keepdag-home")
+        if self.keepdag_home != where:
             ignore = shutil.ignore_patterns("__pycache__", "*.pyc")
             shutil.copytree(SCRIPTS, os.path.join(where, "scripts"), ignore=ignore)
-            if os.path.isdir(os.path.join(self.ac_home, "bin")):
-                shutil.copytree(os.path.join(self.ac_home, "bin"),
+            if os.path.isdir(os.path.join(self.keepdag_home, "bin")):
+                shutil.copytree(os.path.join(self.keepdag_home, "bin"),
                                 os.path.join(where, "bin"), ignore=ignore)
             os.makedirs(os.path.join(where, "board"))
             copy_if_there(self.board_py, os.path.join(where, "board", "board.py"))
@@ -395,36 +395,36 @@ class Sandbox(unittest.TestCase):
             copy_if_there(os.path.join(ROOT, "docs", "DISPATCH-TEMPLATE.md"),
                         os.path.join(where, "docs", "DISPATCH-TEMPLATE.md"))
             copy_if_there(os.path.join(ROOT, "CLAUDE.md"), os.path.join(where, "CLAUDE.md"))
-            self.ac_home = where
+            self.keepdag_home = where
             self.scripts = os.path.join(where, "scripts")
             self.board_py = os.path.join(where, "board", "board.py")
         return self.scripts
 
     def stub_script(self, name, body):
         """把這個測試那一份 A 的 `scripts/<name>` 換成 `body`(可執行)。回傳路徑。"""
-        path = os.path.join(self.own_ac_home(), name)
+        path = os.path.join(self.own_keepdag_home(), name)
         write_executable(path, body)
         return path
 
-    def ac_env(self):
+    def keepdag_env(self):
         """受測腳本看到的那三格(D-071 §8 的唯一一處):A 在哪、專案根是沙盒。cwd 是沙盒
-        由 `run_py` / `run_sh` 給。要測「沒設 AC_ROOT」的案例自己 `pop`。"""
-        return {"AC_HOME": self.ac_home, "AC_ROOT": self.repo}
+        由 `run_py` / `run_sh` 給。要測「沒設 KEEPDAG_ROOT」的案例自己 `pop`。"""
+        return {"KEEPDAG_HOME": self.keepdag_home, "KEEPDAG_ROOT": self.repo}
 
     def script(self, rel):
-        """`scripts/x.py` 這種相對路徑解析到 `AC_HOME` 底下;絕對路徑照用。"""
-        return os.path.join(self.ac_home, rel)
+        """`scripts/x.py` 這種相對路徑解析到 `KEEPDAG_HOME` 底下;絕對路徑照用。"""
+        return os.path.join(self.keepdag_home, rel)
 
     # ------------------------------------------------------------ 基本動作
 
     def env(self, **extra):
-        # 外面那一層的 `AC_*` 一個都不准進沙盒:land.sh 跑全套時帶著 AC_GATE_TICKET /
-        # AC_NO_INBOX / AC_GATE_RUN_ID,auto-fix 派的 worker 帶著 AC_ROUND / AC_ROOT ——
+        # 外面那一層的 `KEEPDAG_*` 一個都不准進沙盒:land.sh 跑全套時帶著 KEEPDAG_GATE_TICKET /
+        # KEEPDAG_NO_INBOX / KEEPDAG_GATE_RUN_ID,auto-fix 派的 worker 帶著 KEEPDAG_ROUND / KEEPDAG_ROOT ——
         # `CLAUDE_CODE_REMOTE` 同理:worker 在雲端跑全套時,外層的 true 會讓「主線開票」那條變紅(#150)。
         # 漏進去就是「沒給票號卻有票」「該有 inbox 卻沒有」,而紅榜指的是被測的腳本。
         # `CLAUDE_PROJECT_DIR` 也是:`actl` 與 session-hook.sh 拿它當專案根(#159)。
         base = {key: value for key, value in os.environ.items()
-                if not key.startswith("AC_")
+                if not key.startswith("KEEPDAG_")
                 and key not in ("CLAUDE_CODE_REMOTE", "CLAUDE_PROJECT_DIR")}
         base.update({
             "HOME": self.home,
@@ -436,11 +436,11 @@ class Sandbox(unittest.TestCase):
             "GIT_TERMINAL_PROMPT": "0",
             # 呼叫端自己給 `PATH=` 的(自帶假 claude 的案例)下面的 update 照舊蓋掉這一格。
             "PATH": self.stub_bin + os.pathsep + os.environ.get("PATH", os.defpath),
-            "AC_TEST_TRIPWIRE": self.tripwire,
-            "AC_TEST_LOG": self.log,
-            "AC_GATE_LOG": os.path.join(self.home, "gate.log"),
+            "KEEPDAG_TEST_TRIPWIRE": self.tripwire,
+            "KEEPDAG_TEST_LOG": self.log,
+            "KEEPDAG_GATE_LOG": os.path.join(self.home, "gate.log"),
         })
-        base.update(self.ac_env())
+        base.update(self.keepdag_env())
         base.update(extra)
         return base
 

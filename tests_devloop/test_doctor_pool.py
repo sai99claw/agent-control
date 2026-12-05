@@ -1,6 +1,6 @@
-"""#226: `actl doctor` warns when the pool lies inside agent-control's checkout and has no remote.
+"""#226: `actl doctor` warns when the pool lies inside KeepDAG's checkout and has no remote.
 
-The fixture is a copy of agent-control in a temp folder, so the pool lies inside a checkout that is
+The fixture is a copy of KeepDAG in a temp folder, so the pool lies inside a checkout that is
 not the tree under test. Run: cd tests_devloop && python3 -m unittest test_doctor_pool"""
 
 import json
@@ -25,14 +25,14 @@ class T226Acceptance(GitIsolatedCase):
         super().setUp()
         self.tmp = os.path.realpath(tempfile.mkdtemp(prefix="doctor-pool-"))
         self.addCleanup(shutil.rmtree, self.tmp, True)
-        self.ac = os.path.join(self.tmp, "ac")
+        self.keepdag = os.path.join(self.tmp, "keepdag")
         ignore = shutil.ignore_patterns("__pycache__", "*.pyc")
         for sub in ("devloop", "scripts", "bin"):
-            shutil.copytree(os.path.join(HOME, sub), os.path.join(self.ac, sub), ignore=ignore)
-        git(self.ac, "init", "-q", "-b", "main")
-        git(self.ac, "add", "-A")
-        git(self.ac, "commit", "-q", "-m", "copy")
-        self.home = os.path.realpath(self.ac)
+            shutil.copytree(os.path.join(HOME, sub), os.path.join(self.keepdag, sub), ignore=ignore)
+        git(self.keepdag, "init", "-q", "-b", "main")
+        git(self.keepdag, "add", "-A")
+        git(self.keepdag, "commit", "-q", "-m", "copy")
+        self.home = os.path.realpath(self.keepdag)
         self.proj = os.path.join(self.tmp, "one")
         os.makedirs(os.path.join(self.proj, "board"))
         agent = [sys.executable, FAKE_AGENT, "--model", "fake"]
@@ -44,26 +44,26 @@ class T226Acceptance(GitIsolatedCase):
         git(self.proj, "init", "-q", "-b", "main")
         git(self.proj, "add", "-A")
         git(self.proj, "commit", "-q", "-m", "init")
-        self.pool = os.path.join(self.ac, "pools", "one")
+        self.pool = os.path.join(self.keepdag, "pools", "one")
         Pool(self.pool, remote=None).init()
         self.env = {k: v for k, v in os.environ.items()
-                    if not k.startswith("DEVLOOP_") and k != "AC_ROOT"}
-        self.env.update(AC_COOLDOWN_FILE=os.path.join(self.tmp, "cooldown.json"),
-                        AC_ACCOUNTS_DIR=os.path.join(self.tmp, "accounts"),
-                        AC_MACHINE_DIR=os.path.join(self.tmp, "machine"))
+                    if not k.startswith("DEVLOOP_") and k != "KEEPDAG_ROOT"}
+        self.env.update(KEEPDAG_COOLDOWN_FILE=os.path.join(self.tmp, "cooldown.json"),
+                        KEEPDAG_ACCOUNTS_DIR=os.path.join(self.tmp, "accounts"),
+                        KEEPDAG_MACHINE_DIR=os.path.join(self.tmp, "machine"))
 
     def write_config(self):
         with open(os.path.join(self.proj, "board", "config.json"), "w") as fh:
             json.dump({"config_version": 2, "devloop": self.loop}, fh)
 
     def doctor(self):
-        res = subprocess.run(["sh", os.path.join(self.ac, "bin", "actl"), "-C", self.proj, "doctor"],
+        res = subprocess.run(["sh", os.path.join(self.keepdag, "bin", "actl"), "-C", self.proj, "doctor"],
                              env=self.env, capture_output=True, text=True, timeout=120)
         return res.returncode, res.stdout
 
     def row(self, pool):
         h = self.home
-        return ("warning: the pool %s is inside agent-control's checkout %s and has no remote: a git "
+        return ("warning: the pool %s is inside KeepDAG's checkout %s and has no remote: a git "
                 "clean -x in %s deletes it with its tickets and memory  -> fix: give it a remote "
                 "(git -C %s remote add origin <url>, then push), or set devloop.pool to a folder "
                 "outside %s" % (pool, h, h, pool, h))
@@ -79,7 +79,7 @@ class T226Acceptance(GitIsolatedCase):
         git(self.tmp, "init", "-q", "--bare", bare)
         git(self.pool, "remote", "add", "origin", bare)
         code, out = self.doctor()
-        self.assertNotIn("is inside agent-control's checkout", out)
+        self.assertNotIn("is inside KeepDAG's checkout", out)
         self.assertEqual(code, 0, out)
 
     def test_no_row_for_a_pool_outside_the_checkout(self):
@@ -88,7 +88,7 @@ class T226Acceptance(GitIsolatedCase):
         self.loop["pool"] = outside
         self.write_config()
         code, out = self.doctor()
-        self.assertNotIn("is inside agent-control's checkout", out)
+        self.assertNotIn("is inside KeepDAG's checkout", out)
         self.assertEqual(code, 0, out)
 
 
@@ -97,7 +97,7 @@ class PoolRowsTest(GitIsolatedCase):
         super().setUp()
         self.tmp = os.path.realpath(tempfile.mkdtemp(prefix="pool-rows-"))
         self.addCleanup(shutil.rmtree, self.tmp, True)
-        self.home = os.path.join(self.tmp, "ac")
+        self.home = os.path.join(self.tmp, "keepdag")
         self.proj = os.path.join(self.tmp, "one")
         os.makedirs(os.path.join(self.proj, "board"))
         os.makedirs(self.home)
@@ -117,7 +117,7 @@ class PoolRowsTest(GitIsolatedCase):
         self.assertEqual(len(rows), 1)
         severity, text, fix = rows[0]
         self.assertEqual(severity, "warning")
-        self.assertEqual(text, "the pool %s is inside agent-control's checkout %s and has no remote: a git "
+        self.assertEqual(text, "the pool %s is inside KeepDAG's checkout %s and has no remote: a git "
                          "clean -x in %s deletes it with its tickets and memory" % (pool, self.home, self.home))
         self.assertEqual(fix, "give it a remote (git -C %s remote add up <url>, then push), or set "
                          "devloop.pool to a folder outside %s" % (pool, self.home))
@@ -170,7 +170,7 @@ class TestFileRows(GitIsolatedCase):
             os.makedirs(os.path.dirname(path), exist_ok=True)
             with open(path, "w") as fh:
                 fh.write("x\n")
-        self.configure({"run": "python3 scripts/ac-tests.py run"})
+        self.configure({"run": "python3 scripts/keepdag-tests.py run"})
         git(self.proj, "init", "-q", "-b", "main")
         git(self.proj, "add", "-A")
         git(self.proj, "commit", "-q", "-m", "init")

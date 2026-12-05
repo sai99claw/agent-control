@@ -1,4 +1,4 @@
-# 把專案接上 agent-control(給專案負責人)
+# 把專案接上 KeepDAG(給專案負責人)
 
 這一頁寫給人看：接上來要做什麼、你會被問什麼、接上之後平常怎麼用。
 真正動手的通常是你專案裡的 Claude Code session,它照 [QUICKSTART-AGENT.md](QUICKSTART-AGENT.md) 一步一步做;
@@ -6,9 +6,9 @@
 
 ## 最快的做法
 
-1. 把 agent-control clone 到專案旁邊:
+1. 把 KeepDAG clone 到專案旁邊:
    ```sh
-   git clone <agent-control 的網址> ../agent-control
+   git clone <keepdag 的網址> ../keepdag
    ```
 2. 在專案裡打開 Claude Code,把 [`templates/onboarding-prompt.md`](../templates/onboarding-prompt.md) 那段貼給它，角括號裡的填一填。
 3. 它會讀你的 code、測試、文件、部署腳本，把設定寫好，中間只問你真的要取捨的事。
@@ -17,7 +17,7 @@
 ## 它會問你什麼
 
 - **用哪些帳號。** claude、codex、agy 的登入帳號或 API key。它會告訴你要跑哪個登入指令、或把 key 寫進哪個檔;
-  key 由你自己貼，它不會看到，也不會印出來。帳號庫在 `~/.agent-control/accounts`,這台機器所有專案共用。
+  key 由你自己貼，它不會看到，也不會印出來。帳號庫在 `~/.keepdag/accounts`,這台機器所有專案共用。
 - **哪些東西不准 agent 動。** 部署腳本、prod 資料、密碼檔、固定的埠、裁示文件。這些會進 `hard_block`:
   改到它們的票停在合併前，等你核准。列越多，你要點頭的次數越多，所以只列真的不能動的。
 - **你以前做過的決定。** 它會把你說過的話原文記進 `docs/DECISIONS.md`;你可以補、可以改。
@@ -45,7 +45,7 @@ actl phase set explore|iterate|stable --reason "…"
 | 東西 | 是什麼 |
 |---|---|
 | `board/config.json` | 測試指令、發版指令、禁區、每個角色用哪個帳號和模型、階段;每個鍵見 [CONFIG.md](CONFIG.md),完整範例見 [`templates/project-config.example.json`](../templates/project-config.example.json) |
-| `CLAUDE.md`、`AGENTS.md` | 每個 agent 都要守的規矩，加上「主線照 agent-control 的契約做事」 |
+| `CLAUDE.md`、`AGENTS.md` | 每個 agent 都要守的規矩，加上「主線照 KeepDAG 的契約做事」 |
 | `docs/DECISIONS.md` | 你的裁示，附原話 |
 | `docs/HANDOFF.md` | 每個 session 結束前寫給下一個 session 的交接 |
 | `.devloop/memory/` | 專案本地的記憶(自己的 git repo,不進專案的版控):角色、模型、專案三層 |
@@ -71,7 +71,7 @@ actl board serve --key-file F    # 看板：帶 key 才能在網頁上回答
 ## 自己動手的話
 
 ```sh
-export PATH="$PWD/../agent-control/bin:$PATH"
+export PATH="$PWD/../keepdag/bin:$PATH"
 actl accounts add <cli> <name> --kind login|api_key   # 登記帳號
 actl init               # 在終端機上一題一題問(帳號、測試、發版指令、禁區、階段),確認後才寫 board/config.json;已有設定時用現值當預設
 actl doctor             # 檢查設定

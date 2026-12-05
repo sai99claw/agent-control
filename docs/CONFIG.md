@@ -38,7 +38,7 @@ Rules that hold for every key:
 | `tests` | object | `{"adapter": "unittest"}` | no | How the project's tests run. See [tests](#tests). |
 | `devloop` | object | see [devloop](#devloop) | yes (for `devloop.release`) | How the loop runs this project. |
 | `board` | object | none | no | Dashboard settings for a reverse proxy. See [board](#board). |
-| `reports_dir` | string | `"reports"` | no | Folder (relative to the project root) under which `actl test` keeps a test command's output when the caller gives no `AC_TEST_OUT`. |
+| `reports_dir` | string | `"reports"` | no | Folder (relative to the project root) under which `actl test` keeps a test command's output when the caller gives no `KEEPDAG_TEST_OUT`. |
 | `environment_fail_fast_threshold` | int | `8` | no | Built-in unittest adapter, single-process `full`: this many failures in a row with the same message shape end the run early as "environment suspect" (exit 86). |
 
 Example:
@@ -90,8 +90,8 @@ built-in one runs. The command contract (exit codes, `result.json`) is in the do
 Example:
 
 ```json
-"tests": {"preflight": "sh scripts/ac-tests.sh preflight", "run": "sh scripts/ac-tests.sh run",
-          "full": "sh scripts/ac-tests.sh full"}
+"tests": {"preflight": "sh scripts/keepdag-tests.sh preflight", "run": "sh scripts/keepdag-tests.sh run",
+          "full": "sh scripts/keepdag-tests.sh full"}
 ```
 
 A starting point for such a script: [templates/project-tests.example.sh](../templates/project-tests.example.sh).
@@ -104,7 +104,7 @@ A starting point for such a script: [templates/project-tests.example.sh](../temp
 | `tests.roots` | list | `[]` | Where tests live when they do not follow the usual names: folders or globs (`"e2e/**/*.e2e.mjs"`). Decides which files a verifier may write and the fixer may not change. See [Test files](../devloop/README.md#test-files). |
 | `tests.parallel` | int? | null = no cap | Built-in unittest adapter: at most this many processes for `full`. Must be >= 1. |
 | `tests.shard_stall_seconds` | int? | `600` (null = off) | Built-in unittest adapter: a `full` shard whose log has not grown for this long is stopped with its stacks and counts as one error row. |
-| `tests.timeout_seconds` | object | `{}` | Per command: `{"preflight": 60, "quick": 600, "select": 60, "run": 1800, "full": 3600, "regression": 2700}` are the defaults used for a missing entry. A caller's smaller `AC_TEST_TIMEOUT` wins. See [Timeouts and stopping](../devloop/README.md#timeouts-and-stopping). |
+| `tests.timeout_seconds` | object | `{}` | Per command: `{"preflight": 60, "quick": 600, "select": 60, "run": 1800, "full": 3600, "regression": 2700}` are the defaults used for a missing entry. A caller's smaller `KEEPDAG_TEST_TIMEOUT` wins. See [Timeouts and stopping](../devloop/README.md#timeouts-and-stopping). |
 | `tests.timeout_grace_seconds` | int | `10` (0-60; larger counts as 60) | Seconds between SIGTERM and SIGKILL when a command runs out of time. |
 
 ### `tests.unittest` (built-in unittest adapter)
@@ -131,14 +131,14 @@ Example:
 | Key | Type | Default | Required with `"adapter": "junit"` | What it does |
 | --- | --- | --- | --- | --- |
 | `tests.junit.files` | list | none | yes | Globs of the test files, relative to the code root. |
-| `tests.junit.command` | string | none | yes | Run once per file with `AC_JUNIT_FILE` and `AC_JUNIT_XML` set. |
+| `tests.junit.command` | string | none | yes | Run once per file with `KEEPDAG_JUNIT_FILE` and `KEEPDAG_JUNIT_XML` set. |
 | `tests.junit.report` | string? | null | no | Fixed report path when the runner always writes there. |
 
 Example (node:test):
 
 ```json
 "tests": {"adapter": "junit", "junit": {"files": ["test/**/*.test.mjs"],
-  "command": "node --test --test-reporter=junit --test-reporter-destination=\"$AC_JUNIT_XML\" \"$AC_JUNIT_FILE\""}}
+  "command": "node --test --test-reporter=junit --test-reporter-destination=\"$KEEPDAG_JUNIT_XML\" \"$KEEPDAG_JUNIT_FILE\""}}
 ```
 
 ## devloop
@@ -155,7 +155,7 @@ the test named at the top. Only `devloop.release` is required.
 | `devloop.release_timeout_seconds` | number | `3600` | Time limit of the release command. |
 | `devloop.main_branch` | string | `"main"` | The branch the controller fast-forwards. (The top-level `main_branch` is not read; see [Keys typed but not read](#keys-typed-but-not-read).) |
 | `devloop.remote` | string? | `"origin"` | Remote main is pushed to after a landing, when the repository has it; null = never push. |
-| `devloop.worktree_setup` | string? | null | Shell command run in every new worktree devloop makes (tickets, cases, red check, regression, fixer, release), cwd = the worktree, `AC_ROOT` = the project. Install dependencies here, keyed on the worktree's own lockfile. A failure is an environment problem (an `env` page), never a red. Stopped after 600 s. |
+| `devloop.worktree_setup` | string? | null | Shell command run in every new worktree devloop makes (tickets, cases, red check, regression, fixer, release), cwd = the worktree, `KEEPDAG_ROOT` = the project. Install dependencies here, keyed on the worktree's own lockfile. A failure is an environment problem (an `env` page), never a red. Stopped after 600 s. |
 | `devloop.preview_command` | string? | null | For a group with a `verify: "manual"` ticket: run (60 s limit) at the verified sha; what it prints (URL or path) goes on the manual-check page. |
 | `devloop.no_reverify_paths` | list | `["memory/", "docs/DECISIONS.md", "docs/HANDOFF.md"]` | When main moved after verification only in these paths, the group lands without a second regression. `[]` = off. |
 
@@ -199,7 +199,7 @@ Roles: `creator` (the opener), `worker`, `worker_simple`, `verifier`, `verifier_
 | `devloop.delegate_model` | string? | null | Subagents' model for every run; null = one tier down on `model_tiers`. |
 | `devloop.agy_efforts` | object | `{}` | agy model -> the highest effort it offers. |
 | `devloop.agy_chrome_shim` | string? | null | Absolute path of the Chrome program agy accounts wrap. |
-| `devloop.accounts_dir` | string? | null = the machine-wide registry (`actl accounts list` prints where) | The accounts registry folder: an absolute path or `~/...`, outside every repository. `AC_ACCOUNTS_DIR` overrides it. |
+| `devloop.accounts_dir` | string? | null = the machine-wide registry (`actl accounts list` prints where) | The accounts registry folder: an absolute path or `~/...`, outside every repository. `KEEPDAG_ACCOUNTS_DIR` overrides it. |
 | `devloop.availability` | string? | null | Shell command that prints, as JSON, which accounts or commands are usable; asked before a chain is picked. |
 | `devloop.availability_ttl_seconds` | number | `300` | How long one availability answer is reused. |
 | `devloop.quota_retry_seconds` | int | `1800` | Wait after a usage-limit hit whose message names no reset time. |

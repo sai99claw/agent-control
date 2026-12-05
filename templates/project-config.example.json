@@ -15,10 +15,10 @@
   },
   "tests": {
     "adapter": "unittest",
-    "preflight": "sh scripts/ac-tests.sh preflight",
-    "quick": "sh scripts/ac-tests.sh quick",
-    "run": "sh scripts/ac-tests.sh run",
-    "full": "sh scripts/ac-tests.sh full",
+    "preflight": "sh scripts/keepdag-tests.sh preflight",
+    "quick": "sh scripts/keepdag-tests.sh quick",
+    "run": "sh scripts/keepdag-tests.sh run",
+    "full": "sh scripts/keepdag-tests.sh full",
     "unittest": {
       "roots": [
         "tests"

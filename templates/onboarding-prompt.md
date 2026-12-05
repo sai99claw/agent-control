@@ -1,12 +1,12 @@
 # Onboarding prompt
 
-Paste this into a Claude Code session opened in your project (agent-control cloned next to it as
-`../agent-control`). Edit the lines in angle brackets, or delete them.
+Paste this into a Claude Code session opened in your project (KeepDAG cloned next to it as
+`../keepdag`). Edit the lines in angle brackets, or delete them.
 
 ---
 
-Bring this project onto agent-control, following `../agent-control/docs/QUICKSTART-AGENT.md` step
-by step. Read `../agent-control/README.md` first for what agent-control is.
+Bring this project onto KeepDAG, following `../keepdag/docs/QUICKSTART-AGENT.md` step
+by step. Read `../keepdag/README.md` first for what KeepDAG is.
 
 - This project is <new / half developed / in production>.
 - Accounts to use: <e.g. my claude login; a codex API key>. Never print or commit a key; tell me

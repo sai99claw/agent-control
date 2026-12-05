@@ -31,11 +31,11 @@ _hostinfo = None
 
 
 def hostinfo():
-    """scripts/hostinfo.py of this agent-control clone, loaded once by path."""
+    """scripts/hostinfo.py of this KeepDAG clone, loaded once by path."""
     global _hostinfo
     if _hostinfo is None:
-        path = os.path.join(config.AC_HOME, "scripts", "hostinfo.py")
-        spec = importlib.util.spec_from_file_location("ac_hostinfo", path)
+        path = os.path.join(config.KEEPDAG_HOME, "scripts", "hostinfo.py")
+        spec = importlib.util.spec_from_file_location("keepdag_hostinfo", path)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         _hostinfo = module
@@ -66,10 +66,10 @@ def host_file(cfg):
 def memory_available():
     """Available memory in bytes (None = unknown), with the adapter's environment overrides."""
     return hostinfo().available_bytes(
-        os.environ.get("AC_CGROUP_ROOT") or "/sys/fs/cgroup",
-        os.environ.get("AC_MEMINFO") or "/proc/meminfo",
-        os.environ.get("AC_VM_STAT") or "vm_stat",
-        os.environ.get("AC_SYSCTL") or "sysctl")
+        os.environ.get("KEEPDAG_CGROUP_ROOT") or "/sys/fs/cgroup",
+        os.environ.get("KEEPDAG_MEMINFO") or "/proc/meminfo",
+        os.environ.get("KEEPDAG_VM_STAT") or "vm_stat",
+        os.environ.get("KEEPDAG_SYSCTL") or "sysctl")
 
 
 def agents_running(proc_root=None, ps=None):
@@ -77,8 +77,8 @@ def agents_running(proc_root=None, ps=None):
     have (one agent run may be several processes). From <proc_root>/<pid>/environ when proc_root is
     a folder, else from `ps -A -E -ww -o command=` (macOS prints the environment after the command).
     None = unknown."""
-    proc_root = proc_root or os.environ.get("AC_PROC_ROOT") or "/proc"
-    ps = ps or os.environ.get("AC_PS") or "ps"
+    proc_root = proc_root or os.environ.get("KEEPDAG_PROC_ROOT") or "/proc"
+    ps = ps or os.environ.get("KEEPDAG_PS") or "ps"
     runs = set()
     if os.path.isdir(proc_root):
         try:

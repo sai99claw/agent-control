@@ -8,7 +8,7 @@ list prints the registry folder and one line per account (kind, priority, enable
 logged in or its key is usable, and its cooldown state); it never prints a key. add creates the
 account folder (0700), its account.json and, for api_key, an empty key file (0600), and says which
 file to write or which login command to run; it refuses a registry inside a git work tree.
-Config(AC_ROOT) is read only when AC_ROOT is set and has board/config.json.
+Config(KEEPDAG_ROOT) is read only when KEEPDAG_ROOT is set and has board/config.json.
 CLI: `actl accounts list|add`.
 """
 
@@ -36,7 +36,7 @@ class Refused(Exception):
 
 
 def registry():
-    root = os.environ.get("AC_ROOT")
+    root = os.environ.get("KEEPDAG_ROOT")
     cfg = None
     if root and os.path.exists(os.path.join(root, "board", "config.json")):
         from core.config import Config
@@ -129,7 +129,7 @@ def cmd_add(reg, cli, name, kind, priority):
     top = repo_top(reg)
     if top:
         raise Refused("the registry %s lies inside the git repository %s: keys must never be committed; "
-                      "set devloop.accounts_dir or AC_ACCOUNTS_DIR to a folder outside every repository"
+                      "set devloop.accounts_dir or KEEPDAG_ACCOUNTS_DIR to a folder outside every repository"
                       % (reg, top))
     os.makedirs(os.path.dirname(reg), exist_ok=True)
     mkdir_private(reg)

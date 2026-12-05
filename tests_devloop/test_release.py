@@ -219,7 +219,7 @@ class ReleaseRerun(LoopCase):
         from core import release
         calls = []
         out = os.path.join(self.tmp, "release-job-out.json")
-        with mock.patch.dict(os.environ, {"AC_ROOT": self.proj}), \
+        with mock.patch.dict(os.environ, {"KEEPDAG_ROOT": self.proj}), \
                 mock.patch.object(release, "run", lambda cfg, g, sha: calls.append((g, sha)) or (True, "x")):
             self.assertEqual(release_job.main(["--group", "g5", "--sha", "abc", "--tickets", "1,2", "--out", out]), 0)
         self.assertEqual(calls, [({"id": "g5", "members": ["1", "2"]}, "abc")])

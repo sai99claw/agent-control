@@ -71,7 +71,7 @@ class RegressionMixin:
                            fix_retry=True, fix_report=report_path, fix_round=rnd - 1)
             return
         if self.restart_to is not None:         # #227: the restarted controller starts it (fix_retry)
-            self.set_group(gid, "pr", "fix round %d waits: restart on agent-control %s"
+            self.set_group(gid, "pr", "fix round %d waits: restart on KeepDAG %s"
                            % (rnd, self.restart_to[:12]),
                            fix_retry=True, fix_report=report_path, fix_round=rnd - 1)
             return

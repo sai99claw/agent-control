@@ -490,10 +490,10 @@ class T213Acceptance(LoopCase):
         if log.split():
             old = json.loads(git(self.pool_path, "show", "%s:tickets/1.json" % log.split()[0]))
             texts += list(old.get("feedback") or [])
-        carrying = [x for x in texts if "the caller's AC_TEST_TIMEOUT)" in x]
+        carrying = [x for x in texts if "the caller's KEEPDAG_TEST_TIMEOUT)" in x]
         self.assertTrue(carrying, "no text carries testiface's caller-limit line")
         for x in carrying:
-            m = re.search(r"; the caller's AC_TEST_TIMEOUT was (\d+) s: the issuer's time left under "
+            m = re.search(r"; the caller's KEEPDAG_TEST_TIMEOUT was (\d+) s: the issuer's time left under "
                           r"devloop\.issuer_timeout_seconds", x)
             self.assertIsNotNone(m, "testiface's line without item 5's clause: %r" % x[-800:])
             self.assertLessEqual(int(m.group(1)), 25)
@@ -515,7 +515,7 @@ class T213Acceptance(LoopCase):
         old = json.loads(git(self.pool_path, "show", "%s:tickets/2.json" % log.split()[0]))
         fb = old["feedback"][-1]
         self.assertIn("(tests.timeout_seconds.run)", fb)
-        self.assertNotIn("AC_TEST_TIMEOUT was", fb)
+        self.assertNotIn("KEEPDAG_TEST_TIMEOUT was", fb)
 
 class StuckPageGroupLine(LoopCase):
     """#136 (the implementer's): Issuer.stuck() adds the D-097 'group waits' line to its page only when the ticket holds its open group."""
@@ -1857,10 +1857,10 @@ class TimeoutTextIssuerUnits(LoopCase):
 
     def test_testrun_adds_the_callers_limit_only_to_its_own_timeout_line(self):
         from core import testrun
-        caller = ("unmeasured: timeout — tests.run ran longer than 25s (the caller's AC_TEST_TIMEOUT); "
+        caller = ("unmeasured: timeout — tests.run ran longer than 25s (the caller's KEEPDAG_TEST_TIMEOUT); "
                   "log /x/run.log")
         own = "unmeasured: timeout — tests.run ran longer than 1800s (tests.timeout_seconds.run); log /x/run.log"
-        cases = [(caller, "L", caller + "; the caller's AC_TEST_TIMEOUT was 25 s: L"),
+        cases = [(caller, "L", caller + "; the caller's KEEPDAG_TEST_TIMEOUT was 25 s: L"),
                  (caller, None, caller), (own, "L", own)]
         for line, limit, want in cases:
             with self.subTest(line=line, limit=limit):
@@ -2593,7 +2593,7 @@ class T22Acceptance(LoopCase):
         from core import agents
         from core.config import Config
         self.config(agents=dict({r: AGENT for r in ROLES}, worker=command))
-        saved = {k: os.environ.get(k) for k in ("DEVLOOP_SLOT", "AC_ROOT")}
+        saved = {k: os.environ.get(k) for k in ("DEVLOOP_SLOT", "KEEPDAG_ROOT")}
 
         def restore():
             for k, v in saved.items():
@@ -2603,7 +2603,7 @@ class T22Acceptance(LoopCase):
                     os.environ[k] = v
         self.addCleanup(restore)
         os.environ.pop("DEVLOOP_SLOT", None)
-        os.environ["AC_ROOT"] = self.proj
+        os.environ["KEEPDAG_ROOT"] = self.proj
         cfg = Config(self.proj)
         p = agents.start(cfg, "worker", "prompt", self.proj, os.path.join(self.tmp, "run"), 60)
         self.addCleanup(p.stop)
@@ -3130,7 +3130,7 @@ class T212Acceptance(LoopCase):
         path = os.path.join(self.proj, "board", "config.json")
         with open(path) as fh:
             cfg = json.load(fh)
-        cfg["tests"]["run"] = 'echo "$PWD $AC_TEST_TIMEOUT" >> %s; %s run' % (record, TESTS)
+        cfg["tests"]["run"] = 'echo "$PWD $KEEPDAG_TEST_TIMEOUT" >> %s; %s run' % (record, TESTS)
         cfg["tests"]["timeout_seconds"] = {"run": 2400}
         with open(path, "w") as fh:
             json.dump(cfg, fh)
@@ -3145,7 +3145,7 @@ class T212Acceptance(LoopCase):
         red = [ln for ln in lines if ln and ln[0].endswith("/red-t1")]
         self.assertTrue(red, "no test run in <worktrees>/red-t1 was recorded")
         for ln in red:
-            self.assertEqual(ln[1:], ["2400"], "the red check's AC_TEST_TIMEOUT")
+            self.assertEqual(ln[1:], ["2400"], "the red check's KEEPDAG_TEST_TIMEOUT")
 
 
 class T202Acceptance(LoopCase):
@@ -5056,7 +5056,7 @@ class GateBudgetsAndUnfinished(LoopCase):
         self.run_ids = os.path.join(self.tmp, "run-ids.txt")
         self.env["FAKE_RUN_IDS"] = self.run_ids
 
-    def limits(self, kind):   # the AC_TEST_TIMEOUT of each run of `kind` (cases | ids; not the red check)
+    def limits(self, kind):   # the KEEPDAG_TEST_TIMEOUT of each run of `kind` (cases | ids; not the red check)
         with open(self.timeouts) as fh:
             return [int(x.split()[1]) for x in fh.read().splitlines() if x.split()[0] == kind]
 

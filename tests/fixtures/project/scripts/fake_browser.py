@@ -1,5 +1,5 @@
 """The fixture project's fake engine runner: one schema-1 row per `browser:*` id, as
-`AC_TEST_FAKE_RUN` says, merged into `$AC_TEST_OUT/result.json` (A's adapter may already have
+`KEEPDAG_TEST_FAKE_RUN` says, merged into `$KEEPDAG_TEST_OUT/result.json` (A's adapter may already have
 written the unittest rows there). Exit code follows the §4 table for that arm.
 
     pass (default)        every id passes, rc 0
@@ -9,7 +9,7 @@ written the unittest rows there). Exit code follows the §4 table for that arm.
     zero-ids              result.json with ids [], rc 0
     no-result             no result.json at all, rc 0
     rc86-no-rows          rc 86 with environment_suspect []
-    flaky-then-pass       fails unless AC_TEST_MODE is `rerun`
+    flaky-then-pass       fails unless KEEPDAG_TEST_MODE is `rerun`
     sleep                 sleeps 60 s (A's timeout stops it), then passes
 """
 
@@ -19,8 +19,8 @@ import sys
 import time
 
 ids = sys.argv[1:]
-arm = os.environ.get("AC_TEST_FAKE_RUN") or "pass"
-out = os.environ["AC_TEST_OUT"]
+arm = os.environ.get("KEEPDAG_TEST_FAKE_RUN") or "pass"
+out = os.environ["KEEPDAG_TEST_OUT"]
 path = os.path.join(out, "result.json")
 
 
@@ -34,7 +34,7 @@ def row(ident, state, message=None, exception=None, line=None):
 if arm == "sleep":
     time.sleep(60)
 red = arm in ("fail", "fail-rc0") or (arm == "flaky-then-pass"
-                                       and os.environ.get("AC_TEST_MODE") != "rerun")
+                                       and os.environ.get("KEEPDAG_TEST_MODE") != "rerun")
 if red:
     rows = [row(one, "fail", "AssertionError: fixture browser red", "AssertionError", 1)
             for one in ids]
@@ -53,7 +53,7 @@ try:
     with open(path, encoding="utf-8") as handle:
         doc = json.load(handle)
 except (OSError, ValueError):
-    doc = {"schema": 1, "command": "run", "ac_test_mode": os.environ.get("AC_TEST_MODE"),
+    doc = {"schema": 1, "command": "run", "keepdag_test_mode": os.environ.get("KEEPDAG_TEST_MODE"),
            "started": None, "seconds": 0.0, "ids": [], "environment_suspect": [], "log": None}
 doc["ids"] = (doc.get("ids") or []) + rows if arm != "zero-ids" else []
 with open(path, "w", encoding="utf-8") as handle:

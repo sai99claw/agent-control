@@ -1,7 +1,7 @@
 """Ticket #221 acceptance: an explicitly named project (`actl -C <dir>`) or the main session's
-CLAUDE_PROJECT_DIR wins over an AC_ROOT inherited from another project; a devloop agent
-(DEVLOOP_ROLE set) keeps the AC_ROOT devloop gave it. actl and scripts/session-hook.sh share the
-one rule (scripts/wtbase.sh ac_project_root)."""
+CLAUDE_PROJECT_DIR wins over an KEEPDAG_ROOT inherited from another project; a devloop agent
+(DEVLOOP_ROLE set) keeps the KEEPDAG_ROOT devloop gave it. actl and scripts/session-hook.sh share the
+one rule (scripts/wtbase.sh keepdag_project_root)."""
 import json
 import os
 import subprocess
@@ -36,7 +36,7 @@ class T221Acceptance(unittest.TestCase):
 
     def _env(self, **extra):
         env = {k: v for k, v in os.environ.items()
-               if not (k.startswith("DEVLOOP_") or k.startswith("AC_")
+               if not (k.startswith("DEVLOOP_") or k.startswith("KEEPDAG_")
                        or k == "CLAUDE_PROJECT_DIR")}
         env.update(extra)
         return env
@@ -47,12 +47,12 @@ class T221Acceptance(unittest.TestCase):
 
     def test_item1_explicit_C_beats_inherited_AC_ROOT(self):
         p2_real = os.path.realpath(self.p2)
-        env = self._env(AC_ROOT=self.p1)
+        env = self._env(KEEPDAG_ROOT=self.p1)
         r = self._run(["sh", ACTL, "-C", self.p2, "version"], env)
         self.assertEqual(r.returncode, 0, "actl -C P2 version rc")
         lines = r.stdout.splitlines()
-        self.assertIn("AC_ROOT=" + p2_real, lines,
-                      "actl -C P2 version must report AC_ROOT=<P2>")
+        self.assertIn("KEEPDAG_ROOT=" + p2_real, lines,
+                      "actl -C P2 version must report KEEPDAG_ROOT=<P2>")
         r = self._run(["sh", ACTL, "-C", self.p2, "check"], env)
         self.assertEqual(r.returncode, 0, "actl -C P2 check rc (stderr: %s)" % r.stderr[-400:])
         self.assertEqual(r.stdout, "ok %s\n" % p2_real,
@@ -60,7 +60,7 @@ class T221Acceptance(unittest.TestCase):
 
     def test_item2_missing_C_dir_fails_even_with_AC_ROOT(self):
         missing = os.path.join(self.tmp, "missing")
-        env = self._env(AC_ROOT=self.p1)
+        env = self._env(KEEPDAG_ROOT=self.p1)
         r = self._run(["sh", ACTL, "-C", missing, "check"], env)
         self.assertEqual(r.returncode, 2, "actl -C <missing> check rc")
         self.assertEqual(r.stdout, "", "nothing on stdout")
@@ -68,7 +68,7 @@ class T221Acceptance(unittest.TestCase):
                       r.stderr.splitlines(), "stderr line naming the missing -C dir")
 
     def test_item4_hook_prefers_CLAUDE_PROJECT_DIR(self):
-        env = self._env(AC_ROOT=self.p1, CLAUDE_PROJECT_DIR=self.p2)
+        env = self._env(KEEPDAG_ROOT=self.p1, CLAUDE_PROJECT_DIR=self.p2)
         r = self._run(["sh", HOOK], env, stdin="")
         self.assertEqual(r.returncode, 0, "session hook rc")
         self.assertIn("no ticket pool at %s" % self.pool_two, r.stdout,
@@ -76,8 +76,8 @@ class T221Acceptance(unittest.TestCase):
         self.assertNotIn("pool-one", r.stdout, "hook must not read P1's pool")
 
     def test_hook_and_actl_resolve_a_ticket_worktree_to_its_main_repository(self):
-        """Without -C, AC_ROOT or CLAUDE_PROJECT_DIR both take the main repository root of the
-        cwd's git tree (one shared rule, scripts/wtbase.sh ac_project_root), not the worktree."""
+        """Without -C, KEEPDAG_ROOT or CLAUDE_PROJECT_DIR both take the main repository root of the
+        cwd's git tree (one shared rule, scripts/wtbase.sh keepdag_project_root), not the worktree."""
         git = ["git", "-C", self.p1, "-c", "user.name=t", "-c", "user.email=t@t"]
         with open(os.path.join(self.p1, "board", "config.json"), "w") as f:
             json.dump({"config_version": 2,
@@ -97,49 +97,49 @@ class T221Acceptance(unittest.TestCase):
         self.assertNotIn("pool-wt", r.stdout)
         r = subprocess.run(["sh", ACTL, "version"], env=env, cwd=os.path.join(wt, "board"),
                            capture_output=True, text=True, timeout=60)
-        self.assertIn("AC_ROOT=" + os.path.realpath(self.p1), r.stdout.splitlines())
+        self.assertIn("KEEPDAG_ROOT=" + os.path.realpath(self.p1), r.stdout.splitlines())
 
     def test_hook_normalises_CLAUDE_PROJECT_DIR_like_actl(self):
         link = os.path.join(self.tmp, "link-to-p2")
         os.symlink(self.p2, link)
         env = self._env(CLAUDE_PROJECT_DIR=link)
         r = self._run(["sh", ACTL, "version"], env)
-        self.assertIn("AC_ROOT=" + os.path.realpath(self.p2), r.stdout.splitlines())
+        self.assertIn("KEEPDAG_ROOT=" + os.path.realpath(self.p2), r.stdout.splitlines())
         r = self._run(["sh", HOOK], env, stdin="")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("no ticket pool at %s" % self.pool_two, r.stdout)
         r = self._run(["sh", HOOK], self._env(CLAUDE_PROJECT_DIR=os.path.join(self.tmp, "missing"),
-                                              AC_ROOT=self.p1), stdin="")
+                                              KEEPDAG_ROOT=self.p1), stdin="")
         self.assertEqual((r.returncode, r.stdout), (0, ""), "a missing named project prints nothing")
 
     def test_actl_main_session_CLAUDE_PROJECT_DIR_beats_inherited_AC_ROOT(self):
         """The same order as the hook (test_item4_hook_prefers_CLAUDE_PROJECT_DIR)."""
         p2 = os.path.realpath(self.p2)
-        r = self._run(["sh", ACTL, "version"], self._env(AC_ROOT=os.path.realpath(self.p1), CLAUDE_PROJECT_DIR=p2))
-        self.assertIn("AC_ROOT=" + p2, r.stdout.splitlines())
-        r = self._run(["sh", ACTL, "check"], self._env(AC_ROOT=self.p1, CLAUDE_PROJECT_DIR=self.p2))
+        r = self._run(["sh", ACTL, "version"], self._env(KEEPDAG_ROOT=os.path.realpath(self.p1), CLAUDE_PROJECT_DIR=p2))
+        self.assertIn("KEEPDAG_ROOT=" + p2, r.stdout.splitlines())
+        r = self._run(["sh", ACTL, "check"], self._env(KEEPDAG_ROOT=self.p1, CLAUDE_PROJECT_DIR=self.p2))
         self.assertEqual((r.returncode, r.stdout), (0, "ok %s\n" % p2), r.stderr[-400:])
 
     def test_actl_agent_with_DEVLOOP_ROLE_uses_AC_ROOT(self):
         p1 = os.path.realpath(self.p1)
-        env = self._env(AC_ROOT=self.p1, CLAUDE_PROJECT_DIR=os.path.realpath(self.p2), DEVLOOP_ROLE="worker")
+        env = self._env(KEEPDAG_ROOT=self.p1, CLAUDE_PROJECT_DIR=os.path.realpath(self.p2), DEVLOOP_ROLE="worker")
         r = self._run(["sh", ACTL, "version"], env)
-        self.assertIn("AC_ROOT=" + p1, r.stdout.splitlines())
+        self.assertIn("KEEPDAG_ROOT=" + p1, r.stdout.splitlines())
         r = self._run(["sh", ACTL, "-C", self.p2, "version"], env)
-        self.assertIn("AC_ROOT=" + os.path.realpath(self.p2), r.stdout.splitlines(), "-C still wins")
+        self.assertIn("KEEPDAG_ROOT=" + os.path.realpath(self.p2), r.stdout.splitlines(), "-C still wins")
 
     def test_actl_normalises_AC_ROOT_and_names_a_missing_one(self):
         link = os.path.join(self.tmp, "link-to-p1")
         os.symlink(self.p1, link)
-        r = self._run(["sh", ACTL, "version"], self._env(AC_ROOT=link))
-        self.assertIn("AC_ROOT=" + os.path.realpath(self.p1), r.stdout.splitlines())
+        r = self._run(["sh", ACTL, "version"], self._env(KEEPDAG_ROOT=link))
+        self.assertIn("KEEPDAG_ROOT=" + os.path.realpath(self.p1), r.stdout.splitlines())
         missing = os.path.join(self.tmp, "missing")
-        r = self._run(["sh", ACTL, "check"], self._env(AC_ROOT=missing))
+        r = self._run(["sh", ACTL, "check"], self._env(KEEPDAG_ROOT=missing))
         self.assertEqual((r.returncode, r.stdout), (2, ""))
-        self.assertIn("actl: AC_ROOT=%s: no such directory" % missing, r.stderr.splitlines())
+        self.assertIn("actl: KEEPDAG_ROOT=%s: no such directory" % missing, r.stderr.splitlines())
 
     def test_hook_without_CLAUDE_PROJECT_DIR_reads_AC_ROOT(self):
-        r = self._run(["sh", HOOK], self._env(AC_ROOT=os.path.realpath(self.p1)), stdin="")
+        r = self._run(["sh", HOOK], self._env(KEEPDAG_ROOT=os.path.realpath(self.p1)), stdin="")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("pool-one", r.stdout)
 
@@ -153,7 +153,7 @@ class ActlVersionLine(unittest.TestCase):
             version = f.read().strip()
         self.assertRegex(version, r"^\d+\.\d+\.\d+$", "VERSION is one X.Y.Z line")
         env = {k: v for k, v in os.environ.items()
-               if not (k.startswith("DEVLOOP_") or k.startswith("AC_") or k == "CLAUDE_PROJECT_DIR")}
+               if not (k.startswith("DEVLOOP_") or k.startswith("KEEPDAG_") or k == "CLAUDE_PROJECT_DIR")}
         with tempfile.TemporaryDirectory() as tmp:
             r = subprocess.run(["sh", ACTL, "version"], env=env, cwd=tmp,
                                capture_output=True, text=True, timeout=60)
@@ -161,8 +161,8 @@ class ActlVersionLine(unittest.TestCase):
         lines = r.stdout.splitlines()
         self.assertEqual(lines[0], "version=" + version)
         self.assertEqual([line.split("=", 1)[0] for line in lines[1:]],
-                         ["AC_HOME", "ac_sha", "AC_ROOT", "AC_CODE_ROOT"])
-        self.assertIn("AC_ROOT=(none)", lines)
+                         ["KEEPDAG_HOME", "keepdag_sha", "KEEPDAG_ROOT", "KEEPDAG_CODE_ROOT"])
+        self.assertIn("KEEPDAG_ROOT=(none)", lines)
 
 
 if __name__ == "__main__":

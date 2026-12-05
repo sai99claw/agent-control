@@ -320,7 +320,7 @@ class F4DirtyMainCheckout(LoopCase):
             raise Stop(2, "no main branch in %s" % self.proj)
         for sig in (signal.SIGTERM, signal.SIGINT):
             self.addCleanup(signal.signal, sig, signal.getsignal(sig))
-        with mock.patch.dict(os.environ, {"AC_ROOT": self.proj}), \
+        with mock.patch.dict(os.environ, {"KEEPDAG_ROOT": self.proj}), \
                 mock.patch.object(ticket_controller.Controller, "run", run), \
                 contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(ticket_controller.main(["--forever"]), 2)

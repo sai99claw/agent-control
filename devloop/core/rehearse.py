@@ -27,7 +27,7 @@ from . import accounts, osx, slots, testrun, worktrees
 from .config import ROLES, Config
 from .gitx import Git
 
-PLAN_ENV = "AC_REHEARSE_PLAN"
+PLAN_ENV = "KEEPDAG_REHEARSE_PLAN"
 STAND_IN = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "rehearse_cli.py")
 NOTHING = "  run: nothing to run (set devloop.rehearse_ids)"
 
@@ -82,7 +82,7 @@ def run_steps(cfg, tree, plan_steps):
         ok = res.status == testrun.GREEN
         first = (res.summary().splitlines() or [res.status])[0]
         out.append({"label": label, "ok": ok, "text": "" if ok else first, "log": res.log_dir})
-    return {"home": cfg.env(AC_CODE_ROOT=tree).get("HOME", ""), "steps": out}
+    return {"home": cfg.env(KEEPDAG_CODE_ROOT=tree).get("HOME", ""), "steps": out}
 
 
 def without_folder(path, folder):
@@ -118,7 +118,7 @@ def account_run(cfg, tree, name, argv, plan_steps, folder, bin_dir):
     (None, why it cannot run)."""
     plan_path, result_path = os.path.join(folder, "plan.json"), os.path.join(folder, "result.json")
     osx.write_json(plan_path, {"tree": tree, "bin": bin_dir, "steps": plan_steps, "result": result_path})
-    env = cfg.env(AC_CODE_ROOT=tree, DEVLOOP_RUN_DIR=folder, **{PLAN_ENV: plan_path})
+    env = cfg.env(KEEPDAG_CODE_ROOT=tree, DEVLOOP_RUN_DIR=folder, **{PLAN_ENV: plan_path})
     env["PATH"] = bin_dir + os.pathsep + env.get("PATH", "")
     log = os.path.join(folder, "adapter.log")
     proc = osx.spawn(argv, cwd=tree, env=env, log_path=log, stdin_text="")

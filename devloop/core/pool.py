@@ -101,8 +101,8 @@ class Pool:
         osx.makedirs(self.path)
         if not os.path.exists(os.path.join(self.path, ".git")):
             self.git.run("init", "-q", "-b", self.branch)
-            self.git.run("config", "user.name", "agent-control")
-            self.git.run("config", "user.email", "agent-control@localhost")
+            self.git.run("config", "user.name", "KeepDAG")
+            self.git.run("config", "user.email", "keepdag@localhost")
             if self.root is not None:
                 osx.atomic_write(self._root_record(), self.root + "\n")
         for sub in ("tickets", "groups", "inbox", "memory/inbox"):

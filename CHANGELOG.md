@@ -7,6 +7,56 @@ All notable changes to KeepDAG are recorded here. The format follows
 
 ## [Unreleased]
 
+### Renamed
+
+The project's old name, agent-control, is gone everywhere (D-128). Its environment variables are
+renamed with **no fallback**: a variable under its old name is no longer read. The per-user folder
+is moved once, automatically, by the first command that needs it (one line on stderr); when both
+folders exist the new one is used and a warning names the old one.
+
+| Old | New |
+| --- | --- |
+| `~/.agent-control/` | `~/.keepdag/` |
+| `AC_HOME` | `KEEPDAG_HOME` |
+| `AC_ROOT` | `KEEPDAG_ROOT` |
+| `AC_CONTROL_DIR` | `KEEPDAG_CONTROL_DIR` |
+| `AC_CODE_ROOT` | `KEEPDAG_CODE_ROOT` |
+| `AC_TEST_OUT` | `KEEPDAG_TEST_OUT` |
+| `AC_TEST_MODE` | `KEEPDAG_TEST_MODE` |
+| `AC_TEST_TIMEOUT` | `KEEPDAG_TEST_TIMEOUT` |
+| `AC_TEST_SHARD` | `KEEPDAG_TEST_SHARD` |
+| `AC_TICKET` | `KEEPDAG_TICKET` |
+| `AC_RUN_ID` | `KEEPDAG_RUN_ID` |
+| `AC_JUNIT_FILE` | `KEEPDAG_JUNIT_FILE` |
+| `AC_JUNIT_XML` | `KEEPDAG_JUNIT_XML` |
+| `AC_ACCOUNTS_DIR` | `KEEPDAG_ACCOUNTS_DIR` |
+| `AC_COOLDOWN_FILE` | `KEEPDAG_COOLDOWN_FILE` |
+| `AC_MACHINE_DIR` | `KEEPDAG_MACHINE_DIR` |
+| `AC_REPORTS_DIR` | `KEEPDAG_REPORTS_DIR` |
+| `AC_TICKETS_DIR` | `KEEPDAG_TICKETS_DIR` |
+| `AC_WORKTREE_DIR` | `KEEPDAG_WORKTREE_DIR` |
+| `AC_SESSION_HOOK` | `KEEPDAG_SESSION_HOOK` |
+| `AC_REHEARSE_PLAN` | `KEEPDAG_REHEARSE_PLAN` |
+| `AC_CGROUP_ROOT` | `KEEPDAG_CGROUP_ROOT` |
+| `AC_MEMINFO` | `KEEPDAG_MEMINFO` |
+| `AC_PROC_ROOT` | `KEEPDAG_PROC_ROOT` |
+| `AC_PS` | `KEEPDAG_PS` |
+| `AC_SYSCTL` | `KEEPDAG_SYSCTL` |
+| `AC_VM_STAT` | `KEEPDAG_VM_STAT` |
+| `AC_NOT_IN_PROJECT` (shell variable) | `KEEPDAG_NOT_IN_PROJECT` |
+| `AC_GATE_LOG`, `AC_GATE_RUN_ID`, `AC_GATE_TICKET`, `AC_NO_INBOX`, `AC_ROUND` (own tests) | `KEEPDAG_GATE_LOG`, `KEEPDAG_GATE_RUN_ID`, `KEEPDAG_GATE_TICKET`, `KEEPDAG_NO_INBOX`, `KEEPDAG_ROUND` |
+| `AC_TEST_BOARD`, `AC_TEST_CALLS`, `AC_TEST_FIXTURE`, `AC_TEST_LOG`, `AC_TEST_SCRIPTS`, `AC_TEST_TRIPWIRE` (own tests) | `KEEPDAG_TEST_BOARD`, `KEEPDAG_TEST_CALLS`, `KEEPDAG_TEST_FIXTURE`, `KEEPDAG_TEST_LOG`, `KEEPDAG_TEST_SCRIPTS`, `KEEPDAG_TEST_TRIPWIRE` |
+| `AC_TEST_FAKE_PREFLIGHT`, `AC_TEST_FAKE_REGRESSION`, `AC_TEST_FAKE_RUN`, `AC_TEST_FAKE_SELECT` (own fixture) | `KEEPDAG_TEST_FAKE_PREFLIGHT`, `KEEPDAG_TEST_FAKE_REGRESSION`, `KEEPDAG_TEST_FAKE_RUN`, `KEEPDAG_TEST_FAKE_SELECT` |
+| `actl version` line `ac_sha=`, `controller.lock` key `ac_sha` | `keepdag_sha` |
+| `result.json` key `ac_test_mode` | `keepdag_test_mode` |
+| launchd `com.agent-control.<name>.*`, systemd `agent-control-<name>-*.service` | `com.keepdag.<name>.*`, `keepdag-<name>-*.service` |
+
+**Existing projects must change** every place that names `AC_*`, `ac_test_mode` or
+`../agent-control`: their test adapters, the command strings in `board/config.json`, their
+launchd/systemd units, and the paths in `CLAUDE.md` (and `AGENTS.md`, `.claude/settings.json`
+hooks); then rename the clone to `../keepdag`. Step by step:
+[docs/MIGRATING-TO-KEEPDAG.md](docs/MIGRATING-TO-KEEPDAG.md).
+
 ## [0.1.0] - 2026-12-04
 
 First versioned release. KeepDAG turns requests into a persistent, git-backed DAG of tickets and

@@ -35,7 +35,7 @@ class StopRecordsCost(LoopCase):
         patch.start()
         self.addCleanup(patch.stop)
         os.environ.pop("DEVLOOP_SLOT", None)
-        os.environ["AC_ROOT"] = self.proj
+        os.environ["KEEPDAG_ROOT"] = self.proj
 
     def cfg(self, worker):
         from core.config import Config
@@ -414,7 +414,7 @@ class T64Acceptance(LoopCase):
         for key in list(self.env):
             if key.startswith("DEVLOOP_"):
                 del self.env[key]
-        os.environ["AC_ROOT"] = self.proj
+        os.environ["KEEPDAG_ROOT"] = self.proj
         self.live_dir = os.path.join(self.tmp, "wt", "runs", "live")
 
     # ------------------------------------------------------------ helpers
@@ -918,7 +918,7 @@ class T65Acceptance(LoopCase):
         for key in list(self.env):
             if key.startswith("DEVLOOP_"):
                 del self.env[key]
-        os.environ["AC_ROOT"] = self.proj
+        os.environ["KEEPDAG_ROOT"] = self.proj
         self.live_dir = os.path.join(self.tmp, "wt", "runs", "live")
 
     mod = T64Acceptance.mod
@@ -1264,7 +1264,7 @@ class T66Acceptance(LoopCase):
         for key in list(self.env):
             if key.startswith("DEVLOOP_"):
                 del self.env[key]
-        os.environ["AC_ROOT"] = self.proj
+        os.environ["KEEPDAG_ROOT"] = self.proj
         self.live_dir = os.path.join(self.tmp, "wt", "runs", "live")
         self.NOW = int(time.time())
 
@@ -2021,7 +2021,7 @@ class T146Acceptance(LoopCase):
         for key in list(self.env):
             if key.startswith("DEVLOOP_"):
                 del self.env[key]
-        os.environ["AC_ROOT"] = self.proj
+        os.environ["KEEPDAG_ROOT"] = self.proj
         self.NOW = int(time.time())
 
     cfg = T64Acceptance.cfg
@@ -2129,7 +2129,7 @@ class T67Acceptance(LoopCase):
         for key in list(self.env):
             if key.startswith("DEVLOOP_"):
                 del self.env[key]
-        os.environ["AC_ROOT"] = self.proj
+        os.environ["KEEPDAG_ROOT"] = self.proj
         self.NOW = int(time.time())
 
     cfg = T64Acceptance.cfg
@@ -2428,7 +2428,7 @@ class T68Acceptance(LoopCase):
         for key in list(self.env):
             if key.startswith("DEVLOOP_"):
                 del self.env[key]
-        os.environ["AC_ROOT"] = self.proj
+        os.environ["KEEPDAG_ROOT"] = self.proj
         self.NOW = int(time.time())
 
     cfg = T64Acceptance.cfg
