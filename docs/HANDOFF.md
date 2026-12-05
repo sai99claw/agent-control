@@ -909,3 +909,18 @@ Source: `sai99claw/tabby_pool` default branch, commit 7a5c0cfb (read 2026-10-21 
 - `actl init`:終端機上一題一題問(`scripts/init_wizard.py`),`--yes` 或無終端機時行為不變;新的 `scripts/adapter-command.py` 給 go/cargo/make/npm(整套一個 id `all`)。
 - 待清：schema 裡有一批沒人讀的鍵(見 CONFIG.md「Keys typed but not read」);舊 init 仍寫 `port: 18905`、`tickets_dir` 等無用鍵。
 - 全套 2726 過。CI/版號那項還在做。
+
+## 2026-12-05 CI、版號、全面改名(D-128)
+- CI:`.github/workflows/ci.yml` 每次推 main 在 3.8(ubuntu-22.04)與 3.13 跑全套;`aba26d6` 兩個都綠。
+  第一次 3.8 紅在 `ApplyUnapplied`(檔案 mtime 比 time.time() 早一個 tick),已改成放寬 2 秒(`ticket_creator.MTIME_SLACK`)。
+  CI log 可用 `gh api repos/sai99claw/keepdag/actions/jobs/<id>/logs` 讀(actions/runs 列表被代理擋)。
+- 版號:`VERSION` 0.1.0、`CHANGELOG.md`、`docs/RELEASING.md`、`release.yml`(推 `v*` tag 建 release)。還沒打 tag。
+- 改名:`agent-control` 與 `AC_*` 全改成 KeepDAG / `KEEPDAG_*`,不留相容;`~/.agent-control` 第一次用時自動搬到 `~/.keepdag`
+  (`devloop/core/userdir.py`,唯一留舊名的程式);`tests/test_no_project_names.NoOldName` 擋舊名再出現。
+  A 的票庫分支改成 `pool/keepdag`,已在 GitHub 從 `pool/agent-control` 原樣複製(e7f112e,使用者同意);舊分支還在，要刪由使用者決定。
+- **T 要做的(同一步，否則 regression 變 unmeasured)**:照 `docs/MIGRATING-TO-KEEPDAG.md`:
+  1. 停 controller(只停它),A 更新到新版;要把資料夾改名就 `../agent-control` → `../keepdag`(票庫在 `pools/tabby_pool` 會跟著搬)。
+  2. T 的測試 adapter、`board/config.json` 指令字串裡的 `AC_*` → `KEEPDAG_*`,`ac_test_mode` → `keepdag_test_mode`。
+  3. launchd plist:label `com.agent-control.*` → `com.keepdag.*`、環境變數、路徑;CLAUDE.md / AGENTS.md 的 `../agent-control`。
+  4. `actl doctor` 確認，再起 controller。
+- 改名時子任務的測試曾真的把容器的 `/root/.agent-control` 搬走(已還原並比對);harness 現在把三個 `KEEPDAG_*` 資料夾變數指進沙盒。
