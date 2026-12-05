@@ -16,7 +16,7 @@ from core.pool import Pool  # noqa: E402
 
 
 class T225Acceptance(LoopCase):
-    """P1 = the harness project, P2 made here; both share AC_MACHINE_DIR = <tmp>/machine."""
+    """P1 = the harness project, P2 made here; both share KEEPDAG_MACHINE_DIR = <tmp>/machine."""
 
     def setUp(self):
         super().setUp()
@@ -28,8 +28,8 @@ class T225Acceptance(LoopCase):
         for key in [k for k in self.env if k.startswith("DEVLOOP_")]:
             self.env.pop(key)
         self.machine = os.path.join(self.tmp, "machine")
-        self.env["AC_MACHINE_DIR"] = os.environ["AC_MACHINE_DIR"] = self.machine
-        os.environ["AC_ROOT"] = self.proj
+        self.env["KEEPDAG_MACHINE_DIR"] = os.environ["KEEPDAG_MACHINE_DIR"] = self.machine
+        os.environ["KEEPDAG_ROOT"] = self.proj
         self.p1 = self.proj
         self.p2 = os.path.join(self.tmp, "proj2")
         os.makedirs(os.path.join(self.p2, "board"))

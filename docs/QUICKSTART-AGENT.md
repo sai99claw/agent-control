@@ -1,7 +1,7 @@
-# Quick start for agents: bring this project onto agent-control
+# Quick start for agents: bring this project onto KeepDAG
 
 You are a Claude Code session in a project, and your user has asked you to bring it onto
-agent-control. Follow these steps in order. They work for a project that is new and for one that
+KeepDAG. Follow these steps in order. They work for a project that is new and for one that
 is already half developed (it has code, tests, maybe a deploy script and decisions the user made
 in earlier chats).
 
@@ -9,7 +9,7 @@ When you finish, you are this project's **main session**: you talk with the user
 into tickets with `actl new`, let `actl run` carry them to main, and answer pages. You stop writing
 the project's code yourself.
 
-Words used below: **A** = the agent-control checkout; **the project** = the repository you are in;
+Words used below: **A** = the KeepDAG checkout; **the project** = the repository you are in;
 **page** = a notice devloop writes for the user (created, landed, decision, env, idle); **pool** =
 the ticket store, a local git repository.
 
@@ -24,9 +24,9 @@ the ticket store, a local git repository.
 
 ## 1. Prerequisites
 
-1. A is cloned next to the project, so `../agent-control/bin/actl` exists:
-   `git clone <agent-control url> ../agent-control` (ask the user for the URL if it is not there).
-2. Use `../agent-control/bin/actl` (or put `../agent-control/bin` on PATH). Never call it `ac`:
+1. A is cloned next to the project, so `../keepdag/bin/actl` exists:
+   `git clone <keepdag url> ../keepdag` (ask the user for the URL if it is not there).
+2. Use `../keepdag/bin/actl` (or put `../keepdag/bin` on PATH). Never call it `ac`:
    macOS ships `/usr/sbin/ac`.
 3. Check: `actl version` prints A's folder and sha. Python 3.8+, git, and at least one agent CLI
    (claude, codex or agy) must be on PATH.
@@ -35,7 +35,7 @@ the ticket store, a local git repository.
 
 ## 2. Accounts (once per machine)
 
-The accounts registry (`~/.agent-control/accounts` by default) is shared by every project on the
+The accounts registry (`~/.keepdag/accounts` by default) is shared by every project on the
 machine. See what is there first:
 
 ```sh
@@ -155,14 +155,14 @@ page arrived).
    commit it directly.
 2. **`docs/HANDOFF.md`**: one section per session, written for the next session: state, what was
    done, what waits, what is unverified.
-3. **`CLAUDE.md`** from `../agent-control/templates/project-CLAUDE.md`:
+3. **`CLAUDE.md`** from `../keepdag/templates/project-CLAUDE.md`:
    - "Rules for every agent": production data, protected ports, scripts never to run. Agents load
      it because they run as `claude -p` in a worktree of the project, so it must be committed.
      Mirror it in `AGENTS.md` for codex.
-   - "For the main session": the pointer to `../agent-control/CLAUDE.md`, the main-session contract.
+   - "For the main session": the pointer to `../keepdag/CLAUDE.md`, the main-session contract.
    - Merge with an existing CLAUDE.md; keep the user's content.
 4. Optional: `.claude/settings.json` with a SessionStart hook that runs
-   `sh "$CLAUDE_PROJECT_DIR/../agent-control/scripts/session-hook.sh"`, so each session starts with the unread pages and
+   `sh "$CLAUDE_PROJECT_DIR/../keepdag/scripts/session-hook.sh"`, so each session starts with the unread pages and
    the open tickets.
 
 A rule that must never be broken goes in CLAUDE.md / AGENTS.md; a file that must never change goes
@@ -232,7 +232,7 @@ sentence and add a section to `docs/HANDOFF.md`.
 
 ## Checklist
 
-- [ ] `../agent-control/bin/actl version` works; agent CLIs on PATH
+- [ ] `../keepdag/bin/actl version` works; agent CLIs on PATH
 - [ ] `actl accounts list` shows the accounts to use; no key printed anywhere
 - [ ] `board/config.json` exists; every agent command names its model
 - [ ] `hard_block` covers decision docs, deploy and release scripts, secrets, protected ports and data

@@ -30,6 +30,7 @@
 """
 
 import os
+import re
 import subprocess
 import sys
 import unittest
@@ -152,6 +153,56 @@ class NoProjectNames(unittest.TestCase):
         home_text = "在 %s底下跑" % ABSOLUTE_HOME
         self.assertEqual(offences("docs/FLOW.html", home_text), [ABSOLUTE_HOME])
         self.assertEqual(offences("tickets/23.json", home_text), [ABSOLUTE_HOME])
+
+
+
+# D-128: the project's old name and its `A` + `C_*` environment variables are gone, with no fallback.
+# Spelled apart for the same reason as above. The files that may still hold them, each for a reason:
+# the two records the main session writes (rulings and hand-offs quote what was said then), the
+# user's own words (docs/VISION.md, D-053: only the user edits it), the one migration that moves
+# the old per-user folder (core/userdir.py) with its test, and the two pages that tell an existing
+# project what changed (the old -> new tables of CHANGELOG.md and docs/MIGRATING-TO-KEEPDAG.md).
+OLD_NAME = re.compile("agent" + "[-_]" + "control", re.IGNORECASE)
+# The prefix alone, not only prefix + capital letter: a name built as prefix + suffix counts too.
+OLD_VARIABLE = re.compile(r"\b" + "A" + "C_", re.ASCII)
+OLD_NAME_KEPT = frozenset(("docs/DECISIONS.md", "docs/HANDOFF.md", "docs/VISION.md",
+                           "devloop/core/userdir.py", "tests_devloop/test_userdir.py",
+                           "CHANGELOG.md", "docs/MIGRATING-TO-KEEPDAG.md"))
+
+
+def old_name_offences(path, text):
+    """Which of the two old-name patterns `text` (the file `path`) holds, by pattern."""
+    if path in OLD_NAME_KEPT:
+        return []
+    return [pat.pattern for pat in (OLD_NAME, OLD_VARIABLE) if pat.search(text)]
+
+
+class NoOldName(unittest.TestCase):
+
+    def test_no_file_names_the_old_project_or_its_variables(self):
+        bad = {}
+        for name in repo_files():
+            if name.lower().endswith(BINARY_SUFFIXES):
+                continue
+            try:
+                with open(os.path.join(ROOT, name), encoding="utf-8", errors="replace") as handle:
+                    text = handle.read()
+            except (OSError, UnicodeError):
+                continue
+            found = old_name_offences(name, text)
+            if found:
+                bad[name] = found
+        self.assertEqual(bad, {}, "D-128: the old name and its variables are renamed to KeepDAG / "
+                                  "keepdag / KEEPDAG_* (docs/MIGRATING-TO-KEEPDAG.md)")
+
+    def test_the_guard_catches_each_form(self):
+        old = "agent" + "-control"
+        for text in (old, old.upper(), old.replace("-", "_"), "~/." + old + "/accounts",
+                     "A" + "C_HOME=/x", "export A" + "C_TEST_OUT", '"A' + 'C_" + name'):
+            self.assertTrue(old_name_offences("scripts/x.py", text), text)
+        for text in ("KEEPDAG_HOME", "TRAC_X", "ac_home", "actl", "an agent controls it", "PAC_MAN"):
+            self.assertEqual(old_name_offences("scripts/x.py", text), [], text)
+        self.assertEqual(old_name_offences("docs/DECISIONS.md", old), [])
 
 
 if __name__ == "__main__":

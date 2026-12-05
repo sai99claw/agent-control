@@ -43,11 +43,11 @@ MAX_FILES = 50000
 # tests.* keys a runner choice replaces; every other tests key (preflight, quick, roots,
 # timeout_seconds, ...) is kept on a re-run
 RUNNER_KEYS = ("adapter", "unittest", "junit", "run", "full")
-PYTEST_FLAGS = ('-q -p no:cacheprovider -o junit_suite_name="$AC_JUNIT_FILE" '
-                '--junitxml="$AC_JUNIT_XML" "$AC_JUNIT_FILE"')
-NODE_COMMAND = ('node --test --test-reporter=junit --test-reporter-destination="$AC_JUNIT_XML" '
-                '"$AC_JUNIT_FILE"')
-COMMAND_ADAPTER = 'python3 "$AC_HOME/scripts/adapter-command.py" --command %s %s'
+PYTEST_FLAGS = ('-q -p no:cacheprovider -o junit_suite_name="$KEEPDAG_JUNIT_FILE" '
+                '--junitxml="$KEEPDAG_JUNIT_XML" "$KEEPDAG_JUNIT_FILE"')
+NODE_COMMAND = ('node --test --test-reporter=junit --test-reporter-destination="$KEEPDAG_JUNIT_XML" '
+                '"$KEEPDAG_JUNIT_FILE"')
+COMMAND_ADAPTER = 'python3 "$KEEPDAG_HOME/scripts/adapter-command.py" --command %s %s'
 
 LOCKFILES = (
     ("package-lock.json", "npm ci"),
@@ -617,9 +617,9 @@ def show_summary(asker, path, rows, old_conf, conf, replace):
 
 
 def run_doctor(asker, pc, root):
-    env = dict(os.environ, AC_ROOT=root, AC_HOME=pc.AC_HOME)
+    env = dict(os.environ, KEEPDAG_ROOT=root, KEEPDAG_HOME=pc.KEEPDAG_HOME)
     sys.stdout.flush()
-    done = subprocess.run([sys.executable, os.path.join(pc.AC_HOME, "devloop", "doctor.py")], env=env,
+    done = subprocess.run([sys.executable, os.path.join(pc.KEEPDAG_HOME, "devloop", "doctor.py")], env=env,
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
     for line in done.stdout.splitlines():
         asker.say("  " + line)
@@ -640,7 +640,7 @@ def next_steps(asker, commands, pc):
         asker.say("  %d. %s" % (n, step))
     asker.say("  Rules every agent must follow (production data, ports, scripts never to run) go in the")
     asker.say("  project's CLAUDE.md and AGENTS.md: %s, section 6."
-              % os.path.join(pc.AC_HOME, "docs", "QUICKSTART-AGENT.md"))
+              % os.path.join(pc.KEEPDAG_HOME, "docs", "QUICKSTART-AGENT.md"))
 
 
 def wizard(asker, root, pc):

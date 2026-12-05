@@ -81,7 +81,7 @@ class T108Acceptance(LoopCase):
         patch = mock.patch.dict(os.environ, clean, clear=True)
         patch.start()
         self.addCleanup(patch.stop)
-        for name in ("AC_TEST_TIMEOUT", "AC_TEST_MODE", "AC_TEST_OUT", "AC_CODE_ROOT"):
+        for name in ("KEEPDAG_TEST_TIMEOUT", "KEEPDAG_TEST_MODE", "KEEPDAG_TEST_OUT", "KEEPDAG_CODE_ROOT"):
             self.env.pop(name, None)
         self.log = os.path.join(self.tmp, "intervals.txt")
         self.env["FAKE_INTERVALS"] = self.log
@@ -127,7 +127,7 @@ class T108Acceptance(LoopCase):
 
     def iface(self):
         out = tempfile.mkdtemp(prefix="t108-out-", dir=self.tmp)
-        env = dict(self.env, AC_CODE_ROOT=self.proj, AC_TEST_OUT=out)
+        env = dict(self.env, KEEPDAG_CODE_ROOT=self.proj, KEEPDAG_TEST_OUT=out)
         res = subprocess.run(["python3", os.path.join(HOME, "scripts", "testiface.py"), "quick"],
                              cwd=self.proj, env=env, capture_output=True, text=True, timeout=120)
         return res, out
@@ -1419,7 +1419,7 @@ class FixRoundStartUnits(LoopCase):
     def round_start(self):
         import auto_fixer
         from core.config import Config
-        with mock.patch.dict(os.environ, {"AC_ROOT": self.proj}):
+        with mock.patch.dict(os.environ, {"KEEPDAG_ROOT": self.proj}):
             os.environ.pop("DEVLOOP_TICKET", None)
             os.environ.pop("DEVLOOP_GROUP", None)
             cfg = Config(self.proj)
@@ -2113,7 +2113,7 @@ class T124Acceptance(LoopCase):
         patch = mock.patch.dict(os.environ, clean, clear=True)
         patch.start()
         self.addCleanup(patch.stop)
-        for name in ("AC_TEST_TIMEOUT", "AC_TEST_MODE", "AC_TEST_OUT", "AC_CODE_ROOT"):
+        for name in ("KEEPDAG_TEST_TIMEOUT", "KEEPDAG_TEST_MODE", "KEEPDAG_TEST_OUT", "KEEPDAG_CODE_ROOT"):
             self.env.pop(name, None)
         self.wt = os.path.join(self.tmp, "wt")
 
@@ -2254,14 +2254,14 @@ class T147Acceptance(LoopCase):
 
     def setUp(self):
         super().setUp()
-        for name in [k for k in self.env if k.startswith("DEVLOOP_") or k.startswith("AC_TEST_")]:
+        for name in [k for k in self.env if k.startswith("DEVLOOP_") or k.startswith("KEEPDAG_TEST_")]:
             self.env.pop(name, None)
         clean = {k: v for k, v in os.environ.items()
-                 if not k.startswith("DEVLOOP_") and not k.startswith("AC_TEST_")}
+                 if not k.startswith("DEVLOOP_") and not k.startswith("KEEPDAG_TEST_")}
         patch = mock.patch.dict(os.environ, clean, clear=True)
         patch.start()
         self.addCleanup(patch.stop)
-        self.env.pop("AC_CODE_ROOT", None)
+        self.env.pop("KEEPDAG_CODE_ROOT", None)
         self.wt = os.path.join(self.tmp, "wt")
         self.recorder = os.path.join(self.tmp, "record_pids.py")
         with open(self.recorder, "w") as fh:
@@ -2400,7 +2400,7 @@ class T147Acceptance(LoopCase):
         test_out = os.path.join(self.tmp, "out-%s" % sig.name)
         os.makedirs(test_out)
         errpath = os.path.join(self.tmp, "stderr-%s.txt" % sig.name)
-        env = dict(self.env, AC_CODE_ROOT=self.proj, AC_ROOT=self.proj, AC_TEST_OUT=test_out)
+        env = dict(self.env, KEEPDAG_CODE_ROOT=self.proj, KEEPDAG_ROOT=self.proj, KEEPDAG_TEST_OUT=test_out)
         with open(errpath, "w") as err:
             proc = subprocess.Popen(["python3", os.path.join(HOME, "scripts", "testiface.py"), "full"],
                                     cwd=self.proj, env=env, stdout=subprocess.DEVNULL, stderr=err,
@@ -2487,15 +2487,15 @@ class TimeoutGraceUnits(unittest.TestCase):
             with open(script, "w") as fh:
                 fh.write("import json, os\n"
                          "row = {'id': 'a.b', 'status': 'pass'}\n"
-                         "with open(os.path.join(os.environ['AC_TEST_OUT'], 'result.json'), 'w')"
+                         "with open(os.path.join(os.environ['KEEPDAG_TEST_OUT'], 'result.json'), 'w')"
                          " as fh:\n"
                          "    json.dump({'schema': 1, 'ids': [row], 'environment_suspect': []}, fh)\n")
             with open(os.path.join(proj, "board", "config.json"), "w") as fh:
                 json.dump({"tests": {"full": "python3 %s" % script}}, fh)
             env = {k: v for k, v in os.environ.items()
-                   if not k.startswith("DEVLOOP_") and not k.startswith("AC_")}
-            env.update({"AC_ROOT": proj, "AC_CODE_ROOT": proj, "AC_TEST_OUT": out,
-                        "AC_TEST_TIMEOUT": "20"})
+                   if not k.startswith("DEVLOOP_") and not k.startswith("KEEPDAG_")}
+            env.update({"KEEPDAG_ROOT": proj, "KEEPDAG_CODE_ROOT": proj, "KEEPDAG_TEST_OUT": out,
+                        "KEEPDAG_TEST_TIMEOUT": "20"})
             res = subprocess.run([sys.executable, os.path.join(HOME, "scripts", "testiface.py"),
                                   "full"], env=env, cwd=proj, capture_output=True, text=True,
                                  timeout=60)
@@ -2538,9 +2538,9 @@ class TimeoutGraceUnits(unittest.TestCase):
             with open(os.path.join(proj, "board", "config.json"), "w") as fh:
                 json.dump({"tests": {"run": "sh %s" % script, "timeout_grace_seconds": 30}}, fh)
             env = {k: v for k, v in os.environ.items()
-                   if not k.startswith("DEVLOOP_") and not k.startswith("AC_")}
-            env.update({"AC_ROOT": proj, "AC_CODE_ROOT": proj, "AC_TEST_OUT": out,
-                        "AC_TEST_TIMEOUT": "1", "MARK": mark})
+                   if not k.startswith("DEVLOOP_") and not k.startswith("KEEPDAG_")}
+            env.update({"KEEPDAG_ROOT": proj, "KEEPDAG_CODE_ROOT": proj, "KEEPDAG_TEST_OUT": out,
+                        "KEEPDAG_TEST_TIMEOUT": "1", "MARK": mark})
             errpath = os.path.join(tmp, "stderr")
             with open(errpath, "w") as err:
                 proc = subprocess.Popen(
@@ -2723,9 +2723,9 @@ class T207Acceptance(unittest.TestCase):
         out = os.path.join(self.tmp, "out")
         os.makedirs(out)
         env = {k: v for k, v in os.environ.items()
-               if not k.startswith("DEVLOOP_") and not k.startswith("AC_")}
-        env.update({"AC_ROOT": proj, "AC_CODE_ROOT": proj, "AC_TEST_OUT": out,
-                    "AC_TEST_TIMEOUT": "1", "MARK": self.mark})
+               if not k.startswith("DEVLOOP_") and not k.startswith("KEEPDAG_")}
+        env.update({"KEEPDAG_ROOT": proj, "KEEPDAG_CODE_ROOT": proj, "KEEPDAG_TEST_OUT": out,
+                    "KEEPDAG_TEST_TIMEOUT": "1", "MARK": self.mark})
         if clean_seconds is not None:
             env["CLEAN_SECONDS"] = str(clean_seconds)
         started = time.monotonic()
@@ -2819,7 +2819,7 @@ class FakeTestsMainDuringFull(unittest.TestCase):
     """#71: the `full` hook of fake_tests.py commits once, and is a no-op with the marker or without the variable."""
 
     def run_full(self, tmp, proj, moves):
-        env = dict(os.environ, AC_ROOT=proj, FAKE_PLAN=os.path.join(tmp, "plan.json"), AC_TEST_OUT=tmp)
+        env = dict(os.environ, KEEPDAG_ROOT=proj, FAKE_PLAN=os.path.join(tmp, "plan.json"), KEEPDAG_TEST_OUT=tmp)
         env.pop("FAKE_MAIN_DURING_FULL", None)
         if moves is not None:
             env["FAKE_MAIN_DURING_FULL"] = json.dumps(moves)
@@ -2877,7 +2877,7 @@ class QuickStageUnits(LoopCase):
         self.assertEqual(mod.command_string({}, "quick"), (None, False))
         self.assertEqual(mod.command_string({"quick": "  "}, "quick"), (None, False))
         self.assertEqual(mod.command_string({"quick": "x"}, "quick"), ("x", True))
-        os.environ.pop("AC_TEST_MODE", None)
+        os.environ.pop("KEEPDAG_TEST_MODE", None)
         self.assertEqual(mod.mode_of("quick", []), "quick")
         self.assertEqual(mod.mode_of("full", []), "full")
         self.assertEqual(mod.mode_of("run", ["a"]), "branch")
@@ -3033,7 +3033,7 @@ class T109Acceptance(LoopCase):
         patch = mock.patch.dict(os.environ, clean, clear=True)
         patch.start()
         self.addCleanup(patch.stop)
-        for name in ("AC_TEST_TIMEOUT", "AC_TEST_MODE", "AC_TEST_OUT", "AC_CODE_ROOT"):
+        for name in ("KEEPDAG_TEST_TIMEOUT", "KEEPDAG_TEST_MODE", "KEEPDAG_TEST_OUT", "KEEPDAG_CODE_ROOT"):
             self.env.pop(name, None)
         self.log = os.path.join(self.tmp, "intervals.txt")
         self.env["FAKE_INTERVALS"] = self.log

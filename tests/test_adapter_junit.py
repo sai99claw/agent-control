@@ -22,11 +22,11 @@ FAKE = textwrap.dedent('''\
     import json, os, sys
     here = os.path.dirname(os.path.abspath(__file__))
     with open(os.path.join(here, "calls.txt"), "a") as h:
-        h.write(os.environ["AC_JUNIT_FILE"] + "\\n")
+        h.write(os.environ["KEEPDAG_JUNIT_FILE"] + "\\n")
     reports = json.load(open(os.path.join(here, "reports.json")))
-    if os.environ["AC_JUNIT_FILE"] in reports:
-        with open(os.environ["AC_JUNIT_XML"], "w") as h:
-            h.write(reports[os.environ["AC_JUNIT_FILE"]])
+    if os.environ["KEEPDAG_JUNIT_FILE"] in reports:
+        with open(os.environ["KEEPDAG_JUNIT_XML"], "w") as h:
+            h.write(reports[os.environ["KEEPDAG_JUNIT_FILE"]])
     sys.exit(1)
     ''')
 
@@ -58,7 +58,7 @@ def load_testiface():
 
 
 class Project(unittest.TestCase):
-    """A throwaway project: <tmp>/code (AC_ROOT = AC_CODE_ROOT), <tmp>/fake, a fresh out per call."""
+    """A throwaway project: <tmp>/code (KEEPDAG_ROOT = KEEPDAG_CODE_ROOT), <tmp>/fake, a fresh out per call."""
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp(prefix="adapter-junit-")
@@ -95,9 +95,9 @@ class Project(unittest.TestCase):
         out = os.path.join(self.tmp, "out%d" % self.outs)
         os.makedirs(out)
         env = {k: v for k, v in os.environ.items()
-               if not k.startswith("AC_") and not k.startswith("DEVLOOP_")}
-        env.update({"AC_ROOT": self.code, "AC_CODE_ROOT": self.code, "AC_TEST_OUT": out,
-                    "AC_TEST_MODE": "branch"})
+               if not k.startswith("KEEPDAG_") and not k.startswith("DEVLOOP_")}
+        env.update({"KEEPDAG_ROOT": self.code, "KEEPDAG_CODE_ROOT": self.code, "KEEPDAG_TEST_OUT": out,
+                    "KEEPDAG_TEST_MODE": "branch"})
         path = os.path.join(SCRIPTS, script)
         self.assertTrue(os.path.isfile(path), path)
         proc = subprocess.run([sys.executable, path] + list(argv), cwd=self.code, env=env,
@@ -147,12 +147,12 @@ class ConfigRefusals(Project):
         proc, result = self.call("adapter-junit.py", "run")
         self.assertEqual(proc.returncode, 2)
         self.assertIsNone(result)
-        env = {k: v for k, v in os.environ.items() if not k.startswith("AC_")}
-        env.update({"AC_ROOT": self.code, "AC_CODE_ROOT": self.code})
+        env = {k: v for k, v in os.environ.items() if not k.startswith("KEEPDAG_")}
+        env.update({"KEEPDAG_ROOT": self.code, "KEEPDAG_CODE_ROOT": self.code})
         proc = subprocess.run([sys.executable, os.path.join(SCRIPTS, "adapter-junit.py"), "full"],
                               cwd=self.code, env=env, capture_output=True, text=True, timeout=TIMEOUT)
         self.assertEqual(proc.returncode, 2)
-        self.assertIn("AC_TEST_OUT", proc.stderr)
+        self.assertIn("KEEPDAG_TEST_OUT", proc.stderr)
 
 
 class ZeroRows(Project):
@@ -196,7 +196,7 @@ class UnchangedBuiltins(Project):
     def test_declared_run_and_full_win_under_junit(self):
         writer = ("python3 -c \"import json,os,sys; json.dump({'schema': 1, 'command': 'run', "
                   "'ids': [{'id': a, 'status': 'pass'} for a in sys.argv[1:]], "
-                  "'environment_suspect': []}, open(os.path.join(os.environ['AC_TEST_OUT'], "
+                  "'environment_suspect': []}, open(os.path.join(os.environ['KEEPDAG_TEST_OUT'], "
                   "'result.json'), 'w'))\"")
         self.config({"adapter": "junit", "run": writer, "full": writer + " all"})
         proc, result = self.call("testiface.py", "run", "declared.one")
@@ -211,8 +211,8 @@ class UnchangedBuiltins(Project):
 
     def test_command_string_table(self):
         mod = load_testiface()
-        unit_run = 'python3 "$AC_HOME/scripts/adapter-unittest.py" run'
-        junit_full = 'python3 "$AC_HOME/scripts/adapter-junit.py" full'
+        unit_run = 'python3 "$KEEPDAG_HOME/scripts/adapter-unittest.py" run'
+        junit_full = 'python3 "$KEEPDAG_HOME/scripts/adapter-junit.py" full'
         self.assertEqual(mod.BUILTIN["run"], unit_run)
         self.assertIsNone(mod.BUILTIN["quick"])
         self.assertEqual(mod.command_string({}, "run"), (unit_run, False))
@@ -321,8 +321,8 @@ class RunAndFull(Project):
 
 NODE_CONFIG = {"tests": {"adapter": "junit", "junit": {
     "files": ["test/**/*.test.mjs"],
-    "command": "node --test --test-reporter=junit --test-reporter-destination=\"$AC_JUNIT_XML\" "
-               "\"$AC_JUNIT_FILE\""}}}
+    "command": "node --test --test-reporter=junit --test-reporter-destination=\"$KEEPDAG_JUNIT_XML\" "
+               "\"$KEEPDAG_JUNIT_FILE\""}}}
 
 
 class DocstringAndNode(unittest.TestCase):
@@ -344,8 +344,8 @@ class DocstringAndNode(unittest.TestCase):
         with open(os.path.join(code, "test", "tree.test.mjs"), "w") as handle:
             handle.write(NODE_SOURCE)
         env = {k: v for k, v in os.environ.items()
-               if not k.startswith("AC_") and not k.startswith("DEVLOOP_")}
-        env.update({"AC_ROOT": code, "AC_CODE_ROOT": code, "AC_TEST_OUT": out, "AC_TEST_MODE": "branch"})
+               if not k.startswith("KEEPDAG_") and not k.startswith("DEVLOOP_")}
+        env.update({"KEEPDAG_ROOT": code, "KEEPDAG_CODE_ROOT": code, "KEEPDAG_TEST_OUT": out, "KEEPDAG_TEST_MODE": "branch"})
         proc = subprocess.run([sys.executable, os.path.join(SCRIPTS, "testiface.py"), "full"],
                               cwd=code, env=env, capture_output=True, text=True, timeout=TIMEOUT)
         self.assertEqual(proc.returncode, 1, proc.stderr)

@@ -36,7 +36,7 @@ def run_worker_in_process(case, timeout):
     case.addCleanup(patch.stop)
     for key in [k for k in os.environ if k.startswith("DEVLOOP_")]:
         del os.environ[key]
-    os.environ["AC_ROOT"] = case.proj
+    os.environ["KEEPDAG_ROOT"] = case.proj
     with open(os.path.join(case.proj, "board", "config.json")) as fh:
         agents_cfg = json.load(fh)["devloop"]["agents"]
     script = "cat >/dev/null; echo '{\"kind\": \"done\"}' > \"$DEVLOOP_RESULT\""
@@ -58,7 +58,7 @@ class ExclusiveRegression(LoopCase):
         self.addCleanup(patch.stop)
         os.environ.pop("DEVLOOP_SLOT", None)     # this process is not nested under a slot
         os.environ.pop("DEVLOOP_MACHINE", None)  # nor under the holder of the machine
-        os.environ["AC_ROOT"] = self.proj
+        os.environ["KEEPDAG_ROOT"] = self.proj
         self.slot_dir = os.path.join(self.tmp, "machine", "slots")
 
     def cfg(self):
@@ -298,7 +298,7 @@ class T143Acceptance(LoopCase):
             os.environ.pop(key)
         for key in [k for k in self.env if k.startswith("DEVLOOP_")]:
             self.env.pop(key)
-        os.environ["AC_ROOT"] = self.proj
+        os.environ["KEEPDAG_ROOT"] = self.proj
         self.slot_dir = os.path.join(self.tmp, "machine", "slots")
 
     def cfg(self):
@@ -718,16 +718,16 @@ class T44Acceptance(LoopCase):
     def setUp(self):
         super().setUp()
         from unittest import mock
-        for name in ("DEVLOOP_ROLE", "DEVLOOP_RUN_DIR", "AC_PROC_ROOT", "AC_PS", "AC_CGROUP_ROOT",
-                     "AC_MEMINFO", "AC_VM_STAT", "AC_SYSCTL"):
+        for name in ("DEVLOOP_ROLE", "DEVLOOP_RUN_DIR", "KEEPDAG_PROC_ROOT", "KEEPDAG_PS", "KEEPDAG_CGROUP_ROOT",
+                     "KEEPDAG_MEMINFO", "KEEPDAG_VM_STAT", "KEEPDAG_SYSCTL"):
             self.env.pop(name, None)
         patch = mock.patch.dict(os.environ)
         patch.start()
         self.addCleanup(patch.stop)
-        for name in ("DEVLOOP_SLOT", "AC_PROC_ROOT", "AC_PS", "AC_CGROUP_ROOT", "AC_MEMINFO",
-                     "AC_VM_STAT", "AC_SYSCTL"):
+        for name in ("DEVLOOP_SLOT", "KEEPDAG_PROC_ROOT", "KEEPDAG_PS", "KEEPDAG_CGROUP_ROOT", "KEEPDAG_MEMINFO",
+                     "KEEPDAG_VM_STAT", "KEEPDAG_SYSCTL"):
             os.environ.pop(name, None)
-        os.environ["AC_ROOT"] = self.proj
+        os.environ["KEEPDAG_ROOT"] = self.proj
 
     # ------------------------------------------------------------ helpers
 
@@ -855,8 +855,8 @@ class T44Acceptance(LoopCase):
         meminfo = os.path.join(self.tmp, "meminfo")
         with open(meminfo, "w") as fh:
             fh.write("MemTotal:       8192 kB\nMemAvailable:    2048 kB\n")
-        os.environ["AC_CGROUP_ROOT"] = cg
-        os.environ["AC_MEMINFO"] = meminfo
+        os.environ["KEEPDAG_CGROUP_ROOT"] = cg
+        os.environ["KEEPDAG_MEMINFO"] = meminfo
         self.assertEqual(sample(self.cfg(), now=self.X)["mem_available"], 2097152)
 
     def test_mem_available_from_vm_stat(self):
@@ -864,12 +864,12 @@ class T44Acceptance(LoopCase):
         sample = self.has(host, "sample", "cfg", "now")
         cg = os.path.join(self.tmp, "cgroup")
         os.makedirs(cg)
-        os.environ["AC_CGROUP_ROOT"] = cg
-        os.environ["AC_MEMINFO"] = os.path.join(self.tmp, "no-meminfo")
-        os.environ["AC_VM_STAT"] = self.script(
+        os.environ["KEEPDAG_CGROUP_ROOT"] = cg
+        os.environ["KEEPDAG_MEMINFO"] = os.path.join(self.tmp, "no-meminfo")
+        os.environ["KEEPDAG_VM_STAT"] = self.script(
             "vm_stat", "printf '%s\\n' 'Mach Virtual Memory Statistics: (page size of 4096 bytes)' "
             "'Pages free: 10.' 'Pages inactive: 5.'\n")
-        os.environ["AC_SYSCTL"] = self.script("sysctl", "printf '%s\\n' 99999999\n")
+        os.environ["KEEPDAG_SYSCTL"] = self.script("sysctl", "printf '%s\\n' 99999999\n")
         self.assertEqual(sample(self.cfg(), now=self.X)["mem_available"], 61440)
 
     # ------------------------------------------------------------ item 4
@@ -905,7 +905,7 @@ class T44Acceptance(LoopCase):
         agents_running = self.has(host, "agents_running", "proc_root", "ps")
         root = self.proc_tree()
         self.assertEqual(agents_running(proc_root=root), 2)
-        os.environ["AC_PROC_ROOT"] = root
+        os.environ["KEEPDAG_PROC_ROOT"] = root
         self.assertEqual(agents_running(), 2)
 
     def test_agents_running_from_ps(self):
@@ -918,10 +918,10 @@ class T44Acceptance(LoopCase):
             self.assertEqual(fh.read().split("\n")[:5], ["-A", "-E", "-ww", "-o", "command="])
         bad, _ = self.fake_ps(1)
         self.assertIsNone(agents_running(proc_root=missing, ps=bad))
-        os.environ["AC_PROC_ROOT"] = missing
-        os.environ["AC_PS"] = ps
+        os.environ["KEEPDAG_PROC_ROOT"] = missing
+        os.environ["KEEPDAG_PS"] = ps
         self.assertEqual(agents_running(), 2)
-        os.environ["AC_PS"] = bad
+        os.environ["KEEPDAG_PS"] = bad
         self.assertIsNone(agents_running())
 
     # ------------------------------------------------------------ item 6
@@ -1032,7 +1032,7 @@ class T44Acceptance(LoopCase):
 class T145Acceptance(LoopCase):
     """Ticket #145: while available memory is below devloop.min_free_memory_gib the controller starts
     no new issuer, regression, fixer or memory keeper, and says why on its idle page and in a live
-    record. Memory is faked through AC_CGROUP_ROOT (empty), AC_MEMINFO and AC_VM_STAT (missing)."""
+    record. Memory is faked through KEEPDAG_CGROUP_ROOT (empty), KEEPDAG_MEMINFO and KEEPDAG_VM_STAT (missing)."""
 
     LOW = "MemAvailable:     524288 kB\n"        # 0.5 GiB
     HIGH = "MemAvailable:  4194304 kB\n"         # 4 GiB
@@ -1047,17 +1047,17 @@ class T145Acceptance(LoopCase):
         os.makedirs(cg)
         self.meminfo = os.path.join(self.tmp, "meminfo")
         self.set_memory(self.LOW)
-        mem = {"AC_CGROUP_ROOT": cg, "AC_MEMINFO": self.meminfo,
-               "AC_VM_STAT": os.path.join(self.tmp, "no-vm-stat")}
-        self.env.pop("AC_SYSCTL", None)
+        mem = {"KEEPDAG_CGROUP_ROOT": cg, "KEEPDAG_MEMINFO": self.meminfo,
+               "KEEPDAG_VM_STAT": os.path.join(self.tmp, "no-vm-stat")}
+        self.env.pop("KEEPDAG_SYSCTL", None)
         self.env.update(mem)
         patch = mock.patch.dict(os.environ)
         patch.start()
         self.addCleanup(patch.stop)
-        for key in [k for k in os.environ if k.startswith("DEVLOOP_")] + ["AC_SYSCTL"]:
+        for key in [k for k in os.environ if k.startswith("DEVLOOP_")] + ["KEEPDAG_SYSCTL"]:
             os.environ.pop(key, None)
         os.environ.update(mem)
-        os.environ["AC_ROOT"] = self.proj
+        os.environ["KEEPDAG_ROOT"] = self.proj
         self.config(min_free_memory_gib=1)
 
     # ------------------------------------------------------------ helpers
@@ -1359,7 +1359,7 @@ class T121Acceptance(LoopCase):
         try:
             os.environ.pop("DEVLOOP_SLOT", None)
             os.environ.pop("DEVLOOP_MACHINE", None)
-            os.environ["AC_ROOT"] = self.proj
+            os.environ["KEEPDAG_ROOT"] = self.proj
             take = slots.take_test_run if test_run else slots.take
             slot = take(Config(self.proj), time.time() + 2)
         finally:
@@ -1418,7 +1418,7 @@ class T144Acceptance(LoopCase):
             os.environ.pop(key)
         for key in [k for k in self.env if k.startswith("DEVLOOP_")]:
             self.env.pop(key)
-        os.environ["AC_ROOT"] = self.proj
+        os.environ["KEEPDAG_ROOT"] = self.proj
         self.slot_dir = os.path.join(self.tmp, "machine", "slots")
         self.live_dir = os.path.join(self.tmp, "wt", "runs", "live")
 
@@ -1617,7 +1617,7 @@ class T30Acceptance(LoopCase):
         self.addCleanup(patch.stop)
         os.environ.pop("DEVLOOP_SLOT", None)     # this process is not nested under a slot
         os.environ.pop("DEVLOOP_MACHINE", None)
-        os.environ["AC_ROOT"] = self.proj
+        os.environ["KEEPDAG_ROOT"] = self.proj
 
     def cfg(self):
         from core.config import Config
@@ -1721,7 +1721,7 @@ class ReleaseTakesWhatARegressionTakes(LoopCase):
         self.addCleanup(patch.stop)
         for key in [k for k in os.environ if k.startswith("DEVLOOP_")]:
             del os.environ[key]
-        os.environ["AC_ROOT"] = self.proj
+        os.environ["KEEPDAG_ROOT"] = self.proj
         self.sha = git(self.proj, "rev-parse", "main").strip()
         self.group = {"id": "g1", "members": ["1"]}
         self.stamp = os.path.join(self.tmp, "started.txt")
@@ -1885,7 +1885,7 @@ class T116Acceptance(LoopCase):
             os.environ.pop(key)
         for key in [k for k in self.env if k.startswith("DEVLOOP_")]:
             self.env.pop(key)
-        os.environ["AC_ROOT"] = self.proj
+        os.environ["KEEPDAG_ROOT"] = self.proj
 
     def cfg(self):
         from core.config import Config
@@ -2034,7 +2034,7 @@ class TestRunTake(LoopCase):
             os.environ.pop(key)
         for key in [k for k in self.env if k.startswith("DEVLOOP_")]:
             self.env.pop(key)
-        os.environ["AC_ROOT"] = self.proj
+        os.environ["KEEPDAG_ROOT"] = self.proj
         self.slot_dir = os.path.join(self.tmp, "machine", "slots")
 
     def cfg(self):
@@ -2196,7 +2196,7 @@ class MachineSlots(LoopCase):
         patch.start()
         self.addCleanup(patch.stop)
         os.environ.pop("DEVLOOP_SLOT", None)     # this process is not nested under a slot
-        os.environ["AC_ROOT"] = self.proj
+        os.environ["KEEPDAG_ROOT"] = self.proj
         self.slot_dir = os.path.join(self.tmp, "machine", "slots")
 
     def cfg(self):

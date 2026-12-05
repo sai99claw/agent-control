@@ -295,7 +295,7 @@ class LeftoverUnits(LoopCase):
         import auto_fixer
         from core.config import Config
         git(self.proj, "branch", "int/g1")
-        with mock.patch.dict(os.environ, {"AC_ROOT": self.proj}):
+        with mock.patch.dict(os.environ, {"KEEPDAG_ROOT": self.proj}):
             cfg = Config(self.proj)
         tree = os.path.join(cfg.worktree_root, "fix-g1")
         self.leftover(tree)

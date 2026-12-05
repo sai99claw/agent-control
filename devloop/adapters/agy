@@ -26,7 +26,7 @@ from core import accounts, agents  # noqa: E402
 
 CLI = "agy"
 OWN = ("--model", "--effort", "--max-effort", "--chrome-shim")
-SHIM = ".agent-control-chrome-shim"
+SHIM = ".keepdag-chrome-shim"
 PROMPT_LIMIT = 120 * 1024     # bytes; Linux refuses one argument over 128 KiB (MAX_ARG_STRLEN)
 OUT, ERR = "agy-out| ", "agy-err| "
 KEYCHAIN = os.path.join("Library", "Keychains", "login.keychain-db")

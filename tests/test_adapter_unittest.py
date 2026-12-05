@@ -8,7 +8,7 @@ What is pinned here is the seam A's gate will read in row 3b — `select`'s stdo
   The table's content is not pinned here (structure is, in `test_verify_runner`); behaviour is
   pinned by the synthetic configs below.
 - A2 `run` / `full` write schema 1: one row per id with status / message / exception / file / line;
-  a skip without a reason is an error; zero ids and no `AC_TEST_OUT` are rc 2.
+  a skip without a reason is an error; zero ids and no `KEEPDAG_TEST_OUT` are rc 2.
 - A3 environment suspect: a declared row makes rc 86, and rc 86 never comes with `[]`.
 - #169 `full` in parallel: one shard per module, merged result / log, `tests.unittest.serial`, the
   rc merge, `tests.parallel` as a cap, and the run-time process count from fake cgroup / meminfo
@@ -100,8 +100,8 @@ SUSPECT_KEYS = ["source", "engine", "why", "count", "threshold", "log", "line"]
 
 
 def clean_env(**extra):
-    """No outer `AC_*` (land's full run sets them) — each call states the ones it means."""
-    env = {key: value for key, value in os.environ.items() if not key.startswith("AC_")}
+    """No outer `KEEPDAG_*` (land's full run sets them) — each call states the ones it means."""
+    env = {key: value for key, value in os.environ.items() if not key.startswith("KEEPDAG_")}
     env.update(extra)
     return env
 
@@ -115,7 +115,7 @@ class Select(unittest.TestCase):
     """A1 (V12): `select --mode branch|base` with A's own config, cwd = A."""
 
     def env(self, **extra):
-        return clean_env(AC_ROOT=ROOT, AC_CODE_ROOT=ROOT, **extra)
+        return clean_env(KEEPDAG_ROOT=ROOT, KEEPDAG_CODE_ROOT=ROOT, **extra)
 
     def select(self, *files, env=None):
         stdin = "".join(path + "\n" for path in files)
@@ -164,7 +164,7 @@ class Select(unittest.TestCase):
                     {"match": "scripts/*", "ids": ["test_first"]},
                     {"match": "scripts/x.py", "ids": ["test_second"]},
                     {"match": "docs/*.txt", "ids": []}]}}}, h)
-            env = clean_env(AC_ROOT=tmp, AC_CODE_ROOT=ROOT)
+            env = clean_env(KEEPDAG_ROOT=tmp, KEEPDAG_CODE_ROOT=ROOT)
             first = self.select("scripts/x.py", env=env)
             self.assertEqual(first.stdout.splitlines(), ["test_first"], first.stderr)
             # `*` crosses `/` (sh `case`), so `scripts/a/b.sh` is still the first row.
@@ -174,7 +174,7 @@ class Select(unittest.TestCase):
             self.assertEqual((empty.returncode, empty.stdout), (0, ""), empty.stderr)
 
     def test_a_map_id_whose_module_this_diff_deletes_is_dropped_out_loud(self):
-        """#166: the map comes from `AC_ROOT` (main), the tree is the branch — a branch deleting
+        """#166: the map comes from `KEEPDAG_ROOT` (main), the tree is the branch — a branch deleting
         `tests/test_gone_zzz.py` still meets main's row naming `test_gone_zzz`. Only an id whose
         file is in the same diff and missing is dropped; one that never had a file stays.
 
@@ -184,7 +184,7 @@ class Select(unittest.TestCase):
             with open(os.path.join(tmp, "board", "config.json"), "w", encoding="utf-8") as h:
                 json.dump({"tests": {"unittest": {"map": [
                     {"match": "scripts/old_zzz.sh", "ids": ["test_gone_zzz", "test_event"]}]}}}, h)
-            env = clean_env(AC_ROOT=tmp, AC_CODE_ROOT=ROOT)
+            env = clean_env(KEEPDAG_ROOT=tmp, KEEPDAG_CODE_ROOT=ROOT)
             done = self.select("scripts/old_zzz.sh", "tests/test_gone_zzz.py", env=env)
             self.assertEqual((done.returncode, done.stdout.splitlines()), (0, ["test_event"]),
                              done.stderr)
@@ -266,7 +266,7 @@ class T170Acceptance(unittest.TestCase):
 
 
 class Fixture(unittest.TestCase):
-    """A tmp code root with `tests/<name>.py`; `AC_ROOT` = the same tmp (no config → defaults)."""
+    """A tmp code root with `tests/<name>.py`; `KEEPDAG_ROOT` = the same tmp (no config → defaults)."""
 
     def setUp(self):
         self.tmp = tempfile.mkdtemp()
@@ -280,8 +280,8 @@ class Fixture(unittest.TestCase):
             handle.write(text)
 
     def env(self, **extra):
-        return clean_env(AC_ROOT=self.code, AC_CODE_ROOT=self.code, AC_TEST_OUT=self.out,
-                         AC_TEST_MODE="branch", **extra)
+        return clean_env(KEEPDAG_ROOT=self.code, KEEPDAG_CODE_ROOT=self.code, KEEPDAG_TEST_OUT=self.out,
+                         KEEPDAG_TEST_MODE="branch", **extra)
 
     def run_adapter(self, *args, env=None):
         return adapter(*args, env=env or self.env(), cwd=self.code)
@@ -309,7 +309,7 @@ class RunWritesSchemaOne(Fixture):
         data = self.result()
         self.assertEqual(data["schema"], 1)
         self.assertEqual(data["command"], "run")
-        self.assertEqual(data["ac_test_mode"], "branch")
+        self.assertEqual(data["keepdag_test_mode"], "branch")
         rows = {row["id"]: row for row in data["ids"]}
         self.assertEqual(set(rows), set(FIVE))
         self.assertEqual(len(data["ids"]), 5, "one row per id")
@@ -356,7 +356,7 @@ class RunWritesSchemaOne(Fixture):
 
     def test_no_test_out_is_rc_2(self):
         env = self.env()
-        env.pop("AC_TEST_OUT")
+        env.pop("KEEPDAG_TEST_OUT")
         for args in (("run", FIVE[0]), ("full",)):
             with self.subTest(args=args):
                 done = self.run_adapter(*args, env=env)
@@ -583,12 +583,12 @@ class T(unittest.TestCase):
     def test_red(self):
         self.assertEqual(1, 2)
 '''
-# Exits 0, then removes its own AC_TEST_OUT at interpreter exit — after result.json was written.
+# Exits 0, then removes its own KEEPDAG_TEST_OUT at interpreter exit — after result.json was written.
 LEAVES_NO_RESULT = '''import atexit, os, shutil, unittest
 
 
 def tearDownModule():
-    atexit.register(shutil.rmtree, os.environ["AC_TEST_OUT"], True)
+    atexit.register(shutil.rmtree, os.environ["KEEPDAG_TEST_OUT"], True)
 
 
 class T(unittest.TestCase):
@@ -619,7 +619,7 @@ def fake_cgroup(where, cpu_max=None, free_mib=None, meminfo_kb=None):
         handle.write("MemTotal: 99999999 kB\n")
         if meminfo_kb is not None:
             handle.write("MemAvailable: %d kB\n" % meminfo_kb)
-    return {"AC_CGROUP_ROOT": cgroup, "AC_MEMINFO": meminfo}
+    return {"KEEPDAG_CGROUP_ROOT": cgroup, "KEEPDAG_MEMINFO": meminfo}
 
 
 def expected_n(cores, free_mib, cap=None):
@@ -834,8 +834,8 @@ class StopMarginUnits(unittest.TestCase):
         self.addCleanup(shutil.rmtree, empty, True)
         saved = dict(os.environ)
         self.addCleanup(lambda: (os.environ.clear(), os.environ.update(saved)))
-        os.environ.pop("AC_TEST_TIMEOUT", None)
-        os.environ["AC_ROOT"] = empty
+        os.environ.pop("KEEPDAG_TEST_TIMEOUT", None)
+        os.environ["KEEPDAG_ROOT"] = empty
         self.assertEqual(self.adapter.run_timeout("run"), 1800)
 
 
@@ -965,7 +965,7 @@ class ProcessCount(ParallelFixture):
         fake = self.fake_exe("vm_stat_fake", "touch %s\n" % marker)
         cgroup = fake_cgroup(os.path.join(self.tmp, "g"), cpu_max="400000 100000",
                              free_mib=10 * PEAK_MIB)
-        count, _, _, line = self.line_of(dict(cgroup, AC_VM_STAT=fake))
+        count, _, _, line = self.line_of(dict(cgroup, KEEPDAG_VM_STAT=fake))
         self.assertIn("available memory %d MiB" % (10 * PEAK_MIB), line)
         self.assertFalse(os.path.exists(marker))
 
@@ -973,22 +973,22 @@ class ProcessCount(ParallelFixture):
         marker = os.path.join(self.tmp, "ran")
         fake = self.fake_exe("vm_stat_fake", "touch %s\n" % marker)
         cgroup = fake_cgroup(os.path.join(self.tmp, "m"), meminfo_kb=100 * PEAK_MIB * 1024)
-        _, _, _, line = self.line_of(dict(cgroup, AC_VM_STAT=fake))
+        _, _, _, line = self.line_of(dict(cgroup, KEEPDAG_VM_STAT=fake))
         self.assertIn("available memory %d MiB" % (100 * PEAK_MIB), line)
         self.assertFalse(os.path.exists(marker))
 
     def test_vm_stat_missing_failing_or_unparsable_is_unknown(self):
-        self.unknown_line(AC_VM_STAT=os.path.join(self.tmp, "nope"))
-        self.unknown_line(AC_VM_STAT=self.fake_exe("bad", "exit 3\n"))
-        self.unknown_line(AC_VM_STAT=self.fake_exe(
+        self.unknown_line(KEEPDAG_VM_STAT=os.path.join(self.tmp, "nope"))
+        self.unknown_line(KEEPDAG_VM_STAT=self.fake_exe("bad", "exit 3\n"))
+        self.unknown_line(KEEPDAG_VM_STAT=self.fake_exe(
             "nofree", "printf 'Mach Virtual Memory Statistics: (page size of 4096 bytes)\\n'\n"))
-        self.unknown_line(AC_VM_STAT=self.fake_exe(
+        self.unknown_line(KEEPDAG_VM_STAT=self.fake_exe(
             "nohdr", "printf 'Pages free: 10.\\nPages inactive: 5.\\n'\n"))
 
     def test_vm_stat_that_hangs_is_stopped_after_10_seconds(self):
         fake = self.fake_exe("hang", "exec sleep 60\n")
         began = time.monotonic()
-        self.unknown_line(AC_VM_STAT=fake)
+        self.unknown_line(KEEPDAG_VM_STAT=fake)
         self.assertLess(time.monotonic() - began, 40)
 
     def test_vm_stat_default_is_looked_up_on_path(self):
@@ -1075,7 +1075,7 @@ class T2Acceptance(ParallelFixture):
 
     def parallel_line(self, vm_stat, sysctl):
         self.config()
-        env = self.env(FX_MARKS=self.marks, AC_VM_STAT=vm_stat, AC_SYSCTL=sysctl,
+        env = self.env(FX_MARKS=self.marks, KEEPDAG_VM_STAT=vm_stat, KEEPDAG_SYSCTL=sysctl,
                        **self.no_memory)
         done, _ = self.full(env=env)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
@@ -1162,7 +1162,7 @@ class StallLimitUnits(ParallelFixture):
         self.put("test_a.py", TWO_GREEN)
         self.put("test_hang.py", HANG_AFTER_PASS)
         self.config(shard_stall_seconds=None)
-        done, _ = self.full(env=self.env(AC_TEST_TIMEOUT="12", **self.cgroup))
+        done, _ = self.full(env=self.env(KEEPDAG_TEST_TIMEOUT="12", **self.cgroup))
         self.assertEqual(done.returncode, 2, done.stdout + done.stderr)
         self.assertIn("stopped 1s before the run's limit of 12s", done.stdout)
         self.assertNotIn("stalled", done.stdout)
@@ -1173,7 +1173,7 @@ class StallLimitUnits(ParallelFixture):
         self.put("test_a.py", TWO_GREEN)
         self.put("test_print.py", PRINTS_EVERY_SECOND)
         self.config(shard_stall_seconds=3)
-        done, _ = self.full(env=self.env(AC_TEST_TIMEOUT="60", **self.cgroup))
+        done, _ = self.full(env=self.env(KEEPDAG_TEST_TIMEOUT="60", **self.cgroup))
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertEqual(self.rows()["test_print.T.test_prints"], "pass")
 
@@ -1184,7 +1184,7 @@ class StallLimitUnits(ParallelFixture):
         self.config(parallel=1, shard_stall_seconds=2)
         with self.assertRaises(subprocess.TimeoutExpired):
             subprocess.run([sys.executable, ADAPTER, "full"], cwd=self.code,
-                           env=self.env(AC_TEST_TIMEOUT="60", **self.cgroup),
+                           env=self.env(KEEPDAG_TEST_TIMEOUT="60", **self.cgroup),
                            capture_output=True, text=True, timeout=10)
 
 
@@ -1277,7 +1277,7 @@ class T55Acceptance(ParallelFixture):
         self.same(row["why"], "%s: %s" % (tid, T55_EMFILE_MARKER), "why of %s" % tid)
         self.assertEqual(row["count"], 1)
         self.assertIsNone(row["threshold"])
-        self.same(row["log"], os.path.join(self.out, "run.log"), "log is AC_TEST_OUT/run.log")
+        self.same(row["log"], os.path.join(self.out, "run.log"), "log is KEEPDAG_TEST_OUT/run.log")
         self.same(row["line"], T55_EMFILE_MESSAGE, "line of %s" % tid)
         self.assertEqual(self.statuses(data), {tid: "error", "test_emfile.T.test_pass": "pass"})
         rows = {r["id"]: r for r in data["ids"]}

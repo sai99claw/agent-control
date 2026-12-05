@@ -1,4 +1,4 @@
-"""Which agent-control commit runs, and whether that checkout is behind its upstream (#215)."""
+"""Which KeepDAG commit runs, and whether that checkout is behind its upstream (#215)."""
 
 import os
 import time
@@ -6,7 +6,7 @@ import time
 from .gitx import Git
 from .osx import OSFailure
 
-STAMP = "agent-control-fetched"
+STAMP = "keepdag-fetched"
 FETCH_EVERY = 600       # seconds between fetches
 FETCH_TIMEOUT = 20
 HEAD_RECHECK = 60       # seconds: head_changed asks git at least this often even when no file moved
@@ -108,20 +108,20 @@ def only_under(home, old, new, paths):
 
 
 def check(home):
-    """(first line, [(warning text, fix or None)]) for the agent-control folder `home`."""
+    """(first line, [(warning text, fix or None)]) for the KeepDAG folder `home`."""
     home = os.path.realpath(home)
     git = Git(home)
     sha = head(home)
     if sha is None:
-        return ("agent-control unknown at %s" % home,
-                [("agent-control at %s is not a git checkout: its commit and whether it is behind "
+        return ("KeepDAG unknown at %s" % home,
+                [("KeepDAG at %s is not a git checkout: its commit and whether it is behind "
                   "are unknown" % home, None)])
-    line = "agent-control %s at %s" % (sha[:12], home)
+    line = "KeepDAG %s at %s" % (sha[:12], home)
     branch = git.run("symbolic-ref", "--quiet", "--short", "HEAD", check=False)
     name = branch.out.strip() if branch.ok else "detached HEAD"
     up = git.run("rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}", check=False)
     if not branch.ok or not up.ok:
-        return line, [("agent-control: %s has no upstream, so whether it is behind is unknown"
+        return line, [("KeepDAG: %s has no upstream, so whether it is behind is unknown"
                        % name, None)]
     upstream = up.out.strip()
     warnings = []
@@ -142,12 +142,12 @@ def check(home):
         if not res.ok:
             lines = (res.err or res.out).strip().splitlines()
             why = "timeout" if res.timed_out else (lines[-1] if lines else "rc %s" % res.rc)
-            warnings.append(("agent-control: git fetch failed (%s); compared with %s as last fetched"
+            warnings.append(("KeepDAG: git fetch failed (%s); compared with %s as last fetched"
                              % (why, upstream), None))
     count = git.run("rev-list", "--count", "HEAD..@{upstream}", check=False)
     if count.ok and count.out.strip().isdigit() and int(count.out.strip()) >= 1:
         n = int(count.out.strip())
         sha = git.run("rev-parse", "@{upstream}", check=False).out.strip()[:12]
-        warnings.append(("agent-control is %d commit%s behind %s (%s)" % (
+        warnings.append(("KeepDAG is %d commit%s behind %s (%s)" % (
             n, "" if n == 1 else "s", upstream, sha), "git -C %s pull, then restart actl run" % home))
     return line, warnings

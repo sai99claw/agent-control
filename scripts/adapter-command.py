@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """A whole-suite test adapter: one shell command, one test id (`all`).
 
-    AC_TEST_OUT=<dir> python3 scripts/adapter-command.py --command 'go test ./...' full
-    AC_TEST_OUT=<dir> python3 scripts/adapter-command.py --command 'go test ./...' run all
+    KEEPDAG_TEST_OUT=<dir> python3 scripts/adapter-command.py --command 'go test ./...' full
+    KEEPDAG_TEST_OUT=<dir> python3 scripts/adapter-command.py --command 'go test ./...' run all
 
 For a project whose runner has no built-in adapter (go test, cargo test, make test, an npm test
 script without a junit reporter): `actl init` writes `tests.run` and `tests.full` as this script
@@ -13,8 +13,8 @@ a project that wants one id per test writes its own `tests.run` / `tests.full` (
 unittest or junit adapter).
 
 The command runs with `sh -c` in the cwd testiface gives (the code root); its output goes to
-`$AC_TEST_OUT/<run|full>.log`. Exit codes: 0 the command exited 0 · 1 it did not (or an id other
-than `all` was asked) · 2 could not run (usage, no `AC_TEST_OUT`, no ids for `run`).
+`$KEEPDAG_TEST_OUT/<run|full>.log`. Exit codes: 0 the command exited 0 · 1 it did not (or an id other
+than `all` was asked) · 2 could not run (usage, no `KEEPDAG_TEST_OUT`, no ids for `run`).
 """
 
 import json
@@ -70,9 +70,9 @@ def main(argv):
         return fail(USAGE)
     if mode == "run" and not passed:
         return fail("run: no ids given")
-    out = os.environ.get("AC_TEST_OUT")
+    out = os.environ.get("KEEPDAG_TEST_OUT")
     if not out:
-        return fail("AC_TEST_OUT is not set")
+        return fail("KEEPDAG_TEST_OUT is not set")
     out = os.path.abspath(os.path.expanduser(out))
     os.makedirs(out, exist_ok=True)
     log_name = "%s.log" % mode
@@ -88,7 +88,7 @@ def main(argv):
         if one != ALL:
             rows.append(row(one, "error", "this project's tests run as one id, %s (tests.run is "
                             "adapter-command.py): run %s instead" % (ALL, ALL)))
-    doc = {"schema": SCHEMA, "command": mode, "ac_test_mode": os.environ.get("AC_TEST_MODE") or None,
+    doc = {"schema": SCHEMA, "command": mode, "keepdag_test_mode": os.environ.get("KEEPDAG_TEST_MODE") or None,
            "started": started, "seconds": round(time.monotonic() - clock, 3), "ids": rows,
            "environment_suspect": [], "log": log_name}
     path = os.path.join(out, "result.json")

@@ -557,8 +557,8 @@ class T178Acceptance(LoopCase):
         for key in ("DEVLOOP_TICKET", "DEVLOOP_GROUP", "DEVLOOP_SLOT"):
             self.env.pop(key, None)
             os.environ.pop(key, None)
-        os.environ["AC_ROOT"] = self.proj
-        self.cool = os.environ["AC_COOLDOWN_FILE"]
+        os.environ["KEEPDAG_ROOT"] = self.proj
+        self.cool = os.environ["KEEPDAG_COOLDOWN_FILE"]
         # an issuer the old code starts waits on the park: an empty file lets it resume and end
         self.addCleanup(self.write_cooldown, {})
         bindir = os.path.join(self.tmp, "bin")
@@ -758,7 +758,7 @@ class T160Acceptance(LoopCase):
 
 
 class T215Acceptance(LoopCase):
-    """#215 item 5: a controller started from an agent-control clone that is 1 commit behind its
+    """#215 item 5: a controller started from a KeepDAG clone that is 1 commit behind its
     upstream prints, once, which commit runs and the behind warning on stderr, and changes
     nothing else. Expected texts from the ticket, not the code."""
 
@@ -791,12 +791,12 @@ class T215Acceptance(LoopCase):
                              cwd=self.proj, env=self.env, capture_output=True, text=True, timeout=240)
         self.assertEqual(res.returncode, 0, res.stderr[-3000:])
         lines = res.stderr.splitlines()
-        named = [line for line in lines if line == "ticket_controller: agent-control %s at %s" % (sha12, real)]
+        named = [line for line in lines if line == "ticket_controller: KeepDAG %s at %s" % (sha12, real)]
         self.assertEqual(len(named), 1, res.stderr[-3000:])
         behind = [line for line in lines
-                  if line.startswith("ticket_controller: warning: agent-control is 1 commit behind origin/main")]
+                  if line.startswith("ticket_controller: warning: KeepDAG is 1 commit behind origin/main")]
         self.assertEqual(len(behind), 1, res.stderr[-3000:])
-        self.assertEqual([line for line in res.stdout.splitlines() if "agent-control" in line and "behind" in line],
+        self.assertEqual([line for line in res.stdout.splitlines() if "KeepDAG" in line and "behind" in line],
                          [], "the lines belong on stderr")
         self.assertEqual(int(git(self.pool_path, "rev-list", "--count", "HEAD")), commits)
         self.assertEqual(dict(self.snap().inbox), inbox)
@@ -942,17 +942,17 @@ class HomeVersionUnit(unittest.TestCase):
         from core import home_version
         path = self.repo("a")
         line, warnings = home_version.check(path)
-        self.assertEqual(line, "agent-control %s at %s" % (self.g(path, "rev-parse", "HEAD")[:12], os.path.realpath(path)))
+        self.assertEqual(line, "KeepDAG %s at %s" % (self.g(path, "rev-parse", "HEAD")[:12], os.path.realpath(path)))
         self.assertEqual([w[0] for w in warnings],
-                         ["agent-control: main has no upstream, so whether it is behind is unknown"])
-        self.assertFalse(os.path.exists(os.path.join(path, ".git", "agent-control-fetched")))
+                         ["KeepDAG: main has no upstream, so whether it is behind is unknown"])
+        self.assertFalse(os.path.exists(os.path.join(path, ".git", "keepdag-fetched")))
 
     def test_not_a_checkout(self):
         from core import home_version
         path = os.path.join(self.tmp, "plain")
         os.makedirs(path)
         line, warnings = home_version.check(path)
-        self.assertEqual(line, "agent-control unknown at %s" % os.path.realpath(path))
+        self.assertEqual(line, "KeepDAG unknown at %s" % os.path.realpath(path))
         self.assertIn("is not a git checkout", warnings[0][0])
 
     def test_ahead_only_gives_no_row_and_stamp_limits_fetch(self):
@@ -961,7 +961,7 @@ class HomeVersionUnit(unittest.TestCase):
         path = self.clone_of(origin)
         self.g(path, "commit", "-q", "--allow-empty", "-m", "local")
         self.assertEqual(home_version.check(path)[1], [])
-        stamp = os.path.join(path, ".git", "agent-control-fetched")
+        stamp = os.path.join(path, ".git", "keepdag-fetched")
         self.assertTrue(os.path.exists(stamp))
         self.g(origin, "commit", "-q", "--allow-empty", "-m", "two")
         self.assertEqual(home_version.check(path)[1], [])          # fresh stamp: no fetch, not behind
@@ -969,7 +969,7 @@ class HomeVersionUnit(unittest.TestCase):
         os.utime(stamp, (old, old))
         warnings = home_version.check(path)[1]
         self.assertEqual(len(warnings), 1)
-        self.assertIn("agent-control is 1 commit behind origin/main (", warnings[0][0])
+        self.assertIn("KeepDAG is 1 commit behind origin/main (", warnings[0][0])
         self.assertIn("pull, then restart actl run", warnings[0][1])
 
 
@@ -1012,8 +1012,8 @@ class T36Acceptance(LoopCase):
             self.assertEqual(res.returncode, 2, "%r: %s" % (bad, res.stdout + res.stderr))
             self.assertIn("devloop.worktree_setup", res.stderr, repr(bad))
 
-    def test_2_every_created_worktree_is_set_up_with_cwd_and_ac_root(self):
-        self.config(worktree_setup='touch .setup-done && echo "$PWD $AC_ROOT" >> %s' % self.log)
+    def test_2_every_created_worktree_is_set_up_with_cwd_and_keepdag_root(self):
+        self.config(worktree_setup='touch .setup-done && echo "$PWD $KEEPDAG_ROOT" >> %s' % self.log)
         self.add(1)
         self.plan(worker={"1": ["red"]})
         res = self.controller()
@@ -1904,7 +1904,7 @@ class PidLockFlockUnits(unittest.TestCase):
     def test_controller_main_and_docstring(self):
         with open(os.path.join(LOOP, "ticket_controller.py")) as fh:
             src = fh.read()
-        self.assertIn("osx.PidLock(os.path.join(cfg.worktree_root, \"controller.lock\")).acquire(", src)   # #227: acquire(extra={"ac_sha": ...})
+        self.assertIn("osx.PidLock(os.path.join(cfg.worktree_root, \"controller.lock\")).acquire(", src)   # #227: acquire(extra={"keepdag_sha": ...})
         self.assertIn("lock.release()", src)
         self.assertIn("flock", osx.PidLock.__doc__)
         self.assertIn("emptied", osx.PidLock.__doc__)
@@ -1956,7 +1956,7 @@ class HeldTicketUnits(LoopCase):
         for key in ("DEVLOOP_TICKET", "DEVLOOP_GROUP", "DEVLOOP_SLOT"):
             self.env.pop(key, None)
             os.environ.pop(key, None)
-        self.cool = os.environ["AC_COOLDOWN_FILE"]
+        self.cool = os.environ["KEEPDAG_COOLDOWN_FILE"]
         self.a = [os.path.join(self.tmp, "bin", "agy.sh"), "--model", "m1"]
         self.b = ["api/claude", "--model", "x"]
         self.config(agents=dict({r: AGENT for r in ROLES}, worker=[self.a, self.b], worker_simple=[self.a, self.b]))
@@ -2027,12 +2027,12 @@ class HeldTicketUnits(LoopCase):
     def test_idle_lines_of_a_stand_in_snapshot_read_the_config_itself(self):
         import ticket_controller
         self.records(**{"agy.sh": {"state": "needs_login"}, "claude": {"state": "needs_login"}})
-        with mock.patch.dict(os.environ, {"AC_ROOT": self.proj}):
+        with mock.patch.dict(os.environ, {"KEEPDAG_ROOT": self.proj}):
             lines = ticket_controller.idle_lines(self.snapshot(self.ticket()))
         self.assertEqual(lines, ["#1 ready, held until a worker_simple command is free: agy.sh needs a login "
                                  "(actl tickets login-ok agy.sh); claude needs a login (actl tickets login-ok claude)"])
         self.records()
-        with mock.patch.dict(os.environ, {"AC_ROOT": self.proj}):
+        with mock.patch.dict(os.environ, {"KEEPDAG_ROOT": self.proj}):
             self.assertEqual(ticket_controller.idle_lines(self.snapshot(self.ticket())),
                              ["#1 ready, waits for: nothing found"])
 
@@ -2057,7 +2057,7 @@ class WorktreeSetup(LoopCase):
         patch = mock.patch.dict(os.environ)
         patch.start()
         self.addCleanup(patch.stop)
-        os.environ["AC_ROOT"] = self.proj
+        os.environ["KEEPDAG_ROOT"] = self.proj
         self.wt = os.path.join(self.tmp, "wt")
         self.count = os.path.join(self.tmp, "setup-count")
 
@@ -2085,7 +2085,7 @@ class WorktreeSetup(LoopCase):
 
     def test_output_is_kept_in_the_log_named_after_the_folder(self):
         from core import worktrees
-        cfg = self.cfg('echo "hello from $PWD"; echo "root=$AC_ROOT"')
+        cfg = self.cfg('echo "hello from $PWD"; echo "root=$KEEPDAG_ROOT"')
         path = os.path.join(self.wt, "t1-cases")
         worktrees.branch_tree(cfg, self.repo(), path, "t/1-cases", start="main")
         with open(os.path.join(self.wt, "runs", "setup", "t1-cases.log")) as fh:
@@ -2108,7 +2108,7 @@ class WorktreeSetup(LoopCase):
         self.assertIn(link, os.path.realpath(link))
         self.assertNotEqual(link, os.path.realpath(link))
         self.config(worktrees=os.path.join(link, "wt"))
-        cfg = self.cfg('echo "hello from $PWD"; echo "root=$AC_ROOT"')
+        cfg = self.cfg('echo "hello from $PWD"; echo "root=$KEEPDAG_ROOT"')
         path = os.path.join(link, "wt", "t1-cases")
         worktrees.branch_tree(cfg, self.repo(), path, "t/1-cases", start="main")
         with open(os.path.join(link, "wt", "runs", "setup", "t1-cases.log")) as fh:
@@ -2202,7 +2202,7 @@ class ReleaseRecordUnits(LoopCase):
         self.addCleanup(patch.stop)
         for key in [k for k in os.environ if k.startswith("DEVLOOP_")]:
             os.environ.pop(key)
-        os.environ["AC_ROOT"] = self.proj
+        os.environ["KEEPDAG_ROOT"] = self.proj
 
     def ctl(self):
         import ticket_controller

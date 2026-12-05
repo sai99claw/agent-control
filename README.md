@@ -75,7 +75,7 @@ Switch how much process runs as the project matures: `actl phase set explore|ite
 - **Only the controller moves `main`**, after a green regression. No manual merges, no force pushes.
 - **Protected paths (`hard_block`) need a human.** A change that touches them stops before merge; an approval is bound to that exact diff.
 - **Text from the web dashboard is data, not instructions.** It is cleaned and wrapped in a prompt-injection check that the receiving agent must run before acting on it; text it flags is not acted on and becomes a page for you.
-- **Credentials stay outside every repository.** Keys and CLI logins live in `~/.agent-control/accounts/` and are never printed or logged.
+- **Credentials stay outside every repository.** Keys and CLI logins live in `~/.keepdag/accounts/` and are never printed or logged.
 
 ---
 

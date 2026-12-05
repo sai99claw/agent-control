@@ -13,7 +13,7 @@ from . import accounts, agents as agents_mod, cooldown, machine, osx, phase as p
 from .gitx import Git
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))   # .../loop
-AC_HOME = os.path.dirname(HERE)                                      # the agent-control clone
+KEEPDAG_HOME = os.path.dirname(HERE)                                      # the KeepDAG clone
 LOCAL_MEMORY = (".devloop", "memory")                                # D-109: default memory folder, under the root
 READ_ONLY_ROLES = ("creator", "reviewer", "consolidator", "consolidator_peer")   # claude without Edit
 
@@ -66,7 +66,7 @@ def starter_agents(registry, clis=None):
 # Types: int (not bool), number (int or float, not bool), bool, string, list, object; a trailing ?
 # also allows null. A REQUIRED key's None default means "missing" (the project must set it).
 KEYS = [
-    ("pool", "string?", None),                  # default <AC_HOME>/pools/<project name>
+    ("pool", "string?", None),                  # default <KEEPDAG_HOME>/pools/<project name>
     ("pool_branch", "string", "main"),
     ("pool_remote", "string?", "origin"),
     ("main_branch", "string", "main"),
@@ -101,7 +101,7 @@ KEYS = [
                                                 # its last push (by a running controller); null = no reminders
     ("notify_remind_max", "int", 3),            # at most this many reminders per page
     ("worktree_setup", "string?", None),        # D-091 item 10: shell command run in every new worktree devloop
-                                                # makes (cwd = the worktree, AC_ROOT = the project); null = nothing
+                                                # makes (cwd = the worktree, KEEPDAG_ROOT = the project); null = nothing
     ("preview_command", "string?", None),       # #45: shell command run (60 s limit) in a worktree at the verified sha of a
                                                 # group with a verify "manual" ticket; what it prints (a URL or a file
                                                 # path) is shown on the group's manual-check page; null = no preview
@@ -118,7 +118,7 @@ KEYS = [
     ("regression_exclusive", "bool", False),    # true: a regression runs alone on the machine (needs machine_slots)
     ("slot_wait_seconds", "int?", 3600),        # #35: longest wait for a machine slot by an agent, the issuer's test runs
                                                 # and the rehearsal (then it reports the holders); null = no limit
-    ("accounts_dir", "string?", None),          # #184: the accounts registry; null = ~/.agent-control/accounts (pwd home)
+    ("accounts_dir", "string?", None),          # #184: the accounts registry; null = ~/.keepdag/accounts (pwd home)
     ("memory", "string?", None),                # D-088 / D-109: folder of the role/model/project memory files; null =
                                                 # <root>/.devloop/memory (a local git repository of its own), relative =
                                                 # against the project root; a folder in the root must have its own .git
@@ -171,7 +171,7 @@ def type_ok(value, kind):
 
 class Config:
     def __init__(self, root=None):
-        self.home = AC_HOME
+        self.home = KEEPDAG_HOME
         self.root = root or project_root()
         self.name = os.path.basename(self.root.rstrip(os.sep))
         raw = osx.read_json(os.path.join(self.root, "board", "config.json"), {}) or {}
@@ -415,7 +415,7 @@ class Config:
                 or (folder != root and os.path.exists(os.path.join(folder, ".git")))):
             return
         # A legacy setting (memory committed in the project's own checkout, e.g. "memory") is not
-        # refused, so a project keeps running after updating agent-control: its memory moves to the
+        # refused, so a project keeps running after updating KeepDAG: its memory moves to the
         # default local repository (which takes <root>/memory/'s files once) and one warning says so.
         self._memory_legacy = True
         sys.stderr.write(
@@ -641,10 +641,10 @@ class Config:
 
     def env(self, **extra):
         env = {k: v for k, v in os.environ.items() if k not in PARENT_SESSION}
-        env.update(AC_HOME=self.home, AC_ROOT=self.root, PYTHONDONTWRITEBYTECODE="1",
-                   AC_REPORTS_DIR=os.path.join(self.worktree_root, "reports"),
-                   AC_COOLDOWN_FILE=cooldown.path(), AC_MACHINE_DIR=machine.folder(),
-                   AC_ACCOUNTS_DIR=accounts.registry_dir(self))
+        env.update(KEEPDAG_HOME=self.home, KEEPDAG_ROOT=self.root, PYTHONDONTWRITEBYTECODE="1",
+                   KEEPDAG_REPORTS_DIR=os.path.join(self.worktree_root, "reports"),
+                   KEEPDAG_COOLDOWN_FILE=cooldown.path(), KEEPDAG_MACHINE_DIR=machine.folder(),
+                   KEEPDAG_ACCOUNTS_DIR=accounts.registry_dir(self))
         env.update({k: str(v) for k, v in extra.items() if v is not None})
         return env
 
@@ -693,14 +693,14 @@ def _model_key(k):
 
 
 def project_root():
-    """AC_ROOT, else the main repository of the current directory."""
-    env = os.environ.get("AC_ROOT")
+    """KEEPDAG_ROOT, else the main repository of the current directory."""
+    env = os.environ.get("KEEPDAG_ROOT")
     if env:
         return os.path.abspath(env)
     try:
         return Git(os.getcwd()).common_root()
     except osx.OSFailure:
-        raise osx.OSFailure("not inside a git repository and AC_ROOT is not set")
+        raise osx.OSFailure("not inside a git repository and KEEPDAG_ROOT is not set")
 
 
 def pool_for(cfg):

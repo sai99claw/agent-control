@@ -17,7 +17,7 @@ class FallbackMemory(LoopCase):
         patch.start()
         self.addCleanup(patch.stop)
         os.environ.pop("DEVLOOP_SLOT", None)
-        os.environ["AC_ROOT"] = self.proj
+        os.environ["KEEPDAG_ROOT"] = self.proj
         self.env.pop("DEVLOOP_TICKET", None)
         self.env.pop("DEVLOOP_GROUP", None)
 

@@ -3,7 +3,7 @@ board/events.jsonl
 board/answers.jsonl
 wt/
 land/
-# 閘門寫的 log(`scripts/gate.sh` 的 AC_GATE_LOG 預設)
+# 閘門寫的 log(`scripts/gate.sh` 的 KEEPDAG_GATE_LOG 預設)
 gate.log
 gate.log.*
 __pycache__/

@@ -63,7 +63,7 @@ class CodeMapBuild(GitIsolatedCase):
         self.assertTrue(self.text.startswith(codemap.HEADER))
         self.assertIn("pick which files to open, then Grep/Read", codemap.HEADER)
 
-    def test_agent_controls_own_map_stays_small(self):
+    def test_keepdags_own_map_stays_small(self):
         """The map of this repository, with its configured test roots, stays well under 15 KB (it was
         89 KB with every function's parameters)."""
         home = os.path.dirname(LOOP)

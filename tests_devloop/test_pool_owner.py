@@ -42,9 +42,9 @@ class T223Acceptance(GitIsolatedCase):
 
     def _env(self, root):
         env = {k: v for k, v in os.environ.items() if not k.startswith("DEVLOOP_")}
-        env["AC_COOLDOWN_FILE"] = os.path.join(self.tmp, "cooldown.json")
-        env["AC_ACCOUNTS_DIR"] = os.path.join(self.tmp, "accounts")
-        env["AC_ROOT"] = root
+        env["KEEPDAG_COOLDOWN_FILE"] = os.path.join(self.tmp, "cooldown.json")
+        env["KEEPDAG_ACCOUNTS_DIR"] = os.path.join(self.tmp, "accounts")
+        env["KEEPDAG_ROOT"] = root
         env["PYTHONDONTWRITEBYTECODE"] = "1"
         return env
 
@@ -69,7 +69,7 @@ class T223Acceptance(GitIsolatedCase):
 
     def _init_r1(self):
         res = self._run("tickets.py", self.r1, "init")
-        self.assertEqual(res.returncode, 0, "init with AC_ROOT=R1 failed: %s" % res.stderr[-2000:])
+        self.assertEqual(res.returncode, 0, "init with KEEPDAG_ROOT=R1 failed: %s" % res.stderr[-2000:])
         return res
 
     # item 2

@@ -20,7 +20,7 @@ class T216Acceptance(LoopCase):
     RUN_PY = r'''import json, os, sys
 ids = sys.argv[1:]   # testiface: sh -c '<cmd> "$@"' ac-test <ids>
 json.dump({"schema": 1, "ids": [{"id": i, "status": "pass"} for i in ids], "environment_suspect": []},
-          open(os.path.join(os.environ["AC_TEST_OUT"], "result.json"), "w"))
+          open(os.path.join(os.environ["KEEPDAG_TEST_OUT"], "result.json"), "w"))
 sys.exit(0)
 '''
 
@@ -33,7 +33,7 @@ sys.exit(1 if home.endswith("/agy/a1") and FAIL_AGY else 0)
 
     def setUp(self):
         super().setUp()
-        self.reg = self.env["AC_ACCOUNTS_DIR"]
+        self.reg = self.env["KEEPDAG_ACCOUNTS_DIR"]
         self.agy_dir = os.path.join(self.reg, "agy", "a1")
         os.makedirs(self.agy_dir)
         self._account({"cli": "agy", "kind": "login", "model": "m"})
@@ -245,7 +245,7 @@ class T217Acceptance(LoopCase):
     RUN_PY = r'''import json, os, sys
 ids = sys.argv[1:]
 json.dump({"schema": 1, "ids": [{"id": i, "status": "pass"} for i in ids], "environment_suspect": []},
-          open(os.path.join(os.environ["AC_TEST_OUT"], "result.json"), "w"))
+          open(os.path.join(os.environ["KEEPDAG_TEST_OUT"], "result.json"), "w"))
 sys.exit(0)
 '''
     MARK = " is gitignored and in the main checkout but not in devloop's worktrees"
@@ -316,7 +316,7 @@ sys.exit(0)
     # ------------------------------------------------------------ item 3
 
     def test_setup_copy_gives_no_row(self):
-        self.config(worktree_setup='mkdir -p web && cp "$AC_ROOT/web/.env.development.local" web/')
+        self.config(worktree_setup='mkdir -p web && cp "$KEEPDAG_ROOT/web/.env.development.local" web/')
         res, lines = self._doctor()
         self._check_run(res, lines, [".env"])
 
@@ -377,7 +377,7 @@ def finish(status, msg):
     log("end")
     rows = [dict({"id": i, "status": status}, **({"message": msg} if msg else {})) for i in ids]
     json.dump({"schema": 1, "ids": rows, "environment_suspect": []},
-              open(os.path.join(os.environ["AC_TEST_OUT"], "result.json"), "w"))
+              open(os.path.join(os.environ["KEEPDAG_TEST_OUT"], "result.json"), "w"))
     sys.exit(0 if status == "pass" else 1)
 log("start")
 if FAIL_ALONE:
@@ -552,18 +552,18 @@ if slot:
 with open(os.environ["SEEN_FILE"], "a") as fh:
     fh.write(json.dumps({"cmd": cmd, "ids": ids, "home": os.environ.get("HOME"), "slot": slot,
                          "held": held, "path": os.environ.get("PATH"), "cwd": os.getcwd(),
-                         "code_root": os.environ.get("AC_CODE_ROOT"),
+                         "code_root": os.environ.get("KEEPDAG_CODE_ROOT"),
                          "claude_dir": os.environ.get("CLAUDE_CONFIG_DIR")}) + "\n")
 if cmd == "run":
     json.dump({"schema": 1, "environment_suspect": [], "ids": [{"id": i, "status": "pass"} for i in ids]},
-              open(os.path.join(os.environ["AC_TEST_OUT"], "result.json"), "w"))
+              open(os.path.join(os.environ["KEEPDAG_TEST_OUT"], "result.json"), "w"))
 '''
 
 
 class RehearseUnits(LoopCase):
     def setUp(self):
         super().setUp()
-        self.reg = os.environ["AC_ACCOUNTS_DIR"]
+        self.reg = os.environ["KEEPDAG_ACCOUNTS_DIR"]
         self.seen = os.path.join(self.tmp, "seen.jsonl")
         self.env["SEEN_FILE"] = self.seen
         script = os.path.join(self.tmp, "seen.py")
@@ -684,7 +684,7 @@ class RehearseUnits(LoopCase):
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertTrue(res.stdout.rstrip().endswith("actl doctor --rehearse: 2 environments passed"),
                         res.stdout)
-        slot = os.path.join(os.environ["AC_MACHINE_DIR"], "slots", "slot-0")
+        slot = os.path.join(os.environ["KEEPDAG_MACHINE_DIR"], "slots", "slot-0")
         calls = self.calls()
         self.assertEqual(len(calls), 4)
         for c in calls:
@@ -708,13 +708,13 @@ class RehearseUnits(LoopCase):
 
     def test_slot_is_given_back_and_environ_restored_in_process(self):
         self.config(machine_slots=1)
-        with mock.patch.dict(os.environ, {"AC_ROOT": self.proj}), \
+        with mock.patch.dict(os.environ, {"KEEPDAG_ROOT": self.proj}), \
                 mock.patch("sys.stdout"), \
                 mock.patch.object(rehearse, "environments", return_value=[]):
             os.environ.pop("DEVLOOP_SLOT", None)
             self.assertEqual(rehearse.main(self.proj), 0)
             self.assertNotIn("DEVLOOP_SLOT", os.environ)
-        fd = os.open(os.path.join(os.environ["AC_MACHINE_DIR"], "slots", "slot-0"), os.O_RDWR)
+        fd = os.open(os.path.join(os.environ["KEEPDAG_MACHINE_DIR"], "slots", "slot-0"), os.O_RDWR)
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)   # free again
         finally:
@@ -726,7 +726,7 @@ class RehearseUnits(LoopCase):
 # when another run holds the shared folder.
 PAIR_RUN = r'''
 import json, os, sys, time
-ids, me = sys.argv[1:], os.path.basename(os.environ["AC_CODE_ROOT"])
+ids, me = sys.argv[1:], os.path.basename(os.environ["KEEPDAG_CODE_ROOT"])
 ok = True
 race = os.environ.get("RACE_DIR")
 if race:
@@ -745,7 +745,7 @@ else:
     ok = len(os.listdir(marks)) == 2
 json.dump({"schema": 1, "environment_suspect": [],
            "ids": [{"id": i, "status": "pass" if ok else "fail"} for i in ids]},
-          open(os.path.join(os.environ["AC_TEST_OUT"], "result.json"), "w"))
+          open(os.path.join(os.environ["KEEPDAG_TEST_OUT"], "result.json"), "w"))
 sys.exit(0 if ok else 1)
 '''
 

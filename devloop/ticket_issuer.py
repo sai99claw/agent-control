@@ -1667,7 +1667,7 @@ class Issuer:
         # devloop.sandbox on but unusable (#44): an env page, never an unsandboxed agent
         sandbox_check(self.cfg)
         p = agents.start(self.cfg, role, agents.render(template, values), cwd, run_dir, timeout,
-                         extra_env={"DEVLOOP_TICKET": self.id, "AC_CODE_ROOT": cwd},
+                         extra_env={"DEVLOOP_TICKET": self.id, "KEEPDAG_CODE_ROOT": cwd},
                          effort=t.get("effort") if role == "worker" else None, round_no=r,
                          chain_role=chain, on_quota=self.on_quota, first=first,
                          before_spawn=lambda: (self.check_handoff(), self.remake_tree(

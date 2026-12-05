@@ -653,8 +653,8 @@ class RemindUnits(LoopCase):
         self.assertTrue(all(line.startswith("ticket_controller: reminder") for line in lines))
 
 
-class AgentControlRelease(GitIsolatedCase):
-    """scripts/release.sh, agent-control's own devloop.release: prints the landing commit's Release: trailer."""
+class KeepDAGRelease(GitIsolatedCase):
+    """scripts/release.sh, KeepDAG's own devloop.release: prints the landing commit's Release: trailer."""
 
     MSG = "devloop: release record for group g1\n\nRelease: 20261128-g1\nTickets: 1,2"
 
@@ -695,7 +695,7 @@ class AgentControlRelease(GitIsolatedCase):
         self.assertEqual(self.git("tag", "-l"), "")
         self.assertNotIn("not pushed", res.stderr)
 
-    def test_agent_control_config_names_it(self):
+    def test_keepdag_config_names_it(self):
         with open(os.path.join(HOME, "board", "config.json")) as fh:
             self.assertEqual(json.load(fh)["devloop"]["release"], "sh scripts/release.sh")
 
@@ -771,7 +771,7 @@ class T54Acceptance(unittest.TestCase):
     """#54: git-using test classes run git with an isolated configuration (empty global, no
     system, identity t / t@t), so a machine's global or system git settings never reach them."""
 
-    NESTED = ("TheHappyPath", "PoolRules", "GitRules", "AgentControlRelease")
+    NESTED = ("TheHappyPath", "PoolRules", "GitRules", "KeepDAGRelease")
 
     def base(self):
         cls = globals().get("GitIsolatedCase")
@@ -796,7 +796,7 @@ class T54Acceptance(unittest.TestCase):
     def test_item1_base_class_and_subclasses(self):
         cls = self.base()
         self.assertTrue(issubclass(cls, unittest.TestCase), "GitIsolatedCase is not a unittest.TestCase")
-        for name in ("LoopCase", "PoolRules", "GitRules", "AgentControlRelease"):
+        for name in ("LoopCase", "PoolRules", "GitRules", "KeepDAGRelease"):
             self.assertTrue(issubclass(globals()[name], cls), "%s is not a subclass of GitIsolatedCase" % name)
 
     def test_items2_3_environment_inside_and_restored_after(self):

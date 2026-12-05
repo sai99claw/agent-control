@@ -1,5 +1,5 @@
 #!/bin/sh
-# agent-control's own release (board/config.json devloop.release; D-079: green lands and releases).
+# KeepDAG's own release (board/config.json devloop.release; D-079: green lands and releases).
 # When this runs, main already points at DEVLOOP_RELEASE_SHA and was pushed; projects take A by
 # pulling main. The release is recorded by devloop on the landing commit as the trailers
 # `Release:` / `Tickets:` (D-104); this script prints that name and makes no tag.

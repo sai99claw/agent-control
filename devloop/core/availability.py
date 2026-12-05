@@ -2,7 +2,7 @@
 a role's chain is picked, instead of trusting a stored quota `until`.
 
 devloop.availability (null = off, the default) is a shell command the project provides. devloop runs
-it with `sh -c` in the project root (cfg.env(): AC_ROOT, AC_COOLDOWN_FILE, AC_MACHINE_DIR, ...),
+it with `sh -c` in the project root (cfg.env(): KEEPDAG_ROOT, KEEPDAG_COOLDOWN_FILE, KEEPDAG_MACHINE_DIR, ...),
 at most PROBE_TIMEOUT seconds, and reads one JSON object from its stdout:
 
     {"rows": [{"account": "<adapter account id>", "usable": true, "resets_at": "<iso>" | null},

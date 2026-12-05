@@ -1,6 +1,6 @@
 # Dev loop v2 (`devloop/`) — five scripts, one pool, one DAG
 
-Status: **the loop of agent-control** since D-085 (rules in force: `docs/DECISIONS.md`). The old loop
+Status: **the loop of KeepDAG** since D-085 (rules in force: `docs/DECISIONS.md`). The old loop
 (`auto-fix.sh`, `apply.sh`, `gate.sh`, `review.sh`, `schedule.py`, `land.sh`) was removed at the
 cut-over; it is in git history. This page replaces the earlier draft (one `actl run` + three stages), which the user
 superseded with the plan below.
@@ -36,7 +36,7 @@ No script polls another; each records its outcome in the pool and exits.
 
 ## 3. State
 
-- **Pool** = a git repository (`pools/<project>`, a sub repo of agent-control): `tickets/<id>.json`,
+- **Pool** = a git repository (`pools/<project>`, a sub repo of KeepDAG): `tickets/<id>.json`,
   `dag.json`, `groups/<gid>.json`, `inbox/<page>.json`. Read = sync first. Write = change, commit,
   push; a rejected push re-reads and applies the change again (a change is a function, never a saved
   diff). One machine: an flock serialises the shared working copy.

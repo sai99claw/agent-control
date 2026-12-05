@@ -43,7 +43,7 @@ class ProjectConfigCases(Sandbox):
     }
 
     def actl(self, *args):
-        return subprocess.run(["sh", os.path.join(self.ac_home, "bin", "actl"), *args],
+        return subprocess.run(["sh", os.path.join(self.keepdag_home, "bin", "actl"), *args],
                               cwd=self.repo, env=self.env(),
                               capture_output=True, text=True, timeout=TIMEOUT)
 
@@ -158,7 +158,7 @@ class ProjectConfigCases(Sandbox):
         self.assertEqual(len(rows), 1, self.say(gone))
         self.assertIn("remove this hook entry from .claude/settings.json by hand", rows[0])
         self.assertIn("SessionStart -> sh %s/scripts/session-hook.sh"
-                      % os.path.realpath(self.ac_home), rows[0], self.say(gone))
+                      % os.path.realpath(self.keepdag_home), rows[0], self.say(gone))
         self.assertNotIn("actl hooks", gone.stdout, self.say(gone))
 
 

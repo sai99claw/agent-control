@@ -1,7 +1,7 @@
 """Worktrees devloop creates, set up by the project's devloop.worktree_setup (D-091 item 10).
 
 A worktree that did not exist before is set up right after it is created: the setup command
-runs with cwd = the worktree and AC_ROOT = the project root, its output kept in
+runs with cwd = the worktree and KEEPDAG_ROOT = the project root, its output kept in
 <worktrees>/runs/setup/<folder name>.log. A setup that fails (or runs past SETUP_TIMEOUT) raises
 SetupFailed and the worktree is removed again (a branch it was on stays). A reused worktree is
 not set up again.

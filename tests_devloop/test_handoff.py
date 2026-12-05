@@ -30,8 +30,8 @@ class T177Acceptance(LoopCase):
         for name in ("DEVLOOP_TICKET", "DEVLOOP_GROUP", "DEVLOOP_SLOT"):
             os.environ.pop(name, None)
             self.env.pop(name, None)
-        os.environ["AC_ROOT"] = self.proj
-        self.cool = os.environ["AC_COOLDOWN_FILE"]
+        os.environ["KEEPDAG_ROOT"] = self.proj
+        self.cool = os.environ["KEEPDAG_COOLDOWN_FILE"]
 
     # ---------------------------------------------------------------- helpers
 
@@ -385,7 +385,7 @@ class T211Acceptance(LoopCase):
         for name in ("DEVLOOP_TICKET", "DEVLOOP_GROUP", "DEVLOOP_SLOT"):
             os.environ.pop(name, None)
             self.env.pop(name, None)
-        os.environ["AC_ROOT"] = self.proj
+        os.environ["KEEPDAG_ROOT"] = self.proj
         self.wt = os.path.join(self.tmp, "wt")
 
     # ---------------------------------------------------------------- helpers (copied from T177Acceptance)
@@ -794,7 +794,7 @@ class FreshRestartUnits(LoopCase):
             os.environ.pop(k, None)
         for k in [k for k in self.env if k.startswith("DEVLOOP_")]:
             self.env.pop(k, None)
-        os.environ["AC_ROOT"] = self.proj
+        os.environ["KEEPDAG_ROOT"] = self.proj
 
     def handoff(self, *argv):
         import tickets

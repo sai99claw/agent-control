@@ -5,7 +5,7 @@ Oracle: docs/design/project-runnable-entries.md section 4 ("The five commands" t
 objective. Expected values are computed from fixture sources written here (marker
 comments locate the line numbers), never from a previous adapter run.
 
-Each case builds a throwaway project under a tempdir (AC_ROOT == AC_CODE_ROOT) and runs
+Each case builds a throwaway project under a tempdir (KEEPDAG_ROOT == KEEPDAG_CODE_ROOT) and runs
 the adapter as a child process with `subprocess.run(timeout=...)`.
 """
 
@@ -19,7 +19,7 @@ import textwrap
 import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from control_harness import AC_HOME, SCRIPTS  # noqa: E402
+from control_harness import KEEPDAG_HOME, SCRIPTS  # noqa: E402
 
 
 class AdapterResultCases(unittest.TestCase):
@@ -99,12 +99,12 @@ class AdapterResultCases(unittest.TestCase):
         return script
 
     def _adapter(self, *argv, out="out"):
-        env = {k: v for k, v in os.environ.items() if not k.startswith("AC_")}
+        env = {k: v for k, v in os.environ.items() if not k.startswith("KEEPDAG_")}
         out_dir = os.path.join(self.root, out)
         os.makedirs(out_dir, exist_ok=True)
-        env.update({"AC_HOME": AC_HOME, "AC_ROOT": self.root, "AC_CODE_ROOT": self.root,
-                    "AC_TEST_OUT": out_dir, "AC_TEST_MODE": "branch",
-                    "AC_TICKET": "", "AC_RUN_ID": "", "AC_TEST_TIMEOUT": "100"})
+        env.update({"KEEPDAG_HOME": KEEPDAG_HOME, "KEEPDAG_ROOT": self.root, "KEEPDAG_CODE_ROOT": self.root,
+                    "KEEPDAG_TEST_OUT": out_dir, "KEEPDAG_TEST_MODE": "branch",
+                    "KEEPDAG_TICKET": "", "KEEPDAG_RUN_ID": "", "KEEPDAG_TEST_TIMEOUT": "100"})
         proc = subprocess.run(
             [sys.executable, self._script()] + list(argv),
             cwd=self.root, env=env, capture_output=True, text=True, timeout=self.TIMEOUT)
@@ -195,12 +195,12 @@ class T206Acceptance(unittest.TestCase):
 
     Expected values come from the ticket's acceptance items and the fixture reports below
     (node 22.23.5 junit shapes, measured and trimmed; SUITEFILE and ROOTSUITE synthetic),
-    never from an adapter run. The fake runner writes reports[$AC_JUNIT_FILE] to $AC_JUNIT_XML.
+    never from an adapter run. The fake runner writes reports[$KEEPDAG_JUNIT_FILE] to $KEEPDAG_JUNIT_XML.
     """
 
     TIMEOUT = 120
     ROW_KEYS = {"id", "status", "message", "exception", "file", "line", "seconds", "traceback"}
-    RESULT_KEYS = {"schema", "command", "ac_test_mode", "started", "seconds", "ids",
+    RESULT_KEYS = {"schema", "command", "keepdag_test_mode", "started", "seconds", "ids",
                    "environment_suspect", "log"}
 
     TREE = (
@@ -241,7 +241,7 @@ class T206Acceptance(unittest.TestCase):
         import sys
 
         here = os.path.dirname(os.path.abspath(__file__))
-        name, xml = os.environ.get("AC_JUNIT_FILE", ""), os.environ.get("AC_JUNIT_XML", "")
+        name, xml = os.environ.get("KEEPDAG_JUNIT_FILE", ""), os.environ.get("KEEPDAG_JUNIT_XML", "")
         with open(os.path.join(here, "calls.txt"), "a", encoding="utf-8") as handle:
             handle.write(name + "\\n")
         with open(os.path.join(here, "env.txt"), "a", encoding="utf-8") as handle:
@@ -309,9 +309,9 @@ class T206Acceptance(unittest.TestCase):
         out_dir = os.path.join(tmp, out)
         os.makedirs(out_dir, exist_ok=True)
         env = {k: v for k, v in os.environ.items()
-               if not k.startswith("AC_") and not k.startswith("DEVLOOP_")}
-        env.update({"AC_ROOT": code, "AC_CODE_ROOT": code, "AC_TEST_OUT": out_dir,
-                    "AC_TEST_MODE": "branch"})
+               if not k.startswith("KEEPDAG_") and not k.startswith("DEVLOOP_")}
+        env.update({"KEEPDAG_ROOT": code, "KEEPDAG_CODE_ROOT": code, "KEEPDAG_TEST_OUT": out_dir,
+                    "KEEPDAG_TEST_MODE": "branch"})
         proc = subprocess.run(["python3", self._script(script)] + list(argv), cwd=code, env=env,
                               capture_output=True, text=True, timeout=self.TIMEOUT)
         path = os.path.join(out_dir, "result.json")
@@ -547,14 +547,14 @@ class T206Acceptance(unittest.TestCase):
             self.assertEqual(set(row), self.ROW_KEYS)
         self.assertEqual(result["schema"], 1)
         self.assertEqual(result["command"], "run")
-        self.assertEqual(result["ac_test_mode"], "branch")
+        self.assertEqual(result["keepdag_test_mode"], "branch")
         self.assertEqual(result["environment_suspect"], [])
         self.assertEqual(result["log"], "run.log")
 
     @unittest.skipUnless(shutil.which("node"), "node not on PATH")
     def test_v14_node_test_end_to_end(self):
-        command = ('node --test --test-reporter=junit --test-reporter-destination="$AC_JUNIT_XML" '
-                   '"$AC_JUNIT_FILE"')
+        command = ('node --test --test-reporter=junit --test-reporter-destination="$KEEPDAG_JUNIT_XML" '
+                   '"$KEEPDAG_JUNIT_FILE"')
         tmp = self._project(None, config={"tests": {"adapter": "junit", "junit": {
             "files": ["test/**/*.test.mjs"], "command": command}}})
         path = os.path.join(tmp, "code", "test", "tree.test.mjs")
@@ -579,8 +579,8 @@ class AdapterParallelCases(unittest.TestCase):
     """#169 test-plan arms the worker's tests/test_adapter_unittest.py does not cover.
 
     The A1-A4 arms live once, in the worker's Parallel / ProcessCount cases. Fixture modules
-    are written under the tempdir; a fake cgroup v2 dir and meminfo there (AC_CGROUP_ROOT /
-    AC_MEMINFO) keep memory from limiting N. Nothing under /sys is written.
+    are written under the tempdir; a fake cgroup v2 dir and meminfo there (KEEPDAG_CGROUP_ROOT /
+    KEEPDAG_MEMINFO) keep memory from limiting N. Nothing under /sys is written.
     """
 
     TIMEOUT = 120
@@ -641,17 +641,17 @@ class AdapterParallelCases(unittest.TestCase):
 
     def _full(self, cg=None):
         import time
-        env = {k: v for k, v in os.environ.items() if not k.startswith("AC_")}
+        env = {k: v for k, v in os.environ.items() if not k.startswith("KEEPDAG_")}
         out_dir = os.path.join(self.root, "out")
         shutil.rmtree(out_dir, True)
         os.makedirs(out_dir)
         if os.path.exists(self.stamps):
             os.remove(self.stamps)
-        env.update({"AC_HOME": AC_HOME, "AC_ROOT": self.root, "AC_CODE_ROOT": self.root,
-                    "AC_TEST_OUT": out_dir, "AC_TEST_MODE": "full",
-                    "AC_TICKET": "", "AC_RUN_ID": "", "AC_TEST_TIMEOUT": "100",
-                    "AC_CGROUP_ROOT": cg or self._cgroup(free_mib=100 * self._peak()),
-                    "AC_MEMINFO": os.path.join(self.root, "meminfo")})
+        env.update({"KEEPDAG_HOME": KEEPDAG_HOME, "KEEPDAG_ROOT": self.root, "KEEPDAG_CODE_ROOT": self.root,
+                    "KEEPDAG_TEST_OUT": out_dir, "KEEPDAG_TEST_MODE": "full",
+                    "KEEPDAG_TICKET": "", "KEEPDAG_RUN_ID": "", "KEEPDAG_TEST_TIMEOUT": "100",
+                    "KEEPDAG_CGROUP_ROOT": cg or self._cgroup(free_mib=100 * self._peak()),
+                    "KEEPDAG_MEMINFO": os.path.join(self.root, "meminfo")})
         script = os.path.join(SCRIPTS, "adapter-unittest.py")
         self.assertTrue(os.path.isfile(script), script)
         clock = time.monotonic()

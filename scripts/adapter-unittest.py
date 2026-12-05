@@ -4,8 +4,8 @@
     printf '%s\\n' scripts/event.py | python3 scripts/adapter-unittest.py select --mode branch
     printf '%s\\n' tests/test_event.py | python3 scripts/adapter-unittest.py loadable
     python3 scripts/adapter-unittest.py select --mode base
-    AC_TEST_OUT=<dir> python3 scripts/adapter-unittest.py run test_event test_land.RefuseTest
-    AC_TEST_OUT=<dir> python3 scripts/adapter-unittest.py full
+    KEEPDAG_TEST_OUT=<dir> python3 scripts/adapter-unittest.py run test_event test_land.RefuseTest
+    KEEPDAG_TEST_OUT=<dir> python3 scripts/adapter-unittest.py full
 
 **One runner in A**: `status.py run-tests` used to own the in-process unittest run; it moved here
 and the shim is gone (#162: the gate calls `scripts/testiface.py`, whose built-in `select` / `run` /
@@ -14,15 +14,15 @@ suspects, `environment_fail_fast_threshold`) and `LogStream` moved here verbatim
 (`suspect_row`, `parse_environment_suspects`) stays in `status.py`, which `scripts/testiface.py` imports too.
 
 ## Environment (§4)
-`AC_ROOT` (whose `board/config.json` carries `tests.unittest`; unset = cwd's main repo root),
-`AC_CODE_ROOT` (tree under test; unset = cwd's `git --show-toplevel`), `AC_TEST_OUT` (required for
-`run` / `full`: missing → rc 2), `AC_TEST_MODE` (copied into `result.json`), `AC_TICKET`,
-`AC_RUN_ID`, `AC_TEST_TIMEOUT` (A enforces it from outside; the adapter only reads its config).
+`KEEPDAG_ROOT` (whose `board/config.json` carries `tests.unittest`; unset = cwd's main repo root),
+`KEEPDAG_CODE_ROOT` (tree under test; unset = cwd's `git --show-toplevel`), `KEEPDAG_TEST_OUT` (required for
+`run` / `full`: missing → rc 2), `KEEPDAG_TEST_MODE` (copied into `result.json`), `KEEPDAG_TICKET`,
+`KEEPDAG_RUN_ID`, `KEEPDAG_TEST_TIMEOUT` (A enforces it from outside; the adapter only reads its config).
 
 ## Exit codes (one meaning each)
 0 every id pass/skip/xfail · 1 any fail/error · 86 `environment_suspect` non-empty (rows in the file; sources: statistical, declared, and
 `machine` = a fail/error row whose message or traceback names `MACHINE_MARKERS`) ·
-2 could not run (no `AC_TEST_OUT`, zero ids, no code root, nothing discovered) · 3 `select` had
+2 could not run (no `KEEPDAG_TEST_OUT`, zero ids, no code root, nothing discovered) · 3 `select` had
 nothing to select (stderr says why).
 
 ## `result.json` (schema 1)
@@ -34,7 +34,7 @@ tests`. No row here carries `finished: false` (the mark for a test the run's tim
 which the caller then does not count red): a run that reaches its limit is stopped from outside. A skip without a reason is an `error` with message
 `skip without reason` for the same reason. A `@unittest.expectedFailure` method whose body fails is
 `xfail` (message `expected failure`), not `pass`; one whose body passes is `fail` (`unexpected success`). `file` / `line` are the innermost traceback frame inside a
-test file under the roots (`tests.unittest.pattern`), relative to `AC_CODE_ROOT` — what verify-case
+test file under the roots (`tests.unittest.pattern`), relative to `KEEPDAG_CODE_ROOT` — what verify-case
 classifies on (C7); a helper module's frame is never the answer.
 
 ## `loadable`
@@ -46,7 +46,7 @@ import, is left out; the caller guesses for it as before.
 
 ## `full` in parallel (#169, D-073 / D-074)
 `full` runs one shard per discovered module — `adapter-unittest.py run <module>` with its own
-`AC_TEST_OUT=<out>/shard-<k>/` (and `AC_TEST_SHARD=1`: cwd = code root, as `full` has it) — at most
+`KEEPDAG_TEST_OUT=<out>/shard-<k>/` (and `KEEPDAG_TEST_SHARD=1`: cwd = code root, as `full` has it) — at most
 N at once, longest-known module first (`<reports_dir>/test-times.json`, `{module: seconds}`, written
 after every `full`; absent = discovery order), then `tests.unittest.serial` one at a time. The shards
 merge into one `result.json` (ids in shard order, `seconds` = wall, suspects concatenated, rc from
@@ -527,7 +527,7 @@ def load_names(loader, names):
 
 def result_doc(command, started, seconds, rows, suspects, log):
     return {"schema": SCHEMA, "command": command,
-            "ac_test_mode": os.environ.get("AC_TEST_MODE") or None,
+            "keepdag_test_mode": os.environ.get("KEEPDAG_TEST_MODE") or None,
             "started": started, "seconds": seconds, "ids": rows,
             "environment_suspect": [status.suspect_row(**{k: row.get(k) for k in status.SUSPECT_KEYS})
                                     for row in suspects],
@@ -559,7 +559,7 @@ def now():
 
 
 def code_root():
-    override = os.environ.get("AC_CODE_ROOT")
+    override = os.environ.get("KEEPDAG_CODE_ROOT")
     if override:
         return os.path.abspath(os.path.expanduser(override))
     try:
@@ -572,7 +572,7 @@ def code_root():
 
 
 def settings():
-    """`tests.unittest` of `AC_ROOT/board/config.json`, defaults filled in."""
+    """`tests.unittest` of `KEEPDAG_ROOT/board/config.json`, defaults filled in."""
     tests = event.config(event.repo_root()).get("tests") or {}
     unit = tests.get("unittest") if isinstance(tests, dict) else None
     unit = unit if isinstance(unit, dict) else {}
@@ -610,9 +610,9 @@ def stall_limit():
 
 
 def run_timeout(command):
-    """The whole run's limit in seconds: the caller's `AC_TEST_TIMEOUT` (testiface always sets it),
+    """The whole run's limit in seconds: the caller's `KEEPDAG_TEST_TIMEOUT` (testiface always sets it),
     else `tests.timeout_seconds.<command>`, else testiface's default. A shard gets what is left."""
-    value = (os.environ.get("AC_TEST_TIMEOUT") or "").strip()
+    value = (os.environ.get("KEEPDAG_TEST_TIMEOUT") or "").strip()
     if value.isdigit() and int(value) > 0:
         return int(value)
     tests = event.config(event.repo_root()).get("tests") or {}
@@ -655,11 +655,11 @@ def process_count(cap):
     """`(N, the 'parallel: ' line)` (D-074 item 2). One core is left for the system; memory gives
     `floor(free / PER_PROCESS_PEAK_MIB)`; either below 1 → 1. `cap` (`tests.parallel`) only lowers N.
     Memory that cannot be read at all is said and taken as 1 — not as "plenty"."""
-    cgroup = os.environ.get("AC_CGROUP_ROOT") or DEFAULT_CGROUP_ROOT
-    meminfo = os.environ.get("AC_MEMINFO") or DEFAULT_MEMINFO
+    cgroup = os.environ.get("KEEPDAG_CGROUP_ROOT") or DEFAULT_CGROUP_ROOT
+    meminfo = os.environ.get("KEEPDAG_MEMINFO") or DEFAULT_MEMINFO
     cores = cgroup_cores(cgroup)
-    vm_stat = os.environ.get("AC_VM_STAT") or "vm_stat"
-    sysctl = os.environ.get("AC_SYSCTL") or "sysctl"
+    vm_stat = os.environ.get("KEEPDAG_VM_STAT") or "vm_stat"
+    sysctl = os.environ.get("KEEPDAG_SYSCTL") or "sysctl"
     free = available_bytes(cgroup, meminfo, vm_stat, sysctl)
     count = max(1, cores - 1)
     notes = []
@@ -857,7 +857,7 @@ def shard_result(job):
                 + machine_suspects([row], log_path)}, ""
     if job["rc"] is None:
         last = last_started(job)
-        return None, ("stopped %ds before the run's limit of %ds (AC_TEST_TIMEOUT / "
+        return None, ("stopped %ds before the run's limit of %ds (KEEPDAG_TEST_TIMEOUT / "
                       "tests.timeout_seconds); last test started: %s; stacks in %s"
                       % (job["margin"], job["timeout"], last,
                          os.path.join(job["out"], "console.txt")))
@@ -921,7 +921,7 @@ def merge_shards(jobs, log_path):
 
 def shard_jobs(modules, out_dir, argv_of, cwd, log_name, timeout):
     return [{"module": module, "argv": argv_of(module, os.path.join(out_dir, "shard-%d" % index)),
-             "cwd": cwd, "env": dict(os.environ, AC_TEST_OUT=os.path.join(out_dir,
+             "cwd": cwd, "env": dict(os.environ, KEEPDAG_TEST_OUT=os.path.join(out_dir,
                                                                           "shard-%d" % index)),
              "out": os.path.join(out_dir, "shard-%d" % index), "log": log_name,
              "timeout": timeout, "margin": stop_margin(timeout)}
@@ -975,14 +975,14 @@ def cmd_select(args):
     else:
         root = code_root()
         if not root:
-            return fail(2, "no code root: set AC_CODE_ROOT or run inside the tree under test")
+            return fail(2, "no code root: set KEEPDAG_CODE_ROOT or run inside the tree under test")
         files = [line.strip() for line in sys.stdin.read().splitlines() if line.strip()]
         if not files:
             return fail(3, "select --mode branch: no changed files on stdin")
         out = []
         for path in files:
             out.extend(select_one(path, conf, root))
-        # The map is read from `AC_ROOT` (main's config), the tree is the branch: a branch that
+        # The map is read from `KEEPDAG_ROOT` (main's config), the tree is the branch: a branch that
         # deletes a test module still meets main's rows naming it (#166). Only a module this
         # same diff deletes is dropped, out loud; an id that never had a file stays and fails.
         gone = {test_id(path, conf) for path in files
@@ -1024,7 +1024,7 @@ def cmd_loadable(args):
     import importlib
     root = code_root()
     if not root:
-        return fail(2, "no code root: set AC_CODE_ROOT or run inside the tree under test")
+        return fail(2, "no code root: set KEEPDAG_CODE_ROOT or run inside the tree under test")
     files = [line.strip() for line in sys.stdin.read().splitlines() if line.strip()]
     if not files:
         return fail(3, "loadable: no files on stdin")
@@ -1051,12 +1051,12 @@ def cmd_loadable(args):
 
 
 def cmd_run(args):
-    out_dir = os.environ.get("AC_TEST_OUT")
+    out_dir = os.environ.get("KEEPDAG_TEST_OUT")
     if not out_dir:
-        return fail(2, "AC_TEST_OUT is not set: no place for result.json")
+        return fail(2, "KEEPDAG_TEST_OUT is not set: no place for result.json")
     root = code_root()
     if not root:
-        return fail(2, "no code root: set AC_CODE_ROOT or run inside the tree under test")
+        return fail(2, "no code root: set KEEPDAG_CODE_ROOT or run inside the tree under test")
     if args.command == "run" and not args.ids:
         # Exit 0 with zero ids is the one thing `run` must never do (§4).
         return fail(2, "run: no ids given")

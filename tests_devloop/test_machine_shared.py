@@ -20,7 +20,7 @@ from core import machine  # noqa: E402
 
 
 class T224Acceptance(LoopCase):
-    """Two projects (P1 = the harness project, P2 made here) sharing AC_MACHINE_DIR = <tmp>/machine."""
+    """Two projects (P1 = the harness project, P2 made here) sharing KEEPDAG_MACHINE_DIR = <tmp>/machine."""
 
     def setUp(self):
         super().setUp()
@@ -32,7 +32,7 @@ class T224Acceptance(LoopCase):
         for key in [k for k in self.env if k.startswith("DEVLOOP_")]:
             self.env.pop(key)
         self.machine = os.path.join(self.tmp, "machine")
-        self.env["AC_MACHINE_DIR"] = os.environ["AC_MACHINE_DIR"] = self.machine
+        self.env["KEEPDAG_MACHINE_DIR"] = os.environ["KEEPDAG_MACHINE_DIR"] = self.machine
         self.slots_dir = os.path.join(self.machine, "slots")
         self.p1 = self.proj
         self.p2 = os.path.join(self.tmp, "proj2")
@@ -87,13 +87,13 @@ class T224Acceptance(LoopCase):
             os.close(fd)
 
     def _p2_env(self, **extra):
-        env = dict(self.env, AC_ROOT=self.p2)
+        env = dict(self.env, KEEPDAG_ROOT=self.p2)
         env.update(extra)
         return env
 
     def _run(self, proj, script, *args, timeout=120, env=None):
         return subprocess.run(["python3", os.path.join(LOOP, script)] + list(args), cwd=proj,
-                              env=env or dict(self.env, AC_ROOT=proj), capture_output=True, text=True,
+                              env=env or dict(self.env, KEEPDAG_ROOT=proj), capture_output=True, text=True,
                               timeout=timeout)
 
     def _machine_module(self):
@@ -106,13 +106,13 @@ class T224Acceptance(LoopCase):
     def test_item1_folder_from_the_variable_or_the_user_database_home(self):
         import pwd
         machine = self._machine_module()
-        self.assertEqual(machine.ENV, "AC_MACHINE_DIR")
+        self.assertEqual(machine.ENV, "KEEPDAG_MACHINE_DIR")
         target = os.path.join(self.tmp, "not-made", "machine")
-        os.environ["AC_MACHINE_DIR"] = target
+        os.environ["KEEPDAG_MACHINE_DIR"] = target
         self.assertEqual(machine.folder(), target)
-        os.environ["AC_MACHINE_DIR"] = os.path.join("relative", "m")
+        os.environ["KEEPDAG_MACHINE_DIR"] = os.path.join("relative", "m")
         self.assertEqual(machine.folder(), os.path.abspath(os.path.join("relative", "m")))
-        os.environ["AC_MACHINE_DIR"] = target
+        os.environ["KEEPDAG_MACHINE_DIR"] = target
         machine.folder()
         self.assertFalse(os.path.exists(os.path.join(self.tmp, "not-made")), "folder() made the folder")
         fake_home = os.path.join(self.tmp, "fake-home")
@@ -120,11 +120,11 @@ class T224Acceptance(LoopCase):
         for unset in (True, False):
             with self.subTest(unset=unset):
                 if unset:
-                    os.environ.pop("AC_MACHINE_DIR", None)
+                    os.environ.pop("KEEPDAG_MACHINE_DIR", None)
                 else:
-                    os.environ["AC_MACHINE_DIR"] = ""
+                    os.environ["KEEPDAG_MACHINE_DIR"] = ""
                 os.environ["HOME"] = fake_home
-                want = os.path.join(pwd.getpwuid(os.getuid()).pw_dir, ".agent-control", "machine")
+                want = os.path.join(pwd.getpwuid(os.getuid()).pw_dir, ".keepdag", "machine")
                 self.assertEqual(machine.folder(), want)
                 self.assertEqual(os.listdir(fake_home), [], "folder() made something under $HOME")
 
@@ -142,13 +142,13 @@ class T224Acceptance(LoopCase):
 
     def test_item3_config_env_carries_the_machine_folder(self):
         self._set(self.p1, machine_slots=1)
-        os.environ["AC_MACHINE_DIR"] = os.path.join("relative", "m")
-        got = self._cfg(self.p1).env().get("AC_MACHINE_DIR")
+        os.environ["KEEPDAG_MACHINE_DIR"] = os.path.join("relative", "m")
+        got = self._cfg(self.p1).env().get("KEEPDAG_MACHINE_DIR")
         self.assertEqual(got, os.path.abspath(os.path.join("relative", "m")))
-        os.environ.pop("AC_MACHINE_DIR")
+        os.environ.pop("KEEPDAG_MACHINE_DIR")
         import pwd
-        got = self._cfg(self.p1).env().get("AC_MACHINE_DIR")
-        self.assertEqual(got, os.path.join(pwd.getpwuid(os.getuid()).pw_dir, ".agent-control", "machine"))
+        got = self._cfg(self.p1).env().get("KEEPDAG_MACHINE_DIR")
+        self.assertEqual(got, os.path.join(pwd.getpwuid(os.getuid()).pw_dir, ".keepdag", "machine"))
 
     # ------------------------------------------------------------ item 4
 
@@ -296,7 +296,7 @@ class T224Acceptance(LoopCase):
         log = os.path.join(self.tmp, "intervals.txt")
         procs = []
         for proj in (self.p1, self.p2):
-            env = dict(self.env, AC_ROOT=proj, FAKE_INTERVALS=log, FAKE_HOLD="1.5")
+            env = dict(self.env, KEEPDAG_ROOT=proj, FAKE_INTERVALS=log, FAKE_HOLD="1.5")
             out = open(os.path.join(self.tmp, "controller-%s.log" % os.path.basename(proj)), "w+")
             self.addCleanup(out.close)
             proc = subprocess.Popen(["python3", os.path.join(LOOP, "ticket_controller.py")], cwd=proj,

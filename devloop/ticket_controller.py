@@ -52,11 +52,11 @@ fix_retry, running jobs go on, landing and releases are not held. The live recor
 runs/live/hold-memory.json says so while it lasts, and a run without --forever whose work only
 waits for memory ends with the idle page's first line saying why.
 
-When agent-control's HEAD (the checkout its own code runs from) moves under a running controller
+When KeepDAG's HEAD (the checkout its own code runs from) moves under a running controller
 (#227), no new issuer, regression, fixer, memory_keeper or release starts and no verified group
 lands; collecting ended jobs, groups, merges of main and pages go on. Once every job this
 controller started has ended, it releases controller.lock and replaces its process image with the
-new code (same pid and arguments); the sha it runs is in controller.lock's "ac_sha".
+new code (same pid and arguments); the sha it runs is in controller.lock's "keepdag_sha".
 
 Everything it knows is in the pool and in git, so a restart picks up where it was; issuers,
 regressions, fixers and release jobs run detached and are adopted by the next controller.
@@ -96,7 +96,7 @@ from controller.regression import RegressionMixin, flaky_entries, flaky_line, re
 from controller.release import ReleaseMixin, release_ask  # noqa: E402,F401
 
 HOLD = "hold-memory"   # #145: the live record kept while memory is short
-RESTART = "restart"    # #227: run()'s result when agent-control moved and this controller's jobs ended
+RESTART = "restart"    # #227: run()'s result when KeepDAG moved and this controller's jobs ended
 
 
 class Controller(GroupsMixin, RegressionMixin, LandingMixin, ReleaseMixin, DispatchMixin):
@@ -106,10 +106,10 @@ class Controller(GroupsMixin, RegressionMixin, LandingMixin, ReleaseMixin, Dispa
     restart_to = None               # #227 default, also for Controllers built without __init__ in tests
     rules = phase.ITERATE           # D-114: what this tick's phase runs; tick() reads it from the pool
 
-    def __init__(self, cfg, pool, ac_sha=None):
+    def __init__(self, cfg, pool, keepdag_sha=None):
         self.cfg, self.pool = cfg, pool
-        self.ac_sha = ac_sha        # #227: agent-control's HEAD at start (None: unknown)
-        self.restart_to = None      # #227: agent-control's new HEAD once a restart began
+        self.keepdag_sha = keepdag_sha        # #227: KeepDAG's HEAD at start (None: unknown)
+        self.restart_to = None      # #227: KeepDAG's new HEAD once a restart began
         self.home_watch = home_version.HeadWatch(cfg.home)   # runs git only when HEAD's files moved
         self.repo = Git(cfg.root)
         self.children = {}          # key -> Popen, for jobs this process started
@@ -131,12 +131,12 @@ class Controller(GroupsMixin, RegressionMixin, LandingMixin, ReleaseMixin, Dispa
         return avail
 
     def check_home(self):
-        """#227: begin the restart (once) when agent-control's HEAD moved from the sha recorded at
+        """#227: begin the restart (once) when KeepDAG's HEAD moved from the sha recorded at
         start; an unreadable HEAD or an unknown recorded sha never begins one. A move whose diff
-        touches only memory files (agent-control's memory/ and the devloop.memory folder when it is
-        inside agent-control, #39) is taken as the new recorded sha instead. git runs only when
+        touches only memory files (KeepDAG's memory/ and the devloop.memory folder when it is
+        inside KeepDAG, #39) is taken as the new recorded sha instead. git runs only when
         HEAD's files changed since the last tick, or at least once a minute (HeadWatch)."""
-        if self.restart_to is not None or self.ac_sha is None:
+        if self.restart_to is not None or self.keepdag_sha is None:
             return
         watch = getattr(self, "home_watch", None)
         if watch is None or watch.home != self.cfg.home:
@@ -144,20 +144,20 @@ class Controller(GroupsMixin, RegressionMixin, LandingMixin, ReleaseMixin, Dispa
         if not watch.changed():
             return
         new = home_version.head(self.cfg.home)
-        if new is None or new == self.ac_sha:
+        if new is None or new == self.keepdag_sha:
             return
         paths = ["memory/"]
         folder = memory_folder_in(self.cfg.home, self.cfg.memory_dir)
         if folder and folder not in paths:
             paths.append(folder)
-        if home_version.only_under(self.cfg.home, self.ac_sha, new, paths):
-            self.ac_sha = new               # #39: a memory-only move is not new code
+        if home_version.only_under(self.cfg.home, self.keepdag_sha, new, paths):
+            self.keepdag_sha = new               # #39: a memory-only move is not new code
             return
         self.restart_to = new
         running = sum(1 for proc in self.children.values() if proc.poll() is None)
-        print("ticket_controller: agent-control moved from %s to %s: no new issuer or job starts; "
+        print("ticket_controller: KeepDAG moved from %s to %s: no new issuer or job starts; "
               "restarting on the new code once the jobs this controller started have ended (%d running)"
-              % (self.ac_sha[:12], new[:12], running), file=sys.stderr)
+              % (self.keepdag_sha[:12], new[:12], running), file=sys.stderr)
 
     def memory_line(self, avail):
         return ("memory short: %.1f GiB available, below devloop.min_free_memory_gib %g: no new agent "
@@ -364,13 +364,13 @@ def main(argv=None):
     try:
         cfg = Config()
         pool = pool_for(cfg)
-        ac_sha = home_version.head(cfg.home)    # #227: the agent-control commit this process runs
+        keepdag_sha = home_version.head(cfg.home)    # #227: the KeepDAG commit this process runs
         lock = osx.PidLock(os.path.join(cfg.worktree_root, "controller.lock")).acquire(
-            extra={"ac_sha": ac_sha})
+            extra={"keepdag_sha": keepdag_sha})
     except osx.OSFailure as exc:
         print("ticket_controller: %s" % exc, file=sys.stderr)
         return 2
-    ctl = Controller(cfg, pool, ac_sha=ac_sha)
+    ctl = Controller(cfg, pool, keepdag_sha=keepdag_sha)
     if stop_asked:
         ctl.stopping = True
     line, warnings = home_version.check(cfg.home)
@@ -405,7 +405,7 @@ def main(argv=None):
     try:
         os.execv(sys.executable, [sys.executable, os.path.join(cfg.home, "devloop", "ticket_controller.py")] + argv)
     except OSError as exc:
-        why = "cannot restart on agent-control %s: %s" % (ctl.restart_to[:12], exc)
+        why = "cannot restart on KeepDAG %s: %s" % (ctl.restart_to[:12], exc)
         print("ticket_controller: %s" % why, file=sys.stderr)
         stopped_page(pool, why)
     return 2

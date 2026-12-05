@@ -11,7 +11,7 @@ import unittest
 from unittest import mock
 
 from loop_harness import LOOP, ROLES, LoopCase
-from core import accounts, agents, osx, sandbox
+from core import accounts, agents, osx, sandbox, userdir
 from core.config import Config
 
 sys.path.insert(0, os.path.join(os.path.dirname(LOOP), "scripts"))
@@ -32,6 +32,13 @@ def tmpdir(case):
 
 
 class WrapTest(unittest.TestCase):
+    def setUp(self):
+        # wrap_for resolves the default accounts registry: never move the real home's old-named
+        # folder (D-128, core/userdir.py)
+        stay = mock.patch.object(userdir, "migrate", lambda home: None)
+        stay.start()
+        self.addCleanup(stay.stop)
+
     def test_off_leaves_argv_unchanged(self):
         argv = ["claude", "-p", "--output-format", "json"]
         for cfg in (None, Cfg(), Cfg(sandbox=None), Cfg(sandbox="off")):
@@ -195,7 +202,7 @@ class SpawnTest(LoopCase):
 
     def setUp(self):
         super().setUp()
-        patch = mock.patch.dict(os.environ, {"AC_ROOT": self.proj})
+        patch = mock.patch.dict(os.environ, {"KEEPDAG_ROOT": self.proj})
         patch.start()
         self.addCleanup(patch.stop)
         os.environ.pop("DEVLOOP_SLOT", None)

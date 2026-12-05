@@ -7,7 +7,7 @@
     project_config.py init    [<root>] [--print-agents]   # write a version-2 file of defaults; rc 2 when one exists
     project_config.py init    [<root>] --interactive|--yes   # the wizard (scripts/init_wizard.py) / never it
 
-<root> defaults to `$AC_ROOT` (bin/actl exports it); with neither, rc 2.
+<root> defaults to `$KEEPDAG_ROOT` (bin/actl exports it); with neither, rc 2.
 
 ## Compatibility (the T lesson, in one place)
 A file without `config_version` is version 1. Lower than A's → rc 2 and `actl migrate`; higher
@@ -36,13 +36,13 @@ import types
 
 CURRENT_VERSION = 2
 CONFIG_REL = os.path.join("board", "config.json")
-AC_HOME = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
+KEEPDAG_HOME = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 NO_DEFAULT = object()
 
 # devloop.* keys, types and defaults have one source: devloop/core/config.py KEYS (#42). A required
 # key (devloop.release) has no default here.
-if os.path.join(AC_HOME, "devloop") not in sys.path:
-    sys.path.insert(0, os.path.join(AC_HOME, "devloop"))
+if os.path.join(KEEPDAG_HOME, "devloop") not in sys.path:
+    sys.path.insert(0, os.path.join(KEEPDAG_HOME, "devloop"))
 from core import config as devloop_config  # noqa: E402
 
 DEVLOOP_ROWS = [("devloop." + key, kind, NO_DEFAULT if key in devloop_config.REQUIRED else default)
@@ -126,7 +126,7 @@ SCHEMA = [
 TOP_KEYS = {key for key, _, _ in SCHEMA if "." not in key}
 # Keys doctor words itself (a row with the fix): no second, generic type row for them.
 DOCTOR_WORDED = ("devloop.notify",)
-ROLE_CARD_NOTE = ("project role cards now overlay $AC_HOME/memory/role; "
+ROLE_CARD_NOTE = ("project role cards now overlay $KEEPDAG_HOME/memory/role; "
                   "move docs/roles/<role>.md additions into memory/role/<role>.md")
 # What the retired copy-into-the-project mechanism left behind (D-071 row 6, #166): migrate drops the
 # hard_block row naming its script, doctor refuses its directory. Spelled in pieces so the retire
@@ -193,7 +193,7 @@ def version_problem(version):
         return ("config_version %d < %d - run: actl migrate" % (version, CURRENT_VERSION),
                 "actl migrate")
     if version > CURRENT_VERSION:
-        pull = "git -C %s pull" % AC_HOME
+        pull = "git -C %s pull" % KEEPDAG_HOME
         return ("project needs config_version %d, this A has %d - %s"
                 % (version, CURRENT_VERSION, pull), pull)
     return None
@@ -324,8 +324,8 @@ def doctor_rows(root):
                 rows.append(("error", ".claude/settings.json hook names a missing file: %s"
                              % path,
                              "remove this hook entry from .claude/settings.json by hand "
-                             "(actl has no hooks command; the only hook agent-control ships "
-                             "is SessionStart -> sh %s/scripts/session-hook.sh)" % AC_HOME))
+                             "(actl has no hooks command; the only hook KeepDAG ships "
+                             "is SessionStart -> sh %s/scripts/session-hook.sh)" % KEEPDAG_HOME))
     return rows
 
 
@@ -490,13 +490,13 @@ def cmd_init(root, print_agents=False, interactive=False):
     if block is not None:
         print("devloop.agents: written as the shared chain devloop.agents.default, which every role runs "
               "(efforts and the simple tickets' model in devloop.roles), from the accounts in %s: %s (they "
-              "run through agent-control's adapters in %s; do not copy another project's agent wrappers)"
+              "run through KeepDAG's adapters in %s; do not copy another project's agent wrappers)"
               % (registry, ", ".join(block["default"][0]["accounts"]),
-                 os.path.join(AC_HOME, "devloop", "adapters")))
+                 os.path.join(KEEPDAG_HOME, "devloop", "adapters")))
     else:
         print("devloop.agents: not written: no account in %s; add accounts with actl accounts add "
               "<cli> <name> --kind login|api_key, then run actl init --print-agents for a block to "
-              "paste (agents run through agent-control's adapters; do not copy another project's "
+              "paste (agents run through KeepDAG's adapters; do not copy another project's "
               "agent wrappers)" % registry)
     return 0
 
@@ -530,9 +530,9 @@ def main(argv):
     if not argv or argv[0] not in COMMANDS or len(rest) > 1 or len(flags) > 1:
         sys.stderr.write(USAGE)
         return 2
-    root = rest[0] if rest else os.environ.get("AC_ROOT")
+    root = rest[0] if rest else os.environ.get("KEEPDAG_ROOT")
     if not root:
-        sys.stderr.write("project_config: no project root - pass <root> or set AC_ROOT\n")
+        sys.stderr.write("project_config: no project root - pass <root> or set KEEPDAG_ROOT\n")
         return 2
     try:
         if argv[0] == "init":

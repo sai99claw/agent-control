@@ -34,7 +34,7 @@ class SlotWaitUnits(LoopCase):
         self.addCleanup(patch.stop)
         for key in ("DEVLOOP_SLOT", "DEVLOOP_MACHINE"):
             os.environ.pop(key, None)
-        os.environ["AC_ROOT"] = self.proj
+        os.environ["KEEPDAG_ROOT"] = self.proj
 
     def cfg(self, **devloop):
         from core.config import Config

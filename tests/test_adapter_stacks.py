@@ -53,7 +53,7 @@ class T(unittest.TestCase):
 
     def _expected_line(self, module, shard, limit, last):
         return ("adapter-unittest: shard %s (%s): stopped %ds before the run's limit of %ds "
-                "(AC_TEST_TIMEOUT / tests.timeout_seconds); last test started: %s; stacks in %s"
+                "(KEEPDAG_TEST_TIMEOUT / tests.timeout_seconds); last test started: %s; stacks in %s"
                 % (module, shard, self._margin(limit), limit, last,
                    os.path.join(self.out, shard, "console.txt")))
 
@@ -65,7 +65,7 @@ class T(unittest.TestCase):
         self.put("test_a.py", TWO_GREEN)
         self.put("test_hang.py", self.HANG)
         self.put("test_hangmod.py", self.HANGMOD)
-        done, _ = self.full(env=self.env(AC_TEST_TIMEOUT=str(limit), **self.cgroup))
+        done, _ = self.full(env=self.env(KEEPDAG_TEST_TIMEOUT=str(limit), **self.cgroup))
         self.assertEqual(done.returncode, 2, done.stdout[-3000:] + done.stderr[-3000:])
         self.assertFalse(self.has_result(), "a stopped shard must leave no merged result.json")
 
@@ -125,7 +125,7 @@ class T(unittest.TestCase):
         self.addCleanup(shutil.rmtree, out, True)
         done = subprocess.run(
             [sys.executable, os.path.join(SCRIPTS, "testiface.py"), "run", "test_hang.T.test_hang"],
-            env=clean_env(AC_ROOT=self.code, AC_CODE_ROOT=self.code, AC_TEST_OUT=out),
+            env=clean_env(KEEPDAG_ROOT=self.code, KEEPDAG_CODE_ROOT=self.code, KEEPDAG_TEST_OUT=out),
             cwd=self.code, capture_output=True, text=True, timeout=60)
         self.assertEqual(done.returncode, 2, done.stdout[-3000:] + done.stderr[-3000:])
         lines = self._read(out, "run.log").splitlines()

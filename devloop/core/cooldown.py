@@ -3,8 +3,8 @@
 When an agent run ends out of quota and the CLI's message names a reset, the command's record
 goes here; every agent start on the machine (any role, any project) skips that command until then.
 
-The file is $AC_COOLDOWN_FILE, else ~/.agent-control/cooldown.json, where ~ is the user's home from the user
-database, never $HOME (as for the accounts registry):
+The file is $KEEPDAG_COOLDOWN_FILE, else ~/.keepdag/cooldown.json (core/userdir: ~ is the user's home
+from the user database, never $HOME, as for the accounts registry):
 {"version": 1, "commands": {<key>: {"state": "quota", "until", "since", "text", "project", "role"}}};
 a quota record of a wrapper whose message named its members ("<member>: ..." lines, agents.member_of)
 also lists them in "members", so an availability probe (core/availability.py) that reports one of
@@ -54,9 +54,9 @@ import os
 import sys
 import time
 
-from . import accounts, osx
+from . import accounts, osx, userdir
 
-ENV = "AC_COOLDOWN_FILE"
+ENV = "KEEPDAG_COOLDOWN_FILE"
 FMT = "%Y-%m-%dT%H:%M:%SZ"
 
 
@@ -64,7 +64,7 @@ def path():
     p = os.environ.get(ENV)
     if p:
         return os.path.abspath(p)
-    return os.path.join(accounts.real_home(), ".agent-control", "cooldown.json")
+    return os.path.join(userdir.folder(), "cooldown.json")
 
 
 def key(argv):

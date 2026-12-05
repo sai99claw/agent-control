@@ -3,7 +3,7 @@
 
 An adapter starts it instead of the real CLI, so it runs with the environment the adapter gives
 that CLI. It ignores its arguments and stdin, takes its folder off PATH, runs the plan named by
-$AC_REHEARSE_PLAN (devloop/core/rehearse.py) and records the results and the HOME its tests saw.
+$KEEPDAG_REHEARSE_PLAN (devloop/core/rehearse.py) and records the results and the HOME its tests saw.
 """
 
 import os

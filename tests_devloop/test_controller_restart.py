@@ -1,6 +1,6 @@
-"""#227: a controller records agent-control's commit and, when that checkout's HEAD moves, starts
+"""#227: a controller records KeepDAG's commit and, when that checkout's HEAD moves, starts
 nothing new, waits for its own jobs and replaces itself with the new code. Run against a copy of
-agent-control (devloop/, scripts/, bin/ in a fresh git repo), so the tree under test is never
+KeepDAG (devloop/, scripts/, bin/ in a fresh git repo), so the tree under test is never
 committed to. Expected texts from the ticket, not the code."""
 
 import contextlib
@@ -20,20 +20,20 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from loop_harness import HOME, LoopCase, git  # noqa: E402
 from core import home_version, osx  # noqa: E402
 
-MOVED = "ticket_controller: agent-control moved from %s to %s"
+MOVED = "ticket_controller: KeepDAG moved from %s to %s"
 
 
 class T227Acceptance(LoopCase):
 
     def setUp(self):
         super().setUp()
-        self.ac = os.path.join(self.tmp, "ac")
+        self.keepdag = os.path.join(self.tmp, "keepdag")
         ignore = shutil.ignore_patterns("__pycache__", "*.pyc")
         for sub in ("devloop", "scripts", "bin"):
-            shutil.copytree(os.path.join(HOME, sub), os.path.join(self.ac, sub), ignore=ignore)
-        git(self.ac, "init", "-q", "-b", "main")
-        git(self.ac, "add", "-A")
-        git(self.ac, "commit", "-q", "-m", "copy")
+            shutil.copytree(os.path.join(HOME, sub), os.path.join(self.keepdag, sub), ignore=ignore)
+        git(self.keepdag, "init", "-q", "-b", "main")
+        git(self.keepdag, "add", "-A")
+        git(self.keepdag, "commit", "-q", "-m", "copy")
         self.lock = os.path.join(self.tmp, "wt", "controller.lock")
         self.err_path = os.path.join(self.tmp, "controller.err")
         self.proc = None
@@ -42,7 +42,7 @@ class T227Acceptance(LoopCase):
         self.err = open(self.err_path, "w")
         self.addCleanup(self.err.close)
         self.proc = subprocess.Popen(
-            ["python3", os.path.join(self.ac, "devloop", "ticket_controller.py"), "--forever"],
+            ["python3", os.path.join(self.keepdag, "devloop", "ticket_controller.py"), "--forever"],
             cwd=self.proj, env=self.env, stdout=subprocess.DEVNULL, stderr=self.err)
         self.addCleanup(self.stop)
 
@@ -80,31 +80,31 @@ class T227Acceptance(LoopCase):
         self.fail("%s not within %d s; stderr:\n%s" % (what, seconds, "\n".join(self.stderr_lines())))
 
     def head(self):
-        return git(self.ac, "rev-parse", "HEAD")
+        return git(self.keepdag, "rev-parse", "HEAD")
 
     def moved_lines(self, old, new):
         return [ln for ln in self.stderr_lines() if ln.startswith(MOVED % (old[:12], new[:12]))]
 
-    def test_stamp_has_ac_sha(self):
-        """Item 1: right after start the lock's stamp holds ac_sha beside pid, host, boot, started."""
+    def test_stamp_has_keepdag_sha(self):
+        """Item 1: right after start the lock's stamp holds keepdag_sha beside pid, host, boot, started."""
         self.start()
         self.wait_for(lambda: self.stamp().get("pid") == self.proc.pid, 20, "the stamp")
         st = self.stamp()
-        self.assertEqual(st.get("ac_sha"), self.head())
+        self.assertEqual(st.get("keepdag_sha"), self.head())
         self.assertTrue({"pid", "host", "boot", "started"} <= set(st), st)
         self.proc.terminate()
         self.assertEqual(self.proc.wait(timeout=60), 0)
 
     def test_records_sha_and_restarts_when_idle(self):
-        """Items 2, 4 (acceptance 7): the stamp's ac_sha, then the idle restart in the same pid."""
+        """Items 2, 4 (acceptance 7): the stamp's keepdag_sha, then the idle restart in the same pid."""
         old = self.head()
         self.start()
-        self.wait_for(lambda: self.stamp().get("ac_sha") == old and self.stamp().get("pid") == self.proc.pid,
-                      20, "stamp with ac_sha %s" % old)
-        git(self.ac, "commit", "-q", "--allow-empty", "-m", "moved")
+        self.wait_for(lambda: self.stamp().get("keepdag_sha") == old and self.stamp().get("pid") == self.proc.pid,
+                      20, "stamp with keepdag_sha %s" % old)
+        git(self.keepdag, "commit", "-q", "--allow-empty", "-m", "moved")
         new = self.head()
-        self.wait_for(lambda: self.stamp().get("ac_sha") == new and self.stamp().get("pid") == self.proc.pid,
-                      20, "stamp with ac_sha %s" % new)
+        self.wait_for(lambda: self.stamp().get("keepdag_sha") == new and self.stamp().get("pid") == self.proc.pid,
+                      20, "stamp with keepdag_sha %s" % new)
         self.assertIsNone(self.proc.poll())
         self.assertEqual(len(self.moved_lines(old, new)), 1, self.stderr_lines())
         self.proc.terminate()
@@ -118,9 +118,9 @@ class T227Acceptance(LoopCase):
         self.add(1)
         old = self.head()
         self.start()
-        self.wait_for(lambda: self.state(1) == "running" and self.stamp().get("ac_sha") == old,
+        self.wait_for(lambda: self.state(1) == "running" and self.stamp().get("keepdag_sha") == old,
                       60, "ticket 1 running")
-        git(self.ac, "commit", "-q", "--allow-empty", "-m", "moved")
+        git(self.keepdag, "commit", "-q", "--allow-empty", "-m", "moved")
         new = self.head()
         self.wait_for(lambda: self.moved_lines(old, new), 20, "the moved line")
         self.add(2)
@@ -132,7 +132,7 @@ class T227Acceptance(LoopCase):
         open(gate, "w").close()
         self.wait_for(lambda: self.state(1) == "landed" and self.state(2) == "landed", 120, "both landed")
         st = self.stamp()
-        self.assertEqual((st.get("ac_sha"), st.get("pid")), (new, self.proc.pid))
+        self.assertEqual((st.get("keepdag_sha"), st.get("pid")), (new, self.proc.pid))
         self.assertEqual(len(self.moved_lines(old, new)), 1, self.stderr_lines())
 
 
@@ -186,10 +186,10 @@ class PidLockExtra(unittest.TestCase):
 
     def test_extra_fields_beside_the_stamp(self):
         path = os.path.join(self.tmp, "b.lock")
-        lock = osx.PidLock(path).acquire(extra={"ac_sha": None})
+        lock = osx.PidLock(path).acquire(extra={"keepdag_sha": None})
         st = self.read(path)
-        self.assertEqual(set(st), {"pid", "host", "boot", "started", "ac_sha"})
-        self.assertIsNone(st["ac_sha"])
+        self.assertEqual(set(st), {"pid", "host", "boot", "started", "keepdag_sha"})
+        self.assertIsNone(st["keepdag_sha"])
         self.assertEqual(st["pid"], os.getpid())
         lock.release()
         self.assertEqual(os.path.getsize(path), 0)
@@ -197,22 +197,22 @@ class PidLockExtra(unittest.TestCase):
 
 class RestartUnits(LoopCase):
 
-    def ctl(self, ac_sha=OLD, home=None):
+    def ctl(self, keepdag_sha=OLD, home=None):
         from core.config import Config
         import ticket_controller
-        c = ticket_controller.Controller(Config(self.proj), self.pool, ac_sha=ac_sha)
+        c = ticket_controller.Controller(Config(self.proj), self.pool, keepdag_sha=keepdag_sha)
         if home is not None:
             c.cfg.home = home
         c.started = []
         c._start_job = lambda gid, kind, argv, out, **kw: c.started.append((gid, kind))
         return c
 
-    def ac_repo(self):
-        ac = os.path.join(self.tmp, "ac")
-        os.makedirs(ac)
-        git(ac, "init", "-q", "-b", "main")
-        git(ac, "commit", "-q", "--allow-empty", "-m", "one")
-        return ac, git(ac, "rev-parse", "HEAD")
+    def keepdag_repo(self):
+        keepdag = os.path.join(self.tmp, "keepdag")
+        os.makedirs(keepdag)
+        git(keepdag, "init", "-q", "-b", "main")
+        git(keepdag, "commit", "-q", "--allow-empty", "-m", "one")
+        return keepdag, git(keepdag, "rev-parse", "HEAD")
 
     def group(self, gid="g1", **fields):
         git(self.proj, "branch", "int/" + gid, "main")
@@ -244,39 +244,39 @@ class RestartUnits(LoopCase):
         self.assertIsNone(c.restart_to)
 
     def test_unknown_recorded_sha_never_begins_a_restart(self):
-        ac, _ = self.ac_repo()
-        c = self.ctl(ac_sha=None, home=ac)
+        keepdag, _ = self.keepdag_repo()
+        c = self.ctl(keepdag_sha=None, home=keepdag)
         self.assertEqual(self.check(c), [])
         self.assertIsNone(c.restart_to)
 
     def test_subfolder_of_a_checkout_is_not_a_reading(self):
-        ac, _ = self.ac_repo()
-        sub = os.path.join(ac, "sub")
+        keepdag, _ = self.keepdag_repo()
+        sub = os.path.join(keepdag, "sub")
         os.makedirs(sub)
         self.assertIsNone(home_version.head(sub))
 
     def test_moved_head_begins_once_with_one_line(self):
-        ac, old = self.ac_repo()
-        c = self.ctl(ac_sha=old, home=ac)
+        keepdag, old = self.keepdag_repo()
+        c = self.ctl(keepdag_sha=old, home=keepdag)
         c.children = {"issuer:1": Child(), "regression:g1": Child(), "keeper": Child(ended=True)}
         self.assertEqual(self.check(c), [])
-        git(ac, "commit", "-q", "--allow-empty", "-m", "two")
-        new = git(ac, "rev-parse", "HEAD")
+        git(keepdag, "commit", "-q", "--allow-empty", "-m", "two")
+        new = git(keepdag, "rev-parse", "HEAD")
         lines = self.check(c)
         self.assertEqual(lines, [
-            "ticket_controller: agent-control moved from %s to %s: no new issuer or job starts; restarting "
+            "ticket_controller: KeepDAG moved from %s to %s: no new issuer or job starts; restarting "
             "on the new code once the jobs this controller started have ended (2 running)" % (old[:12], new[:12])])
         self.assertEqual(c.restart_to, new)
-        git(ac, "commit", "-q", "--allow-empty", "-m", "three")
+        git(keepdag, "commit", "-q", "--allow-empty", "-m", "three")
         self.assertEqual(self.check(c), [])
         self.assertEqual(c.restart_to, new)
         self.assertEqual(self.snap().inbox, {})
 
     def test_git_runs_only_when_head_files_move_or_a_minute_passed(self):
-        ac, old = self.ac_repo()
-        c = self.ctl(ac_sha=old, home=ac)
+        keepdag, old = self.keepdag_repo()
+        c = self.ctl(keepdag_sha=old, home=keepdag)
         now = [1000.0]
-        c.home_watch = home_version.HeadWatch(ac, clock=lambda: now[0])
+        c.home_watch = home_version.HeadWatch(keepdag, clock=lambda: now[0])
         real = home_version.head
         with mock.patch.object(home_version, "head", side_effect=real) as head:
             self.assertEqual(self.check(c), [])
@@ -287,8 +287,8 @@ class RestartUnits(LoopCase):
             now[0] += 1
             self.assertEqual(self.check(c), [])
             self.assertEqual(head.call_count, 2)        # a minute on: git again
-            git(ac, "commit", "-q", "--allow-empty", "-m", "two")
-            new = git(ac, "rev-parse", "HEAD")
+            git(keepdag, "commit", "-q", "--allow-empty", "-m", "two")
+            new = git(keepdag, "rev-parse", "HEAD")
             lines = self.check(c)
             self.assertEqual(head.call_count, 3)        # the branch's ref moved: git at once
         self.assertEqual(len(lines), 1, lines)
@@ -296,9 +296,9 @@ class RestartUnits(LoopCase):
         self.assertEqual(c.restart_to, new)
 
     def test_head_stamp_follows_a_worktree_and_a_branch_switch(self):
-        ac, _ = self.ac_repo()
-        wt = os.path.join(self.tmp, "ac-wt")
-        git(ac, "worktree", "add", "-q", "-b", "side", wt)
+        keepdag, _ = self.keepdag_repo()
+        wt = os.path.join(self.tmp, "keepdag-wt")
+        git(keepdag, "worktree", "add", "-q", "-b", "side", wt)
         before = home_version.head_stamp(wt)
         self.assertIsNotNone(before)
         self.assertEqual(home_version.head_stamp(wt), before)
@@ -402,10 +402,10 @@ class RestartUnits(LoopCase):
         handlers = {s: signal.getsignal(s) for s in (signal.SIGTERM, signal.SIGINT)}
         self.addCleanup(lambda: [signal.signal(s, h) for s, h in handlers.items()])
         err = io.StringIO()
-        with mock.patch.dict(os.environ, {"AC_ROOT": self.proj}), \
+        with mock.patch.dict(os.environ, {"KEEPDAG_ROOT": self.proj}), \
                 mock.patch.object(ticket_controller.Controller, "run", run), \
                 mock.patch.object(ticket_controller.home_version, "head", return_value=OLD), \
-                mock.patch.object(ticket_controller.home_version, "check", return_value=("agent-control x", [])), \
+                mock.patch.object(ticket_controller.home_version, "check", return_value=("KeepDAG x", [])), \
                 mock.patch.object(ticket_controller.os, "execv", side_effect=OSError("exec format error")) as ex, \
                 contextlib.redirect_stderr(err):
             code = ticket_controller.main(["--forever"])
@@ -427,7 +427,7 @@ class RestartUnits(LoopCase):
         self.assertEqual(args[1][0], sys.executable)
         self.assertTrue(args[1][1].endswith(os.path.join("devloop", "ticket_controller.py")))
         self.assertEqual(args[1][2:], ["--forever"])
-        why = "cannot restart on agent-control %s: exec format error" % NEW[:12]
+        why = "cannot restart on KeepDAG %s: exec format error" % NEW[:12]
         self.assertIn("ticket_controller: %s" % why, err.splitlines())
         pages = [p for p in self.snap().inbox.values() if p.get("kind") == "decision"]
         self.assertEqual(len(pages), 1)

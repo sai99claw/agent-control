@@ -11,7 +11,7 @@ the keeper job). The files themselves live in the folder devloop.memory names (C
 D-109: default <project root>/.devloop/memory, a git repository of its own with no remote, made by
 ensure() on first use and gitignored by `tickets.py init`): key "memory/role/worker.md" is
 <memory_dir>/role/worker.md. write_files() is the only place that writes them; in the local
-repository every write is one commit there, never one on the project's branch. agent-control's own
+repository every write is one commit there, never one on the project's branch. KeepDAG's own
 memory/ is only the seed: seed_text() copies from it, nothing writes back to it. Lessons
 (memory/inbox/), memory/state.json and memory/discussions/ are records and always stay in the pool.
 
@@ -129,7 +129,7 @@ def local_repo(cfg):
 def old_places(cfg):
     """Where a project's memory lived before D-109, in the order a migration takes files from: a
     legacy devloop.memory folder in the checkout (config's legacy_memory_dir), <root>/memory/ (the
-    folder in the checkout D-088 projects named; never agent-control's own seed) and the pool's
+    folder in the checkout D-088 projects named; never KeepDAG's own seed) and the pool's
     memory/ (the old default)."""
     places = [getattr(cfg, "legacy_memory_dir", None), os.path.join(cfg.root, "memory"),
               os.path.join(cfg.pool_path, "memory")]
@@ -352,8 +352,8 @@ def commit_into(cfg, pool, folder, texts, message):
 
 
 def _home_text(cfg, layer, name):
-    """The seed: agent-control's memory/ file for (layer, name), or None (never for project).
-    agent-control's developers maintain it; devloop only reads it (D-109)."""
+    """The seed: KeepDAG's memory/ file for (layer, name), or None (never for project).
+    KeepDAG's developers maintain it; devloop only reads it (D-109)."""
     if layer == "project":
         return None
     try:
@@ -364,7 +364,7 @@ def _home_text(cfg, layer, name):
 
 
 def seed_text(cfg, layer, name):
-    """What a memory file the folder lacks starts as: agent-control's file when it has one,
+    """What a memory file the folder lacks starts as: KeepDAG's file when it has one,
     else the heading only. project.md always starts as the heading."""
     text = _home_text(cfg, layer, name)
     return text if text is not None else SEED[layer].format(name=name)

@@ -69,7 +69,7 @@ class T(unittest.TestCase):
                 "last test started: %s; stacks in %s" % (self.LIMIT, last, self._console(k)))
 
     def _stall_env(self):
-        return self.env(AC_TEST_TIMEOUT="30", **self.cgroup)
+        return self.env(KEEPDAG_TEST_TIMEOUT="30", **self.cgroup)
 
     def test_stalled_shards_are_error_rows_and_the_others_merge(self):
         """Items 1-3, 6: S 5, limit 30. shard-2 (test_hang) stalls in test_b_hang after test_a_ok
@@ -175,7 +175,7 @@ class T(unittest.TestCase):
 
     def test_stall_limit_reads_the_config_at_call_time(self):
         """Item 1 values through stall_limit(), one module instance across the three configs."""
-        with mock.patch.dict(os.environ, {"AC_ROOT": self.code}):
+        with mock.patch.dict(os.environ, {"KEEPDAG_ROOT": self.code}):
             module = load_adapter()
             self.assertTrue(hasattr(module, "stall_limit"), "the adapter has no stall_limit()")
             self.assertEqual(module.stall_limit(), (600, ""))

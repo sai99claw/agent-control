@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """actl doctor: what keeps this project from running, one row per finding (#214).
 
-    python3 devloop/doctor.py        # root = $AC_ROOT, else the main repository of the cwd
+    python3 devloop/doctor.py        # root = $KEEPDAG_ROOT, else the main repository of the cwd
     python3 devloop/doctor.py --rehearse   # then the rehearsal (devloop/core/rehearse.py, #216)
 
 Prints the rows of `scripts/project_config.py doctor`, then one row per devloop.agents command
@@ -9,7 +9,7 @@ that cannot start on this machine (checked against this shell's PATH), the devlo
 setting with whether its program is on PATH (an error when it is on and missing, #44), the project
 phase in force (D-114), the devloop.availability probe run once (#53: its row count, or a warning
 with why it failed), a warning when the pool
-lies inside agent-control's checkout with no remote (#226), and a warning when the project's test
+lies inside KeepDAG's checkout with no remote (#226), and a warning when the project's test
 files are not test files under its tests config (#50), in the same form; rc 1
 when any row is an error. Rows are (severity, text, fix or None). With --rehearse the rehearsal
 follows the rows: rc 2 when it cannot start, else 1 when it or a row failed, else 0.
@@ -170,10 +170,10 @@ def phase_rows(root):
 
 
 def pool_rows(root, home=None):
-    """A warning when the pool is a git repository inside agent-control's checkout `home` and has
+    """A warning when the pool is a git repository inside KeepDAG's checkout `home` and has
     no remote: a git clean -x there deletes it (#226). Builds the Pool directly, not with
     config.pool_for, so that checking writes no pool record."""
-    home = config.AC_HOME if home is None else home
+    home = config.KEEPDAG_HOME if home is None else home
     try:
         cfg = config.Config(root)
     except osx.OSFailure:
@@ -186,7 +186,7 @@ def pool_rows(root, home=None):
         return []
     if Pool(path, branch=cfg.pool_branch, remote=cfg.pool_remote).remote:
         return []
-    return [("warning", "the pool %s is inside agent-control's checkout %s and has no remote: a git "
+    return [("warning", "the pool %s is inside KeepDAG's checkout %s and has no remote: a git "
              "clean -x in %s deletes it with its tickets and memory" % (path, home, home),
              "give it a remote (git -C %s remote add %s <url>, then push), or set devloop.pool to a "
              "folder outside %s" % (path, cfg.pool_remote or "origin", home))]
@@ -250,11 +250,11 @@ def main(argv):
         sys.stderr.write("usage: actl doctor [--rehearse]\n")
         return 2
     try:
-        root = os.path.abspath(os.environ.get("AC_ROOT") or config.project_root())
+        root = os.path.abspath(os.environ.get("KEEPDAG_ROOT") or config.project_root())
     except osx.OSFailure as exc:
         sys.stderr.write("doctor: %s\n" % exc)
         return 2
-    line, warnings = home_version.check(config.AC_HOME)
+    line, warnings = home_version.check(config.KEEPDAG_HOME)
     print(line)
     rows = project_config.doctor_rows(root)
     rows = [("warning", text, fix) for text, fix in warnings] + rows

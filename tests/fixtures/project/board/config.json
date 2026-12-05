@@ -3,9 +3,9 @@
   "main_branch": "main",
   "tests": {
     "adapter": "unittest",
-    "preflight": "sh scripts/ac-tests.sh preflight",
-    "select": "sh scripts/ac-tests.sh select",
-    "run": "sh scripts/ac-tests.sh run",
+    "preflight": "sh scripts/keepdag-tests.sh preflight",
+    "select": "sh scripts/keepdag-tests.sh select",
+    "run": "sh scripts/keepdag-tests.sh run",
     "full": null,
     "regression": null,
     "unittest": {"roots": ["tests", "demo/tests"]},

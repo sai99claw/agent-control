@@ -16,6 +16,7 @@ import subprocess
 import sys
 import time
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from control_harness import ROOT, TIMEOUT, Sandbox  # noqa: E402
@@ -66,7 +67,7 @@ class ConfigSandbox(Sandbox):
         self.config = os.path.join(self.repo, "board", "config.json")
 
     def actl(self, *args, cwd=None, **extra):
-        return subprocess.run(["sh", os.path.join(self.ac_home, "bin", "actl"), *args],
+        return subprocess.run(["sh", os.path.join(self.keepdag_home, "bin", "actl"), *args],
                               cwd=cwd or self.repo, env=self.env(**extra),
                               capture_output=True, text=True, timeout=TIMEOUT)
 
@@ -202,7 +203,7 @@ class A3Doctor(ConfigSandbox):
                       (RETIRED_DIR, "retired"),
                       ("guard-main.sh", "remove this hook entry from .claude/settings.json by hand",
                        "SessionStart -> sh %s/scripts/session-hook.sh"
-                       % os.path.realpath(self.ac_home))):
+                       % os.path.realpath(self.keepdag_home))):
             hits = [line for line in lines if all(part in line for part in parts)]
             self.assertEqual(len(hits), 1, "%s in\n%s" % (parts, done.stdout))
         self.assertNotIn("actl hooks", done.stdout)
@@ -384,8 +385,8 @@ class T219Acceptance(ConfigSandbox):
         return fresh
 
     def _init(self, fresh, reg, *flags):
-        return self.actl("-C", fresh, "init", *flags, cwd=self.home, AC_ROOT="",
-                         AC_ACCOUNTS_DIR=reg)
+        return self.actl("-C", fresh, "init", *flags, cwd=self.home, KEEPDAG_ROOT="",
+                         KEEPDAG_ACCOUNTS_DIR=reg)
 
     def _load(self, path):
         with open(path, encoding="utf-8") as handle:
@@ -420,19 +421,19 @@ class T219Acceptance(ConfigSandbox):
         self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
         self.assertEqual(check.stderr, "")
         # item 3: exactly two stdout lines
-        ac_home = os.path.realpath(self.ac_home)
+        keepdag_home = os.path.realpath(self.keepdag_home)
         line = ("devloop.agents: written as the shared chain devloop.agents.default, which every role "
                 "runs (efforts and the simple tickets' model in devloop.roles), from the accounts in %s: "
-                "agy/g1, claude/a1, codex/c1 (they run through agent-control's adapters in "
+                "agy/g1, claude/a1, codex/c1 (they run through KeepDAG's adapters in "
                 "%s/devloop/adapters; do not copy another project's agent wrappers)"
-                % (os.path.abspath(reg), ac_home))
+                % (os.path.abspath(reg), keepdag_home))
         self.assertEqual(done.stdout, path + "\n" + line + "\n")
         # item 2: the chain devloop reads from it
         loop = os.path.join(ROOT, "devloop")
         if loop not in sys.path:
             sys.path.insert(0, loop)
         from unittest import mock
-        with mock.patch.dict(os.environ, {"AC_ACCOUNTS_DIR": reg}):
+        with mock.patch.dict(os.environ, {"KEEPDAG_ACCOUNTS_DIR": reg}):
             from core import config as core_config
             fresh_cfg = core_config.Config(fresh)
             chain = fresh_cfg.agent_chain("worker")
@@ -464,7 +465,7 @@ class T219Acceptance(ConfigSandbox):
         self.assertEqual(conf, self._today_defaults())
         line = ("devloop.agents: not written: no account in %s; add accounts with actl accounts "
                 "add <cli> <name> --kind login|api_key, then run actl init --print-agents for a "
-                "block to paste (agents run through agent-control's adapters; do not copy another "
+                "block to paste (agents run through KeepDAG's adapters; do not copy another "
                 "project's agent wrappers)" % os.path.abspath(reg))
         self.assertEqual(done.stdout, path + "\n" + line + "\n")
 
@@ -483,7 +484,7 @@ class T219Acceptance(ConfigSandbox):
         # a project whose board/config.json has no devloop.agents
         self.assertNotIn("agents", self.conf().get("devloop", {}))
         before = digest(self.config)
-        plain = self.actl("init", "--print-agents", AC_ACCOUNTS_DIR=reg)
+        plain = self.actl("init", "--print-agents", KEEPDAG_ACCOUNTS_DIR=reg)
         self.assertEqual(plain.returncode, 0, plain.stdout + plain.stderr)
         self.assertEqual(plain.stdout, out)
         self.assertEqual(plain.stderr, "paste this block into board/config.json as devloop.agents "
@@ -492,7 +493,7 @@ class T219Acceptance(ConfigSandbox):
         # (b) a project that already has devloop.agents
         self.edit_conf(devloop={"agents": {"worker": [["x"]]}})
         before = digest(self.config)
-        has = self.actl("init", "--print-agents", AC_ACCOUNTS_DIR=reg)
+        has = self.actl("init", "--print-agents", KEEPDAG_ACCOUNTS_DIR=reg)
         self.assertEqual(has.returncode, 0, has.stdout + has.stderr)
         self.assertEqual(has.stdout, out)
         self.assertEqual(has.stderr, "board/config.json already has devloop.agents: paste the "
@@ -504,9 +505,9 @@ class T219Acceptance(ConfigSandbox):
         self._account(reg2, "claude/z9", {"cli": "claude", "kind": "login"})
         self.edit_conf(devloop={"accounts_dir": reg2})
         before = digest(self.config)
-        env = self.env()
-        self.assertNotIn("AC_ACCOUNTS_DIR", env)
-        done = self.actl("init", "--print-agents")
+        env = self.env(KEEPDAG_ACCOUNTS_DIR=None)
+        self.assertNotIn("KEEPDAG_ACCOUNTS_DIR", env)
+        done = self.actl("init", "--print-agents", KEEPDAG_ACCOUNTS_DIR=None)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         block = json.loads(done.stdout)
         self.assertEqual(list(block), list(self._starter()))
@@ -536,7 +537,7 @@ class T219Acceptance(ConfigSandbox):
             with self.subTest(agents=agents):
                 self.edit_conf(devloop=None if agents is None else {"agents": agents})
                 before = digest(self.config)
-                done = self.actl("init", AC_ACCOUNTS_DIR=reg)
+                done = self.actl("init", KEEPDAG_ACCOUNTS_DIR=reg)
                 self.assertEqual(done.returncode, 2, done.stdout + done.stderr)
                 self.assertEqual(digest(self.config), before)
                 self.assertEqual(done.stderr, "project_config: %s exists - actl init writes a new "
@@ -548,11 +549,11 @@ class T219Acceptance(ConfigSandbox):
 class A5DogfoodAndInit(ConfigSandbox):
 
     def test_a5_a_own_config_is_version_2_and_runs(self):
-        """Static: the committed board/config.json of this tree. `AC_ROOT` pins the root to this
+        """Static: the committed board/config.json of this tree. `KEEPDAG_ROOT` pins the root to this
         tree — the cwd rule from a ticket worktree yields the main repo, a different file."""
         with open(os.path.join(ROOT, "board", "config.json"), encoding="utf-8") as handle:
             self.assertEqual(json.load(handle)["config_version"], 2)
-        env = self.env(AC_ROOT=ROOT)
+        env = self.env(KEEPDAG_ROOT=ROOT)
         check = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "project_config.py"),
                                 "check", "."], cwd=ROOT, env=env, capture_output=True,
                                text=True, timeout=TIMEOUT)
@@ -565,7 +566,7 @@ class A5DogfoodAndInit(ConfigSandbox):
         fresh = os.path.join(self.home, "fresh")
         os.makedirs(fresh)
         self.git("init", "-q", cwd=fresh)
-        env = {"AC_ROOT": "", "AC_ACCOUNTS_DIR": os.path.join(self.home, "no-registry")}
+        env = {"KEEPDAG_ROOT": "", "KEEPDAG_ACCOUNTS_DIR": os.path.join(self.home, "no-registry")}
         done = self.actl("-C", fresh, "init", cwd=self.home, **env)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         path = os.path.join(fresh, "board", "config.json")
@@ -595,6 +596,10 @@ class DoctorAgentRowsUnit(unittest.TestCase):
         self.doctor = doctor
         self.root = tempfile.mkdtemp()
         self.addCleanup(__import__("shutil").rmtree, self.root)
+        # agent_rows reads the accounts registry: never the real home's (D-128, core/userdir.py)
+        env = mock.patch.dict(os.environ, {"KEEPDAG_ACCOUNTS_DIR": os.path.join(self.root, "registry")})
+        env.start()
+        self.addCleanup(env.stop)
         self.bin = os.path.join(self.root, "bin")
         os.makedirs(os.path.join(self.root, "board"))
         os.makedirs(self.bin)
@@ -766,12 +771,12 @@ class T214Acceptance(ConfigSandbox):
         with open(plain, "w", encoding="utf-8") as handle:
             handle.write("#!/bin/sh\nexit 0\n")
         os.chmod(plain, 0o644)
-        self._devloop(agents={"worker": [["agent-control-no-such-cli", "-p", "--model", "m"]],
+        self._devloop(agents={"worker": [["keepdag-no-such-cli", "-p", "--model", "m"]],
                               "verifier": [["board/agents/missing.sh", "--model", "m"]],
                               "reviewer": [["board/agents/plain.sh", "--model", "m"]]})
         done, lines = self._doctor()
         for prefix in (
-                "error: agent command agent-control-no-such-cli is not on PATH (devloop.agents: worker)",
+                "error: agent command keepdag-no-such-cli is not on PATH (devloop.agents: worker)",
                 "error: agent command board/agents/missing.sh does not exist (devloop.agents: verifier)",
                 "error: agent command board/agents/plain.sh is not executable (devloop.agents: reviewer)"):
             self._assert_one_row_with_fix(done, lines, prefix)
@@ -785,13 +790,13 @@ class T214Acceptance(ConfigSandbox):
         self.assertEqual([line for line in lines if "plain.sh" in line], [], done.stdout)
 
     def test_item2_one_row_per_program_naming_roles_in_order(self):
-        self._devloop(agents={"fixer": [["agent-control-no-such-cli", "--model", "m"]],
-                              "creator": [["agent-control-no-such-cli", "-x", "--model", "m"]],
-                              "verifier": [["agent-control-no-such-cli", "--model", "m"]]})
+        self._devloop(agents={"fixer": [["keepdag-no-such-cli", "--model", "m"]],
+                              "creator": [["keepdag-no-such-cli", "-x", "--model", "m"]],
+                              "verifier": [["keepdag-no-such-cli", "--model", "m"]]})
         done, lines = self._doctor()
-        hits = [line for line in lines if "agent-control-no-such-cli" in line]
+        hits = [line for line in lines if "keepdag-no-such-cli" in line]
         self.assertEqual([self._text(line) for line in hits],
-                         ["error: agent command agent-control-no-such-cli is not on PATH "
+                         ["error: agent command keepdag-no-such-cli is not on PATH "
                           "(devloop.agents: creator, verifier, fixer)"], done.stdout)
         self.assertTrue(self._fix(hits[0]).strip(), "no fix on the row's line:\n%s" % done.stdout)
         self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
@@ -811,7 +816,7 @@ class T214Acceptance(ConfigSandbox):
                 folders.append(folder)
         path = os.pathsep.join([self.stub_bin] + folders)
         self.assertIsNone(shutil.which("codex", path=path), "precondition: no codex on the test PATH")
-        done, lines = self._doctor(PATH=path, AC_ACCOUNTS_DIR=registry)
+        done, lines = self._doctor(PATH=path, KEEPDAG_ACCOUNTS_DIR=registry)
         self._assert_one_row_with_fix(
             done, lines,
             "error: account codex/c1 needs a codex program on PATH besides the adapter "
@@ -823,7 +828,7 @@ class T214Acceptance(ConfigSandbox):
         os.makedirs(registry)
         self._devloop(accounts_dir=registry,
                       agents={"worker": [{"accounts": ["agy/*"]}, ["claude", "-p", "--model", "m"]]})
-        done, lines = self._doctor(AC_ACCOUNTS_DIR=registry)
+        done, lines = self._doctor(KEEPDAG_ACCOUNTS_DIR=registry)
         hits = [i for i, line in enumerate(lines) if "devloop.agents.worker" in line]
         self.assertEqual(len(hits), 1, done.stdout + done.stderr)
         row = lines[hits[0]]
@@ -837,7 +842,7 @@ class T214Acceptance(ConfigSandbox):
         registry = os.path.join(self.home, "empty-registry")
         os.makedirs(registry)
         self._devloop(accounts_dir=registry, agents={"worker": {"accounts": ["agy/*"]}})
-        done, lines = self._doctor(AC_ACCOUNTS_DIR=registry)
+        done, lines = self._doctor(KEEPDAG_ACCOUNTS_DIR=registry)
         errors = [line for line in lines if line.startswith("error: ") and "selects no command" in line]
         self.assertEqual(len(errors), 1, done.stdout + done.stderr)
         warnings = [line for line in lines
@@ -846,21 +851,21 @@ class T214Acceptance(ConfigSandbox):
         self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
 
     def test_item5_error_above_means_agents_not_checked(self):
-        self._devloop(notify=5, agents={"worker": [["agent-control-no-such-cli", "-p"]]})
+        self._devloop(notify=5, agents={"worker": [["keepdag-no-such-cli", "-p"]]})
         done, lines = self._doctor()
         self.assertEqual(
             [self._text(line) for line in lines if "devloop.agents not checked" in line],
             ["warning: devloop.agents not checked: fix the errors above first"], done.stdout)
-        self.assertEqual([line for line in lines if "agent-control-no-such-cli" in line], [], done.stdout)
+        self.assertEqual([line for line in lines if "keepdag-no-such-cli" in line], [], done.stdout)
         self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
 
     def test_item6_devloop_settings_that_do_not_load(self):
-        self._devloop(machine_slots=0, agents={"worker": [["agent-control-no-such-cli", "-p"]]})
+        self._devloop(machine_slots=0, agents={"worker": [["keepdag-no-such-cli", "-p"]]})
         done, lines = self._doctor()
         rows = [line for line in lines if "devloop.machine_slots" in line]
         self.assertEqual(len(rows), 1, done.stdout + done.stderr)
         self.assertTrue(rows[0].startswith("error: "), rows[0])
-        self.assertEqual([line for line in lines if "agent-control-no-such-cli" in line], [], done.stdout)
+        self.assertEqual([line for line in lines if "keepdag-no-such-cli" in line], [], done.stdout)
         self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
 
     def test_item8_help_line(self):
@@ -910,11 +915,11 @@ class T170Acceptance(ConfigSandbox):
 
 
 class T215Acceptance(ConfigSandbox):
-    """#215: `actl doctor` names the agent-control commit it runs from and warns when that
+    """#215: `actl doctor` names the KeepDAG commit it runs from and warns when that
     checkout is behind its upstream. Drives `sh <clone>/bin/actl doctor` on a clone of the tree
     under test; expected texts come from the ticket, never from the code."""
 
-    STAMP = "agent-control-fetched"
+    STAMP = "keepdag-fetched"
 
     def _git(self, cwd, *args):
         done = subprocess.run(["git", *args], cwd=cwd, env=self.env(), capture_output=True,
@@ -964,7 +969,7 @@ class T215Acceptance(ConfigSandbox):
         done = self._doctor()
         lines = done.stdout.splitlines()
         self.assertTrue(lines, done.stderr[-2000:])
-        self.assertEqual(lines[0], "agent-control %s at %s" % (sha12, self.real), done.stdout[-2000:])
+        self.assertEqual(lines[0], "KeepDAG %s at %s" % (sha12, self.real), done.stdout[-2000:])
         self.assertEqual(self._rows(done, "commit behind") + self._rows(done, "commits behind"), [],
                          done.stdout[-2000:])
 
@@ -973,7 +978,7 @@ class T215Acceptance(ConfigSandbox):
         before = time.time() - 2
         up1 = self._push_one()
         first = self._doctor()
-        row1 = ("warning: agent-control is 1 commit behind origin/main (%s)  -> fix: git -C %s pull, "
+        row1 = ("warning: KeepDAG is 1 commit behind origin/main (%s)  -> fix: git -C %s pull, "
                 "then restart actl run" % (up1[:12], self.real))
         self.assertEqual(len(self._rows(first, row1)), 1, first.stdout[-3000:])
         self.assertTrue(os.path.exists(self.stamp), "the fetch attempt sets the stamp")
@@ -981,28 +986,28 @@ class T215Acceptance(ConfigSandbox):
         # a second upstream commit within 600 s: no fetch, still 1 behind
         up2 = self._push_one()
         second = self._doctor()
-        self.assertEqual(len(self._rows(second, "agent-control is 1 commit behind origin/main (")), 1,
+        self.assertEqual(len(self._rows(second, "KeepDAG is 1 commit behind origin/main (")), 1,
                          second.stdout[-3000:])
         self.assertEqual(self._rows(second, "commits behind"), [], second.stdout[-3000:])
         # stamp 700 s old: fetch again, now 2 behind
         self._age_stamp()
         third = self._doctor()
-        row2 = ("warning: agent-control is 2 commits behind origin/main (%s)  -> fix: git -C %s pull, "
+        row2 = ("warning: KeepDAG is 2 commits behind origin/main (%s)  -> fix: git -C %s pull, "
                 "then restart actl run" % (up2[:12], self.real))
         self.assertEqual(len(self._rows(third, row2)), 1, third.stdout[-3000:])
         # an unreachable origin with an old stamp: the fetch fails, the comparison still runs
         self._git(self.clone, "remote", "set-url", "origin", os.path.join(self.home, "missing.git"))
         old = self._age_stamp()
         failed = self._doctor()
-        fail_rows = self._rows(failed, "warning: agent-control: git fetch failed (")
+        fail_rows = self._rows(failed, "warning: KeepDAG: git fetch failed (")
         self.assertEqual(len(fail_rows), 1, failed.stdout[-3000:])
         self.assertTrue(fail_rows[0].endswith("); compared with origin/main as last fetched"), fail_rows[0])
-        self.assertEqual(len(self._rows(failed, "agent-control is 2 commits behind origin/main (")), 1,
+        self.assertEqual(len(self._rows(failed, "KeepDAG is 2 commits behind origin/main (")), 1,
                          failed.stdout[-3000:])
         self.assertGreater(os.path.getmtime(self.stamp), old + 600, "the failed attempt is stamped too")
         self.assertEqual(failed.returncode, third.returncode, failed.stdout[-3000:])
         self.assertEqual([line for line in failed.stdout.splitlines()
-                          if line.startswith("error:") and "agent-control" in line], [])
+                          if line.startswith("error:") and "KeepDAG" in line], [])
 
     def test_detached_head_and_branch_without_upstream_have_no_upstream_row_and_no_fetch(self):
         self._fixture()
@@ -1015,7 +1020,7 @@ class T215Acceptance(ConfigSandbox):
                     pass
                 old = self._age_stamp()
                 done = self._doctor()
-                row = ("warning: agent-control: %s has no upstream, so whether it is behind is unknown"
+                row = ("warning: KeepDAG: %s has no upstream, so whether it is behind is unknown"
                        % name)
                 self.assertEqual(len(self._rows(done, row)), 1, done.stdout[-3000:])
                 self.assertAlmostEqual(os.path.getmtime(self.stamp), old, delta=1,
@@ -1031,8 +1036,8 @@ class T215Acceptance(ConfigSandbox):
         done = self._doctor(copy)
         lines = done.stdout.splitlines()
         self.assertTrue(lines, done.stderr[-2000:])
-        self.assertEqual(lines[0], "agent-control unknown at %s" % real, done.stdout[-2000:])
-        row = ("warning: agent-control at %s is not a git checkout: its commit and whether it is "
+        self.assertEqual(lines[0], "KeepDAG unknown at %s" % real, done.stdout[-2000:])
+        row = ("warning: KeepDAG at %s is not a git checkout: its commit and whether it is "
                "behind are unknown" % real)
         self.assertEqual(len(self._rows(done, row)), 1, done.stdout[-3000:])
 
@@ -1118,7 +1123,7 @@ class T219StarterUnits(ConfigSandbox):
 
     def run_config(self, *args):
         return subprocess.run([sys.executable, self.script("scripts/project_config.py"), *args],
-                              env=self.env(AC_ACCOUNTS_DIR=os.path.join(self.home, "none")),
+                              env=self.env(KEEPDAG_ACCOUNTS_DIR=os.path.join(self.home, "none")),
                               capture_output=True, text=True, timeout=TIMEOUT)
 
     def test_init_refuses_other_arguments(self):
@@ -1132,8 +1137,8 @@ class T219StarterUnits(ConfigSandbox):
             done = self.run_config(*args)
             self.assertEqual((done.returncode, done.stderr), (2, usage), args)
         self.assertFalse(os.path.exists(os.path.join(fresh, "board")))
-        done = self.actl("-C", fresh, "init", "--bogus", cwd=self.home, AC_ROOT="",
-                         AC_ACCOUNTS_DIR=os.path.join(self.home, "none"))
+        done = self.actl("-C", fresh, "init", "--bogus", cwd=self.home, KEEPDAG_ROOT="",
+                         KEEPDAG_ACCOUNTS_DIR=os.path.join(self.home, "none"))
         self.assertEqual((done.returncode, done.stderr), (2, usage))
         self.assertFalse(os.path.exists(os.path.join(fresh, "board")))
 
@@ -1164,9 +1169,9 @@ class InitWizard(ConfigSandbox):
 
     def _wizard(self, fresh, answers, *flags, reg=None):
         flags = flags or ("--interactive",)
-        return subprocess.run(["sh", os.path.join(self.ac_home, "bin", "actl"), "-C", fresh, "init", *flags],
+        return subprocess.run(["sh", os.path.join(self.keepdag_home, "bin", "actl"), "-C", fresh, "init", *flags],
                               cwd=self.home, input="".join(a + "\n" for a in answers),
-                              env=self.env(AC_ROOT="", AC_ACCOUNTS_DIR=reg or os.path.join(self.home, "none")),
+                              env=self.env(KEEPDAG_ROOT="", KEEPDAG_ACCOUNTS_DIR=reg or os.path.join(self.home, "none")),
                               capture_output=True, text=True, timeout=TIMEOUT)
 
     def _conf(self, fresh):
@@ -1179,8 +1184,8 @@ class InitWizard(ConfigSandbox):
         self.assertEqual((done.returncode, done.stderr), (0, ""), done.stdout)
 
     def _actl_test(self, fresh, *args):
-        return subprocess.run(["sh", os.path.join(self.ac_home, "bin", "actl"), "-C", fresh, "test", *args],
-                              cwd=fresh, env=self.env(AC_ROOT=""), capture_output=True, text=True,
+        return subprocess.run(["sh", os.path.join(self.keepdag_home, "bin", "actl"), "-C", fresh, "test", *args],
+                              cwd=fresh, env=self.env(KEEPDAG_ROOT=""), capture_output=True, text=True,
                               timeout=TIMEOUT)
 
     def test_pytest_repo_defaults_detected_and_config_runs(self):
@@ -1210,8 +1215,8 @@ class InitWizard(ConfigSandbox):
         self.assertIn("claude/a1 is not logged in: log in with: CLAUDE_CONFIG_DIR=", out)
         for step in ("actl tickets init", "actl new --request", "actl run", "actl doctor --rehearse"):
             self.assertIn(step, out)
-        home_free = out.replace(os.path.realpath(self.ac_home), "").replace(self.ac_home, "")
-        self.assertNotIn("agent-control", home_free)
+        home_free = out.replace(os.path.realpath(self.keepdag_home), "").replace(self.keepdag_home, "")
+        self.assertNotIn("keepdag/", home_free.lower())   # no path into a KeepDAG clone but its own
         conf = self._conf(fresh)
         self.assertEqual(conf["tests"]["adapter"], "junit")
         self.assertEqual(conf["tests"]["junit"]["files"], ["tests/**/test_*.py"])
@@ -1349,7 +1354,7 @@ class InitWizard(ConfigSandbox):
         import init_wizard
         import project_config
         out, err = io.StringIO(), io.StringIO()
-        with mock.patch.dict(os.environ, {"AC_ACCOUNTS_DIR": os.path.join(self.home, "none")}), \
+        with mock.patch.dict(os.environ, {"KEEPDAG_ACCOUNTS_DIR": os.path.join(self.home, "none")}), \
                 mock.patch("sys.stderr", err):
             rc = init_wizard.run(fresh, project_config, out=out, inp=inp)
         self.last_stderr = err.getvalue()
@@ -1407,9 +1412,9 @@ class InitWizard(ConfigSandbox):
             master = slave = None
             if stdin == "pty":
                 master, slave = pty.openpty()
-            done = subprocess.run(["sh", os.path.join(self.ac_home, "bin", "actl"), "-C", fresh, "init", *flags],
+            done = subprocess.run(["sh", os.path.join(self.keepdag_home, "bin", "actl"), "-C", fresh, "init", *flags],
                                   cwd=self.home, stdin=slave if slave is not None else subprocess.DEVNULL,
-                                  env=self.env(AC_ROOT="", AC_ACCOUNTS_DIR=reg), capture_output=True,
+                                  env=self.env(KEEPDAG_ROOT="", KEEPDAG_ACCOUNTS_DIR=reg), capture_output=True,
                                   text=True, timeout=TIMEOUT)
             for fd in (master, slave):
                 if fd is not None:
@@ -1430,9 +1435,9 @@ class InitWizard(ConfigSandbox):
         import select
         fresh = self._fresh("tty")
         master, slave = pty.openpty()
-        proc = subprocess.Popen(["sh", os.path.join(self.ac_home, "bin", "actl"), "-C", fresh, "init"],
+        proc = subprocess.Popen(["sh", os.path.join(self.keepdag_home, "bin", "actl"), "-C", fresh, "init"],
                                 cwd=self.home, stdin=slave, stdout=slave, stderr=subprocess.PIPE,
-                                env=self.env(AC_ROOT="", AC_ACCOUNTS_DIR=os.path.join(self.home, "none")))
+                                env=self.env(KEEPDAG_ROOT="", KEEPDAG_ACCOUNTS_DIR=os.path.join(self.home, "none")))
         os.close(slave)
         seen, sent, deadline = b"", False, time.time() + TIMEOUT
         try:
@@ -1472,9 +1477,9 @@ class AdapterCommand(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.tmp)
 
     def call(self, *argv, out=True):
-        env = {k: v for k, v in os.environ.items() if not k.startswith("AC_")}
+        env = {k: v for k, v in os.environ.items() if not k.startswith("KEEPDAG_")}
         if out:
-            env["AC_TEST_OUT"] = os.path.join(self.tmp, "out")
+            env["KEEPDAG_TEST_OUT"] = os.path.join(self.tmp, "out")
         done = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "adapter-command.py"), *argv],
                               cwd=self.tmp, env=env, capture_output=True, text=True, timeout=TIMEOUT)
         result = os.path.join(self.tmp, "out", "result.json")
@@ -1650,7 +1655,7 @@ class ConfigDocCoversSchema(unittest.TestCase):
         reg = self._registry(root)
         from unittest import mock
         from core import agents, config as core_config
-        with mock.patch.dict(os.environ, {"AC_ACCOUNTS_DIR": reg}):
+        with mock.patch.dict(os.environ, {"KEEPDAG_ACCOUNTS_DIR": reg}):
             cfg = core_config.Config(root)
             chains = {role: cfg.agent_chain(role) for role in core_config.ROLES}
         self.assertEqual(cfg.values["release"], "sh scripts/release.sh")

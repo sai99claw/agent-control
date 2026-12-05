@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Stand-in project tests for the loop tests, behind the real test interface.
 case_<n> passes when impl_<n>.txt says ok; `full` also fails while red.txt exists.
-preflight reports an unusable environment while $AC_ROOT/.env-bad exists.
+preflight reports an unusable environment while $KEEPDAG_ROOT/.env-bad exists.
 #58: suite.label (in `full` while tests/expect_label.txt exists) passes when label.txt says what it expects.
 #59: a unit module's `# sleeps N`, `# unmeasured`, `# did not run while [path, text]` and
 `# raises timeout while [path, text]` lines (see rerun_row); $FAKE_CASE_SLEEP (seconds) slows the case
-run outside the red check. $FAKE_RUN_TIMEOUTS: append "<red|cases|ids> <AC_TEST_TIMEOUT>" per run.
+run outside the red check. $FAKE_RUN_TIMEOUTS: append "<red|cases|ids> <KEEPDAG_TEST_TIMEOUT>" per run.
 $FAKE_INTERVALS: append "tests <command> <start> <end>" there on exit."""
 
 import atexit
@@ -23,7 +23,7 @@ if os.environ.get("FAKE_INTERVALS"):
 if os.environ.get("FAKE_SLOT_SEEN"):  # issue #7: the slot this test run ran under
     with open(os.environ["FAKE_SLOT_SEEN"], "w") as fh:
         fh.write(os.environ.get("DEVLOOP_SLOT") or "")
-out = os.environ.get("AC_TEST_OUT", ".")
+out = os.environ.get("KEEPDAG_TEST_OUT", ".")
 if os.environ.get("FAKE_NEED_SETUP") and not os.path.exists(".setup-done"):  # #36: needs worktree_setup
     print("no .setup-done in this folder")
     sys.exit(86)
@@ -61,14 +61,14 @@ def flaky_rows(prefix):   # #109: one flaky_row per <prefix>_<name>.txt in the c
 
 
 if cmd == "preflight":
-    if os.path.exists(os.path.join(os.environ["AC_ROOT"], ".env-bad")):
+    if os.path.exists(os.path.join(os.environ["KEEPDAG_ROOT"], ".env-bad")):
         print(json.dumps([{"engine": "screen", "why": "screen locked"}]))
         sys.exit(86)
     sys.exit(0)
 if cmd == "quick":   # #108: the optional quick stage a regression runs after preflight
-    if os.path.exists(os.path.join(os.environ["AC_ROOT"], ".quick-broken")):
+    if os.path.exists(os.path.join(os.environ["KEEPDAG_ROOT"], ".quick-broken")):
         sys.exit(2)
-    if os.path.exists(os.path.join(os.environ["AC_ROOT"], ".quick-env-bad")):
+    if os.path.exists(os.path.join(os.environ["KEEPDAG_ROOT"], ".quick-env-bad")):
         json.dump({"schema": 1, "ids": [], "environment_suspect": [{"engine": "quick", "why": "quick env bad"}]},
                   open(os.path.join(out, "result.json"), "w"))
         sys.exit(86)
@@ -103,12 +103,12 @@ if cmd == "run" and os.environ.get("FAKE_RUN_TIMEOUTS"):
     with open(os.environ["FAKE_RUN_TIMEOUTS"], "a") as fh:
         fh.write("%s %s\n" % ("red" if os.path.basename(os.getcwd()).startswith("red-t") else
                                "cases" if any(i.startswith("case_") for i in ids) else "ids",
-                               os.environ.get("AC_TEST_TIMEOUT")))
+                               os.environ.get("KEEPDAG_TEST_TIMEOUT")))
 if cmd == "run" and not any(i.startswith("case_") for i in ids):   # #109: a regression's rerun of failed ids
     if os.environ.get("FAKE_RUN_IDS"):
         with open(os.environ["FAKE_RUN_IDS"], "a") as fh:
             fh.write(" ".join(ids) + "\n")
-    if os.path.exists(os.path.join(os.environ["AC_ROOT"], ".rerun-broken")):
+    if os.path.exists(os.path.join(os.environ["KEEPDAG_ROOT"], ".rerun-broken")):
         sys.exit(2)
 
     def rerun_row(i):
@@ -155,8 +155,8 @@ if cmd == "run" and not any(i.startswith("case_") for i in ids):   # #109: a reg
     rows = [rerun_row(i) for i in ids]
     json.dump({"schema": 1, "ids": rows, "environment_suspect": []}, open(os.path.join(out, "result.json"), "w"))
     sys.exit(1 if any(r["status"] in ("fail", "error") for r in rows) else 0)
-# #199: $AC_ROOT/.red-unmeasured holds one letter per red check; 'u' makes that red check unmeasured (exit 2)
-_red_marker = os.path.join(os.environ.get("AC_ROOT") or ".", ".red-unmeasured")
+# #199: $KEEPDAG_ROOT/.red-unmeasured holds one letter per red check; 'u' makes that red check unmeasured (exit 2)
+_red_marker = os.path.join(os.environ.get("KEEPDAG_ROOT") or ".", ".red-unmeasured")
 if cmd == "run" and os.path.basename(os.getcwd()).startswith("red-t") and os.path.exists(_red_marker):
     _letters = open(_red_marker).read().strip()
     if _letters[1:]:
@@ -178,7 +178,7 @@ if cmd == "full":
     marker = os.path.join(os.path.dirname(os.environ.get("FAKE_PLAN") or "."), "main-moved-during-full")
     if moves and not os.path.exists(marker):
         import subprocess
-        root = os.environ["AC_ROOT"]
+        root = os.environ["KEEPDAG_ROOT"]
         paths = []
         for rel, text in json.loads(moves).items():
             os.makedirs(os.path.dirname(os.path.join(root, rel)), exist_ok=True)

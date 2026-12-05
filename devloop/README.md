@@ -1,6 +1,6 @@
 # devloop/ — the dev loop (v2)
 
-Five scripts, one git-backed ticket pool, one DAG file: agent-control's loop (D-085). Design:
+Five scripts, one git-backed ticket pool, one DAG file: KeepDAG's loop (D-085). Design:
 `docs/design/dev-loop-v2.md`; rules in force: `docs/DECISIONS.md`. The entry is `bin/actl`
 (`actl new`, `actl run`, `actl tickets …`, `actl board …`). Python 3.8+ standard library only; Linux and macOS.
 
@@ -65,7 +65,7 @@ group complete (= one PR, a local mark) -> regression.py (preflight + quick, if 
 
 Agents run their tests with `python3 devloop/run_tests.py <ids>` (output stays in their run directory).
 
-Run them from the project (or set `AC_ROOT` to it).
+Run them from the project (or set `KEEPDAG_ROOT` to it).
 
 ## Project phase
 
@@ -108,19 +108,19 @@ flaky case's fix ticket landing before its group (`flaky_gate`) and a daily spen
 
 ## Doctor (`actl doctor`)
 
-Which agent-control runs: the first stdout line of `actl doctor` is `agent-control <sha12> at <AC_HOME>`
-(the first 12 characters of `git rev-parse HEAD` in the agent-control folder actl runs from), or
-`agent-control unknown at <AC_HOME>` plus a warning row when that folder is not the top folder of a git
+Which KeepDAG runs: the first stdout line of `actl doctor` is `KeepDAG <sha12> at <KEEPDAG_HOME>`
+(the first 12 characters of `git rev-parse HEAD` in the KeepDAG folder actl runs from), or
+`KeepDAG unknown at <KEEPDAG_HOME>` plus a warning row when that folder is not the top folder of a git
 work tree. When its branch has an upstream, doctor runs `git fetch --quiet` there (at most 20 s) only
-when the file `agent-control-fetched` in the git common dir is missing or older than 600 s, and sets that
-file's modification time before each attempt; then it warns `agent-control is <n> commit[s] behind
-<upstream> (<sha12>)` with the fix `git -C <AC_HOME> pull, then restart actl run`. A failed or timed-out
+when the file `keepdag-fetched` in the git common dir is missing or older than 600 s, and sets that
+file's modification time before each attempt; then it warns `KeepDAG is <n> commit[s] behind
+<upstream> (<sha12>)` with the fix `git -C <KEEPDAG_HOME> pull, then restart actl run`. A failed or timed-out
 fetch, a detached HEAD and a branch without an upstream are warning rows too, never errors. Every
 controller start (`actl run`, with or without --forever) prints the same line and each warning on
-stderr once, as `ticket_controller: agent-control <sha12> at <AC_HOME>` and
+stderr once, as `ticket_controller: KeepDAG <sha12> at <KEEPDAG_HOME>` and
 `ticket_controller: warning: <text>`; they change nothing else.
 
-`actl doctor` runs `devloop/doctor.py` (`python3 devloop/doctor.py` with `AC_ROOT` set does the
+`actl doctor` runs `devloop/doctor.py` (`python3 devloop/doctor.py` with `KEEPDAG_ROOT` set does the
 same). It prints one row per finding, `<severity>: <text>` plus `  -> fix: <fix>` when there is
 one, `actl doctor: no findings` when there is none, and exits 1 when any row is an error, else 0.
 
@@ -159,10 +159,10 @@ one, `actl doctor: no findings` when there is none, and exits 1 when any row is 
   `info: devloop.availability (<command>): <n> row(s), <k> usable`, or
   `warning: devloop.availability (<command>) failed: <why>; dispatch goes on with the stored cooldown records`.
 - Last, when devloop's settings load and the pool folder (devloop.pool) is a git repository
-  (has `.git`) whose real path is agent-control's folder or lies under it, and the pool has no
+  (has `.git`) whose real path is KeepDAG's folder or lies under it, and the pool has no
   remote named devloop.pool_remote (null counts as none), one warning row:
-  `warning: the pool <pool> is inside agent-control's checkout <AC_HOME> and has no remote: a git clean -x in <AC_HOME> deletes it with its tickets and memory`
-  with the fix `give it a remote (git -C <pool> remote add <pool_remote or origin> <url>, then push), or set devloop.pool to a folder outside <AC_HOME>`.
+  `warning: the pool <pool> is inside KeepDAG's checkout <KEEPDAG_HOME> and has no remote: a git clean -x in <KEEPDAG_HOME> deletes it with its tickets and memory`
+  with the fix `give it a remote (git -C <pool> remote add <pool_remote or origin> <url>, then push), or set devloop.pool to a folder outside <KEEPDAG_HOME>`.
   The check writes nothing (no pool record).
 - Then, when devloop's settings load, one warning row when the project's test files are no test
   files to devloop (core/cases.py `is_test_path` with the project's rules, "Test files" under
@@ -211,7 +211,7 @@ first, then:
   them, a role whose chain does not load left out) holds a command that is not an adapter command;
   then one per account id among the adapter commands, in order of first appearance.
 - `plain` runs the steps through devloop's test interface (`core/testrun`) in the rehearsal worktree
-  with the environment devloop gives an agent (AC_CODE_ROOT set to the worktree); no agent command is
+  with the environment devloop gives an agent (KEEPDAG_CODE_ROOT set to the worktree); no agent command is
   started.
 - An account: its adapter command, as the chain holds it, is started in the rehearsal worktree with an
   empty stdin and devloop.agent_timeout_seconds as its limit, with a folder first on PATH that holds
@@ -251,11 +251,11 @@ first, then:
 
 ## Running the controller and the board as a service
 
-The controller should not be the child of an interactive session that may be ended (Claude Code ended one once when memory ran short). Run `actl run --forever` and the board as a user service: it starts at login, and `AbandonProcessGroup` (launchd) or `KillMode=process` (systemd) keep the issuers, regressions and fixers it started running when the controller stops or restarts; the next controller adopts them. The templates follow the plists of a project that runs agent-control under launchd; they are not that project's own files.
+The controller should not be the child of an interactive session that may be ended (Claude Code ended one once when memory ran short). Run `actl run --forever` and the board as a user service: it starts at login, and `AbandonProcessGroup` (launchd) or `KillMode=process` (systemd) keep the issuers, regressions and fixers it started running when the controller stops or restarts; the next controller adopts them. The templates follow the plists of a project that runs KeepDAG under launchd; they are not that project's own files.
 
-Placeholders: `{{AC_HOME}}` is the agent-control clone, `{{PROJECT_DIR}}` the project, `{{HOME}}` the home folder, `{{NAME}}` the project's name. Fill them into a copy, from the project folder:
+Placeholders: `{{KEEPDAG_HOME}}` is the KeepDAG clone, `{{PROJECT_DIR}}` the project, `{{HOME}}` the home folder, `{{NAME}}` the project's name. Fill them into a copy, from the project folder:
 
-    sed -e "s|{{AC_HOME}}|$AC_HOME|g" -e "s|{{PROJECT_DIR}}|$PWD|g" -e "s|{{HOME}}|$HOME|g" -e "s|{{NAME}}|$(basename "$PWD")|g" template > file
+    sed -e "s|{{KEEPDAG_HOME}}|$KEEPDAG_HOME|g" -e "s|{{PROJECT_DIR}}|$PWD|g" -e "s|{{HOME}}|$HOME|g" -e "s|{{NAME}}|$(basename "$PWD")|g" template > file
 
 ```xml devloop-launchd-controller
 <?xml version="1.0" encoding="UTF-8"?>
@@ -263,11 +263,11 @@ Placeholders: `{{AC_HOME}}` is the agent-control clone, `{{PROJECT_DIR}}` the pr
 <plist version="1.0">
 <dict>
   <key>Label</key>
-  <string>com.agent-control.{{NAME}}.controller</string>
+  <string>com.keepdag.{{NAME}}.controller</string>
   <key>ProgramArguments</key>
   <array>
     <string>/bin/sh</string>
-    <string>{{AC_HOME}}/bin/actl</string>
+    <string>{{KEEPDAG_HOME}}/bin/actl</string>
     <string>-C</string>
     <string>{{PROJECT_DIR}}</string>
     <string>run</string>
@@ -296,9 +296,9 @@ Placeholders: `{{AC_HOME}}` is the agent-control clone, `{{PROJECT_DIR}}` the pr
   <key>ExitTimeOut</key>
   <integer>600</integer>
   <key>StandardOutPath</key>
-  <string>{{HOME}}/Library/Logs/agent-control/{{NAME}}-controller.log</string>
+  <string>{{HOME}}/Library/Logs/keepdag/{{NAME}}-controller.log</string>
   <key>StandardErrorPath</key>
-  <string>{{HOME}}/Library/Logs/agent-control/{{NAME}}-controller.log</string>
+  <string>{{HOME}}/Library/Logs/keepdag/{{NAME}}-controller.log</string>
 </dict>
 </plist>
 ```
@@ -309,11 +309,11 @@ Placeholders: `{{AC_HOME}}` is the agent-control clone, `{{PROJECT_DIR}}` the pr
 <plist version="1.0">
 <dict>
   <key>Label</key>
-  <string>com.agent-control.{{NAME}}.board</string>
+  <string>com.keepdag.{{NAME}}.board</string>
   <key>ProgramArguments</key>
   <array>
     <string>/bin/sh</string>
-    <string>{{AC_HOME}}/bin/actl</string>
+    <string>{{KEEPDAG_HOME}}/bin/actl</string>
     <string>-C</string>
     <string>{{PROJECT_DIR}}</string>
     <string>board</string>
@@ -344,19 +344,19 @@ Placeholders: `{{AC_HOME}}` is the agent-control clone, `{{PROJECT_DIR}}` the pr
   <key>ExitTimeOut</key>
   <integer>600</integer>
   <key>StandardOutPath</key>
-  <string>{{HOME}}/Library/Logs/agent-control/{{NAME}}-board.log</string>
+  <string>{{HOME}}/Library/Logs/keepdag/{{NAME}}-board.log</string>
   <key>StandardErrorPath</key>
-  <string>{{HOME}}/Library/Logs/agent-control/{{NAME}}-board.log</string>
+  <string>{{HOME}}/Library/Logs/keepdag/{{NAME}}-board.log</string>
 </dict>
 </plist>
 ```
 
 ```ini devloop-systemd-controller
 [Unit]
-Description=agent-control controller for {{NAME}}
+Description=KeepDAG controller for {{NAME}}
 
 [Service]
-ExecStart=/bin/sh {{AC_HOME}}/bin/actl -C {{PROJECT_DIR}} run --forever
+ExecStart=/bin/sh {{KEEPDAG_HOME}}/bin/actl -C {{PROJECT_DIR}} run --forever
 WorkingDirectory={{PROJECT_DIR}}
 Environment="PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin" "LANG=C.UTF-8"
 Restart=on-failure
@@ -370,10 +370,10 @@ WantedBy=default.target
 
 ```ini devloop-systemd-board
 [Unit]
-Description=agent-control board for {{NAME}}
+Description=KeepDAG board for {{NAME}}
 
 [Service]
-ExecStart=/bin/sh {{AC_HOME}}/bin/actl -C {{PROJECT_DIR}} board serve --port 8765
+ExecStart=/bin/sh {{KEEPDAG_HOME}}/bin/actl -C {{PROJECT_DIR}} board serve --port 8765
 WorkingDirectory={{PROJECT_DIR}}
 Environment="PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin" "LANG=C.UTF-8"
 Restart=on-failure
@@ -387,14 +387,14 @@ WantedBy=default.target
 
 PATH: put first the folder of every agent command the project uses (`dirname "$(command -v claude)"`, the same for codex and agy); launchd's own PATH is only /usr/bin:/bin:/usr/sbin:/sbin. In the units, every variable goes in ONE `Environment=` line (a repeated key fails a strict parser); systemd output goes to the journal.
 
-**macOS (launchd).** `mkdir -p ~/Library/Logs/agent-control`. Save the files as `~/Library/LaunchAgents/com.agent-control.<name>.controller.plist` and `com.agent-control.<name>.board.plist`, then `plutil -lint <file>`.
+**macOS (launchd).** `mkdir -p ~/Library/Logs/keepdag`. Save the files as `~/Library/LaunchAgents/com.keepdag.<name>.controller.plist` and `com.keepdag.<name>.board.plist`, then `plutil -lint <file>`.
 
 - Load: `launchctl bootstrap gui/$(id -u) <file>`
 - Status: `launchctl print gui/$(id -u)/<label>`
 - Stop and unload: `launchctl bootout gui/$(id -u)/<label>`
 - Restart only the controller: `launchctl kill TERM gui/$(id -u)/<label>`, then, once `launchctl print` says it is not running, `launchctl kickstart gui/$(id -u)/<label>`.
 
-**Linux (systemd user units).** Save the files as `~/.config/systemd/user/agent-control-<name>-controller.service` and `agent-control-<name>-board.service`. Then:
+**Linux (systemd user units).** Save the files as `~/.config/systemd/user/keepdag-<name>-controller.service` and `keepdag-<name>-board.service`. Then:
 
 - `systemctl --user daemon-reload`
 - `systemctl --user enable --now <unit>`
@@ -405,7 +405,7 @@ PATH: put first the folder of every agent command the project uses (`dirname "$(
 
 **Exits.** A stop by SIGTERM ends the controller with `exit 0` and neither manager starts it again. Any other exit is restarted after 300 s. A controller that stopped itself on an error (exit 2 or 3) wrote a page first; that page is written only while no unread one of the same kind and subject is in the inbox, so a cause that persists across restarts leaves one page (a new one only after it was acked). Under `--forever` a verified group blocked by local changes in the main checkout and an issuer that cannot be spawned no longer stop the controller (see **Contracts**, exit codes). `ExitTimeOut` / `TimeoutStopSec` 600 give the current tick time to finish before the manager forces it. A manually started controller is stopped by sending SIGTERM to the pid in `<worktrees>/controller.lock`. The lock is an exclusive flock on that file, held for as long as the controller runs; the file stays after the controller stops, emptied (0 bytes), so an empty file means no controller.
 
-**Pulling agent-control.** The controller records the agent-control commit it runs from (`git rev-parse HEAD` in the agent-control folder its code runs from, or null when that folder is not the top of a git checkout) as `ac_sha` in the stamp of `<worktrees>/controller.lock`, beside `pid`, `host`, `boot` and `started`. At the start of every tick it reads that HEAD again; when both readings are shas and differ (a `git pull`, a landing in agent-control itself), stderr gets one line, `ticket_controller: agent-control moved from <old sha12> to <new sha12>: no new issuer or job starts; restarting on the new code once the jobs this controller started have ended (<n> running)`, and no page is written. A HEAD that cannot be read never begins a restart. From then on no ticket is dispatched, no regression, fixer or memory keeper starts (a fix round that comes due is recorded with `fix_retry`, as while memory is short), a verified group is not landed (it stays verified) and a held release is not resumed; collecting ended jobs, the one run more of a release that exited 1, placing ready tickets into groups, closing open groups, merging main into waiting branches, pages and reminders go on. Jobs started by an earlier controller neither hold the restart nor are stopped. Once none of the jobs this controller started is running, it releases the lock (emptied) and replaces its process image with `<python> <agent-control>/devloop/ticket_controller.py` and the arguments it was started with: the same pid, cwd and environment, so a service manager sees no exit. The new code takes the lock again (with the new `ac_sha`), prints its start lines and lands what waited. A run without `--forever` restarts the same way instead of ending idle; a SIGTERM before the restart ends it as usual (exit 0). When the replace fails, the controller prints `ticket_controller: cannot restart on agent-control <new sha12>: <error>`, writes one decision page (ref `controller`, `the controller stopped: ...`) and exits 2. In agent-control's own project every landing and every commit to its main also moves the HEAD, so each one starts such a wait, during which nothing new is dispatched until this controller's issuers have ended.
+**Pulling KeepDAG.** The controller records the KeepDAG commit it runs from (`git rev-parse HEAD` in the KeepDAG folder its code runs from, or null when that folder is not the top of a git checkout) as `keepdag_sha` in the stamp of `<worktrees>/controller.lock`, beside `pid`, `host`, `boot` and `started`. At the start of every tick it reads that HEAD again; when both readings are shas and differ (a `git pull`, a landing in KeepDAG itself), stderr gets one line, `ticket_controller: KeepDAG moved from <old sha12> to <new sha12>: no new issuer or job starts; restarting on the new code once the jobs this controller started have ended (<n> running)`, and no page is written. A HEAD that cannot be read never begins a restart. From then on no ticket is dispatched, no regression, fixer or memory keeper starts (a fix round that comes due is recorded with `fix_retry`, as while memory is short), a verified group is not landed (it stays verified) and a held release is not resumed; collecting ended jobs, the one run more of a release that exited 1, placing ready tickets into groups, closing open groups, merging main into waiting branches, pages and reminders go on. Jobs started by an earlier controller neither hold the restart nor are stopped. Once none of the jobs this controller started is running, it releases the lock (emptied) and replaces its process image with `<python> <keepdag>/devloop/ticket_controller.py` and the arguments it was started with: the same pid, cwd and environment, so a service manager sees no exit. The new code takes the lock again (with the new `keepdag_sha`), prints its start lines and lands what waited. A run without `--forever` restarts the same way instead of ending idle; a SIGTERM before the restart ends it as usual (exit 0). When the replace fails, the controller prints `ticket_controller: cannot restart on KeepDAG <new sha12>: <error>`, writes one decision page (ref `controller`, `the controller stopped: ...`) and exits 2. In KeepDAG's own project every landing and every commit to its main also moves the HEAD, so each one starts such a wait, during which nothing new is dispatched until this controller's issuers have ended.
 
 ## Project settings (`board/config.json`, key `devloop`)
 
@@ -414,15 +414,15 @@ a complete example: `templates/project-config.example.json`.
 
 `release` is required (every project ships a release script; the controller only calls it, with
 `DEVLOOP_RELEASE_SHA`, `DEVLOOP_GROUP`, `DEVLOOP_TICKETS`, `DEVLOOP_RELEASE_DIR` set; it runs in a throwaway checkout that is removed afterwards, so anything it produces goes to `$DEVLOOP_RELEASE_DIR` = `<worktrees>/runs/release/<group>/`, which devloop never empties; its whole output is kept in `<worktrees>/runs/release/<group>.log`, named on the group as `release_log` and in the page) and is stopped after `release_timeout_seconds` (default 3600). The release runs as a background job (`devloop/release_job.py`, its result and log under `<worktrees>/runs/release-job/<group>/`) started once the group and its tickets are written landed with `release` "pending"; the controller goes on dispatching and verifying meanwhile and collects the job on a later tick, which writes the group's `release` and the page; a release job that ended without a result (or a landed group with `release` "pending" and no job) becomes `release` "failed" with one decision page and is not run again (D-080). A release that exits 1 at landing (the product failed a check; this does not apply after it printed `devloop-stage: deployed`, see **Deployed**) has the opener open a fix ticket for it (`ticket_creator.py --by controller --origin '{"kind": "release", "group": ..., "sha": ...}'`; none while a ticket opened this way is still open, its number goes on the page instead) and then runs once more on the same sha (one more release job); the controller waits for that opener run (minutes) when it collects the first job, and the rerun decides the group's `release` and page; it changes nothing on main or in the release. Every other outcome runs once (see **Release exit codes**). Everything else has a default:
-`pool` (default `<agent-control>/pools/<project>`), `max_parallel` 2, `max_rounds` 3,
+`pool` (default `<keepdag>/pools/<project>`), `max_parallel` 2, `max_rounds` 3,
 `issuer_timeout_seconds` 10800, `agent_timeout_seconds` 3600, `main_branch` "main",
 `remote` "origin" (null = do not push), `worktrees` (default `../<project>-devloop`),
 `agents.default` (the shared chain every role runs, D-116; see Shared chain and role settings),
 `agents.<role>` (a role's own chain, its override; prompt on stdin), `roles.<role>` (that role's effort,
 and the simple roles' model),
 `memory` (D-088 / D-109: the folder of the memory files; default `<root>/.devloop/memory`, a local git repository of its own; a relative path is against the project root, and a folder inside the project root that has no `.git` of its own is not used: devloop warns and uses the default; see Memory).
-The default `pool` is named after the project folder, so two projects whose folders share a name would share it; the first devloop command records the project root in `<pool>/.git/devloop-root` and a command from another root refuses the pool, naming both roots; give one project its own `pool` (`devloop.pool`). The default pool lies inside agent-control's checkout and is gitignored there, so `git clean -x` in agent-control deletes a pool that has no remote, with its tickets and memory; give the pool a remote or a folder outside agent-control (`actl doctor` warns).
-`accounts_dir` (#184: the accounts registry; null = `~/.agent-control/accounts`; an absolute path or one starting with `~/`, outside every repository; see Accounts and keys).
+The default `pool` is named after the project folder, so two projects whose folders share a name would share it; the first devloop command records the project root in `<pool>/.git/devloop-root` and a command from another root refuses the pool, naming both roots; give one project its own `pool` (`devloop.pool`). The default pool lies inside KeepDAG's checkout and is gitignored there, so `git clean -x` in KeepDAG deletes a pool that has no remote, with its tickets and memory; give the pool a remote or a folder outside KeepDAG (`actl doctor` warns).
+`accounts_dir` (#184: the accounts registry; null = `~/.keepdag/accounts`; an absolute path or one starting with `~/`, outside every repository; see Accounts and keys).
 `sandbox` (#44: null/`"off"` (default), `"auto"`, `"bwrap"` or `"sandbox-exec"`: agents write only their working directory, run dir, temp dir and account folder) and `sandbox_writable` (more writable paths, absolute or `~/...`; default `[]`); see Write sandbox.
 Tests run through the project's existing test interface (`tests.preflight`, optional `tests.quick`, `tests.run`, `tests.full`; `scripts/testiface.py`).
 `hard_block.paths` / `patterns`: a ticket whose own change touches them stops before merging (what it merged in from main does not count). The opener's prompt lists them; a ticket whose outline, test_plan or acceptance matches a pattern is opened only with `hard_block_approval` (why it needs the user's approval at merge), which the created page shows; the main session records that approval with `tickets.py approve N --page P`, which lets exactly the listed change merge. The stop's page and the ticket's `stuck.hard_block` list each hit path and each matching added line (file, text, patterns) and the fingerprint of the ticket's own change (sha256 over its inspected paths, added and removed lines), which a replay onto a newer target (D-098) does not change.
@@ -737,7 +737,7 @@ as before.
 `devloop.worktree_setup` (D-091 item 10; default null = nothing runs; otherwise a non-empty shell
 command): run with `sh -c` right after devloop creates a worktree for a ticket (`t<id>`), its cases
 (`t<id>-cases`), a red check (`red-t<id>`), a regression (`regression-<branch>`), a fixer
-(`fix-<group>`) or a release (`release-<group>`), with cwd = that worktree and `AC_ROOT` = the
+(`fix-<group>`) or a release (`release-<group>`), with cwd = that worktree and `KEEPDAG_ROOT` = the
 project root. A worktree devloop reuses (it already existed) is not set up again; the controller's
 own throwaway trees (`nrv-<group>`, `main-<group>`) are never set up. The output is kept in
 `<worktrees>/runs/setup/<folder name>.log`; a setup still running after 600 s is stopped with its
@@ -840,14 +840,14 @@ Generated files (`__pycache__/`, `*.pyc`) never are. A project whose tests run t
 
 Each command has a timeout, `tests.timeout_seconds.<command>`, by default 60, 600, 60, 1800, 3600
 and 2700 seconds for preflight, quick, select, run, full and regression; a caller's smaller
-`AC_TEST_TIMEOUT` wins. On a timeout testiface sends SIGTERM to the test command's process group,
+`KEEPDAG_TEST_TIMEOUT` wins. On a timeout testiface sends SIGTERM to the test command's process group,
 gives it up to `tests.timeout_grace_seconds` (default 10, a whole number from 0 to 60; larger
 values count as 60) to end, then sends SIGKILL to what is left. The run is unmeasured (rc 2) either
 way. After `testiface: unmeasured: timeout after <T>s` the command's log gets one more line,
 `testiface: timeout: SIGTERM sent to the test command's process group; it ended within the grace of <G>s`
 when the group ended within the grace, else
 `testiface: timeout: SIGTERM sent to the test command's process group; SIGKILL after the grace of <G>s`.
-The issuer's red check, case runs and blocked-worker check pass the issuer's time left as AC_TEST_TIMEOUT, so `tests.timeout_seconds.run` is their limit while the issuer has more time left than that.
+The issuer's red check, case runs and blocked-worker check pass the issuer's time left as KEEPDAG_TEST_TIMEOUT, so `tests.timeout_seconds.run` is their limit while the issuer has more time left than that.
 A stop of testiface itself by SIGTERM, SIGINT or SIGHUP gives the group 2 s.
 A test command that starts servers keeps them in its own process group (no new session) and stops
 them when it gets SIGTERM.
@@ -857,7 +857,7 @@ run's limit and M = min(L // 10, 30 s) (at least 1 s), a shard of a parallel `fu
 M seconds before L gets SIGUSR1, on which its `faulthandler` writes every thread's stack into
 `<out>/shard-<k>/console.txt`, and is stopped 1 s later; stdout and `full.log` then name it as
 `adapter-unittest: shard <module> (shard-<k>): stopped <M>s before the run's limit of <L>s
-(AC_TEST_TIMEOUT / tests.timeout_seconds); last test started: <id>; stacks in <path of that console.txt>`
+(KEEPDAG_TEST_TIMEOUT / tests.timeout_seconds); last test started: <id>; stacks in <path of that console.txt>`
 (`none` when it started no test). An in-process run (`run`, or `full` as one process) writes its
 stacks to its stderr, which reaches its log, M seconds before L.
 
@@ -903,8 +903,8 @@ undeclared is refused (rc 2).
   `map` and `serial`.
 - `junit` runs a test runner that writes junit XML. Its keys: `tests.junit.files` (required; glob
   patterns relative to the code root, `**` recursive), `tests.junit.command` (required; a shell
-  string run once per test file with `AC_JUNIT_FILE`, the file relative to the code root, and
-  `AC_JUNIT_XML`, the absolute path of the report to write) and `tests.junit.report` (default
+  string run once per test file with `KEEPDAG_JUNIT_FILE`, the file relative to the code root, and
+  `KEEPDAG_JUNIT_XML`, the absolute path of the report to write) and `tests.junit.report` (default
   null; a path relative to the code root when the runner always writes its report there).
 - A runner with neither (go test, cargo test, make test, an npm script without a junit reporter):
   declare `tests.run` and `tests.full` as `scripts/adapter-command.py --command '<cmd>' run|full`,
@@ -927,15 +927,15 @@ undeclared is refused (rc 2).
 node:test example (board/config.json):
 
 ```json
-{"tests": {"adapter": "junit", "junit": {"files": ["test/**/*.test.mjs"], "command": "node --test --test-reporter=junit --test-reporter-destination=\"$AC_JUNIT_XML\" \"$AC_JUNIT_FILE\""}}}
+{"tests": {"adapter": "junit", "junit": {"files": ["test/**/*.test.mjs"], "command": "node --test --test-reporter=junit --test-reporter-destination=\"$KEEPDAG_JUNIT_XML\" \"$KEEPDAG_JUNIT_FILE\""}}}
 ```
 
 ## Machine slots
 
 `machine_slots` (default null = no limit) caps the heavy runs on the machine. The slots live in the
-machine folder, `$AC_MACHINE_DIR`, default `~/.agent-control/machine` (~ is the home from the user
+machine folder, `$KEEPDAG_MACHINE_DIR`, default `~/.keepdag/machine` (~ is the home from the user
 database, as for the accounts registry and the cooldown file), shared by every project on the
-machine; devloop passes it to every agent as `AC_MACHINE_DIR`. A project's `machine_slots` N lets
+machine; devloop passes it to every agent as `KEEPDAG_MACHINE_DIR`. A project's `machine_slots` N lets
 its runs take slot-0 .. slot-(N-1) of it, so the machine runs at most the largest N of the projects
 at once: give every project the machine's whole capacity, not a share. `max_parallel` stays per
 project. What takes a slot: every agent run
@@ -1001,9 +1001,9 @@ Each limit, its key and its default:
 - `devloop.issuer_timeout_seconds` (default 10800): one issuer, from claim to merge or stuck. The
   issuer gives an agent the smaller of `devloop.agent_timeout_seconds` and its own time left, and
   gives each of its test runs (the red check, each case run, a blocked worker's ids) its time left
-  as the caller's `AC_TEST_TIMEOUT`.
+  as the caller's `KEEPDAG_TEST_TIMEOUT`.
 - `tests.timeout_seconds.<command>` (testiface's defaults: preflight 60, quick 600, select 60,
-  run 1800, full 3600, regression 2700): one test command; a caller's smaller `AC_TEST_TIMEOUT`
+  run 1800, full 3600, regression 2700): one test command; a caller's smaller `KEEPDAG_TEST_TIMEOUT`
   wins.
 - `devloop.regression_timeout_seconds` (default 10800): a regression's run, and its wait for a
   slot or the machine.
@@ -1029,10 +1029,10 @@ own test runs' slot waits, Q its agents' quota and parked waits:
 `issuer ran longer than <L> s (devloop.issuer_timeout_seconds): <W> s passed since it started, of which <S> s waiting for a slot (devloop.machine_slots) and <Q> s waiting for a quota reset or a parked command, which do not count`
 
 An issuer's test run (the red check, a case run, a blocked worker's ids) that testiface stopped on
-a line naming `the caller's AC_TEST_TIMEOUT`: every text that carries that line (round feedback,
+a line naming `the caller's KEEPDAG_TEST_TIMEOUT`: every text that carries that line (round feedback,
 the red-check feedback, an env page) also carries
 
-`; the caller's AC_TEST_TIMEOUT was <n> s: the issuer's time left under devloop.issuer_timeout_seconds`
+`; the caller's KEEPDAG_TEST_TIMEOUT was <n> s: the issuer's time left under devloop.issuer_timeout_seconds`
 
 A line that names `tests.timeout_seconds.<command>` gets nothing added.
 
@@ -1107,11 +1107,14 @@ chain instead (D-116, see Shared chain and role settings). The column below is t
 Every agy, claude and codex account devloop may run on has one folder in the accounts registry,
 which lies outside every repository so that no key or login file is ever committed.
 
-- Where: `~/.agent-control/accounts` by default, where `~` is the home from the user database
+- Where: `~/.keepdag/accounts` by default, where `~` is the home from the user database
   (pwd), not $HOME, so an agent started under a swapped HOME finds the same registry;
   `devloop.accounts_dir` in board/config.json (an absolute path or one starting with `~/`) moves
-  it, and `AC_ACCOUNTS_DIR` overrides both. devloop passes the resolved folder to every agent,
-  adapter and nested run as `AC_ACCOUNTS_DIR`.
+  it, and `KEEPDAG_ACCOUNTS_DIR` overrides both. devloop passes the resolved folder to every agent,
+  adapter and nested run as `KEEPDAG_ACCOUNTS_DIR`. `~/.keepdag` (the registry, `cooldown.json`
+  and `machine/` by default) is named in one place, `devloop/core/userdir.py`; its first use in a
+  process moves the folder of the project's old name there once (D-128,
+  [docs/MIGRATING-TO-KEEPDAG.md](../docs/MIGRATING-TO-KEEPDAG.md)).
 - Layout: `<registry>/<cli>/<name>/` is one account (id `<cli>/<name>`; `<cli>` is agy, claude or
   codex; `<name>` is 1-64 letters, digits, `.`, `_` or `-`, starting with a letter or digit). Its
   `account.json` is an object: `"cli"` (the folder's CLI), `"kind"` (`"login"` or `"api_key"`),
@@ -1202,7 +1205,7 @@ which lies outside every repository so that no key or login file is ever committ
   `GEMINI_API_KEY`, inferred), no other credential variable. agy encodes the effort in the model
   id: the effort is folded into the model id only with --max-effort (`--model M --effort E
   --max-effort T` runs model `M-<lower of E and T>`; without `--max-effort` the model is passed as
-  written). `--chrome-shim P` writes `<account folder>/.agent-control-chrome-shim`, which runs P
+  written). `--chrome-shim P` writes `<account folder>/.keepdag-chrome-shim`, which runs P
   with `--use-mock-keychain`, and sets `CHROME_BIN` to it (the swapped HOME has no login keychain,
   so headless Chrome would hang). On macOS, when `<account folder>/Library/Keychains/login.keychain-db`
   exists, the adapter first runs `security unlock-keychain -p "" <that file>` with HOME set to the
@@ -1310,7 +1313,7 @@ Platform notes:
   restart from a later index (`first` > 0, e.g. the issuer's next command after a block) tries the
   configured order and does not turn the counter.
 - Quota cooldown (machine-wide): a run out of quota whose CLI message has a readable reset writes
-  its command into `~/.agent-control/cooldown.json` (~ is the user's home from the user database, never `$HOME`) (or `$AC_COOLDOWN_FILE`; devloop passes the
+  its command into `~/.keepdag/cooldown.json` (~ is the user's home from the user database, never `$HOME`) (or `$KEEPDAG_COOLDOWN_FILE`; devloop passes the
   resolved path to every agent and test run; a flock on the `.lock` file beside it guards each
   rewrite) until that reset. The key is the program and its `--model` (e.g. `claude opus`; effort
   and other arguments are left out), so every role and every project on the machine shares it.
@@ -1373,7 +1376,7 @@ Platform notes:
 - Availability probe (#53, D-119, `devloop.availability`, core/availability.py): a stored quota
   `until` can be stale (a weekly window refilled early, a wrapper parked for a member that is not
   the first to come back). With `devloop.availability` set to a shell command, devloop runs it
-  (`sh -c`, cwd = the project root, devloop's environment with `AC_ROOT`, at most 30 s) before every
+  (`sh -c`, cwd = the project root, devloop's environment with `KEEPDAG_ROOT`, at most 30 s) before every
   chain start (`agents.start`, each fall-through and restart), on every poll of a parked wait and
   before the controller decides a `parked` ticket is still held. It prints one JSON object on stdout:
 
@@ -1567,7 +1570,7 @@ Platform notes:
   issuer's revise of a worker's or verifier's `revise` hand-in) runs the creator chain with; its
   commands that take an effort get this one instead of their own (the opener of new requests keeps
   the creator chain's, xhigh by default). `null` = the chain's own effort.
-- `required_fields`: extra ticket fields the opener must fill (agent-control requires `vision` and
+- `required_fields`: extra ticket fields the opener must fill (KeepDAG requires `vision` and
   `removes`).
 - Cost rows: role, model, effort, round, seconds, tokens (input, output, cache read and write),
   dollars, session id, outcome; a claude row's token counts are the sums of its result's
@@ -1605,7 +1608,7 @@ change in the wrapper.
   none says login, credit or quota does it read the log's non-JSON lines, so a plain quota line
   next to codex cost events still counts, #46).
 - Test adapters (junit): a project that turns its runner's junit XML into result.json in its own
-  script (e.g. a scripts/ac-tests.py with a junit reporter) drops that script, sets
+  script (e.g. a scripts/keepdag-tests.py with a junit reporter) drops that script, sets
   `tests.adapter` to "junit" and `tests.junit` (`files`, `command`, and `report` if its runner
   writes to a fixed path), and removes its `tests.run` / `tests.full`. Its ids change to the
   adapter's form (`<file>.<suite>...<name>`), so stored ids such as `devloop.base_tests` are
@@ -1641,10 +1644,10 @@ change in the wrapper.
 - Changing a chain: edit board/config.json devloop.agents; every waiting run (issuer, fixer,
   memory keeper) picks the new chain up at its next restart or poll, with no controller restart
   and no stopping issuers by hand.
-- Knowing which agent-control runs: a project that compares its agent-control copy with origin by hand,
+- Knowing which KeepDAG runs: a project that compares its KeepDAG copy with origin by hand,
   or keeps a copy that is not a git checkout, uses a clone and these lines (`actl doctor`'s first line
   and the controller's stderr lines) instead. A project that restarts its controllers by hand or from a
-  script after pulling agent-control drops that, since a controller restarts itself once its jobs have ended.
+  script after pulling KeepDAG drops that, since a controller restarts itself once its jobs have ended.
 - Stopping test servers: a project whose test adapter starts servers (emulators, a dev server) in
   a session of their own, or cleans up leftover servers after a timeout in its own scripts, keeps
   them in the test command's process group and stops them on SIGTERM instead; the time it gets is
@@ -1669,7 +1672,7 @@ change in the wrapper.
   `git status --porcelain --untracked-files=no` in the checkout after the release and names the
   modified tracked files on the release page. There is no `devloop.*` key for it.
 - Release dependencies: a project whose release script installs packages itself (or reads them from
-  the main checkout through `$AC_ROOT`) moves the install into `devloop.worktree_setup`, keyed on the
+  the main checkout through `$KEEPDAG_ROOT`) moves the install into `devloop.worktree_setup`, keyed on the
   checkout's own lockfile; devloop runs it in the release checkout before the release, keeps its output
   at the top of the release log and fails the release without running the command when it fails (#56).
 - Vacuous negative checks: a project that keeps such a rule in its own verifier memory or prompt rules
@@ -1726,7 +1729,7 @@ change in the wrapper.
   way, leaves it to devloop. A project wanting another count puts it in `devloop.max_same_red_checks`.
 - agy (agy.sh): a wrapper such as board/agents/agy.sh that swaps HOME to ~/.agy-accounts/<account>
   is replaced by `actl accounts add agy <name> --kind login|api_key` and
-  [<agent-control>/devloop/adapters/agy, --account, agy/<name>, --model, <model>, --max-effort,
+  [<keepdag>/devloop/adapters/agy, --account, agy/<name>, --model, <model>, --max-effort,
   <top effort>] (`devloop/adapters/agy --account agy/<name> ...`):
   move each login folder from ~/.agy-accounts/<account> to the account's folder (or log in again there),
   and replace the wrapper's model table by --model with --max-effort
@@ -1734,7 +1737,7 @@ change in the wrapper.
   becomes `--chrome-shim <chrome>`.
 - API-key Claude (claude-api/claude): a wrapper that runs claude with a key drops the wrapper:
   `actl accounts add claude <name> --kind api_key`, put the key into the account's key file and use
-  [<agent-control>/devloop/adapters/claude, --account, claude/<name>, <the usual claude arguments>]
+  [<keepdag>/devloop/adapters/claude, --account, claude/<name>, <the usual claude arguments>]
   (`devloop/adapters/claude --account claude/<name> ...`) where the wrapper was (or an accounts entry, see '## Accounts and keys').
 - Delegating bulk reading: a project that does this in its own wrapper or prompt rules (adds the
   Agent tool to a claude command, sets CLAUDE_CODE_SUBAGENT_MODEL in a wrapper such as
@@ -1767,7 +1770,7 @@ repository, which takes that folder's files once and leaves them in place. A fol
 fast-forwarded and pushed to `devloop.remote` when that repository has it (a failed push is a
 decision page); a folder outside any checkout is written in place. Migration, once: when the local
 repository is created, it takes the memory files of `<root>/memory/` (the folder projects named
-under D-088; not agent-control's own) and of the pool's `memory/` (the old default), the first place
+under D-088; not KeepDAG's own) and of the pool's `memory/` (the old default), the first place
 holding a file winning, and prints one line naming them; the old files are left in place for the
 project's own git to handle. The working state stays in the pool: `memory/inbox/` (waiting
 lessons), `memory/state.json` (last consolidation, runs and tokens) and `memory/discussions/`.
@@ -1779,12 +1782,12 @@ There is no size cap (D-108): the contract tells the consolidator to keep a line
 What belongs in which layer, and the scope of each memory file (a role file by that role's card, the first section of its prompt; the model and project files), is written once, in `prompts/consolidator.md` (D-112: role = how this role works on this project, project = design reasons and invariants every role needs). A line outside the file's scope is moved, not kept or dropped: the hand-in's `"moved": [{"layer", "name", "text"}]` entries (checked like lessons: a known layer, a role of the known roles, a non-empty text, not the file itself, at most 50) are queued in `memory/inbox/` as lessons for that file, their source naming the consolidation.
 `devloop.memory_reweigh_days` (default 14; null = off): a file not consolidated for that many days (a file never consolidated: since its modification time) is due even with no lesson waiting, and the keeper re-weighs it as it stands. The keeper may start while a group's regression runs; only one keeper at a time, a memory shortage (`min_free_memory_gib`) or a pending #227 restart hold it back.
 One keeper per project (#49): the keeper holds the flock `<worktrees>/memory-keeper.lock` from its start until it exits and refuses to run (exit 2) while another keeper holds it. The controller records the keeper it starts in `memory/state.json` `job` (with its stamp); a restarted controller adopts the recorded keeper while its stamp is alive or the lock is held (a stamp can read dead while the process lives, e.g. a changed hostname or boot id), clears the record only when both say it is gone, and starts no keeper while any keeper holds the lock. A keeper whose record was cleared or now names another keeper notices at its next wait step (each `devloop.poll_seconds` of a quota wait) and exits 5, stopping its agent and writing nothing. A consolidator chain parked only by `no_credit` or `needs_login` records is not waited for: the keeper records the attempt as failed (`parked` lists the records) and exits 3, the lessons stay and the controller tries again after the usual 24 hours. Keepers started by an older devloop hold no lock and do not check the record: stop them by hand once (`ps` shows `memory_keeper.py` with ppid 1).
-A consolidation commit is no code change: when main moved only in the memory folder (a path inside the project root), landing merges main in without a second regression, whatever `no_reverify_paths` says; and when agent-control's HEAD moved only in `memory/` (or the memory folder inside it), the controller takes the new sha as its own instead of beginning the #227 restart. Since D-109 the local repository is gitignored and main never carries a memory commit, so these two rules no longer fire for it (they stay, harmless); a seed edit in agent-control's `memory/` still counts for the #227 rule.
+A consolidation commit is no code change: when main moved only in the memory folder (a path inside the project root), landing merges main in without a second regression, whatever `no_reverify_paths` says; and when KeepDAG's HEAD moved only in `memory/` (or the memory folder inside it), the controller takes the new sha as its own instead of beginning the #227 restart. Since D-109 the local repository is gitignored and main never carries a memory commit, so these two rules no longer fire for it (they stay, harmless); a seed edit in KeepDAG's `memory/` still counts for the #227 rule.
 `tickets.py init` (and the first use) seeds the
-folder with the files it lacks, never overwriting: a role or model file starts as agent-control's
+folder with the files it lacks, never overwriting: a role or model file starts as KeepDAG's
 `memory/` file of that name when it has one, else with a heading only; `project.md` starts with its
-heading. agent-control's `memory/` is the seed only, maintained by agent-control's developers: it
-holds principles any project's roles can use, and devloop never writes to it (agent-control's own
+heading. KeepDAG's `memory/` is the seed only, maintained by KeepDAG's developers: it
+holds principles any project's roles can use, and devloop never writes to it (KeepDAG's own
 live memory is its `.devloop/memory/` like any project's). An agent whose role or model file the
 folder lacks (a model added to a chain after init) reads the seed file until one is written. A
 project's own older notes are imported with `tickets.py lessons --layer L --name N --file F`
@@ -1844,7 +1847,7 @@ then every `devloop.host_sample_seconds` (default 60; null = off; anything else 
 >= 1). Each line has exactly: `at` (UTC, the pool's time format), `host`, `load1` / `load5` (load
 average, null when unavailable), `cpus`, `mem_available` (bytes: cgroup limit minus use, else
 `MemAvailable`, else macOS `vm_stat` - the unittest adapter's function in `scripts/hostinfo.py`, with
-its `AC_CGROUP_ROOT` / `AC_MEMINFO` / `AC_VM_STAT` / `AC_SYSCTL` overrides; null when unknown),
+its `KEEPDAG_CGROUP_ROOT` / `KEEPDAG_MEMINFO` / `KEEPDAG_VM_STAT` / `KEEPDAG_SYSCTL` overrides; null when unknown),
 `disk_free` (bytes free on the worktree root's filesystem), `agents`, `slots_used` and `slots`
 (`devloop.machine_slots`; both null when that is null). `agents` is the number of distinct
 `DEVLOOP_RUN_DIR` values among processes whose environment has `DEVLOOP_ROLE` (from
@@ -2045,7 +2048,7 @@ Every project sets `devloop.release` (`actl run` refuses to start without it; `a
 
 ### Dependencies (#56)
 
-The release checkout is new for every run, so nothing a build needs that git does not track (installed packages, generated files) is in it, and nothing is taken from the main checkout. devloop prepares it the way it prepares every worktree it makes: `devloop.worktree_setup` runs in it (cwd = the checkout, `AC_ROOT` = the project root) after it is created and before the release command; there is no separate release key. A setup that installs dependencies therefore decides from the checkout's own lockfile (for example: copy the main checkout's installed folder only when its lockfile is the same, else run the package manager's clean install), so a landing that changed a lockfile gets the new packages in its regression worktree and in its release checkout alike. The release log `<worktrees>/runs/release/<group>.log` starts with a line `devloop: devloop.worktree_setup ran in the release checkout (its own log: <path>):`, the setup's output and, when it succeeded, `devloop: devloop.worktree_setup ok; devloop.release starts`. A setup that fails (or runs past 600 s) means the release command does not run: the release failed with one decision page whose first line is devloop's `devloop.worktree_setup failed in ...` text and whose log tail ends with the setup's output and that text; it is not run again and opens no fix ticket (only an exit 1 of the release command does that, see **Release exit codes**). With `worktree_setup` null the log has none of these lines.
+The release checkout is new for every run, so nothing a build needs that git does not track (installed packages, generated files) is in it, and nothing is taken from the main checkout. devloop prepares it the way it prepares every worktree it makes: `devloop.worktree_setup` runs in it (cwd = the checkout, `KEEPDAG_ROOT` = the project root) after it is created and before the release command; there is no separate release key. A setup that installs dependencies therefore decides from the checkout's own lockfile (for example: copy the main checkout's installed folder only when its lockfile is the same, else run the package manager's clean install), so a landing that changed a lockfile gets the new packages in its regression worktree and in its release checkout alike. The release log `<worktrees>/runs/release/<group>.log` starts with a line `devloop: devloop.worktree_setup ran in the release checkout (its own log: <path>):`, the setup's output and, when it succeeded, `devloop: devloop.worktree_setup ok; devloop.release starts`. A setup that fails (or runs past 600 s) means the release command does not run: the release failed with one decision page whose first line is devloop's `devloop.worktree_setup failed in ...` text and whose log tail ends with the setup's output and that text; it is not run again and opens no fix ticket (only an exit 1 of the release command does that, see **Release exit codes**). With `worktree_setup` null the log has none of these lines.
 
 ### Environment
 

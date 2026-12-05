@@ -87,8 +87,8 @@ class Wrapper(LoopCase):
         for k in ("DEVLOOP_TICKET", "DEVLOOP_GROUP", "DEVLOOP_SLOT"):
             os.environ.pop(k, None)
             self.env.pop(k, None)
-        os.environ["AC_ROOT"] = self.proj
-        self.cool = os.environ["AC_COOLDOWN_FILE"]
+        os.environ["KEEPDAG_ROOT"] = self.proj
+        self.cool = os.environ["KEEPDAG_COOLDOWN_FILE"]
         self.done = self.exe("done", ["echo '{\"kind\": \"done\"}' > \"$DEVLOOP_RESULT\""])
 
     def exe(self, name, lines):
