@@ -839,6 +839,44 @@ class FixerDiffAuditUnits(GitIsolatedCase):
         self.conflict_on_tuple("    \"group_line\",  # 1\n    \"invented\",\n")
         self.assertTrue(self.check(), "a line in neither parent is the fixer's own")
 
+    COUNTED = "class T3Acceptance:\n    x = 1\n\n\nNAMES = (\n    \"a\",\n%s)\nassert len(NAMES) == %d\n"
+
+    def conflict_on_count(self, resolved, total, group_count=2, main_count=2):
+        """#63: main and int/g1 each append one name and bump the shared count from 1 (to
+        main_count / group_count); the merge conflicts and is resolved as `resolved` with `total`."""
+        git(self.tmp, "checkout", "-q", "main")
+        self.write("t/test_c.py", self.COUNTED % ("", 1))
+        self.commit()
+        git(self.tmp, "branch", "-f", "int/g1", "main")
+        self.write("t/test_c.py", self.COUNTED % ("    \"main_line\",\n", main_count))
+        self.commit()
+        git(self.tmp, "checkout", "-q", "int/g1")
+        self.write("t/test_c.py", self.COUNTED % ("    \"group_line\",\n", group_count))
+        self.start = self.commit()
+        res = subprocess.run(["git", "merge", "-q", "--no-edit", "main"], cwd=self.tmp, capture_output=True, text=True)
+        self.assertNotEqual(res.returncode, 0, "expected a conflict")
+        self.write("t/test_c.py", self.COUNTED % (resolved, total))
+        git(self.tmp, "add", "-A")
+        git(self.tmp, "commit", "-q", "--no-edit")
+
+    BOTH = "    \"group_line\",\n    \"main_line\",\n"
+
+    def test_63_a_count_both_sides_bumped_resolved_to_their_sum_is_not_listed(self):
+        self.conflict_on_count(self.BOTH, 3)
+        self.assertEqual(self.check(), [])
+
+    def test_63_a_count_resolved_above_the_sum_is_listed(self):
+        self.conflict_on_count(self.BOTH, 4)
+        self.assertTrue(self.check(), "4 is not 1 + 1 + 1")
+
+    def test_63_the_sum_holds_for_different_increments(self):
+        self.conflict_on_count(self.BOTH, 6, group_count=3, main_count=4)     # 1 + 2 + 3
+        self.assertEqual(self.check(), [])
+
+    def test_63_a_count_only_one_side_changed_is_still_the_fixers_own(self):
+        self.conflict_on_count(self.BOTH, 3, group_count=1)                   # the group left it at 1
+        self.assertTrue(self.check(), "only main bumped it: 3 is the fixer's own number")
+
 class RedefinedTestUpdates(LoopCase):
     """Issue #58: ticket #1's acceptance redefines a label an old test (tests/expect_label.txt, a
     test file on main) asserts; the group's regression goes red on that old test. The fixer may

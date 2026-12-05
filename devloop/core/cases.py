@@ -154,6 +154,23 @@ def _hunk_lines(patch, parents=1):
             yield line[:parents], line[parents:]
 
 
+_NUMBER = re.compile(r"(?<![\w.])\d+(?![\w.])")       # a whole number standing alone (not g153, not 1.5)
+
+
+def _shape(line):
+    """The line with its whole numbers blanked."""
+    return _NUMBER.sub("#", line)
+
+
+def _by_shape(lines):
+    """shape -> the lines with numbers that have it."""
+    out = {}
+    for line in lines:
+        if _NUMBER.search(line):
+            out.setdefault(_shape(line), []).append(line)
+    return out
+
+
 def _text(git, rev, path):
     """The lines of path at rev ([] when it is not there)."""
     res = git.run("show", "%s:%s" % (rev, path), check=False)
@@ -168,7 +185,8 @@ class RoundChange:
     The round's own changes (issue #61, #62, D-125): every path a non-merge commit changed, all its
     lines; in a merge commit, a line added against every parent (text in none of them) or removed
     against every parent (text all of them had) - a conflict resolved by keeping each side's lines
-    unchanged (their union, or one side) is none of the merge's own. One more: a merge that dropped
+    unchanged (their union, or one side) is none of the merge's own, nor is a number both sides
+    changed from one base value settled as base + both changes (issue #63, `_summed`). One more: a merge that dropped
     lines main had added since the merge base (a conflict settled by keeping the other side whole,
     or the file deleted) - `dropped_main`, those lines count as the round's own removals. The
     commits walked are old..new less what `also` holds: main's own commits are not the round's.
@@ -187,6 +205,7 @@ class RoundChange:
         self.git, self.old, self.new, self.also, self.roots = git, old, new, also, tuple(roots)
         self.merged_in, self.dropped_main = [], {}
         self._commits, self._merge_lines = {}, {}      # path -> [non-merge sha]; path -> [(sign, text)]
+        self._summed_memo = {}
         self.own = self._walk() if git.is_ancestor(old, new) else None
         self.base = None
         if also:
@@ -212,6 +231,8 @@ class RoundChange:
                         for marks, text in _hunk_lines(git.out("diff-tree", "--no-commit-id", "--cc", "-r", sha,
                                                                "--", path), n)
                         if marks in ("+" * n, "-" * n)]
+                summed = self._summed(sha, parents, path)
+                rows = [(s, t) for s, t in rows if t not in summed[s]]
                 if rows:
                     own.add(path)
                     self._merge_lines.setdefault(path, []).extend(rows)
@@ -235,14 +256,46 @@ class RoundChange:
                 continue
             added = {t for m, t in _hunk_lines(git.out("diff", "--no-renames", "-U0", base, theirs, "--", path))
                      if m == "+"}
+            summed = self._summed(merge, [ours, theirs], path)["-"]
             lost = [t for m, t in _hunk_lines(git.out("diff", "--no-renames", "-U0", theirs, merge, "--", path))
-                    if m == "-" and t in added]
+                    if m == "-" and t in added and t not in summed]
             if lost:
                 kept, main = _text(git, merge, path), _text(git, theirs, path)
                 lost = [t for t in lost if kept.count(t) < main.count(t)]
             if lost:
                 self.dropped_main.setdefault(path, []).extend(lost)
                 found.append(path)
+        return found
+
+    def _summed(self, merge, parents, path):
+        """Issue #63: the lines of a two-parent merge that settle a number both sides changed from
+        the same base value, as base + each side's change ({"+": result lines, "-": the parents'
+        lines it replaces}). Each such result line has, with its whole numbers blanked, exactly one
+        line of the same shape at the merge base and in each parent; every number in it is
+        ours + theirs - base, and at least one number was changed by both sides."""
+        key = (merge, path)
+        if key in self._summed_memo:
+            return self._summed_memo[key]
+        found = {"+": set(), "-": set()}
+        self._summed_memo[key] = found
+        if len(parents) != 2:
+            return found
+        git = self.git
+        res = git.run("merge-base", parents[0], parents[1], check=False)
+        if not (res.ok and res.out.strip()):
+            return found
+        versions = [_text(git, rev, path) for rev in (res.out.strip(), parents[0], parents[1], merge)]
+        shaped = [_by_shape(v) for v in versions]
+        for line, shape in ((t, _shape(t)) for t in set(versions[3]) if _NUMBER.search(t)):
+            rows = [by.get(shape, []) for by in shaped[:3]]
+            if any(len(r) != 1 for r in rows) or line in (rows[1][0], rows[2][0]):
+                continue
+            base, ours, theirs = ([int(x) for x in _NUMBER.findall(r[0])] for r in rows)
+            got = [int(x) for x in _NUMBER.findall(line)]
+            both = any(o != b and t != b for b, o, t in zip(base, ours, theirs))
+            if both and all(r == o + t - b for b, o, t, r in zip(base, ours, theirs, got)):
+                found["+"].add(line)
+                found["-"].update((rows[1][0], rows[2][0]))
         return found
 
     def lines(self, path, sign):
