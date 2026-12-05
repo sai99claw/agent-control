@@ -14,6 +14,7 @@ import json
 import os
 import re
 import shutil
+import sys
 import tempfile
 import time
 
@@ -23,28 +24,34 @@ from .cases import CASE_RE
 GREEN, RED, ENV, UNMEASURED = "green", "red", "env", "unmeasured"
 NOT_FINISHED = "not_finished"   # a classify kind: rows that did not run or finish, or a run its limit cut
 
-_spec = importlib.util.spec_from_file_location("devloop_testids", os.path.join(
-    os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "scripts", "testids.py"))
+SCRIPTS = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "scripts")
+_spec = importlib.util.spec_from_file_location("devloop_testids", os.path.join(SCRIPTS, "testids.py"))
 _testids = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(_testids)
 ids_overlap, nested = _testids.ids_overlap, _testids.nested
 
 # a failing row with no exception whose message only says the test did not run or finish (an adapter
 # that does not mark such rows `finished: false`): not finished only in a run its limit cut, or in an
-# advisory run (classify)
-NOT_FINISHED_RE = re.compile(r"\s*(did not (run|finish|complete|start)|not run|never ran|timed out|timeout|"
-                             r"killed|stalled|stopped|interrupted)\b", re.I)
+# advisory run (classify). NOT_FINISHED_RE: the message starts so; DEADLINE_RE: it says anywhere that
+# a runner's deadline kept the work out ("phase 15 (x): not started", "layer x: ..., stopped at the
+# deadline": a project runner that stops itself before its limit, #65)
+NOT_FINISHED_RE = re.compile(r"\s*(did not (run|finish|complete|start)|not run|never ran|"
+                             r"timed out|timeout|killed|stalled|stopped|interrupted)\b", re.I)
+DEADLINE_RE = re.compile(r"\b(not started|never started|stopped at (the|its) deadline|"
+                         r"(reached|hit|past) (the|its) deadline)\b", re.I)
+CUT_SHARE, CUT_MAX = 10, 180   # cut_margin: a tenth of the limit, at most 3 minutes
 # a row's exception that a run cut by its own limit raises in the test it stopped
 TIMEOUT_EXC = re.compile(r"(^|\.)(Timeout|TimeoutError|TimeoutExpired|Killed|DidNotRun|NotRun)$")
 
 
 class Outcome:
     def __init__(self, status, failures=None, env_rows=None, detail="", log_dir=None, rows=None,
-                 timed_out=False, elapsed=None, timeout=None):
+                 timed_out=False, elapsed=None, timeout=None, limit=None):
         self.status, self.failures, self.env_rows = status, failures or [], env_rows or []
         self.rows = rows or []
         self.detail, self.log_dir = detail, log_dir
-        self.timed_out, self.elapsed, self.timeout = timed_out, elapsed, timeout
+        # `timeout`: the limit the test interface enforced on the run, `limit` what set it (run())
+        self.timed_out, self.elapsed, self.timeout, self.limit = timed_out, elapsed, timeout, limit
 
     def summary(self, limit=30):
         if self.status == GREEN:
@@ -90,21 +97,32 @@ def row_unfinished(row, cut=False, advisory=False):
     if row.get("finished") is False:
         return True
     exc = str(row.get("exception") or "")
-    if not exc and (cut or advisory) and NOT_FINISHED_RE.match(
-            str(row.get("message") or row.get("excerpt") or "")):
+    text = str(row.get("message") or row.get("excerpt") or "")
+    if not exc and (cut or advisory) and (NOT_FINISHED_RE.match(text) or DEADLINE_RE.search(text)):
         return True
     return bool(cut and TIMEOUT_EXC.search(exc))
+
+
+def cut_margin(limit):
+    """Seconds before its limit at which a run that ended counts as cut by it (#65): a tenth of the
+    limit, at most CUT_MAX. Runners stop on purpose before the limit so that they can still write
+    their result: the built-in unittest adapter stops min(30 s, a tenth) before it and then merges
+    its shards, and a project runner derived from it stops a whole layer (a browser engine) that
+    would not end in time; a tenth, capped at 3 minutes, takes both in. Under 10 s it is 0."""
+    return min(CUT_MAX, int(limit) // CUT_SHARE)
 
 
 def classify(out, advisory=False):
     """The Verdict of a run: GREEN; ENV; NOT_FINISHED when the run's own limit cut it (or only
     unfinished rows failed, row_unfinished); RED when a failing row counts (unfinished rows listed
-    apart); UNMEASURED when the interface could not measure, or red came with no failing row."""
+    apart); UNMEASURED when the interface could not measure, or red came with no failing row. A
+    run that ended within cut_margin of its limit counts as cut by it."""
     if out.status in (GREEN, ENV):
         return Verdict(out.status, out)
     if out.status == UNMEASURED:
         return Verdict(NOT_FINISHED if out.timed_out else UNMEASURED, out)
-    cut = bool(out.timeout and out.elapsed is not None and out.elapsed >= out.timeout)
+    cut = bool(out.timeout and out.elapsed is not None
+               and out.elapsed >= out.timeout - cut_margin(out.timeout))
     failing = [r for r in out.failures if r.get("id")]
     unfinished = [r for r in failing if row_unfinished(r, cut, advisory)]
     red = [r for r in failing if not row_unfinished(r, cut, advisory)]
@@ -112,10 +130,68 @@ def classify(out, advisory=False):
     return Verdict(kind, out, red, unfinished)
 
 
+def _first_line(text):
+    """The first line of a message with its numbers (addresses, counts, ports, times) masked."""
+    lines = str(text or "").strip().splitlines()
+    return re.sub(r"0x[0-9a-fA-F]+|\d+", "#", lines[0]) if lines else ""
+
+
+def red_before(row, base_rows, same=False):
+    """True when the failing `row` of a run on the ticket branch was red before the ticket: a counted
+    red row of the same tests' run on the base (`base_rows`, Verdict.red of that run) covers its id
+    (ids_overlap). With `same` (the unit gate, #64: its ids are the worker's test files, so a test
+    the base lacks fails there to load), it must also fail the same way: the same status and
+    exception, and for an `error` the same first message line, numbers aside."""
+    for b in base_rows:
+        if not ids_overlap(str(row.get("id")), str(b.get("id"))):
+            continue
+        if not same:
+            return True
+        if b.get("status") != row.get("status") or (b.get("exception") or None) != (row.get("exception") or None):
+            continue
+        if row.get("status") == "error" and _first_line(b.get("message")) != _first_line(row.get("message")):
+            continue
+        return True
+    return False
+
+
+_IFACE = []
+
+
+def _testiface():
+    """scripts/testiface.py, loaded once (its own imports find scripts/; sys.path is put back)."""
+    if not _IFACE:
+        spec = importlib.util.spec_from_file_location("devloop_testiface", os.path.join(SCRIPTS, "testiface.py"))
+        mod = importlib.util.module_from_spec(spec)
+        saved = list(sys.path)
+        try:
+            spec.loader.exec_module(mod)
+        finally:
+            sys.path[:] = saved
+        _IFACE.append(mod)
+    return _IFACE[0]
+
+
+def enforced(cfg, command, timeout=None, limit=None):
+    """(seconds, what set them): the limit the test interface puts on `command` - the project's
+    tests.timeout_seconds.<command> (or the interface's default), or the caller's `timeout` (named
+    `limit`) when that is smaller, as testiface does with KEEPDAG_TEST_TIMEOUT."""
+    iface = _testiface()
+    if command not in iface.DEFAULT_TIMEOUTS:
+        return (int(timeout) if timeout else None), limit
+    conf = (getattr(cfg, "raw", None) or {})
+    conf = conf.get("tests") if isinstance(conf, dict) else None
+    own = iface.timeout_of(conf if isinstance(conf, dict) else {}, command)
+    if timeout and int(timeout) <= own:
+        return int(timeout), limit
+    return own, "tests.timeout_seconds.%s" % command
+
+
 def run(cfg, code_root, command, ids=(), timeout=None, keep_dir=None, limit=None):
     """Run `preflight`, `quick`, `run <ids>` or `full` on `code_root` (quick maps rc 0/1/86/2 as full does).
     `limit`: what set `timeout`; an unmeasured run whose testiface line blames the caller's
-    KEEPDAG_TEST_TIMEOUT gets its value and this name appended to the detail."""
+    KEEPDAG_TEST_TIMEOUT gets its value and this name appended to the detail. The Outcome's
+    `timeout` / `limit` are the limit testiface enforced and what set it (enforced())."""
     out = keep_dir or tempfile.mkdtemp(prefix="devloop-test-")
     if keep_dir:
         shutil.rmtree(out, ignore_errors=True)
@@ -126,7 +202,8 @@ def run(cfg, code_root, command, ids=(), timeout=None, keep_dir=None, limit=None
     began = time.time()
     res = osx.run(["python3", iface, command] + list(ids), cwd=code_root, env=env,
                   timeout=(timeout + 120) if timeout else None, what="tests " + command)
-    took = dict(elapsed=time.time() - began, timeout=int(timeout) if timeout else None)
+    seconds, why = enforced(cfg, command, timeout, limit)
+    took = dict(elapsed=time.time() - began, timeout=seconds, limit=why)
     if res.timed_out:
         return Outcome(UNMEASURED, detail="%s timed out" % command, log_dir=out, timed_out=True, **took)
     result = None

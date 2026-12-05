@@ -3,7 +3,7 @@
 case_<n> passes when impl_<n>.txt says ok; `full` also fails while red.txt exists.
 preflight reports an unusable environment while $KEEPDAG_ROOT/.env-bad exists.
 #58: suite.label (in `full` while tests/expect_label.txt exists) passes when label.txt says what it expects.
-#59: a unit module's `# sleeps N`, `# unmeasured`, `# did not run while [path, text]` and
+#59: a unit module's `# sleeps N`, `# unmeasured`, `# did not run while [path, text]`, `# skips while [path, text]` and
 `# raises timeout while [path, text]` lines (see rerun_row); $FAKE_CASE_SLEEP (seconds) slows the case
 run outside the red check. $FAKE_RUN_TIMEOUTS: append "<red|cases|ids> <KEEPDAG_TEST_TIMEOUT>" per run.
 $FAKE_INTERVALS: append "tests <command> <start> <end>" there on exit."""
@@ -138,6 +138,10 @@ if cmd == "run" and not any(i.startswith("case_") for i in ids):   # #109: a reg
                         path, want = json.loads(line[len("# did not run while "):])
                         if os.path.isfile(path) and want in open(path).read():
                             return {"id": i, "status": "error", "message": "did not run: no test answered this id"}
+                    if line.startswith("# skips while "):   # #64: `["<path>", "<text>"]`: a skip while <path> has <text>
+                        path, want = json.loads(line[len("# skips while "):])
+                        if os.path.isfile(path) and want in open(path).read():
+                            return {"id": i, "status": "skip", "message": "skipped here"}
                     if line.startswith("# raises timeout while "):   # a test that itself raises TimeoutError, in time
                         path, want = json.loads(line[len("# raises timeout while "):])
                         if os.path.isfile(path) and want in open(path).read():

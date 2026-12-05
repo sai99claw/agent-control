@@ -849,6 +849,14 @@ optional `quick`, `run <id>...`, `full`) is the shell string in `tests.<command>
 `tests.full`, ...) or, when that key is null or absent, the built-in adapter's. Exit codes and the
 fields of `result.json` (schema 1) are those in the docstring of `scripts/testiface.py`.
 
+A runner that stops itself at its own deadline, before `KEEPDAG_TEST_TIMEOUT` (for example one
+that does not start a browser layer it cannot finish in time), writes for every id or layer it did
+not start or did not finish an `error` row with `"finished": false` (message such as `not started`
+or `stopped at the deadline`). devloop never counts such a row red: a case or unit run whose only
+failing rows are these is a free `unfinished` round, reported as a timeout (#65). Without the mark
+devloop has to guess from the message and from how close to its limit the run ended; a row it
+cannot tell from a failure is red. A row for a test that ran and failed never carries the mark.
+
 ### Test files
 
 devloop tells test files from code (core/cases.py `is_test_path`, #50, #51): a verifier's branch may
@@ -1511,6 +1519,20 @@ Platform notes:
   the target, except a file carrying the case mark or one exactly as the cases branch has it, mapped
   to ids by `tests.select --mode branch` and run with `tests.run`. A red unit run sends the round
   back to the worker naming the failing ids; env / unmeasured are handled as for the cases.
+  Before that, the failing ids are run once on the ticket's base (#64): the merge base with the
+  target, i.e. the target's head when the round started, in the throwaway worktree `base-t<N>`
+  (`runs/<N>/unit-base`, in the issuer's time left). A failing id that fails there the same way
+  (the same status and exception, and for an `error` the same first message line with numbers
+  masked; a test the base does not have fails there only to load, so it still counts) was red
+  before the ticket - an earlier member left the target red - and is not held against it: one
+  `unit tests red on the base too` event on the ticket, and one decision page for the group (ref
+  `gN`, text `red on int/gN before #N (at <sha>): <ids>`, its ids in the page's `base_red`) that
+  names only ids no earlier page of that group named, so every member that meets the same red
+  tests pages once. When only such ids failed, the unit gate passes; otherwise the round goes back
+  naming the other ids, with one line listing those not counted. A base run that gives no answer
+  (no merge base, no time, setup failed, unmeasured, env) leaves one `unit tests not compared with
+  the base` event and every red counts. The verifier's cases are not compared with the base: the
+  red check requires every case to fail there, so the comparison would excuse every case.
   A file the worker and the verifier both changed selects one id that would run the cases again:
   it is split into the ids of that file that load and are no case, as the optional `tests.loadable`
   answers (built in for the unittest adapter: the TestCase classes with a test method; #57), or,
@@ -1530,7 +1552,16 @@ Platform notes:
   judged red, but the cases are unverified, so the ticket does not merge; a counted red names the
   unfinished rows apart, not as failing. A case or unit run that gets no time at all (at most 1 s
   left after the merge margin) is Stuck timeout at once, not a free round that would only time
-  out too (D-126 re-review item 4). Could not measure (other than a timeout) costs a round as
+  out too (D-126 re-review item 4). The feedback of a case or unit run that did not finish starts
+  `timeout:` and names its limit (seconds and what set it) and the rows that did not run or finish;
+  the limit is the one the test interface enforced: `tests.timeout_seconds.run` when that is less
+  than the issuer's time left (#65). A run that ended within a tenth of its limit (at most 180 s,
+  `core/testrun.py` `cut_margin`) counts as cut by it, since runners stop on purpose before the
+  limit to write their result; in such a run a failing row with no exception whose message says
+  the test did not run or finish - starting `did not run`, `not started`, `timed out`, `stopped`,
+  ... or saying anywhere `not started` or `stopped at the deadline` - is not finished (#65). A
+  project runner that stops at its own deadline marks the rows of what it did not start or finish
+  `finished: false` (Test interface below), which needs neither the message nor the margin. Could not measure (other than a timeout) costs a round as
   before; env is Stuck env as before. The affected ids are worked out only after the cases and
   unit tests passed; changed files, select answers and file texts are read once per check. Files
   select cannot map (`unmapped`, or select itself fails) are not run and leave one `unit tests not
@@ -1555,7 +1586,9 @@ Platform notes:
   (count, ids, why) leaves them to the group regression, and the ticket goes on to merge when
   nothing else is red - no worker round, no Stuck env. An id that failed is run once on the base
   (the merge base with the target, in a throwaway worktree `base-t<N>`, in what is left of the same
-  time limit); one that fails there too does not count (`affected tests red on the base too`).
+  time limit); one that fails there too does not count (`affected tests red on the base too`), and
+  one that did not run or finish there gets no answer (`affected tests not counted`); a skip on the
+  base is no red there.
   When no time is left for that, or the base run gives no answer (no merge base, the base
   worktree cannot be made, timed out, unmeasured, env), none counts (`affected tests not counted`). A counted red sends the
   round back to the worker as a red unit run does, naming the ids and their last error lines: if

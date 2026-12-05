@@ -60,6 +60,15 @@ passed id it equals or is nested under, as the adapter reports methods for a mod
 fail/error row under rc 0, no fail/error row under rc 1, rows under rc 0/1, or rc 86 with
 `environment_suspect: []`; `preflight` rc 86 without a JSON list of rows on stdout, or any other
 non-zero `preflight` ("preflight itself failed").
+
+## A row's `finished`
+Optional on any row; `false` says the test did not run or did not finish because the command's own
+time limit kept it out. A command that stops itself at its own deadline, before
+`KEEPDAG_TEST_TIMEOUT` (which this file sets to the limit it enforces), writes an `error` row with
+`"finished": false` for every id or layer it did not start or finish (message `not started`,
+`stopped at the deadline`, ...), and exits 1 as for any error row; devloop's pre-merge gates
+(devloop/core/testrun.py `classify`) never count such a row red (#65). A row for a test that ran and
+failed never carries it.
 """
 
 import json

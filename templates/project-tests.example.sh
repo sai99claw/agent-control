@@ -33,6 +33,10 @@ PY
     rc=0
     [ -z "$unit" ] || { python3 "$KEEPDAG_HOME/scripts/adapter-unittest.py" run $unit || rc=$?; }
     [ -z "$browser" ] || { python3 scripts/browser-tests.py --result "$KEEPDAG_TEST_OUT/result.json" $browser || rc=$?; }
+    # A runner that stops itself before $KEEPDAG_TEST_TIMEOUT (its deadline: a layer it cannot finish
+    # in time is not started) writes, for every id or layer it did not start or finish, an error row
+    # with "finished": false (message "not started" / "stopped at the deadline"), exit 1. devloop
+    # never counts such a row red; without the mark it may (testiface.py "A row's finished", #65).
     exit $rc ;;        # browser-tests.py merges its rows into result.json; both write schema 1
   full)
     # every layer: unittest adapter, then every browser engine; rows merged into result.json

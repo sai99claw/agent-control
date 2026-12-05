@@ -11,6 +11,11 @@ written the unittest rows there). Exit code follows the §4 table for that arm.
     rc86-no-rows          rc 86 with environment_suspect []
     flaky-then-pass       fails unless KEEPDAG_TEST_MODE is `rerun`
     sleep                 sleeps 60 s (A's timeout stops it), then passes
+    deadline              the runner's own deadline (it stops itself before KEEPDAG_TEST_TIMEOUT):
+                          the first id passes, every later one is an `error` row marked
+                          `finished: false` ("not started: stopped at the deadline"), rc 1 -
+                          the shape a project runner that stops at its own deadline must write
+                          (#65); A does not count such rows red
 """
 
 import json
@@ -42,6 +47,10 @@ elif arm == "error-null-exception":
     rows = [row(one, "error", "the engine crashed before any assertion") for one in ids]
 elif arm == "zero-ids":
     rows = []
+elif arm == "deadline":
+    rows = [row(one, "pass") for one in ids[:1]]
+    rows += [dict(row(one, "error", "not started: stopped at the deadline"), finished=False)
+             for one in ids[1:]]
 else:
     rows = [row(one, "pass") for one in ids]
 
@@ -64,4 +73,4 @@ if arm == "rc86-no-rows":
     sys.exit(86)
 if arm == "fail-rc0":
     sys.exit(0)
-sys.exit(1 if red or arm == "error-null-exception" else 0)
+sys.exit(1 if red or arm == "error-null-exception" or (arm == "deadline" and ids[1:]) else 0)
