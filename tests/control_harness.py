@@ -439,10 +439,16 @@ class Sandbox(unittest.TestCase):
             "KEEPDAG_TEST_TRIPWIRE": self.tripwire,
             "KEEPDAG_TEST_LOG": self.log,
             "KEEPDAG_GATE_LOG": os.path.join(self.home, "gate.log"),
+            # The per-user folder's three defaults point into the sandbox: a script that resolved
+            # the real ~/.keepdag would also move the real home's old-named folder (D-128,
+            # devloop/core/userdir.py). A case that needs one unset passes it as None.
+            "KEEPDAG_ACCOUNTS_DIR": os.path.join(self.home, "keepdag-user", "accounts"),
+            "KEEPDAG_COOLDOWN_FILE": os.path.join(self.home, "keepdag-user", "cooldown.json"),
+            "KEEPDAG_MACHINE_DIR": os.path.join(self.home, "keepdag-user", "machine"),
         })
         base.update(self.keepdag_env())
         base.update(extra)
-        return base
+        return {key: value for key, value in base.items() if value is not None}
 
     def assert_no_tripwire(self):
         """cleanup:絆線被踩過(沙盒裡有誰起了 `claude`)就紅,並印出被叫的參數。"""

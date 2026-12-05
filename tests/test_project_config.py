@@ -16,6 +16,7 @@ import subprocess
 import sys
 import time
 import unittest
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from control_harness import ROOT, TIMEOUT, Sandbox  # noqa: E402
@@ -504,9 +505,9 @@ class T219Acceptance(ConfigSandbox):
         self._account(reg2, "claude/z9", {"cli": "claude", "kind": "login"})
         self.edit_conf(devloop={"accounts_dir": reg2})
         before = digest(self.config)
-        env = self.env()
+        env = self.env(KEEPDAG_ACCOUNTS_DIR=None)
         self.assertNotIn("KEEPDAG_ACCOUNTS_DIR", env)
-        done = self.actl("init", "--print-agents")
+        done = self.actl("init", "--print-agents", KEEPDAG_ACCOUNTS_DIR=None)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         block = json.loads(done.stdout)
         self.assertEqual(list(block), list(self._starter()))
@@ -595,6 +596,10 @@ class DoctorAgentRowsUnit(unittest.TestCase):
         self.doctor = doctor
         self.root = tempfile.mkdtemp()
         self.addCleanup(__import__("shutil").rmtree, self.root)
+        # agent_rows reads the accounts registry: never the real home's (D-128, core/userdir.py)
+        env = mock.patch.dict(os.environ, {"KEEPDAG_ACCOUNTS_DIR": os.path.join(self.root, "registry")})
+        env.start()
+        self.addCleanup(env.stop)
         self.bin = os.path.join(self.root, "bin")
         os.makedirs(os.path.join(self.root, "board"))
         os.makedirs(self.bin)
