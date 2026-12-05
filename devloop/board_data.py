@@ -26,6 +26,7 @@ from core import dag as dagmod  # noqa: E402
 from core import logtail, memory, osx  # noqa: E402
 from core import pages as pagemod  # noqa: E402
 from core import phase as phasemod  # noqa: E402
+from core.config import groups_in_parallel_now  # noqa: E402
 from core.pool import shown_state  # noqa: E402
 
 UNKNOWN = "未知"
@@ -1630,7 +1631,7 @@ def waiting_view(waiting, now):
 
 
 def status_summary(cfg, snap, now):
-    """GET api/status: the project phase (D-114), the four numbers, the tickets (counts by state and one short row each), the
+    """GET api/status: the project phase (D-114), devloop.groups_in_parallel (#66), the four numbers, the tickets (counts by state and one short row each), the
     integration branches and how many things wait for the user."""
     by_state, tickets = {}, []
     for ident in sorted(snap.tickets, key=_num_key):
@@ -1650,7 +1651,8 @@ def status_summary(cfg, snap, now):
                        "release": g.get("release"), "paused": bool(g.get("paused")),
                        "last_regression": g.get("last_regression"), "category": group_category(snap, g),
                        "waiting": waiting_view(g.get("waiting"), now)})
-    return {"project": cfg.name, "now": clock(now), "phase": phasemod.current(cfg, snap), "metrics": metrics(snap),
+    return {"project": cfg.name, "now": clock(now), "phase": phasemod.current(cfg, snap),
+            "groups_in_parallel": groups_in_parallel_now(cfg), "metrics": metrics(snap),
             "tickets": {"total": len(tickets), "by_state": by_state, "rows": tickets},
             "groups": groups, "waiting": len(waiting_cards(snap, now))}
 

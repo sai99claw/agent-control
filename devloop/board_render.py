@@ -18,6 +18,7 @@ from core import chain as chainmod  # noqa: E402
 from core import dag as dagmod  # noqa: E402
 from core import memory, osx, phase, release_pause  # noqa: E402
 from core import pages as pagemod  # noqa: E402
+from core.config import groups_in_parallel_now  # noqa: E402
 from board_data import (USAGE_WINDOWS, account_usage, cooldown_text, cooldowns, countdown, row_until,
     BLOCKED_TEXT, BLOCKER_TEXT, CATEGORY_TEXT, FILTER_STATES, HOST_CHARTS,
     HOST_WINDOWS, JOB_DIED, MEMBER_TEXT, NOTE_ACTIONS, RELEASE_TEXT, STATE_TEXT, TABLE_MEASURES, TOKEN_MEASURES, UNKNOWN,
@@ -72,6 +73,15 @@ def render_phase(cfg, snap):
     return '<p id="phase" class="why" data-phase="%s">專案階段:%s(%s)</p>' % (e(name), e(phase.LABELS[name]), e(name))
 
 
+def render_groups_mode(cfg):
+    """One small label beside the phase: devloop.groups_in_parallel (#66) as board/config.json has it
+    now (the controller reads it again every pass)."""
+    if groups_in_parallel_now(cfg):
+        return '<p id="groups-parallel" class="why" data-parallel="true">群組:並行(各組的票同時開工)</p>'
+    return ('<p id="groups-parallel" class="why" data-parallel="false">群組:依序(前面的群組落地或取消後,'
+            '下一組才開工)</p>')
+
+
 def render_release_pause(snap):
     """One line under the four numbers while releases are paused; empty otherwise."""
     mark = release_pause.paused(snap)
@@ -114,7 +124,8 @@ def render(cfg, snap, key=None, query=None, now=None):
              % (e("要你判:%d 件" % waiting), waiting) if waiting else "")
     return "\n".join([PAGE_HEAD % {"title": e(title), "doc_title": e(doc_title), "now": e(clock(now)),
                                    "style": BASE_STYLE, "badge": badge},
-                      render_metrics(snap), render_phase(cfg, snap), render_release_pause(snap),
+                      render_metrics(snap), render_phase(cfg, snap), render_groups_mode(cfg),
+                      render_release_pause(snap),
                       render_nav(shown, waiting),
                       '<div id="tab-%s" class="tab">' % e(shown), body, "</div>",
                       PAGE_SCRIPT + "</main></body></html>"])
@@ -1253,7 +1264,7 @@ section>h2:first-child,section>a.refresh+h2{display:flex;align-items:center;gap:
 .k{color:var(--quiet);font-size:12.5px;line-height:1.4}.v{font-size:24px;line-height:1.25;font-weight:700;font-variant-numeric:tabular-nums;margin:6px 0 2px;letter-spacing:-.01em;overflow-wrap:anywhere}.n{color:var(--quiet);font-size:12px}
 section:has(>.cards)>h2{font-size:13px;color:var(--quiet);font-weight:600;margin-bottom:var(--s2)}
 p.why{margin:0}
-#phase{justify-self:start;display:inline-flex;align-items:center;gap:6px;margin:0;padding:2px 10px;border-radius:999px;background:var(--card);border:1px solid var(--line);color:var(--quiet);font-size:12.5px}
+#phase,#groups-parallel{justify-self:start;display:inline-flex;align-items:center;gap:6px;margin:0;padding:2px 10px;border-radius:999px;background:var(--card);border:1px solid var(--line);color:var(--quiet);font-size:12.5px}
 #release-paused{margin:0;padding:10px 14px;border-radius:var(--r-md);background:var(--warn-soft);border:1px solid var(--warn);color:var(--ink)}
 .navbar{position:sticky;top:0;z-index:10;margin:0 calc(-1 * var(--s4));padding:0 var(--s4);background:var(--bg);border-bottom:1px solid var(--line)}
 @supports (backdrop-filter:blur(4px)){.navbar{background:color-mix(in srgb,var(--bg) 88%,transparent);backdrop-filter:blur(8px)}}

@@ -7,7 +7,7 @@ import time
 
 from core import availability, chain, cooldown, memory, osx, ticketlock
 from core import dag as dagmod
-from core.config import Config
+from core.config import Config, groups_in_parallel_now
 from core.pool import close_pages, event, leave_group, new_group
 
 from .common import LOOP, Stop
@@ -62,7 +62,11 @@ class DispatchMixin:
         running = sum(1 for t in snap.tickets.values() if t.get("state") == "running")
         room = self.cfg.max_parallel - running
         started = 0
-        rank = {gid: n for n, gid in enumerate(chain.order(snap))}
+        chain_order = chain.order(snap)
+        rank = {gid: n for n, gid in enumerate(chain_order)}
+        # #66: with devloop.groups_in_parallel false (read again at this pass) only the chain's first
+        # group starts tickets; starting one does not change the chain's order
+        head = None if self.parallel_now(fresh=True) else (chain_order[0] if chain_order else None)
         order = sorted(dagmod.topo(snap.dag),
                        key=lambda i: rank.get((snap.tickets.get(i) or {}).get("group") or "", len(rank)))
         for ident in order:
@@ -74,6 +78,8 @@ class DispatchMixin:
             g = snap.groups.get(t.get("group") or "")
             if not g or g.get("state") != "open" or not self.can_start_now(snap, ident, g):
                 continue
+            if head is not None and g["id"] != head:
+                continue                       # #66: waits for every earlier group to land or be cancelled
             if self.held(t, self.chains_now(snap), time.time()) is not None:
                 continue                       # its role's chain is wholly parked: no place taken
             if ticketlock.held(self.cfg, ident):
@@ -86,6 +92,18 @@ class DispatchMixin:
             room -= 1
             started += 1
         return started
+
+    def parallel_now(self, fresh=False):
+        """#66: devloop.groups_in_parallel as board/config.json has it now (core.config.
+        groups_in_parallel_now), read at most once per tick (tick() clears it) unless `fresh`."""
+        if fresh or getattr(self, "_parallel_now", None) is None:
+            self._parallel_now = groups_in_parallel_now(self.cfg)
+        return self._parallel_now
+
+    def may_start_in(self, snap, gid):
+        """#66: tickets of group gid may start now as far as devloop.groups_in_parallel goes: it is
+        true, or no earlier group in the chain is left that is not landed or cancelled."""
+        return self.parallel_now() or chain.start_wait(snap, gid) is None
 
     @staticmethod
     def adoptable(data, ident):
@@ -171,12 +189,18 @@ class DispatchMixin:
     def open_has_work(self, snap, g):
         """tick(): an open group is work while a member runs or a ready member can start now; a
         held member (held()) only while one of its records is a quota or no_credit record cooling
-        into the future (its reset or re-check comes; a login park waits for a human)."""
+        into the future (its reset or re-check comes; a login park waits for a human). A ready member
+        of a group that waits for its turn in the chain (may_start_in, #66) is no work."""
+        turn = None
         for i in g.get("members") or []:
             t = snap.tickets.get(i) or {}
             if t.get("state") == "running":
                 return True
             if t.get("state") == "ready" and t.get("group") == g["id"] and self.can_start_now(snap, i, g):
+                if turn is None:
+                    turn = self.may_start_in(snap, g["id"])
+                if not turn:
+                    continue
                 recs = self.held(t, self.chains_now(snap), time.time())
                 if recs is None or any(rec.get("state") in ("quota", "no_credit") for _, rec in recs):
                     return True

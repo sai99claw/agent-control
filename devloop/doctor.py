@@ -7,7 +7,7 @@
 Prints the rows of `scripts/project_config.py doctor`, then one row per devloop.agents command
 that cannot start on this machine (checked against this shell's PATH), the devloop.sandbox
 setting with whether its program is on PATH (an error when it is on and missing, #44), the project
-phase in force (D-114), the devloop.availability probe run once (#53: its row count, or a warning
+phase in force (D-114), devloop.groups_in_parallel (#66), the devloop.availability probe run once (#53: its row count, or a warning
 with why it failed), a warning when the pool
 lies inside KeepDAG's checkout with no remote (#226), and a warning when the project's test
 files are not test files under its tests config (#50), in the same form; rc 1
@@ -169,6 +169,21 @@ def phase_rows(root):
     return [("info", "devloop.phase: " + phase.describe(cfg, snap), None)]
 
 
+def groups_rows(root):
+    """One info row: devloop.groups_in_parallel (#66) and what it does; none when the config cannot
+    be read."""
+    try:
+        cfg = config.Config(root)
+    except osx.OSFailure:
+        return []
+    if config.groups_in_parallel_now(cfg):
+        return [("info", "devloop.groups_in_parallel: true (tickets of every open group start at once and "
+                 "share devloop.max_parallel)", None)]
+    return [("info", "devloop.groups_in_parallel: false (a group's tickets start only once every group before "
+             "it in the chain is landed or cancelled; every devloop.max_parallel place goes to the first group)",
+             None)]
+
+
 def pool_rows(root, home=None):
     """A warning when the pool is a git repository inside KeepDAG's checkout `home` and has
     no remote: a git clean -x there deletes it (#226). Builds the Pool directly, not with
@@ -260,6 +275,7 @@ def main(argv):
     rows = [("warning", text, fix) for text, fix in warnings] + rows
     code = project_config.print_rows(rows + agent_rows(root, rows, os.environ.get("PATH", ""))
                                      + sandbox_rows(root, os.environ.get("PATH", "")) + phase_rows(root)
+                                     + groups_rows(root)
                                      + availability_rows(root)
                                      + pool_rows(root) + test_file_rows(root))
     if not argv:

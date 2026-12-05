@@ -230,6 +230,7 @@ before it is out of quota or parked. In depth:
 | Key | Type | Default | What it does |
 | --- | --- | --- | --- |
 | `devloop.max_parallel` | int | `2` | Tickets running at once in this project (>= 1). |
+| `devloop.groups_in_parallel` | bool | `true` | `true`: tickets of every open group start at once and share `max_parallel`. `false`: a group's tickets start only once every group before it in the chain is landed or cancelled, so its integration branch starts from a main that holds them (no conflicts between groups; slower). Read again every controller tick; tickets already running keep running. No phase changes it. |
 | `devloop.max_rounds` | int | `3` | Worker rounds per ticket, and fix rounds per group. |
 | `devloop.agent_timeout_seconds` | number | `3600` | One agent run. |
 | `devloop.issuer_timeout_seconds` | number | `10800` | One ticket, from claim to merge or stuck. |
@@ -245,7 +246,7 @@ before it is out of quota or parked. In depth:
 | `devloop.affected_tests` | int | `10` | Existing test files that name changed code, run before merging; `0` = off. |
 | `devloop.affected_tests_seconds` | int | `300` | Time limit of that run. |
 
-See [Machine slots](../devloop/README.md#machine-slots) and [Time limits](../devloop/README.md#time-limits).
+See [Machine slots](../devloop/README.md#machine-slots), [Time limits](../devloop/README.md#time-limits) and "Groups in parallel" in [devloop/README.md](../devloop/README.md).
 
 Example:
 

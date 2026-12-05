@@ -36,7 +36,11 @@ Each tick, in this order:
                     its role's chain in board/config.json is parked in the cooldown file
                     (core/cooldown.blocking); the start that follows drops the mark.
                     Ready tickets are taken by their group's place in the chain (core/chain.order;
-                    tickets of groups outside the chain last), then in DAG order inside a group
+                    tickets of groups outside the chain last), then in DAG order inside a group.
+                    With devloop.groups_in_parallel false (#66, board/config.json read again
+                    each pass) only the first group of core/chain.order starts tickets: a group
+                    starts once every group before it is landed or cancelled, so its branch is
+                    made from a main that holds them; tickets already running elsewhere go on
   4. memory       - one memory_keeper at a time for a memory file whose lessons are due
 
 The project phase (D-114, core/phase.rules, read from the pool every tick, so `actl phase set`
@@ -118,6 +122,7 @@ class Controller(GroupsMixin, RegressionMixin, LandingMixin, ReleaseMixin, Dispa
         self.forever = False        # run(forever) sets it: an env result pauses the group instead of Stop(3)
         self.hold_since = None      # #145: when the current memory hold began
         self._chains_now = None     # chains_now(): board/config.json read this tick
+        self._parallel_now = None   # parallel_now(): devloop.groups_in_parallel read this tick
 
     def memory_short(self):
         """#145: the available bytes when they are below devloop.min_free_memory_gib, else None.
@@ -203,7 +208,8 @@ class Controller(GroupsMixin, RegressionMixin, LandingMixin, ReleaseMixin, Dispa
         if self.stopping:
             return None
         snap = self.pool.snapshot()
-        lines = idle_lines(snap, self.chains_now(snap), main_wait=self.main_wait)
+        lines = idle_lines(snap, self.chains_now(snap), main_wait=self.main_wait,
+                           parallel=self.parallel_now(fresh=True))
         if not lines:
             return None
         avail = self.memory_short()
@@ -226,6 +232,7 @@ class Controller(GroupsMixin, RegressionMixin, LandingMixin, ReleaseMixin, Dispa
 
     def tick(self):
         self._chains_now = None
+        self._parallel_now = None   # #66: devloop.groups_in_parallel is read again in this tick
         self.pool.begin_tick()   # #40: one remote sync for this pass's reads
         self.check_home()
         self.keep_hold_record()

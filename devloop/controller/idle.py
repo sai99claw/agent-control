@@ -4,7 +4,7 @@ import time
 
 from core import chain, cooldown, osx
 from core import dag as dagmod
-from core.config import Config
+from core.config import Config, groups_in_parallel_now
 
 from .common import _first_line
 from .dispatch import DispatchMixin
@@ -44,30 +44,55 @@ def ready_waits(snap, ident, group=None, main_wait=None):
     return waits
 
 
-def idle_lines(snap, cfg=None, now=None, main_wait=None):
+def idle_lines(snap, cfg=None, now=None, main_wait=None, parallel=None):
     """What each ticket or group left undone waits for, one line each (empty = nothing left).
     Tickets in numeric id order, then groups in chain.sequence order; landed, cancelled and merged
     tickets and landed or cancelled groups get no line. A held ticket (Controller.held, with `cfg`'s
-    chains, else Config() read here, and the cooldown file at `now`) gets its held line."""
+    chains, else Config() read here, and the cooldown file at `now`) gets its held line. A ready
+    ticket of an open group that waits for its turn in the chain (#66: `parallel` false, or None and
+    devloop.groups_in_parallel false in `cfg`'s board/config.json, else in Config()'s) gets
+    '#N ready, waits for gM to land before gK starts its tickets (...)', gM being
+    chain.start_wait, then '; also waits for: ...' with what else it waits for."""
     out = []
     now = time.time() if now is None else now
     found = {}
 
-    def held_recs(ident):
+    def cfg_once():
         if "cfg" not in found:
             found["cfg"] = cfg if cfg is not None else _config_or_none()
+        return found["cfg"]
+
+    def held_recs(ident):
         if ident not in found:
-            found[ident] = DispatchMixin.held(snap.tickets[ident], found["cfg"], now)
+            found[ident] = DispatchMixin.held(snap.tickets[ident], cfg_once(), now)
         return found[ident]
+
+    def turn_wait(t):
+        """#66: the group a ready ticket's open group waits for before it starts tickets, or None."""
+        gid = t.get("group") or ""
+        if (t.get("state") != "ready" or (snap.groups.get(gid) or {}).get("state") != "open"
+                or parallel is True or found.get("parallel") is True):
+            return None
+        wait = chain.start_wait(snap, gid)
+        if wait is not None and "parallel" not in found:
+            loaded = cfg_once() if parallel is None else None
+            found["parallel"] = (parallel if parallel is not None
+                                 else True if loaded is None else groups_in_parallel_now(loaded))
+        return None if wait is None or found["parallel"] else wait
     for ident in sorted(snap.tickets, key=dagmod._order_key):
         t = snap.tickets[ident]
-        state = t.get("state")
+        state, turn = t.get("state"), turn_wait(t)
         if state == "stuck":
             stuck = t.get("stuck") or {}
             out.append("#%s stuck (%s): %s" % (ident, stuck.get("reason") or "?", _first_line(stuck.get("text"))))
         elif state == "ready" and "group" in t and (snap.groups.get(t.get("group") or "") or {}).get("state") != "open":
             out.append("#%s ready, has no open group: waits for the main session to place it (actl dag move %s --to gK|new)"
                        % (ident, ident))
+        elif turn is not None:
+            waits = ready_waits(snap, ident, snap.groups.get(t.get("group") or ""), main_wait)
+            out.append("#%s ready, waits for %s to land before %s starts its tickets (devloop.groups_in_parallel "
+                       "is false)%s" % (ident, turn, t.get("group"),
+                                        "; also waits for: " + ", ".join(waits) if waits else ""))
         elif state == "ready" and t.get("parked") and held_recs(ident):
             out.append("#%s ready, held until a %s command is free: %s"
                        % (ident, t["parked"]["role"], "; ".join(held_part(a, r) for a, r in held_recs(ident))))

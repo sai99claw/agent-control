@@ -73,6 +73,9 @@ KEYS = [
     ("remote", "string?", "origin"),            # code remote to push main to; null = local only
     ("worktrees", "string?", None),             # default <project>/../<project name>-devloop
     ("max_parallel", "int", 2),
+    ("groups_in_parallel", "bool", True),       # #66: false = a group's tickets start only once every group before it in
+                                                # the chain is landed or cancelled (read again every scheduling pass,
+                                                # groups_in_parallel_now); true = tickets of every open group run at once
     ("max_rounds", "int", 3),
     ("issuer_timeout_seconds", "number", 3 * 3600),
     ("agent_timeout_seconds", "number", 3600),
@@ -690,6 +693,28 @@ def _model_key(k):
     """Whether k names a CLI or an account id '<cli>/<name>' (a model object's key)."""
     cli, _, rest = k.partition("/")
     return cli in accounts.CLIS and (not _ or bool(rest))
+
+
+def groups_in_parallel_now(cfg):
+    """#66: devloop.groups_in_parallel as <cfg.root>/board/config.json has it now, so a switch takes
+    effect at the controller's next scheduling pass without a restart (the board and actl doctor show
+    the same): the key's value when it is true or false, the default (true) when the file leaves it
+    out, and the value `cfg` was built with when the file cannot be read or the key is anything else
+    (Config refuses that value at the next start)."""
+    values = getattr(cfg, "values", None) or {}
+    fallback = values.get("groups_in_parallel", DEFAULTS["groups_in_parallel"])
+    root = getattr(cfg, "root", None)
+    if not root:
+        return fallback
+    try:
+        raw = osx.read_json(os.path.join(root, "board", "config.json"), None)
+    except osx.OSFailure:
+        return fallback
+    loop = raw.get("devloop") if isinstance(raw, dict) else None
+    if not isinstance(loop, dict):
+        return fallback
+    value = loop.get("groups_in_parallel", DEFAULTS["groups_in_parallel"])
+    return value if isinstance(value, bool) else fallback
 
 
 def project_root():

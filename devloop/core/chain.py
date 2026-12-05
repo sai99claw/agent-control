@@ -23,6 +23,10 @@ Pure functions of a core.pool Snapshot:
                        (a stuck group with no merged ticket has nothing to verify or land)
   waits_for(snap, gid) the nearest earlier group that holds the chain, or None
   behind(snap, gid)    when gid holds the chain, the ids after it in order(snap), else []
+  start_wait(snap, gid)  #66, devloop.groups_in_parallel false: the nearest earlier group in
+                       order(snap) (any state but landed or cancelled, a stuck group with no merged
+                       ticket included), or None when gid is first in it or not in it (its tickets
+                       may start)
   behind_line(snap, gid)  the stuck-group page line naming behind(snap, gid), or "" when empty
   with_behind(text, snap, gid)  text with behind_line appended as its last line when not empty
   stuck_holds(snap, ident, gid)  D-097: stuck ticket `ident` holds its open group gid (the group
@@ -155,6 +159,14 @@ def behind(snap, gid):
         return []
     chain = order(snap)
     return chain[chain.index(gid) + 1:]
+
+
+def start_wait(snap, gid):
+    chain = order(snap)
+    if gid not in chain:
+        return None
+    at = chain.index(gid)
+    return chain[at - 1] if at else None
 
 
 def behind_line(snap, gid):
