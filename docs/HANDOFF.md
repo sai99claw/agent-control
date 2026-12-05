@@ -897,3 +897,8 @@ Source: `sai99claw/tabby_pool` default branch, commit 7a5c0cfb (read 2026-10-21 
 - DAG 上到下、新在上;組相依線 `path.gedge`(`data-from`/`data-to`,種類 after/deps/hold)。
 - 已知：DAG 狀態色 CSS 重複一份(舊測試檢查字面的 `--chain` 區塊);每頁約多 19KB CSS;手機票表最後一欄卡住原因會讓該列變高。
 - 全套 2705 過;紅的兩個是 test_chain 舊的車道順序(舊在上),照 D-127 改成新在上後 test_chain 47 個全過。tests/ 194 過。
+
+## 2026-12-05 issue #63(D-129)與 D-128 改名決定
+- `core/cases.RoundChange._summed`:兩邊都改了同一個數字、合併成 基準 + 兩邊增量，不算 fixer 改測試。全套 2711 過。
+- T:更新 A 後只重啟 controller,對 g153 重試 fixer(retry 那頁)。
+- D-128:舊名 agent-control 與 `AC_*` 全改成 KeepDAG / `KEEPDAG_*`,不留相容;等 CI、文件、init 精靈合入後做，T 要同步改。
