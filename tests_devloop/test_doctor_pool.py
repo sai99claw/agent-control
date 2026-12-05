@@ -38,8 +38,8 @@ class T226Acceptance(GitIsolatedCase):
         agent = [sys.executable, FAKE_AGENT, "--model", "fake"]
         self.loop = {"release": "true", "notify": "true",
                      "agents": {role: agent for role in (
-                         "creator", "worker", "worker_simple", "verifier", "reviewer", "fixer",
-                         "consolidator", "consolidator_peer")}}
+                         "creator", "worker", "worker_simple", "verifier", "verifier_simple",
+                         "reviewer", "fixer", "consolidator", "consolidator_peer")}}
         self.write_config()
         git(self.proj, "init", "-q", "-b", "main")
         git(self.proj, "add", "-A")

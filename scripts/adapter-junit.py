@@ -79,11 +79,20 @@ def settings():
     return {"files": files, "command": command, "report": report}, ""
 
 
+def glob_under(pattern, code):
+    """`glob.glob(pattern, root_dir=code, recursive=True)` without `root_dir` (Python 3.10+):
+    the matches of a relative pattern as paths relative to `code`, spelled as the pattern has them."""
+    if os.path.isabs(pattern):
+        return glob.glob(pattern, recursive=True)
+    base = os.path.join(code, "")
+    return [path[len(base):] for path in glob.glob(glob.escape(base) + pattern, recursive=True)]
+
+
 def test_files(patterns, code):
     """A4: the regular files the patterns match under `code`, deduplicated and sorted."""
     found = set()
     for pattern in patterns:
-        for path in glob.glob(pattern, root_dir=code, recursive=True):
+        for path in glob_under(pattern, code):
             if os.path.isfile(os.path.join(code, path)):
                 found.add(path)
     return sorted(found)

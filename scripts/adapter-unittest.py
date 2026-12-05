@@ -114,6 +114,24 @@ DEFAULT_SHARD_STALL_SECONDS = 600
 # ------------------------------------------------------------ the runner (moved from status.py)
 
 
+# Before Python 3.11 unittest hands a method's subTest outcomes to the result only after the whole
+# method ran (`_Outcome.errors`, fed at its end), so the streak below could not stop a wave of
+# subTests inside one method: there `EnvironmentResult` watches that list as unittest fills it.
+EARLY_SUBTESTS = sys.version_info < (3, 11)
+
+
+class WatchedOutcomes(list):
+    """`_Outcome.errors` that tells `seen` of each `(test, exc_info or None)` as it is appended."""
+
+    def __init__(self, items, seen):
+        super().__init__(items)
+        self.seen = seen
+
+    def append(self, item):
+        super().append(item)
+        self.seen(item)
+
+
 class EnvironmentResult(unittest.TextTestResult):
     """同一引擎、同形訊息連紅達門檻就中止那一段。
 
@@ -129,6 +147,36 @@ class EnvironmentResult(unittest.TextTestResult):
         # **空值只有 `[]` 一種寫法**(D-019)。`None` 與 `[]` 揉在一起的那一刻,
         # 「還沒有量到」與「量了而沒有」在真值上長得一樣。
         self.environment_suspect = []
+        self.observed = set()           # id() of subTests already observed early (EARLY_SUBTESTS)
+
+    def startTest(self, test):
+        super().startTest(test)
+        if EARLY_SUBTESTS and isinstance(test, unittest.TestCase):
+            self._watch_subtests(test)
+
+    def stopTest(self, test):
+        if EARLY_SUBTESTS and isinstance(test, unittest.TestCase):
+            test.__dict__.pop("subTest", None)
+        super().stopTest(test)
+
+    def _watch_subtests(self, test):
+        """Python < 3.11: wrap the method's outcome list at its first subTest, so each subTest's
+        outcome reaches `_observe` right away and a streak at the threshold stops the next one."""
+        original = test.subTest
+
+        def sub_test(*args, **kwargs):
+            outcome = getattr(test, "_outcome", None)
+            if outcome is not None and not isinstance(outcome.errors, WatchedOutcomes):
+                outcome.errors = WatchedOutcomes(outcome.errors, self._seen_early)
+            return original(*args, **kwargs)
+
+        test.subTest = sub_test
+
+    def _seen_early(self, item):
+        case, err = item
+        if isinstance(case, unittest.case._SubTest):
+            self.observed.add(id(case))
+            self._observe(case, err)
 
     def _observe(self, test, err):
         if err is None:
@@ -179,7 +227,10 @@ class EnvironmentResult(unittest.TextTestResult):
         super().addError(test, err)
 
     def addSubTest(self, test, subtest, err):
-        self._observe(subtest, err)
+        if id(subtest) in self.observed:
+            self.observed.discard(id(subtest))
+        else:
+            self._observe(subtest, err)
         super().addSubTest(test, subtest, err)
 
 
@@ -690,6 +741,13 @@ def schedule(modules, serial):
 # ------------------------------------------------------------ parallel: run and merge shards
 
 
+def exit_code_of(word):
+    """`os.waitstatus_to_exitcode` (3.9+) for 3.8: a signal → `-signum`, an exit → its code."""
+    if os.WIFSIGNALED(word):
+        return -os.WTERMSIG(word)
+    return os.WEXITSTATUS(word)
+
+
 def wait_child(child, seconds, stall=None, log_path=None):
     """`(rc or None when stopped, peak RSS MiB of the shard's process tree or None, stalled)`.
 
@@ -707,7 +765,7 @@ def wait_child(child, seconds, stall=None, log_path=None):
         while True:
             pid, word, usage = os.wait4(child.pid, 0 if stopped else os.WNOHANG)
             if pid:
-                child.returncode = os.waitstatus_to_exitcode(word)
+                child.returncode = exit_code_of(word)
                 peak = round(usage.ru_maxrss / 1024, 1)          # Linux: kB
                 break
             clock = time.monotonic()

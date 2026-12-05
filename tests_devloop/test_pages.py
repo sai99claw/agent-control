@@ -3,6 +3,7 @@
 import calendar
 import glob
 import html
+import importlib.util
 import io
 import json
 import os
@@ -11,6 +12,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import sysconfig
 import tempfile
 import threading
 import time
@@ -24,6 +26,22 @@ from core import dag as dagmod  # noqa: E402
 from core import osx, pages  # noqa: E402
 from core import pool as pool_mod  # noqa: E402
 from core.pool import Pool, shown_state, TICKET_STATES  # noqa: E402
+
+
+def is_stdlib(name):
+    """`name in sys.stdlib_module_names` (3.10+); on older Pythons, a builtin module or one whose
+    file lives in the interpreter's stdlib directory (not site-packages)."""
+    names = getattr(sys, "stdlib_module_names", None)
+    if names is not None:
+        return name in names
+    if name in sys.builtin_module_names:
+        return True
+    spec = importlib.util.find_spec(name)
+    origin = spec.origin if spec else None
+    if origin in ("built-in", "frozen"):
+        return True
+    stdlib = os.path.realpath(sysconfig.get_paths()["stdlib"]) + os.sep
+    return bool(origin) and os.path.realpath(origin).startswith(stdlib) and "site-packages" not in origin
 
 
 class ReportNameUnit(unittest.TestCase):
@@ -1200,7 +1218,7 @@ class T78Acceptance(LoopCase):
                 names.append(node.module or "")
         for n in names:
             self.assertNotIn("pool", n)
-            self.assertIn(n.split(".")[0], sys.stdlib_module_names, "non-stdlib import %r" % n)
+            self.assertTrue(is_stdlib(n.split(".")[0]), "non-stdlib import %r" % n)
 
     def test_actions_option_and_ask(self):
         pages = self.pages()

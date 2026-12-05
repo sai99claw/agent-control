@@ -1,0 +1,83 @@
+# KeepDAG CI: the whole test suite on the oldest supported Python and on a current one.
+# The same two commands a maintainer runs locally (docs/RELEASING.md); result.json is kept as an
+# artifact either way.
+name: ci
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: python ${{ matrix.python }} (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # 3.8 is the floor (measured); setup-python has no 3.8 build for ubuntu-24.04.
+          - python: "3.8"
+            os: ubuntu-22.04
+          - python: "3.13"
+            os: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0       # whole history: tests clone and inspect this repository
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: Git identity (the tests make commits)
+        run: |
+          git config --global user.name "KeepDAG CI"
+          git config --global user.email "ci@keepdag.invalid"
+
+      - name: Interpreter the suite runs on
+        run: |
+          command -v python3
+          python3 --version
+
+      - name: Full suite (scripts/adapter-unittest.py full)
+        env:
+          AC_TEST_OUT: ${{ runner.temp }}/full
+        run: |
+          AC_HOME="$PWD" AC_ROOT="$PWD" python3 scripts/adapter-unittest.py full
+
+      - name: Summary of result.json
+        if: always()
+        run: |
+          python3 - "${{ runner.temp }}/full/result.json" <<'EOF'
+          import collections, json, os, sys
+          path = sys.argv[1]
+          if not os.path.exists(path):
+              print("no result.json")
+              sys.exit(0)
+          rows = json.load(open(path, encoding="utf-8"))["ids"]
+          print(dict(collections.Counter(row["status"] for row in rows)))
+          for row in rows:
+              if row["status"] in ("fail", "error"):
+                  print("%s %s: %s" % (row["status"], row["id"], (row.get("message") or "")[:300]))
+          EOF
+
+      - name: tests/ with plain unittest
+        if: ${{ !cancelled() }}
+        working-directory: tests
+        run: python3 -m unittest
+
+      - name: Upload result.json
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: result-python-${{ matrix.python }}
+          path: |
+            ${{ runner.temp }}/full/result.json
+            ${{ runner.temp }}/full/full.log
+          if-no-files-found: warn
