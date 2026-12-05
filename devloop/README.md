@@ -409,6 +409,9 @@ PATH: put first the folder of every agent command the project uses (`dirname "$(
 
 ## Project settings (`board/config.json`, key `devloop`)
 
+Every key of `board/config.json`, with its type and default as the code has them: `docs/CONFIG.md`;
+a complete example: `templates/project-config.example.json`.
+
 `release` is required (every project ships a release script; the controller only calls it, with
 `DEVLOOP_RELEASE_SHA`, `DEVLOOP_GROUP`, `DEVLOOP_TICKETS`, `DEVLOOP_RELEASE_DIR` set; it runs in a throwaway checkout that is removed afterwards, so anything it produces goes to `$DEVLOOP_RELEASE_DIR` = `<worktrees>/runs/release/<group>/`, which devloop never empties; its whole output is kept in `<worktrees>/runs/release/<group>.log`, named on the group as `release_log` and in the page) and is stopped after `release_timeout_seconds` (default 3600). The release runs as a background job (`devloop/release_job.py`, its result and log under `<worktrees>/runs/release-job/<group>/`) started once the group and its tickets are written landed with `release` "pending"; the controller goes on dispatching and verifying meanwhile and collects the job on a later tick, which writes the group's `release` and the page; a release job that ended without a result (or a landed group with `release` "pending" and no job) becomes `release` "failed" with one decision page and is not run again (D-080). A release that exits 1 at landing (the product failed a check; this does not apply after it printed `devloop-stage: deployed`, see **Deployed**) has the opener open a fix ticket for it (`ticket_creator.py --by controller --origin '{"kind": "release", "group": ..., "sha": ...}'`; none while a ticket opened this way is still open, its number goes on the page instead) and then runs once more on the same sha (one more release job); the controller waits for that opener run (minutes) when it collects the first job, and the rerun decides the group's `release` and page; it changes nothing on main or in the release. Every other outcome runs once (see **Release exit codes**). Everything else has a default:
 `pool` (default `<agent-control>/pools/<project>`), `max_parallel` 2, `max_rounds` 3,
@@ -417,7 +420,7 @@ PATH: put first the folder of every agent command the project uses (`dirname "$(
 `agents.default` (the shared chain every role runs, D-116; see Shared chain and role settings),
 `agents.<role>` (a role's own chain, its override; prompt on stdin), `roles.<role>` (that role's effort,
 and the simple roles' model),
-`memory` (D-088 / D-109: the folder of the memory files; default `<root>/.devloop/memory`, a local git repository of its own; a relative path is against the project root, and a folder inside the project root must have its own `.git`; see Memory).
+`memory` (D-088 / D-109: the folder of the memory files; default `<root>/.devloop/memory`, a local git repository of its own; a relative path is against the project root, and a folder inside the project root that has no `.git` of its own is not used: devloop warns and uses the default; see Memory).
 The default `pool` is named after the project folder, so two projects whose folders share a name would share it; the first devloop command records the project root in `<pool>/.git/devloop-root` and a command from another root refuses the pool, naming both roots; give one project its own `pool` (`devloop.pool`). The default pool lies inside agent-control's checkout and is gitignored there, so `git clean -x` in agent-control deletes a pool that has no remote, with its tickets and memory; give the pool a remote or a folder outside agent-control (`actl doctor` warns).
 `accounts_dir` (#184: the accounts registry; null = `~/.agent-control/accounts`; an absolute path or one starting with `~/`, outside every repository; see Accounts and keys).
 `sandbox` (#44: null/`"off"` (default), `"auto"`, `"bwrap"` or `"sandbox-exec"`: agents write only their working directory, run dir, temp dir and account folder) and `sandbox_writable` (more writable paths, absolute or `~/...`; default `[]`); see Write sandbox.
@@ -1737,8 +1740,9 @@ or the first use (an agent starting, a consolidation) creates it with `git init`
 adds it to the project's `.gitignore` when git does not ignore it yet. `memory_keeper.py` writes a
 consolidated file as one commit there; the project's own branch never gets a memory commit. A
 folder (relative = against the project root) overrides it; one inside the project root must be a
-git repository of its own (it has its own `.git`), or config and `actl doctor` refuse it naming the
-fix. A folder in another git checkout gets one commit on the branch checked out there,
+git repository of its own (it has its own `.git`): otherwise it is not used, devloop prints a
+warning naming the fix (remove `devloop.memory`) and keeps the memory in the default local
+repository, which takes that folder's files once and leaves them in place. A folder in another git checkout gets one commit on the branch checked out there,
 fast-forwarded and pushed to `devloop.remote` when that repository has it (a failed push is a
 decision page); a folder outside any checkout is written in place. Migration, once: when the local
 repository is created, it takes the memory files of `<root>/memory/` (the folder projects named
