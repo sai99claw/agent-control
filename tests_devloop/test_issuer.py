@@ -1378,6 +1378,11 @@ class ApplyUnapplied(LoopCase):
         self.assertEqual(self.apply(), [a, b])
         self.assertEqual([e["run"] for e in self.revised()], [a, b])
 
+    def test_a_hand_in_stamped_just_before_since_is_applied(self):
+        # a file's mtime comes from a coarser clock than time.time(): it can read a little early
+        name = self.hand_in("revise-2026-11-01T100003", age=1)
+        self.assertEqual(self.apply(), [name])
+
     def test_no_runs_directory_is_not_an_error(self):
         self.assertEqual(self.apply(), [])
 

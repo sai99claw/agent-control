@@ -766,6 +766,11 @@ def drop_cases(cfg, ident):
     return ref
 
 
+# A file's mtime comes from a coarser clock than time.time() (a kernel tick; whole seconds on some
+# file systems), so a hand-in written just after `since` can carry an earlier mtime.
+MTIME_SLACK = 2
+
+
 def apply_unapplied(cfg, pool, ident, since):
     """Write into the pool every kind 'revised' hand-in under runs/<ident>/revise-* that the opener
     wrote at or after `since` and that no 'revised' event names yet. This recovers a revision whose
@@ -788,7 +793,7 @@ def apply_unapplied(cfg, pool, ident, since):
         if not isinstance(meta, dict) or not isinstance(res, dict):
             continue
         source = meta.get("source")
-        if not source or source == "user" or mtime < since or res.get("kind") != "revised":
+        if not source or source == "user" or mtime < since - MTIME_SLACK or res.get("kind") != "revised":
             continue
         history = pool.snapshot().ticket(ident).get("history") or []
         if any(e.get("event") == "revised" and e.get("run") == name for e in history):
