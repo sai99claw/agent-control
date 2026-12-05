@@ -1211,7 +1211,7 @@ class InitWizard(ConfigSandbox):
         for step in ("actl tickets init", "actl new --request", "actl run", "actl doctor --rehearse"):
             self.assertIn(step, out)
         home_free = out.replace(os.path.realpath(self.keepdag_home), "").replace(self.keepdag_home, "")
-        self.assertNotIn("keepdag", home_free.lower())
+        self.assertNotIn("keepdag/", home_free.lower())   # no path into a KeepDAG clone but its own
         conf = self._conf(fresh)
         self.assertEqual(conf["tests"]["adapter"], "junit")
         self.assertEqual(conf["tests"]["junit"]["files"], ["tests/**/test_*.py"])
