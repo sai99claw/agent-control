@@ -14,8 +14,18 @@ import platform
 import signal
 import socket
 import subprocess
+import sys
 import tempfile
 import time
+
+# Python 3.8 block-buffers stderr when it is not a terminal (3.9+ line-buffers it), so the stderr
+# log of a controller or issuer started with stderr to a file lagged behind what it did. Every
+# devloop script imports this module: line-buffer stderr here, as 3.9+ does by itself.
+if sys.version_info < (3, 9):
+    try:
+        sys.stderr.reconfigure(line_buffering=True)
+    except (AttributeError, ValueError):
+        pass
 
 
 class OSFailure(Exception):
