@@ -11,7 +11,7 @@ All notable changes to KeepDAG are recorded here. The format follows
 
 First versioned release. KeepDAG turns requests into a persistent, git-backed DAG of tickets and
 drives them to `main` with independent agents (Claude Code, Codex CLI, agy) behind one CLI,
-`bin/actl`. Python standard library and git only; Linux and macOS.
+`bin/actl`. Python 3.8 or newer (standard library only) and git; Linux and macOS.
 
 ### Added
 
@@ -61,8 +61,16 @@ drives them to `main` with independent agents (Claude Code, Codex CLI, agy) behi
   limits with stack dumps, and environment-suspect detection.
 - **Doctor**: `actl doctor` checks the project config and every configured agent command;
   `--rehearse` also runs preflight and one test run per layer under each agent environment.
-- **Versioning**: a `VERSION` file, this changelog, GitHub Actions CI (the full suite on the
-  oldest supported Python and on 3.13) and a tag-driven release workflow.
+- **Versioning**: a `VERSION` file, this changelog, GitHub Actions CI (the full suite on
+  Python 3.8, the oldest supported, and on 3.13) and a tag-driven release workflow.
+
+### Fixed
+
+- Python 3.8 support, which the README claimed but nothing checked: replaced
+  `os.waitstatus_to_exitcode` (3.9+), `glob.glob(root_dir=)` (3.10+) and
+  `sys.stdlib_module_names` (3.10+, in a test); devloop scripts line-buffer stderr on 3.8 as 3.9+
+  does, so stderr logs no longer lag; the statistical fail-fast now stops a wave of failing
+  subTests inside one test method on Python before 3.11 too.
 
 ### Known limitations
 
