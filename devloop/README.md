@@ -1149,6 +1149,23 @@ which lies outside every repository so that no key or login file is ever committ
   --print-agents` prints the devloop.agents block for the project's registry and writes nothing; an existing board/config.json is never changed
   (`actl init` refuses it). The block names explicit ids because the registry is shared by every project
   on the machine; patterns such as `"claude/*"` in place of the ids pick up accounts added later.
+- The init wizard (`scripts/init_wizard.py`): `actl init` asks questions only when stdin and stdout
+  are both terminals, or with `--interactive` (answers may then be piped, one per line); `--yes`, or
+  no terminal (an agent's shell, a test), is the non-interactive init above, unchanged. It asks, each
+  with a default detected from file names (Enter takes it, `-` clears it): the agent CLIs to use (it
+  lists those on PATH and the registry's accounts, reading no key, and prints the `actl accounts add`
+  command for a CLI with no account; the starter chain keeps only the chosen CLIs' accounts), the test
+  runner (pytest and node:test through the junit adapter, Python unittest through the built-in one,
+  go / cargo / make / npm test or any other command through `scripts/adapter-command.py`, which runs
+  the command as the whole suite under one test id, `all`), `devloop.release` (default `"true"`,
+  nothing to release; never run by the wizard), `hard_block.paths` (suggested from decision docs,
+  deploy and release scripts, service and CI files and secret-looking names, which it never opens)
+  and ports or hostnames for `hard_block.patterns`, `devloop.worktree_setup` when a lockfile is there,
+  and `devloop.phase`. It shows a summary and writes only after a yes, through the same writer as the
+  non-interactive init, then runs `actl check`'s validation, offers `actl doctor` and prints the next
+  steps. Ctrl-C, end of input or a no writes nothing. On an existing board/config.json it asks first,
+  takes the current values as the defaults, keeps every key it does not ask about and replaces the
+  file only after the summary is confirmed.
 - `actl accounts list` prints `registry: <folder>` and one line per account,
   `<id> | <kind> | priority <P> | enabled|disabled | <readiness> | <state>`: readiness is
   `logged in: yes|no` or `key: yes` / `key: no (<what to fix>)`; state is `needs login`,

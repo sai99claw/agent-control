@@ -208,6 +208,18 @@
           ]
         },
         {
+          "match": "scripts/init_wizard.py",
+          "ids": [
+            "test_project_config"
+          ]
+        },
+        {
+          "match": "scripts/adapter-command.py",
+          "ids": [
+            "test_project_config"
+          ]
+        },
+        {
           "match": "scripts/testiface.py",
           "ids": [
             "test_agents_quota",

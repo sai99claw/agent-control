@@ -1074,7 +1074,7 @@ class T125RepairKeys(ConfigSandbox):
 
 class T219StarterUnits(ConfigSandbox):
     """#219: core.config.starter_agents builds init's devloop.agents from the registry; init's
-    argument parsing takes only [<root>] [--print-agents]."""
+    argument parsing takes only [<root>] and one of --print-agents, --interactive, --yes."""
 
     def registry(self, rows):
         reg = os.path.join(self.home, "reg")
@@ -1122,12 +1122,13 @@ class T219StarterUnits(ConfigSandbox):
                               capture_output=True, text=True, timeout=TIMEOUT)
 
     def test_init_refuses_other_arguments(self):
-        usage = "usage: project_config.py {check|doctor|migrate} [<root>] | init [<root>] [--print-agents]\n"
+        usage = ("usage: project_config.py {check|doctor|migrate} [<root>] | init [<root>] "
+                 "[--print-agents|--interactive|--yes]\n")
         fresh = os.path.join(self.home, "fresh")
         os.makedirs(fresh)
         for args in (("init", fresh, "--bogus"), ("init", fresh, "--print-agents", "x"),
                      ("check", fresh, "--print-agents"), ("doctor", self.repo, "x"),
-                     ("migrate", self.repo, "--print-agents")):
+                     ("migrate", self.repo, "--print-agents"), ("init", fresh, "--yes", "--interactive")):
             done = self.run_config(*args)
             self.assertEqual((done.returncode, done.stderr), (2, usage), args)
         self.assertFalse(os.path.exists(os.path.join(fresh, "board")))
@@ -1135,6 +1136,375 @@ class T219StarterUnits(ConfigSandbox):
                          AC_ACCOUNTS_DIR=os.path.join(self.home, "none"))
         self.assertEqual((done.returncode, done.stderr), (2, usage))
         self.assertFalse(os.path.exists(os.path.join(fresh, "board")))
+
+
+class InitWizard(ConfigSandbox):
+    """The interactive `actl init` (scripts/init_wizard.py): `--interactive` with answers piped in,
+    one per line ("" = Enter takes the default). Projects are built here; the written config is
+    checked with `project_config.py check` and, where the runner is on this machine, rehearsed
+    with `actl test`."""
+
+    def _fresh(self, name, files=None):
+        fresh = os.path.join(self.home, name)
+        os.makedirs(fresh)
+        self.git("init", "-q", cwd=fresh)
+        for rel, text in (files or {}).items():
+            path = os.path.join(fresh, rel)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write(text)
+        return fresh
+
+    def _registry(self):
+        reg = os.path.join(self.home, "registry")
+        os.makedirs(os.path.join(reg, "claude", "a1"))
+        with open(os.path.join(reg, "claude", "a1", "account.json"), "w", encoding="utf-8") as handle:
+            json.dump({"cli": "claude", "kind": "login"}, handle)
+        return reg
+
+    def _wizard(self, fresh, answers, *flags, reg=None):
+        flags = flags or ("--interactive",)
+        return subprocess.run(["sh", os.path.join(self.ac_home, "bin", "actl"), "-C", fresh, "init", *flags],
+                              cwd=self.home, input="".join(a + "\n" for a in answers),
+                              env=self.env(AC_ROOT="", AC_ACCOUNTS_DIR=reg or os.path.join(self.home, "none")),
+                              capture_output=True, text=True, timeout=TIMEOUT)
+
+    def _conf(self, fresh):
+        with open(os.path.join(fresh, "board", "config.json"), encoding="utf-8") as handle:
+            return json.load(handle)
+
+    def _check(self, fresh):
+        done = subprocess.run([sys.executable, self.script("scripts/project_config.py"), "check", fresh],
+                              env=self.env(), capture_output=True, text=True, timeout=TIMEOUT)
+        self.assertEqual((done.returncode, done.stderr), (0, ""), done.stdout)
+
+    def _actl_test(self, fresh, *args):
+        return subprocess.run(["sh", os.path.join(self.ac_home, "bin", "actl"), "-C", fresh, "test", *args],
+                              cwd=fresh, env=self.env(AC_ROOT=""), capture_output=True, text=True,
+                              timeout=TIMEOUT)
+
+    def test_pytest_repo_defaults_detected_and_config_runs(self):
+        fresh = self._fresh("py", {
+            "pyproject.toml": "[tool.pytest.ini_options]\n",
+            "tests/test_calc.py": "def test_adds():\n    assert 1 + 1 == 2\n",
+            "scripts/deploy.sh": "echo deploy\n",
+            ".env": "TOKEN=wizard-must-not-read-this\n",
+            "package-lock.json": "{}\n",
+            "docs/DECISIONS.md": "# decisions\n",
+        })
+        reg = self._registry()
+        # agents, runner, pytest command, files, release, paths, ports, setup, phase, write, doctor
+        done = self._wizard(fresh, ["", "", "", "", "", "", "18903, prod.example.com", "", "", "", "n"], reg=reg)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        out = done.stdout
+        for prompt in ("Agent CLIs to use (comma-separated: agy, claude, codex) [claude]: ",
+                       "Test runner [pytest]: ", "Command that starts pytest [python3 -m pytest]: ",
+                       "Test files (globs, comma-separated) [tests/**/test_*.py]: ",
+                       "Release command [true]: ",
+                       "Protected paths (comma-separated, - for none) [docs/DECISIONS.md, "
+                       "scripts/deploy.sh, .env]: ",
+                       "Worktree setup command (- for none) [npm ci]: ", "Phase [iterate]: ",
+                       "Write it? [Y/n]: "):
+            self.assertIn(prompt, out)
+        self.assertNotIn("wizard-must-not-read-this", out + done.stderr)
+        self.assertIn("claude/a1 is not logged in: log in with: CLAUDE_CONFIG_DIR=", out)
+        for step in ("actl tickets init", "actl new --request", "actl run", "actl doctor --rehearse"):
+            self.assertIn(step, out)
+        home_free = out.replace(os.path.realpath(self.ac_home), "").replace(self.ac_home, "")
+        self.assertNotIn("agent-control", home_free)
+        conf = self._conf(fresh)
+        self.assertEqual(conf["tests"]["adapter"], "junit")
+        self.assertEqual(conf["tests"]["junit"]["files"], ["tests/**/test_*.py"])
+        self.assertTrue(conf["tests"]["junit"]["command"].startswith("python3 -m pytest "))
+        self.assertEqual(conf["hard_block"], {"paths": ["docs/DECISIONS.md", "scripts/deploy.sh", ".env"],
+                                              "dirs": [],
+                                              "patterns": ["\\b18903\\b", "prod\\.example\\.com"]})
+        loop = conf["devloop"]
+        self.assertEqual((loop["release"], loop["worktree_setup"], loop["phase"]), ("true", "npm ci", "iterate"))
+        self.assertEqual(loop["agents"], {"default": [{"accounts": ["claude/a1"], "model": {"claude": "opus"}}]})
+        self.assertEqual(loop["roles"]["creator"], {"effort": "xhigh"})
+        rest = {k: v for k, v in conf.items() if k not in ("tests", "hard_block", "devloop")}
+        self.assertEqual(rest, {k: v for k, v in T219Acceptance._today_defaults(self).items()
+                                if k not in ("tests", "hard_block")})
+        self._check(fresh)
+        import importlib.util
+        if importlib.util.find_spec("pytest") is None:
+            self.skipTest("pytest is not installed: the written config is not rehearsed")
+        full = self._actl_test(fresh, "full")
+        self.assertEqual(full.returncode, 0, full.stdout + full.stderr)
+        one = self._actl_test(fresh, "run", "tests/test_calc.py.test_adds")
+        self.assertEqual(one.returncode, 0, one.stdout + one.stderr)
+
+    def test_npm_repo_node_test_then_rerun_keeps_other_keys(self):
+        fresh = self._fresh("npm", {
+            "package.json": json.dumps({"name": "x", "scripts": {"test": "node --test"}}),
+            "test/tree.test.mjs": "import test from 'node:test';\ntest('adds', () => {});\n",
+        })
+        # agents, runner, files, release, paths, ports, phase, write, doctor
+        done = self._wizard(fresh, ["", "", "", "", "", "", "", "", "n"])
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("Test runner [node]: ", done.stdout)
+        self.assertIn("Test files (globs, comma-separated) [test/**/*.test.mjs]: ", done.stdout)
+        self.assertIn("actl accounts add claude main --kind login", done.stdout)
+        self.assertNotIn("Worktree setup", done.stdout)
+        conf = self._conf(fresh)
+        self.assertEqual(conf["tests"]["junit"]["files"], ["test/**/*.test.mjs"])
+        self.assertIn("node --test --test-reporter=junit", conf["tests"]["junit"]["command"])
+        self.assertNotIn("agents", conf["devloop"])
+        self._check(fresh)
+        if shutil.which("node"):
+            full = self._actl_test(fresh, "full")
+            self.assertEqual(full.returncode, 0, full.stdout + full.stderr)
+        # a hand edit the wizard does not ask about survives a re-run
+        conf["port"] = 18961
+        conf["devloop"]["notify"] = "echo page"
+        conf["hard_block"]["patterns"] = ["killpg"]
+        conf["tests"]["timeout_seconds"] = {"full": 99}
+        with open(os.path.join(fresh, "board", "config.json"), "w", encoding="utf-8") as handle:
+            json.dump(conf, handle)
+        # go through, agents, runner, command, release, paths, ports, phase, write, doctor
+        again = self._wizard(fresh, ["", "", "npm", "", "", "", "", "", "", "n"])
+        self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
+        self.assertIn("Test runner [keep]: ", again.stdout)
+        self.assertIn("top-level keys that change: tests", again.stdout)
+        new = self._conf(fresh)
+        self.assertEqual((new["port"], new["devloop"]["notify"], new["hard_block"]["patterns"]),
+                         (18961, "echo page", ["killpg"]))
+        self.assertEqual(new["tests"]["timeout_seconds"], {"full": 99})
+        self.assertNotIn("junit", new["tests"])
+        self.assertIn("adapter-command.py", new["tests"]["full"])
+        self._check(fresh)
+        if shutil.which("node"):
+            full = self._actl_test(fresh, "full")
+            self.assertEqual(full.returncode, 0, full.stdout + full.stderr)
+            one = self._actl_test(fresh, "run", "all")
+            self.assertEqual(one.returncode, 0, one.stdout + one.stderr)
+
+    def test_empty_repo_explore_and_doctor(self):
+        fresh = self._fresh("empty")
+        # agents, runner, release, paths, ports, phase, write, doctor
+        done = self._wizard(fresh, ["", "", "", "", "", "", "", "y"])
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        for prompt in ("Test runner [none]: ", "Release command [true]: ",
+                       "Protected paths (comma-separated, - for none) []: ", "Phase [explore]: "):
+            self.assertIn(prompt, done.stdout)
+        self.assertIn("(no test runner found from the file names)", done.stdout)
+        self.assertIn("info: devloop.phase: explore", done.stdout)
+        conf = self._conf(fresh)
+        self.assertEqual(conf["tests"], {"adapter": "unittest"})
+        self.assertEqual(conf["hard_block"], {"paths": [], "dirs": [], "patterns": []})
+        self.assertEqual(conf["devloop"], {"release": "true", "phase": "explore"})
+        self._check(fresh)
+
+    def test_chosen_clis_pick_the_accounts_and_a_rerun_keeps_them(self):
+        reg = self._registry()
+        os.makedirs(os.path.join(reg, "codex", "c1"))
+        with open(os.path.join(reg, "codex", "c1", "account.json"), "w", encoding="utf-8") as handle:
+            json.dump({"cli": "codex", "kind": "api_key", "model": "gpt-x"}, handle)
+        with open(os.path.join(reg, "codex", "c1", "key"), "w", encoding="utf-8") as handle:
+            handle.write("sk-wizard-must-not-print\n")
+        fresh = self._fresh("clis")
+        # agents, runner, release, paths, ports, phase, write, doctor
+        done = self._wizard(fresh, ["codex", "", "", "", "", "", "", "n"], reg=reg)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("Agent CLIs to use (comma-separated: agy, claude, codex) [claude, codex]: ", done.stdout)
+        self.assertIn("codex/c1  api_key  priority 10  enabled  model gpt-x  key file: present", done.stdout)
+        self.assertNotIn("sk-wizard-must-not-print", done.stdout + done.stderr)
+        self.assertEqual(self._conf(fresh)["devloop"]["agents"]["default"][0]["accounts"], ["codex/c1"])
+        path = os.path.join(fresh, "board", "config.json")
+        before = digest(path)
+        # go through, keep agents, runner (keep), release, paths, ports, phase, write, doctor
+        again = self._wizard(fresh, ["", "", "", "", "", "", "", "", "n"], reg=reg)
+        self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
+        self.assertIn("Keep the current devloop.agents? [Y/n]: ", again.stdout)
+        self.assertIn("top-level keys that change: none", again.stdout)
+        self.assertEqual(digest(path), before)
+
+    def test_abort_writes_nothing(self):
+        fresh = self._fresh("abort", {"tests/test_a.py": "import unittest\n"})
+        for answers, rc, said in ((["", ""], 1, "end of input"),
+                                  (["", "", "", "", "", "", "", "n"], 1, "stopped")):
+            with self.subTest(answers=answers):
+                done = self._wizard(fresh, answers)
+                self.assertEqual(done.returncode, rc, done.stdout + done.stderr)
+                self.assertIn("actl init: %s; nothing was written" % said, done.stderr)
+                self.assertFalse(os.path.exists(os.path.join(fresh, "board")))
+        # an existing config: a no at the start, or end of input later, leaves it byte for byte
+        self.assertEqual(self._wizard(fresh, [""] * 7 + ["", "n"]).returncode, 0)
+        path = os.path.join(fresh, "board", "config.json")
+        before = digest(path)
+        for answers in (["n"], ["", "", "other"], [""] * 7 + ["n"]):
+            with self.subTest(answers=answers):
+                done = self._wizard(fresh, answers)
+                self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+                self.assertEqual(digest(path), before)
+        self.assertEqual(sorted(os.listdir(os.path.join(fresh, "board"))), ["config.json"])
+
+    def _in_process(self, fresh, inp):
+        import io
+        from unittest import mock
+        for where in (os.path.join(ROOT, "scripts"), os.path.join(ROOT, "devloop")):
+            if where not in sys.path:
+                sys.path.insert(0, where)
+        import init_wizard
+        import project_config
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.dict(os.environ, {"AC_ACCOUNTS_DIR": os.path.join(self.home, "none")}), \
+                mock.patch("sys.stderr", err):
+            rc = init_wizard.run(fresh, project_config, out=out, inp=inp)
+        self.last_stderr = err.getvalue()
+        return rc, out.getvalue()
+
+    def test_ctrl_c_writes_nothing(self):
+        fresh = self._fresh("ctrlc")
+
+        class Keys:
+            def __init__(self, lines):
+                self.lines = list(lines)
+
+            def isatty(self):
+                return False
+
+            def readline(self):
+                if not self.lines:
+                    raise KeyboardInterrupt
+                return self.lines.pop(0) + "\n"
+
+        for lines in ([], ["", "", "", "", "", ""]):    # at the first question, at "Write it?"
+            with self.subTest(lines=lines):
+                rc, out = self._in_process(fresh, Keys(lines))
+                self.assertEqual(rc, 130, out)
+                self.assertEqual(self.last_stderr, "actl init: interrupted; nothing was written\n")
+                self.assertFalse(os.path.exists(os.path.join(fresh, "board")))
+        self.assertIn("Write it? [Y/n]: ", out)
+
+    def test_secret_files_are_never_opened(self):
+        import io
+        from unittest import mock
+        fresh = self._fresh("secrets", {".env": "A=1\n", "certs/server.key": "k\n", ".env.example": "A=\n",
+                                        "Dockerfile": "FROM x\n"})
+        real_open, opened = open, []
+
+        def spy(file, *args, **kwargs):
+            opened.append(os.path.basename(str(file)))
+            return real_open(file, *args, **kwargs)
+
+        with mock.patch("builtins.open", spy):
+            rc, out = self._in_process(fresh, io.StringIO("\n" * 7 + "n\n"))
+        self.assertEqual(rc, 0, out)
+        self.assertNotIn(".env", opened)
+        self.assertNotIn("server.key", opened)
+        self.assertIn("[Dockerfile, .env, certs/server.key]: ", out)
+        self.assertNotIn(".env.example", out)
+
+    def test_non_tty_path_unchanged(self):
+        """No terminal, or --yes: the non-interactive init, byte for byte (T219 pins its text)."""
+        import pty
+        reg = self._registry()
+        runs = {}
+        for name, flags, stdin in (("plain", (), None), ("yes", ("--yes",), None), ("tty-in", (), "pty")):
+            fresh = self._fresh(name)
+            master = slave = None
+            if stdin == "pty":
+                master, slave = pty.openpty()
+            done = subprocess.run(["sh", os.path.join(self.ac_home, "bin", "actl"), "-C", fresh, "init", *flags],
+                                  cwd=self.home, stdin=slave if slave is not None else subprocess.DEVNULL,
+                                  env=self.env(AC_ROOT="", AC_ACCOUNTS_DIR=reg), capture_output=True,
+                                  text=True, timeout=TIMEOUT)
+            for fd in (master, slave):
+                if fd is not None:
+                    os.close(fd)
+            self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+            runs[name] = (done.stdout.replace(fresh, "<root>"), done.stderr,
+                          digest(os.path.join(fresh, "board", "config.json")))
+        self.assertEqual(runs["plain"], runs["yes"])
+        self.assertEqual(runs["plain"], runs["tty-in"])
+        self.assertEqual(runs["plain"][0].splitlines()[0], "<root>/board/config.json")
+        existing = self._wizard(os.path.join(self.home, "yes"), [], "--yes", reg=reg)
+        self.assertEqual(existing.returncode, 2)
+        self.assertIn("exists - actl init writes a new project only", existing.stderr)
+
+    def test_terminal_starts_the_wizard(self):
+        """stdin and stdout a terminal: the wizard; Ctrl-D at its first question writes nothing."""
+        import pty
+        import select
+        fresh = self._fresh("tty")
+        master, slave = pty.openpty()
+        proc = subprocess.Popen(["sh", os.path.join(self.ac_home, "bin", "actl"), "-C", fresh, "init"],
+                                cwd=self.home, stdin=slave, stdout=slave, stderr=subprocess.PIPE,
+                                env=self.env(AC_ROOT="", AC_ACCOUNTS_DIR=os.path.join(self.home, "none")))
+        os.close(slave)
+        seen, sent, deadline = b"", False, time.time() + TIMEOUT
+        try:
+            while time.time() < deadline:
+                ready, _, _ = select.select([master], [], [], 0.2)
+                if ready:
+                    try:
+                        chunk = os.read(master, 4096)
+                    except OSError:
+                        break
+                    if not chunk:
+                        break
+                    seen += chunk
+                if not sent and b"Agent CLIs to use" in seen:
+                    os.write(master, b"\x04")
+                    sent = True
+                if not ready and proc.poll() is not None:
+                    break
+            _, err = proc.communicate(timeout=TIMEOUT)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+            os.close(master)
+        self.assertTrue(sent, seen)
+        self.assertIn(b"KeepDAG init", seen)
+        self.assertEqual(proc.returncode, 1, err)
+        self.assertIn(b"nothing was written", err)
+        self.assertFalse(os.path.exists(os.path.join(fresh, "board")))
+
+
+class AdapterCommand(unittest.TestCase):
+    """scripts/adapter-command.py: one shell command as the whole suite, one id `all`."""
+
+    def setUp(self):
+        import tempfile
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp)
+
+    def call(self, *argv, out=True):
+        env = {k: v for k, v in os.environ.items() if not k.startswith("AC_")}
+        if out:
+            env["AC_TEST_OUT"] = os.path.join(self.tmp, "out")
+        done = subprocess.run([sys.executable, os.path.join(ROOT, "scripts", "adapter-command.py"), *argv],
+                              cwd=self.tmp, env=env, capture_output=True, text=True, timeout=TIMEOUT)
+        result = os.path.join(self.tmp, "out", "result.json")
+        rows = None
+        if os.path.exists(result):
+            with open(result, encoding="utf-8") as handle:
+                doc = json.load(handle)
+            self.assertEqual(doc["schema"], 1)
+            rows = [(r["id"], r["status"]) for r in doc["ids"]]
+            os.remove(result)
+        return done.returncode, rows, done
+
+    def test_full_and_run(self):
+        self.assertEqual(self.call("--command", "true", "full")[:2], (0, [("all", "pass")]))
+        rc, rows, _ = self.call("--command", "echo boom; exit 3", "full")
+        self.assertEqual((rc, rows), (1, [("all", "fail")]))
+        with open(os.path.join(self.tmp, "out", "full.log"), encoding="utf-8") as handle:
+            self.assertIn("boom", handle.read())
+        self.assertEqual(self.call("--command", "true", "run", "all", "x", "all")[:2],
+                         (1, [("all", "pass"), ("x", "error")]))
+        self.assertEqual(self.call("--command", "false", "run", "x")[:2], (1, [("x", "error")]))
+
+    def test_refusals(self):
+        for argv, out in ((("--command", "true", "run"), True), (("--command", "true", "full", "all"), True),
+                          (("true", "full"), True), (("--command", "", "full"), True),
+                          (("--command", "true", "full"), False)):
+            with self.subTest(argv=argv, out=out):
+                rc, rows, done = self.call(*argv, out=out)
+                self.assertEqual((rc, rows), (2, None), done.stderr)
+                self.assertTrue(done.stderr.startswith("adapter-command: "), done.stderr)
 
 
 class T42OneKeyList(unittest.TestCase):
